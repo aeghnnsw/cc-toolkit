@@ -299,10 +299,12 @@ _Avoid_: Orchestrator, director, coordinator
 A T3 Code child thread that a project lead starts for one task, in its own
 worktree. The user can write to it. T3 Code settles a worker by itself when
 its turn ends, also while it waits on the user, unless the thread is pinned.
-So the lead pins each worker until its task is verified or cancelled. When a
-worker finishes, the lead settles its thread in T3. Only while a failed
-thread start is open, the lead gives the next task to a finished worker that
-is not settled yet and whose batch close-out has not started. It never reuses a settled worker.
+So the lead pins each worker until its task is verified or cancelled, and
+keeps the pin while a waiting item of its thread is open. When a worker
+finishes, the lead settles its thread in T3. Only while a failed thread start
+is open, the lead gives the next task to a finished worker that is not settled
+yet, that waits on the user for no item, and whose batch close-out has not
+started. It never reuses a settled worker.
 _Avoid_: Subagent
 
 **Brief**:
