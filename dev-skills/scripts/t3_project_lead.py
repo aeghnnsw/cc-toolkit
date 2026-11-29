@@ -104,8 +104,8 @@ its worker keeps its pin, and no settle accepts it (issue #679): `task verified`
 tells the lead to unpin the worker only when no item of the task waits, `done`
 of the last waiting item of a finished task tells it to unpin the worker, and
 `wait --task` on a finished task tells it to pin the worker again. The `flag`
-step moves a worker at a Claude Code usage limit to another provider instance
-(issue #680). A worker link is the T3 link that `delegate_task` returns,
+step moves a worker at a Claude Code usage limit, which is no flag, to another
+provider instance (issue #680). A worker link is the T3 link that `delegate_task` returns,
 `t3-thread://v2/<environmentId>/<threadId>`, or the Markdown link around it
 (issue #669): the lists print it as a Markdown link that T3 opens. `task pr --package` puts the open PRs of one package, such
 as a plugin, in one merge order, and `task later` moves a PR to its end (issue
@@ -268,8 +268,8 @@ each decision that waits on the user."
 Next: t3_project_lead.py dispatch.
 """,
     "answer": """
-A worker that asks questions, reports BLOCKED, or fails with no flag waits on
-the user. Unpin and settle it only when the user cancels its task. When T3
+A worker that asks questions, reports BLOCKED, or fails with no flag or usage
+limit (see flag) waits on the user. Unpin and settle it only when the user cancels its task. When T3
 settled it, unsettle and pin it. Do not answer its questions, with
 t3_pending_request or otherwise. Do not ask them again, with a
 question tool or in text. Keep no detail of them: give the user the worker's
@@ -291,19 +291,20 @@ Next: t3_project_lead.py report.
 """,
     "flag": """
 A flag is a failed worker whose message says its safeguards flagged the
-session (Claude Code), that content was flagged for a risk (Codex), that the
-Antigravity quota is reached (how T3 shows a refusal), or "You've hit your ...
-limit" (a Claude Code usage limit).
-For a usage limit, move the worker thread to another provider instance of the
-same driverKind in orchestrator_capabilities: t3_thread_configure with
+session (Claude Code), that content was flagged for a risk (Codex), or that
+the Antigravity quota is reached (how T3 shows a refusal).
+A usage limit is no flag: a failed worker whose message says "You've hit your
+... limit" (Claude Code). Move the worker thread to another provider instance
+of the same driverKind in orchestrator_capabilities: t3_thread_configure with
 modelSelection instanceId and the same model. Then resume it with
-t3_thread_send. When no other instance is free, the task waits on the user.
-For another flag: if it ran on another model and claude-sonnet-5-5 is
-available, start a new worker with delegate_task, isolation "worktree", no
-role, and a Claude Code provider on claude-sonnet-5-5. Give it the same brief,
-any line 1 in the Claude Code form, the branch, PR, and issue from start and
-pull_request_list, and "Continue from this state." Do not read the flagged
-thread or give its link.
+t3_thread_send. When no other instance is free, wait for the reset that the
+message names, then resume the worker. When your own thread hits the limit,
+wait for its reset too: nothing can move it.
+If it ran on another model and claude-sonnet-5-5 is available, start a new
+worker with delegate_task, isolation "worktree", no role, and a Claude Code
+provider on claude-sonnet-5-5. Give it the same brief, any line 1 in the Claude
+Code form, the branch, PR, and issue from start and pull_request_list, and
+"Continue from this state." Do not read the flagged thread or give its link.
 Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names.

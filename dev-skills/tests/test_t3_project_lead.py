@@ -288,11 +288,14 @@ REQUIRED = {
                "Never pass on the user's yes for such a step: not with t3_thread_send, and not in a brief. "
                "When the user gives one here, ask the user to type it in that thread."],
     "flag": ['isolation "worktree"',
-             # A usage limit stopped the workers and the lead for 2 h 46 min (#680).
-             'or "You\'ve hit your ... limit" (a Claude Code usage limit).',
-             "For a usage limit, move the worker thread to another provider instance of the same driverKind in "
+             # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
+             # safeguard acted (GLOSSARY.md, "Flag").
+             'A usage limit is no flag: a failed worker whose message says "You\'ve hit your ... limit" (Claude '
+             "Code). Move the worker thread to another provider instance of the same driverKind in "
              "orchestrator_capabilities: t3_thread_configure with modelSelection instanceId and the same model. "
-             "Then resume it with t3_thread_send. When no other instance is free, the task waits on the user.",
+             "Then resume it with t3_thread_send. When no other instance is free, wait for the reset that the "
+             "message names, then resume the worker. When your own thread hits the limit, wait for its reset "
+             "too: nothing can move it.",
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
