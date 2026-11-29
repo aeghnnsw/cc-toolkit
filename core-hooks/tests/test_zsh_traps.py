@@ -764,7 +764,7 @@ class ZshTrapTests(unittest.TestCase):
                 self.assertNotIn("permissionDecision", output)
                 self.assertNotIn("updatedInput", output)
                 self.assertIn("set -o pipefail;", output["additionalContext"])
-                self.assertEqual(response["systemMessage"], output["additionalContext"])
+                self.assertNotIn("systemMessage", response)
 
     def test_warns_about_a_gnu_option_that_bsd_tools_reject(self):
         for command, (tool, option) in BSD_TRAPS.items():
@@ -874,16 +874,26 @@ class ZshTrapTests(unittest.TestCase):
                     )
 
     def test_hook_denies_a_command_that_zsh_would_stop(self):
-        result = run_hook("echo =====")
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        response = json.loads(result.stdout)
-        output = response["hookSpecificOutput"]
-        self.assertEqual(output["hookEventName"], "PreToolUse")
-        self.assertEqual(output["permissionDecision"], "deny")
-        self.assertIn("Quote the word", output["permissionDecisionReason"])
-        self.assertNotIn("additionalContext", output)
-        self.assertEqual(response["systemMessage"], output["permissionDecisionReason"])
+        # A block shows its reason to the user, also when the command has a
+        # warning too. `=q9` is no separator word, so no host rewrites it.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for command in ("echo =====", "echo =q9 | cat", "ls *.md; echo =q9"):
+                for host in (None, "claude", "codex"):
+                    if command == "echo =====" and host is not None:
+                        continue
+                    with self.subTest(command=command, host=host):
+                        result = run_hook(command, cwd=temp_dir, host=host)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        response = json.loads(result.stdout)
+                        output = response["hookSpecificOutput"]
+                        self.assertEqual(output["hookEventName"], "PreToolUse")
+                        self.assertEqual(output["permissionDecision"], "deny")
+                        reason = output["permissionDecisionReason"]
+                        self.assertIn("Quote the word", reason)
+                        self.assertNotIn("additionalContext", output)
+                        self.assertEqual(response["systemMessage"], reason)
+                        if "*.md" in command:
+                            self.assertIn("matches no file", reason)
 
     def test_each_host_gets_the_corrected_command_in_the_denial(self):
         # `=q9` is no separator word, so no host runs the corrected command.
@@ -1269,19 +1279,24 @@ class ZshTrapTests(unittest.TestCase):
                     self.assertEqual(result.stderr, "")
                     self.assertEqual(result.stdout, "")
 
-    def test_hook_gives_the_agent_a_warning(self):
+    def test_hook_gives_only_the_agent_a_warning(self):
+        # A warning goes to the agent as additionalContext. It sends no
+        # systemMessage, which each host shows to the user as a notice.
         with tempfile.TemporaryDirectory() as temp_dir:
             for command, text in (
                 ("ls *.md", "matches no file"), ("cat -A a.txt", "`cat -vet`"),
             ):
-                with self.subTest(command=command):
-                    result = run_hook(command, cwd=temp_dir)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    response = json.loads(result.stdout)
-                    output = response["hookSpecificOutput"]
-                    self.assertNotIn("permissionDecision", output)
-                    self.assertIn(text, output["additionalContext"])
-                    self.assertEqual(response["systemMessage"], output["additionalContext"])
+                for host in (None, "claude", "codex"):
+                    with self.subTest(command=command, host=host):
+                        result = run_hook(command, cwd=temp_dir, host=host)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        response = json.loads(result.stdout)
+                        self.assertNotIn("systemMessage", response)
+                        output = response["hookSpecificOutput"]
+                        self.assertEqual(output["hookEventName"], "PreToolUse")
+                        self.assertNotIn("permissionDecision", output)
+                        self.assertNotIn("updatedInput", output)
+                        self.assertIn(text, output["additionalContext"])
 
     def test_hook_is_silent_for_a_safe_command_or_another_shell(self):
         for command, shell in (("echo '====='", "/bin/zsh"), ("echo =====", "/bin/bash")):
