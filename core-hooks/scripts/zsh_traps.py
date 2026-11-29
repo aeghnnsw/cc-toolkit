@@ -54,7 +54,9 @@ with substitutions nested deeper than it reads when the unread text holds an
 `=`, and a command that the hook fails to read because of an error.
 With `--host claude`, it denies a
 parameter flag, so that the agent reads how to replace it. For each other
-trap, it gives the agent a warning. It reads the command as shell words, so
+trap, it gives the agent a warning as `additionalContext`. A warning sends
+no `systemMessage`, so the user sees no notice for it; a denial shows its
+reason to the user as `systemMessage`. It reads the command as shell words, so
 single-quoted text, heredoc bodies, and comments give no finding. The
 exception is trap 1 in a command substitution of a heredoc body whose end
 word has no quote or backslash, such as `<<EOF`: zsh runs the substitution,
@@ -1526,14 +1528,27 @@ def main():
         print(json.dumps({"hookSpecificOutput": output}))
     elif traps:
         message = _trap_message(traps, command, cwd, host)
+        # Both hosts show `systemMessage` to the user as a notice, and give
+        # PreToolUse `additionalContext` to the agent. A block shows its
+        # reason to the user too; a warning reaches only the agent, because
+        # the command runs and the user has no action to take.
         if any(trap.blocks for trap in traps):
-            decision = {"permissionDecision": "deny", "permissionDecisionReason": message}
+            response = {
+                "systemMessage": message,
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": message,
+                },
+            }
         else:
-            decision = {"additionalContext": message}
-        print(json.dumps({
-            "systemMessage": message,
-            "hookSpecificOutput": {"hookEventName": "PreToolUse", **decision},
-        }))
+            response = {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "additionalContext": message,
+                },
+            }
+        print(json.dumps(response))
     sys.exit(0)
 
 
