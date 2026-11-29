@@ -25,7 +25,18 @@ import uuid
 PLUGIN = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN / "scripts" / "gtd_sql.py"
 SCHEMA = PLUGIN / "references" / "gtd-schema.sql"
+WRITE_FUNCTION = PLUGIN / "references" / "gtd-write-function.sql"
 OWNER = "00000000-0000-4000-8000-000000000001"
+# The Data API roles of Supabase. Plain PostgreSQL does not have them, so a test creates them.
+API_ROLES = ("anon", "authenticated", "service_role")
+API_ROLE_ARRAY = "ARRAY[{}]".format(", ".join(f"'{role}'" for role in API_ROLES))
+CREATE_API_ROLES = f"""DO $roles$ DECLARE v_role text; BEGIN
+    FOREACH v_role IN ARRAY {API_ROLE_ARRAY} LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
+            EXECUTE format('CREATE ROLE %I', v_role);
+        END IF;
+    END LOOP;
+END $roles$;"""
 OTHER_OWNER = "00000000-0000-4000-8000-000000000002"
 
 
@@ -137,20 +148,16 @@ class RendererTests(RendererCase):
                 self.cli("apply", str(self.request([{"op": "patch", "id": str(uuid.uuid4()),
                     "expected_revision": 1, "patch": {"due": value}}])), ok=False)
 
-    def test_incomplete_packaged_template_never_emits_sql(self):
-        script_dir = self.root / "package" / "scripts"
-        resource_dir = self.root / "package" / "references"
-        script_dir.mkdir(parents=True)
-        resource_dir.mkdir()
-        script = script_dir / "gtd_sql.py"
-        shutil.copyfile(SCRIPT, script)
-        template = resource_dir / "gtd-connector-transaction.sql"
-        template.write_text("SELECT '{{UNRESOLVED}}';")
-        path = self.request([{"op": "create", "id": str(uuid.uuid4()),
-                             "data": {"kind": "inbox", "title": "Capture"}}])
-        self.cli("apply", str(path), script=script, ok=False)
-        template.unlink()
-        self.cli("apply", str(path), script=script, ok=False)
+    def test_apply_renders_one_short_call_of_the_write_function(self):
+        request_id, item_id = str(uuid.uuid4()), str(uuid.uuid4())
+        operations = [{"op": "delete", "id": item_id, "expected_revision": 3}]
+        query = self.cli("apply", str(self.request(operations, request_id)))
+        match = re.fullmatch(
+            rf"SELECT public\.gtd_connector_apply_v1\('{OWNER}'::uuid, '{request_id}'::uuid, "
+            r"convert_from\(decode\('([A-Za-z0-9+/=]+)', 'base64'\), 'UTF8'\)::jsonb\) AS result;\n", query)
+        self.assertIsNotNone(match, query)
+        self.assertEqual(json.loads(base64.b64decode(match.group(1))), operations)
+        self.assertLess(len(query), 1000)
 
     def test_python_before_3_11_stops_with_the_rerun_command(self):
         for name in ("python3.10", "python3.9", "python3.8", "python3"):
@@ -298,7 +305,7 @@ class DatabaseCase(RendererCase):
     def setUpClass(cls):
         if DatabaseCase.psql_prefix is None:
             cls.start_server()
-        cls.psql_command = cls.create_database(SCHEMA, *cls.overlays)
+        cls.psql_command = cls.create_database(SCHEMA, WRITE_FUNCTION, *cls.overlays)
 
     def setUp(self):
         super().setUp()
@@ -481,7 +488,7 @@ class ContractTests:
         self.assertEqual(changed["request_count"], 3)
         self.assertEqual(changed["rows"], [])
 
-    def test_fixed_transaction_rejects_payloads_that_bypass_renderer_validation(self):
+    def test_write_function_rejects_payloads_that_bypass_renderer_validation(self):
         item_id = str(uuid.uuid4())
         valid = {"op": "create", "id": item_id, "data": {"kind": "inbox", "title": "Capture"}}
         invalid = [None, {}, [], [valid] * 21, [None],
@@ -505,11 +512,8 @@ class ContractTests:
             with self.subTest(payload=payload):
                 self.sql("TRUNCATE public.gtd_items, public.gtd_links, public.gtd_requests;")
                 request_id = str(uuid.uuid4())
-                query = self.cli("apply", str(self.request([valid], request_id)))
-                encoded = base64.b64encode(json.dumps(payload).encode()).decode()
-                query, replacements = re.subn(r"decode\('[A-Za-z0-9+/=]*', 'base64'\)",
-                                              f"decode('{encoded}', 'base64')", query)
-                self.assertEqual(replacements, 1)
+                query = (f"SELECT public.gtd_connector_apply_v1('{OWNER}'::uuid, '{request_id}'::uuid, "
+                         f"$payload${json.dumps(payload)}$payload$::jsonb) AS result;")
                 self.assertIn(error, self.sql(query, ok=False))
                 self.assertEqual(self.sql(self.cli("receipt", request_id))["status"], "missing")
                 self.assertEqual(self.get(item_id)["status"], "missing")
@@ -703,6 +707,34 @@ class ShippedSchemaTests(ContractTests, DatabaseCase):
         self.sql(SCHEMA.read_text(), command=command)
         self.assertEqual(self.sql(privileges, command=command), dict.fromkeys(pairs, False))
 
+    def test_write_call_without_the_write_function_fails_and_saves_nothing(self):
+        command = self.create_database(SCHEMA)
+        query = self.cli("apply", str(self.request([{"op": "create", "id": str(uuid.uuid4()),
+                                                      "data": {"kind": "inbox", "title": "Capture"}}])))
+        self.assertIn("function public.gtd_connector_apply_v1(uuid, uuid, jsonb) does not exist",
+                      self.sql(query, ok=False, command=command))
+        self.assertEqual(self.sql("""SELECT jsonb_build_array((SELECT count(*) FROM public.gtd_items),
+            (SELECT count(*) FROM public.gtd_requests));""", command=command), [0, 0])
+
+    def test_write_function_applies_twice_and_no_data_api_role_can_execute_it(self):
+        command = self.create_database(SCHEMA)
+        # Supabase grants EXECUTE on each new function in public to its Data API roles.
+        self.sql(CREATE_API_ROLES + """
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO """ + ", ".join(API_ROLES) + """;
+            CREATE FUNCTION public.gtd_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1';""", command=command)
+        execute = ("SELECT jsonb_object_agg(r.name, has_function_privilege(r.name, {!r}, 'EXECUTE')) "
+                   f"FROM unnest({API_ROLE_ARRAY}) AS r (name);")
+        self.assertEqual(self.sql(execute.format("public.gtd_probe()"), command=command),
+                         dict.fromkeys(API_ROLES, True))
+        for _ in range(2):
+            self.sql(WRITE_FUNCTION.read_text(), command=command)
+            self.assertEqual(self.sql(execute.format("public.gtd_connector_apply_v1(uuid, uuid, jsonb)"),
+                                      command=command), dict.fromkeys(API_ROLES, False))
+        item_id = str(uuid.uuid4())
+        receipt = self.sql(self.cli("apply", str(self.request([{"op": "create", "id": item_id, "data": {
+            "kind": "inbox", "title": "Kept"}}]))), command=command)
+        self.assertEqual(receipt["results"], [{"op": "create", "id": item_id, "revision": 1}])
+
     def test_each_table_has_row_level_security_and_no_policy(self):
         state = self.sql("""SELECT jsonb_build_object(
             'secured', (SELECT jsonb_object_agg(relname, relrowsecurity) FROM pg_class
@@ -838,7 +870,7 @@ class SetupSkillSqlTests(DatabaseCase):
 
     def step_sql(self, path, title):
         """Return the only sql block of the step with this title, dedented, and the text of the step."""
-        step = re.search(rf"^## \d+\. {re.escape(title)}\n(.*?)(?=^## |\Z)", path.read_text(), re.M | re.S)
+        step = re.search(rf"^## (?:\d+\. )?{re.escape(title)}\n(.*?)(?=^## |\Z)", path.read_text(), re.M | re.S)
         self.assertIsNotNone(step, title)
         blocks = re.findall(r"^( *)```sql\n(.*?)^\1```$", step.group(1), re.M | re.S)
         self.assertEqual(len(blocks), 1, title)
@@ -880,6 +912,18 @@ class SetupSkillSqlTests(DatabaseCase):
                                "ALTER TABLE public.gtd_items ALTER COLUMN revision TYPE integer"):
                     changed = self.sql(f"BEGIN; {change}; {query} ROLLBACK;")
                     self.assertEqual(self.classify(changed, required), "Anything else", change)
+
+    def test_write_function_query_reports_presence_and_the_data_api_roles_that_can_execute_it(self):
+        self.sql(CREATE_API_ROLES)
+        missing = self.create_database(SCHEMA)
+        for path in self.COPIES:
+            with self.subTest(path=path):
+                query, _ = self.step_sql(path, "Write function check")
+                self.assertEqual(self.sql(query), {"present": True, "executable_by": []})
+                self.assertEqual(self.sql(query, command=missing), {"present": False, "executable_by": []})
+                granted = self.sql("BEGIN; GRANT EXECUTE ON FUNCTION public.gtd_connector_apply_v1(uuid, uuid, jsonb) "
+                                   f"TO PUBLIC; {query} ROLLBACK;")
+                self.assertEqual(granted, {"present": True, "executable_by": list(API_ROLES)})
 
     def test_owner_query_lists_owners_by_item_count_then_owner(self):
         third = "00000000-0000-4000-8000-000000000003"

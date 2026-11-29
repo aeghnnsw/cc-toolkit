@@ -59,6 +59,13 @@ This workflow requires three GTD tables: `gtd_items`, `gtd_links`, and
 table is missing, stop the operation and name `gtd-setup`. When no GTD table
 exists, `gtd-setup` applies the shipped schema. When only some GTD tables
 exist, `gtd-setup` reports the state and stops, and the repair is manual.
+
+Writes also require the write function `public.gtd_connector_apply_v1`,
+which the [shipped write function file](gtd-write-function.sql) defines.
+Reads do not use it. If a write reports that the function does not exist,
+no save happened: stop the operation and name `gtd-setup`, which adds the
+write function after the user confirms.
+
 A database can also hold optional
 migration records: a `gtd_snapshots` table, the `source_namespace`,
 `source_id`, and `source_record` columns of `gtd_items`, and a trigger that
@@ -197,10 +204,11 @@ selection into explicit batches with distinct request IDs, retain completed
 batch receipts, and report partial progress. A clear/delete request covers
 the selected UUIDs, not records captured later.
 
-The [shared transaction](gtd-connector-transaction.sql) enforces owner scope,
-revisions, exact replay, endpoint checks and atomic rollback. The renderer
-validates the request and encodes task text as data. Use its output unchanged;
-do not construct SQL from titles or notes. Routine operations preserve
+The write function enforces owner scope, revisions, exact replay, endpoint
+checks and atomic rollback in one transaction. The renderer validates the
+request, encodes task text as data, and emits one short call of the write
+function. Use its output unchanged; do not construct SQL from titles or
+notes. Routine operations preserve
 request history and, when the database has them, source identities, original
 source records and snapshot bytes.
 
@@ -212,7 +220,9 @@ Refetch the affected records and verify the requested state
 before reporting success. An exact replay returns the original receipt,
 which can precede later edits; read current state separately.
 
-After an uncertain response, inspect `receipt <same-request-uuid>`. Reuse the
+A write that reports that the write function does not exist saved
+nothing; name `gtd-setup`. After an uncertain response, inspect
+`receipt <same-request-uuid>`. Reuse the
 same saved file and request ID. A different payload under that ID fails. A
 missing receipt is not permission to allocate replacement identities. A
 revision conflict needs a fresh read and reconciliation of the user's intent,

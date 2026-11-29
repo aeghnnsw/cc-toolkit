@@ -30,6 +30,7 @@ Current decisions:
 - [Bind the lead state to its T3 thread, and find it in any worktree](../adr/0009-bind-the-lead-state-to-its-t3-thread.md)
 - [Use entry files and a version script for parallel pull requests](../adr/0010-use-entry-files-and-a-version-script.md)
 - [Give the merge-lock holder suite priority with a marker](../adr/0011-give-the-merge-lock-holder-suite-priority-with-a-marker.md)
+- [Write GTD changes through a shipped write function](../adr/0012-write-gtd-changes-through-a-shipped-function.md)
 
 ## Host compatibility
 
