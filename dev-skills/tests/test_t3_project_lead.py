@@ -270,7 +270,10 @@ REQUIRED = {
               f"Add: {PR_WAIT_WORKER}"],
     # The lead neither answers a worker's question nor asks it again (#554).
     # T3 settles a waiting worker unless it is pinned (#668).
-    "answer": ["Unpin and settle it only when the user cancels its task. When T3 settled it, unsettle and pin "
+    # A usage limit is no flag, and the flag step handles it (#680).
+    "answer": ["A worker that asks questions, reports BLOCKED, or fails with no flag or usage limit (see flag) "
+               "waits on the user.",
+               "Unpin and settle it only when the user cancels its task. When T3 settled it, unsettle and pin "
                "it. Do not answer its questions, with "
                "t3_pending_request or otherwise. Do not ask them again, with a question tool or in text. "
                "Keep no detail of them: give the user the worker's thread link.",

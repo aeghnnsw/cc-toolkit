@@ -1072,6 +1072,38 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "start", "c", WORKER.format("c"))
         self.ok("wait", "--task", "c", "--decisions", "1")
         self.assertEqual(self.ok("done", "5").strip(), "Item 5 is done.")
+        # A cancel ends the wait: the lead unpinned and settled the worker at the cancel.
+        self.ok("task", "add", "d", "Task d")
+        self.ok("task", "start", "d", WORKER.format("d"))
+        self.ok("wait", "--task", "d", "--decisions", "1")
+        self.ok("task", "cancel", "d")
+        self.ok("task", "settled", "d")
+        self.assertNotIn("Pin the worker", self.ok("wait", "--task", "d", "--decisions", "1"))
+        self.assertEqual(self.ok("done", "6", "7").strip(), "Item 6 is done. Item 7 is done.")
+
+    def test_a_reused_worker_thread_keeps_its_pin_while_an_item_of_an_earlier_task_waits(self) -> None:
+        # A pin belongs to the thread, and a later task can reuse the worker of a verified task (#602, #679).
+        self.ok("init", "demo")
+        for name in ("a", "b", "c"):
+            self.ok("task", "add", name, f"Task {name}")
+        thread = WORKER.format("w")
+        self.ok("task", "start", "a", thread)
+        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "start", "b", thread)
+        # b runs on the thread, so the thread is pinned already.
+        self.assertNotIn("Pin the worker", self.ok("wait", "--task", "a", "--decisions", "1"))
+        output = words(self.ok("task", "verified", "b", "--decisions", "0", "--no-pr"))
+        self.assertNotIn("Unpin", output)
+        self.assertIn("Keep its worker pinned while item 1 waits on the user: done of the last waiting item tells "
+                      "you to unpin it.", output)
+        self.assertNotIn("Unpin and settle the worker of", self.ok("show"))
+        self.refused("task", "settled", "b", reason="item 1 of b waits on the user")
+        # The line of a failed start offers no thread that waits on the user as an idle worker.
+        self.ok("task", "start-failed", "c")
+        self.assertIn("none: tell the user", words(self.ok("dispatch")))
+        self.assertEqual(self.ok("done", "1").strip(), "Item 1 is done. Nothing of a waits on the user: unpin its "
+                         f"worker {thread} with t3_thread_organize.")
+        self.assertIn(f"[idle worker 1]({thread})", self.ok("dispatch"))
 
     def test_the_due_line_of_a_check_names_the_count_of_decisions(self) -> None:
         self.ok("init", "demo")

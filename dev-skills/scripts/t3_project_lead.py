@@ -55,8 +55,8 @@ makes Git ignore .scratch/; when it cannot write Git's info/exclude file, a
 `task start-failed` records a worker thread that did not start (issue #602).
 While such a record is open, `start` and `dispatch` print one line: start no
 new thread, give each next task to an idle worker, the worker of a verified
-task that no busy task uses and whose batch's close-out has not started (issue
-#639), and ask one to find the cause; no due line then settles an idle worker. A new thread, a link that no other task
+task that no busy task uses, whose batch's close-out has not started (issue
+#639), and that waits on the user for no item (issue #679), and ask one to find the cause; no due line then settles an idle worker. A new thread, a link that no other task
 records in `task start` or `task worker`, closes the record once T3's start
 limit of 10 minutes passes without a failure. `task start` refuses a worker
 that a running, pr-open, or merged task uses, or a settled one.
@@ -269,9 +269,9 @@ Next: t3_project_lead.py dispatch.
 """,
     "answer": """
 A worker that asks questions, reports BLOCKED, or fails with no flag or usage
-limit (see flag) waits on the user. Unpin and settle it only when the user cancels its task. When T3
-settled it, unsettle and pin it. Do not answer its questions, with
-t3_pending_request or otherwise. Do not ask them again, with a
+limit (see flag) waits on the user. Unpin and settle it only when the user
+cancels its task. When T3 settled it, unsettle and pin it. Do not answer its
+questions, with t3_pending_request or otherwise. Do not ask them again, with a
 question tool or in text. Keep no detail of them: give the user the worker's
 thread link.
 In this turn, run wait --task <name> --decisions <N>. The script adds the
@@ -293,13 +293,6 @@ Next: t3_project_lead.py report.
 A flag is a failed worker whose message says its safeguards flagged the
 session (Claude Code), that content was flagged for a risk (Codex), or that
 the Antigravity quota is reached (how T3 shows a refusal).
-A usage limit is no flag: a failed worker whose message says "You've hit your
-... limit" (Claude Code). Move the worker thread to another provider instance
-of the same driverKind in orchestrator_capabilities: t3_thread_configure with
-modelSelection instanceId and the same model. Then resume it with
-t3_thread_send. When no other instance is free, wait for the reset that the
-message names, then resume the worker. When your own thread hits the limit,
-wait for its reset too: nothing can move it.
 If it ran on another model and claude-sonnet-5-5 is available, start a new
 worker with delegate_task, isolation "worktree", no role, and a Claude Code
 provider on claude-sonnet-5-5. Give it the same brief, any line 1 in the Claude
@@ -309,6 +302,13 @@ Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names.
 Otherwise, or after a second flag, the task waits on the user.
+A usage limit is no flag: a failed worker whose message says "You've hit your
+... limit" (Claude Code). Move the worker thread to another provider instance
+of the same driverKind in orchestrator_capabilities: t3_thread_configure with
+modelSelection instanceId and the same model. Then resume it with
+t3_thread_send. When no other instance is free, wait for the reset that the
+message names, then resume the worker. When your own thread hits the limit,
+wait for its reset too: nothing can move it.
 Next: t3_project_lead.py report.
 """,
     "verify": """
@@ -798,10 +798,13 @@ def needs_closeout(state: dict, batch: int) -> bool:
 
 
 def waiting_items(state: dict, task: dict) -> list[dict]:
-    """Return the open items of the task that wait on the user (#679): its items other than a settle item, and
-    each --answer-in item in its worker's thread."""
+    """Return the open items that wait on the user in the task's worker thread (#679): the items of the task and
+    of each other task that is not cancelled and records the same worker, other than a settle item, and each
+    --answer-in item in that thread. A pin belongs to the thread, which a later task can reuse (#602)."""
+    names = {task["name"]} | {other["name"] for other in state["tasks"]
+                              if task["worker"] and other["worker"] == task["worker"] and not other.get("cancelled")}
     return [item for item in state["items"] if not item.get("settles")
-            and (item["task"] == task["name"]
+            and (item["task"] in names
                  or (item.get("answer_in") and task["worker"] and item["link"] == task["worker"]))]
 
 
@@ -1419,9 +1422,11 @@ def change_wait(state, args, time):
         raise Refused("give the item's text, or --task for a worker that waits")
     if args.decisions is not None and args.decisions < 1:
         raise Refused("the number of decisions is positive")
-    # A finished task's worker may be unpinned, and T3 may have settled it (#679).
+    # A finished task's worker may be unpinned, and T3 may have settled it (#679). A cancel ends the wait, and
+    # a busy task keeps the thread pinned.
     pin = (f" Pin the worker of {task['name']} again with t3_thread_organize; when it is settled, unsettle it "
-           "first.") if task is not None and task["state"] in ACCEPTED and not waiting_items(state, task) else ""
+           "first.") if (task is not None and accepted(task) and not waiting_items(state, task)
+                         and busy_task(state, task["worker"], task) is None) else ""
     item = add_item(state, time, body=text(args.text, "item text") if args.text is not None else None,
                     task=task, decisions=args.decisions,
                     item_link=link(args.link, "link") if args.link else None,
@@ -1482,7 +1487,7 @@ def unpin_after_wait(state: dict, item: dict) -> str:
         task = next((other for other in reversed(state["tasks"]) if other["worker"] == item["link"]), None)
     else:
         return ""
-    if (task is None or not task["worker"] or task["state"] not in ACCEPTED or waiting_items(state, task)
+    if (task is None or not task["worker"] or not accepted(task) or waiting_items(state, task)
             or busy_task(state, task["worker"], task)):
         return ""
     if task["state"] == SETTLED:

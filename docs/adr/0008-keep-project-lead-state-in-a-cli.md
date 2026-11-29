@@ -100,6 +100,12 @@
 > link is the T3 link of the thread, the hook blocks a lead's archive of its
 > own thread, and the open PRs of one package merge in one order. Read
 > [Pinned workers, thread links, and the merge order](#pinned-workers-thread-links-and-the-merge-order).
+>
+> **Superseded in part (2026-11-28, issues #679 and #680).** A worker keeps
+> its pin while a waiting item of its thread is open, no settle accepts it
+> then, and an idle worker waits on the user for no item. A usage limit is no
+> flag. Read
+> [Pins while an item waits, and usage limits](#pins-while-an-item-waits-and-usage-limits).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -627,7 +633,9 @@ worker, and ask one to find the cause. An idle worker is the worker of a
 verified or closed-out task that no running, pr-open, or merged task uses.
 (Superseded in part by #639: an idle worker is the worker of a verified task
 whose batch's close-out has not started; read
-[Decision numbers, close-out cleanup, and answers in worker threads](#decision-numbers-close-out-cleanup-and-answers-in-worker-threads).) No
+[Decision numbers, close-out cleanup, and answers in worker threads](#decision-numbers-close-out-cleanup-and-answers-in-worker-threads).
+Superseded in part by #679: an idle worker also waits on the user for no item;
+read [Pins while an item waits, and usage limits](#pins-while-an-item-waits-and-usage-limits).) No
 due line settles an idle worker while the record is open. A new thread closes
 the record only after the start limit passes without a failure, because the
 lead runs `task start` before T3 can show a failure. `task start` refuses a
@@ -893,7 +901,10 @@ the user questions left the active list within about a minute. T3 does not
 settle a pinned thread. So the `dispatch` step and `task start` tell the lead
 to pin each worker with `t3_thread_organize`. `task verified`, `task cancel`,
 the settle due lines, and the `verify`, `closeout`, and `flag` steps tell it
-to unpin a worker. The `answer` step tells it to unsettle and pin a waiting
+to unpin a worker. (Superseded in part by #679: `task verified` tells it to
+unpin a worker only when no waiting item of its thread is open; read
+[Pins while an item waits, and usage limits](#pins-while-an-item-waits-and-usage-limits).)
+The `answer` step tells it to unsettle and pin a waiting
 worker that T3 settled.
 
 The lists printed bare thread IDs, which T3 does not open. T3 opens a
@@ -929,4 +940,36 @@ later` moves a PR that cannot merge now to the end of the order, and `task pr
 
 `dev-skills/tests/test_t3_project_lead_hook.py`,
 `dev-skills/tests/test_t3_project_lead.py`, and
+`dev-skills/tests/test_t3_project_lead_state.py` check these rules.
+
+## Pins while an item waits, and usage limits
+
+Added on 2026-11-28 for [#679](https://github.com/aeghnnsw/cc-toolkit/issues/679)
+and [#680](https://github.com/aeghnnsw/cc-toolkit/issues/680).
+
+`task verified --decisions N` with N above 0 told the lead to unpin the
+worker, and then added the N decisions as a waiting item. T3 then settled two
+worker threads whose decisions waited on the user. A pin belongs to a thread,
+and a later task can reuse the thread. Now the waiting items of a thread are
+its open items other than a settle item: the items of each task that records
+it and is not cancelled, and each `--answer-in` item in it. While one is open,
+the thread keeps its pin: `task verified` tells the lead to keep the pin,
+`settle_refusal` refuses the settle of a verified or closed-out task, no
+settle due line names it, and it is no idle worker. `done` of the last
+waiting item of a verified, closed-out, or settled task tells the lead to
+unpin the worker, or to unpin and settle it again, unless a running, pr-open,
+or merged task uses it. `wait --task` on such a task tells the lead to pin the
+worker again, and to unsettle it first when it is settled. A cancel ends the
+wait: a cancelled task gets neither line.
+
+A worker and its lead ran on one provider instance. At its 5-hour usage limit,
+both failed, and the work stopped for 2 h 46 min. A usage limit is no flag:
+no safeguard acted. The `flag` step moves a worker that failed with "You've
+hit your ... limit" to another provider instance of the same driverKind with
+`t3_thread_configure`, and resumes it with `t3_thread_send`. When no other
+instance is free, the lead waits for the reset that the message names, then
+resumes the worker. A lead at its own limit waits for the reset: nothing can
+move it. `dispatch` keeps the lead's own provider instance and model; issue
+[#682](https://github.com/aeghnnsw/cc-toolkit/issues/682) proposes provider
+tiers. `dev-skills/tests/test_t3_project_lead.py` and
 `dev-skills/tests/test_t3_project_lead_state.py` check these rules.
