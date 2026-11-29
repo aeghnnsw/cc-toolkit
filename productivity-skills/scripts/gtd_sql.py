@@ -24,7 +24,7 @@ import uuid
 from zoneinfo import ZoneInfo
 
 
-# The write function of references/gtd-write-function.sql. The renderer supplies UUIDs and base64 only.
+# One call of the write function of references/gtd-write-function.sql. The renderer supplies UUIDs and base64 only.
 WRITE_CALL = ("SELECT public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
               "convert_from(decode('{payload}', 'base64'), 'UTF8')::jsonb) AS result;\n")
 KINDS = ("inbox", "action", "project")

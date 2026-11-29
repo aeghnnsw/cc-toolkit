@@ -6,7 +6,7 @@
 > [ADR 0004](0004-ship-the-gtd-schema.md).
 >
 > **Superseded in part (2026-11-28, issue #662).** The write logic moved
-> from the packaged transaction into a shipped database function, and the
+> from the packaged transaction into a shipped write function, and the
 > renderer prints one short call of it. Read
 > [Write function](#write-function) and
 > [ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md).
@@ -20,7 +20,9 @@ introducing a second token client or a new service.
 
 The renderer prepares queries; it never connects or reads credentials. The
 transaction scopes every operation to the configured owner and preserves
-revisions, exact retries, source provenance and recoverable deletion. This
+revisions, exact retries, source provenance and recoverable deletion.
+(Superseded: the write function does this work; read
+[Write function](#write-function).) This
 management route is distinct from browser user-session RPC access and does
 not establish end-user row-level security. Personal bindings stay outside
 published packages.
@@ -51,9 +53,9 @@ synchronization and credential changes remain separate work. See
 
 ## Write function
 
-Each write rendered the full transaction, so 12k to 18k characters of SQL
-entered the model context two times. Since 2026-11-28, the write logic is a
-database function that the plugin ships, and the renderer prints one short
+Each write rendered the full transaction, so about 12k to 15k characters of
+SQL entered the model context two times. Since 2026-11-28, the write logic is
+the write function that the plugin ships, and the renderer prints one short
 call of it. The function keeps owner scope, revisions, exact replay,
 endpoint checks, and atomic rollback. The renderer still prepares queries
 only; it never connects or reads credentials.

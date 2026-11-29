@@ -20,10 +20,13 @@ The owner is a plain UUID. Setup generates it for a new database and creates
 no Supabase Auth user. The renderer and the transaction scope each operation
 to the owner in the GTD binding and never read an Auth identity, so an Auth
 user would add an account in a second system with no effect on access.
+(Superseded in part: the write function replaces the transaction; read
+[Write function](#write-function).)
 
 The schema has three tables: `gtd_items`, `gtd_links`, and `gtd_requests`.
 They hold only the columns, keys, and checks that the shipped renderer and
-transaction use. The snapshot table, the source columns, and the source
+transaction use. (Superseded in part: the write function replaces the
+transaction; read [Write function](#write-function).) The snapshot table, the source columns, and the source
 trigger are optional migration records. They belong to a database that was
 migrated from the native workflow, and routine use preserves them there.
 

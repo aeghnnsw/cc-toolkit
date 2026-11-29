@@ -29,8 +29,9 @@ WRITE_FUNCTION = PLUGIN / "references" / "gtd-write-function.sql"
 OWNER = "00000000-0000-4000-8000-000000000001"
 # The Data API roles of Supabase. Plain PostgreSQL does not have them, so a test creates them.
 API_ROLES = ("anon", "authenticated", "service_role")
-CREATE_API_ROLES = """DO $roles$ DECLARE v_role text; BEGIN
-    FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+API_ROLE_ARRAY = "ARRAY[{}]".format(", ".join(f"'{role}'" for role in API_ROLES))
+CREATE_API_ROLES = f"""DO $roles$ DECLARE v_role text; BEGIN
+    FOREACH v_role IN ARRAY {API_ROLE_ARRAY} LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
             EXECUTE format('CREATE ROLE %I', v_role);
         END IF;
@@ -511,11 +512,8 @@ class ContractTests:
             with self.subTest(payload=payload):
                 self.sql("TRUNCATE public.gtd_items, public.gtd_links, public.gtd_requests;")
                 request_id = str(uuid.uuid4())
-                query = self.cli("apply", str(self.request([valid], request_id)))
-                encoded = base64.b64encode(json.dumps(payload).encode()).decode()
-                query, replacements = re.subn(r"decode\('[A-Za-z0-9+/=]*', 'base64'\)",
-                                              f"decode('{encoded}', 'base64')", query)
-                self.assertEqual(replacements, 1)
+                query = (f"SELECT public.gtd_connector_apply_v1('{OWNER}'::uuid, '{request_id}'::uuid, "
+                         f"$payload${json.dumps(payload)}$payload$::jsonb) AS result;")
                 self.assertIn(error, self.sql(query, ok=False))
                 self.assertEqual(self.sql(self.cli("receipt", request_id))["status"], "missing")
                 self.assertEqual(self.get(item_id)["status"], "missing")
@@ -722,10 +720,10 @@ class ShippedSchemaTests(ContractTests, DatabaseCase):
         command = self.create_database(SCHEMA)
         # Supabase grants EXECUTE on each new function in public to its Data API roles.
         self.sql(CREATE_API_ROLES + """
-            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO """ + ", ".join(API_ROLES) + """;
             CREATE FUNCTION public.gtd_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1';""", command=command)
-        execute = """SELECT jsonb_object_agg(r.name, has_function_privilege(r.name, {!r}, 'EXECUTE'))
-            FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r (name);"""
+        execute = ("SELECT jsonb_object_agg(r.name, has_function_privilege(r.name, {!r}, 'EXECUTE')) "
+                   f"FROM unnest({API_ROLE_ARRAY}) AS r (name);")
         self.assertEqual(self.sql(execute.format("public.gtd_probe()"), command=command),
                          dict.fromkeys(API_ROLES, True))
         for _ in range(2):

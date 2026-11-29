@@ -80,13 +80,13 @@ calls.
 
 2. `present` is true and `executable_by` is empty: the write function is
    ready. End the check.
-3. Otherwise, report the state: the write function is missing, or the
-   listed roles of the public Data API can execute it. Show the
+3. Otherwise, report the state: the write function is missing, so each GTD
+   write fails, or the listed roles of the public Data API can execute it.
+   Show the
    [shipped write function file](../../references/gtd-write-function.sql)
-   and ask the user to confirm that setup adds it to this project. It
-   changes no table, table grant, policy, or record. Without the
-   confirmation, report that GTD writes fail until the write function
-   exists, and end the check.
+   and ask the user to confirm that setup applies it to this project. The
+   file changes no table, table grant, policy, or record. Without the
+   confirmation, stop.
 4. Apply the file's content unchanged through the connector's migration
    tool, under the migration name `gtd_connector_apply_v1`. Use the SQL
    tool only if the connector has no migration tool, and tell the user.

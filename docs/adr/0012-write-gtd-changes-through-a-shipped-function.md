@@ -1,4 +1,4 @@
-# Write GTD changes through a shipped database function
+# Write GTD changes through a shipped write function
 
 Each GTD write rendered the full write transaction, about 11.6k characters
 of SQL plus the request, and the agent passed that text to the connected
@@ -30,10 +30,10 @@ Decisions:
    The renderer has no fallback to the full SQL. A later change of the
    function contract gets a new name, so an older database also fails
    closed.
-4. **`gtd-setup` adds the function.** It applies the function file after
-   the table schema to a new database. To an existing complete database,
-   including one whose binding the user keeps, it applies only the function
-   file, after the user confirms, under the migration name
+4. **`gtd-setup` adds the function.** It applies the write function file
+   after the table schema to a new database. To an existing complete database,
+   including one whose binding the user keeps, it applies only the write
+   function file, after the user confirms, under the migration name
    `gtd_connector_apply_v1`. A second apply of the table schema on a
    migrated database would revoke its browser grants, so the upgrade never
    applies the table schema again.
