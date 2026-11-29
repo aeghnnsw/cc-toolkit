@@ -98,9 +98,14 @@ the script makes the same check, `unmark_refusal`, and changes no lead state.
 T3 Code 0.1.13 settles a delegated worker by itself when its turn ends, also
 while it waits on the user, unless the thread is pinned (issue #668). So the
 `dispatch` step and `task start` tell the lead to pin each worker; `task
-verified`, `task cancel`, and each settle tell it to unpin; and `answer` tells
-it to unsettle and pin a waiting worker that T3 settled. A worker link is the
-T3 link that `delegate_task` returns,
+cancel` and each settle tell it to unpin; and `answer` tells it to unsettle and
+pin a waiting worker that T3 settled. While an item of a task waits on the user,
+its worker keeps its pin, and no settle accepts it (issue #679): `task verified`
+tells the lead to unpin the worker only when no item of the task waits, `done`
+of the last waiting item of a finished task tells it to unpin the worker, and
+`wait --task` on a finished task tells it to pin the worker again. The `flag`
+step moves a worker at a Claude Code usage limit to another provider instance
+(issue #680). A worker link is the T3 link that `delegate_task` returns,
 `t3-thread://v2/<environmentId>/<threadId>`, or the Markdown link around it
 (issue #669): the lists print it as a Markdown link that T3 opens. `task pr --package` puts the open PRs of one package, such
 as a plugin, in one merge order, and `task later` moves a PR to its end (issue
@@ -286,13 +291,19 @@ Next: t3_project_lead.py report.
 """,
     "flag": """
 A flag is a failed worker whose message says its safeguards flagged the
-session (Claude Code), that content was flagged for a risk (Codex), or that
-the Antigravity quota is reached (how T3 shows a refusal).
-If it ran on another model and claude-sonnet-5-5 is available, start a new
-worker with delegate_task, isolation "worktree", no role, and a Claude Code
-provider on claude-sonnet-5-5. Give it the same brief, any line 1 in the Claude
-Code form, the branch, PR, and issue from start and pull_request_list, and
-"Continue from this state." Do not read the flagged thread or give its link.
+session (Claude Code), that content was flagged for a risk (Codex), that the
+Antigravity quota is reached (how T3 shows a refusal), or "You've hit your ...
+limit" (a Claude Code usage limit).
+For a usage limit, move the worker thread to another provider instance of the
+same driverKind in orchestrator_capabilities: t3_thread_configure with
+modelSelection instanceId and the same model. Then resume it with
+t3_thread_send. When no other instance is free, the task waits on the user.
+For another flag: if it ran on another model and claude-sonnet-5-5 is
+available, start a new worker with delegate_task, isolation "worktree", no
+role, and a Claude Code provider on claude-sonnet-5-5. Give it the same brief,
+any line 1 in the Claude Code form, the branch, PR, and issue from start and
+pull_request_list, and "Continue from this state." Do not read the flagged
+thread or give its link.
 Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names.
@@ -318,8 +329,10 @@ Record merged PRs (task pr, task merged), then run task verified <name>
 --decisions <N>, with N the number of decisions of this project that the
 report numbers for the user, or 0. The script adds them as one waiting item.
 Add --no-pr only for a task that makes no PR, such as a read-only check.
-Then unpin its worker. Settle it only when a due line lists it. When T3
-refuses the settle, give it to the user with wait --settles <name>.
+Then unpin its worker only when the output says so: while an item of the task
+waits on the user, the worker keeps its pin, and done of the last item tells
+you to unpin it. Settle it only when a due line lists it. When T3 refuses the
+settle, give it to the user with wait --settles <name>.
 Start each planned task as soon as each task that it waits for is verified,
 also while other workers run; do not wait for the rest of its batch. The task
 verified output names each such task and its step.
@@ -783,8 +796,28 @@ def needs_closeout(state: dict, batch: int) -> bool:
     return batch_done(state, batch) and bool(merged_prs(state, batch)) and closeout_task(state, batch) is None
 
 
+def waiting_items(state: dict, task: dict) -> list[dict]:
+    """Return the open items of the task that wait on the user (#679): its items other than a settle item, and
+    each --answer-in item in its worker's thread."""
+    return [item for item in state["items"] if not item.get("settles")
+            and (item["task"] == task["name"]
+                 or (item.get("answer_in") and task["worker"] and item["link"] == task["worker"]))]
+
+
+def waiting_numbers(items: list[dict]) -> str:
+    """Return "item 3" or "items 3, 5" for the waiting items."""
+    numbers = ", ".join(str(item["number"]) for item in items)
+    return f"item {numbers}" if len(items) == 1 else f"items {numbers}"
+
+
 def settle_refusal(state: dict, task: dict) -> str | None:
     """Return why the task's worker cannot be settled yet, or None when it can."""
+    waiting = waiting_items(state, task) if task["state"] in (VERIFIED, CLOSED_OUT) else []
+    if waiting:
+        # The worker waits on the user, so it keeps its pin (#679). The user's cancel ends a wait.
+        verb = "waits" if len(waiting) == 1 else "wait"
+        return (f"{waiting_numbers(waiting)} of {task['name']} {verb} on the user; settle its worker after done "
+                f"{' '.join(str(item['number']) for item in waiting)}")
     if task["state"] in (CLOSED_OUT, CANCELLED):
         return None
     if task["state"] != VERIFIED:
@@ -1002,9 +1035,11 @@ def busy_task(state: dict, worker: str, task: dict | None = None) -> dict | None
 
 def idle_workers(state: dict) -> list[str]:
     """Return the workers of verified tasks that no busy task uses (#602), whose settle the lead did not give
-    to the user (#633), and whose worktree the close-out of their batch does not remove (#639)."""
+    to the user (#633), whose worktree the close-out of their batch does not remove (#639), and that wait on
+    the user for no item (#679)."""
     links = [task["worker"] for task in state["tasks"]
-             if task["state"] == VERIFIED and task["worker"] and not worktree_released(state, task)]
+             if task["state"] == VERIFIED and task["worker"] and not worktree_released(state, task)
+             and not waiting_items(state, task)]
     given = settle_items(state)
     return [worker for worker in dict.fromkeys(links)
             if busy_task(state, worker) is None and worker not in given]
@@ -1256,7 +1291,9 @@ def change_task_verified(state, args, time):
     if args.no_pr:
         event["no_pr"] = True
     message = f"{task['name']} is verified."
-    if task["worker"]:
+    # T3 settles an unpinned worker, also while an item of its task waits on the user (#679).
+    waits = bool(args.decisions or waiting_items(state, task))
+    if task["worker"] and not waits:
         # The worker waits on the user no more, so T3 may settle it (#668).
         message += f" Unpin its worker {task['worker']} with t3_thread_organize."
     if task["kind"] == "closeout":
@@ -1271,6 +1308,11 @@ def change_task_verified(state, args, time):
         item = add_item(state, time, task=task, decisions=args.decisions)
         event["item"] = item["number"]
         message += f" Item {item['number']} added: {item_text(item)}"
+    if task["worker"] and waits:
+        waiting = waiting_items(state, task)
+        verb = "waits" if len(waiting) == 1 else "wait"
+        message += (f" Keep its worker pinned while {waiting_numbers(waiting)} {verb} on the user: done of the "
+                    "last waiting item tells you to unpin it.")
     return message, event
 
 
@@ -1376,12 +1418,15 @@ def change_wait(state, args, time):
         raise Refused("give the item's text, or --task for a worker that waits")
     if args.decisions is not None and args.decisions < 1:
         raise Refused("the number of decisions is positive")
+    # A finished task's worker may be unpinned, and T3 may have settled it (#679).
+    pin = (f" Pin the worker of {task['name']} again with t3_thread_organize; when it is settled, unsettle it "
+           "first.") if task is not None and task["state"] in ACCEPTED and not waiting_items(state, task) else ""
     item = add_item(state, time, body=text(args.text, "item text") if args.text is not None else None,
                     task=task, decisions=args.decisions,
                     item_link=link(args.link, "link") if args.link else None,
                     recommend=text(args.recommend, "recommendation") if args.recommend else None)
-    return f"Item {item['number']} added: {item_text(item)}", {"item": item["number"], "to": "open",
-                                                              "task": item["task"]}
+    return f"Item {item['number']} added: {item_text(item)}{pin}", {"item": item["number"], "to": "open",
+                                                                   "task": item["task"]}
 
 
 def add_item(state: dict, time: str, body: str | None = None, task: dict | None = None,
@@ -1421,8 +1466,29 @@ def change_done(state, args, time):
                 task["state"], task["changed"] = SETTLED, time
                 event["settled"] = task["name"]
                 message += f" {task['name']} is settled."
+            elif not item.get("settles"):
+                message += unpin_after_wait(state, item)
             return message, event
     raise Refused(f"no waiting item {args.number}")
+
+
+def unpin_after_wait(state: dict, item: dict) -> str:
+    """Return the line that unpins the worker of a finished task when the done item was its last waiting item
+    (#679), or "". A running task keeps its worker pinned, and so does a worker that a busy task runs on."""
+    if item["task"]:
+        task = next((other for other in state["tasks"] if other["name"] == item["task"]), None)
+    elif item.get("answer_in"):
+        task = next((other for other in reversed(state["tasks"]) if other["worker"] == item["link"]), None)
+    else:
+        return ""
+    if (task is None or not task["worker"] or task["state"] not in ACCEPTED or waiting_items(state, task)
+            or busy_task(state, task["worker"], task)):
+        return ""
+    if task["state"] == SETTLED:
+        # The lead unsettled and pinned the worker for a new item (wait --task).
+        return f" Nothing of {task['name']} waits on the user: unpin and settle its worker {task['worker']} again."
+    return (f" Nothing of {task['name']} waits on the user: unpin its worker {task['worker']} with "
+            "t3_thread_organize.")
 
 
 def change_decision_add(state, args, time):

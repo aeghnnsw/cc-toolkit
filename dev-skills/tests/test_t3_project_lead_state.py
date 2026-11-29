@@ -1008,14 +1008,21 @@ class LeadStateTests(unittest.TestCase):
                      "0 or more")
         self.refused("task", "verified", "survey", "audit", "--decisions", "2",
                      reason="a count above 0 takes one task name")
+        # The decisions wait on the user, so the worker keeps its pin, and T3 does not settle it (#679).
         self.assertEqual(self.ok("task", "verified", "survey", "--decisions", "2", "--no-pr").strip(),
-                         f"survey is verified. Unpin its worker {WORKER.format('survey')} with t3_thread_organize. "
-                         f"Item 1 added: [survey] 2 decisions. [survey thread]({WORKER.format('survey')})")
+                         f"survey is verified. Item 1 added: [survey] 2 decisions. "
+                         f"[survey thread]({WORKER.format('survey')}) Keep its worker pinned while item 1 waits on "
+                         "the user: done of the last waiting item tells you to unpin it.")
         self.assertEqual(self.ok("task", "verified", "audit", "--decisions", "0", "--no-pr").strip(),
                          f"audit is verified. Unpin its worker {WORKER.format('audit')} with t3_thread_organize.")
         self.assertEqual([(event["task"], event["decisions"]) for event in self.events()
                           if event["command"] == "task verified"], [("survey", 2), ("audit", 0)])
-        self.ok("task", "settled", "survey", "audit")
+        view = self.ok("show")
+        self.assertNotIn("Unpin and settle the worker of survey", view)
+        self.assertIn("- Unpin and settle the worker of audit", view)
+        self.refused("task", "settled", "survey", "audit",
+                     reason="item 1 of survey waits on the user; settle its worker after done 1")
+        self.ok("task", "settled", "audit")
         view = self.ok("show")
         # Only the user ends the item: no due line offers done, and finish waits for it.
         self.assertNotIn("Run done 1", view)
@@ -1023,8 +1030,48 @@ class LeadStateTests(unittest.TestCase):
         self.assertNotIn("run t3_project_lead.py finish", view)
         self.assertIn(f"- 1: [survey] 2 decisions. [survey thread]({WORKER.format('survey')})", view)
         self.refused("finish", reason="items that wait: 1")
-        self.ok("done", "1")
+        self.assertEqual(self.ok("done", "1").strip(),
+                         "Item 1 is done. Nothing of survey waits on the user: unpin its worker "
+                         f"{WORKER.format('survey')} with t3_thread_organize.")
+        self.assertIn("- Unpin and settle the worker of survey", self.ok("show"))
+        self.ok("task", "settled", "survey")
         self.assertIn(FINISH_LINE, self.ok("show"))
+
+    def test_a_worker_keeps_its_pin_while_an_item_of_its_task_waits(self) -> None:
+        # T3 settles an unpinned worker, also while its task waits on the user (#679).
+        self.ok("init", "demo")
+        for name in ("a", "b"):
+            self.ok("task", "add", name, f"Task {name}")
+            self.ok("task", "start", name, WORKER.format(name))
+        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        # New decisions of a verified task: the lead pins its worker again, and unsettles it first.
+        pin = (" Pin the worker of a again with t3_thread_organize; when it is settled, unsettle it first.")
+        self.assertTrue(self.ok("wait", "--task", "a", "--decisions", "1").strip().endswith(pin))
+        # The worker is pinned already while an item waits.
+        self.assertNotIn("Pin the worker", self.ok("wait", "--task", "a", "--decisions", "2"))
+        # An --answer-in item for the worker waits on the user too.
+        self.ok("wait", "Delete the cache: rm -r /data/cache", "--answer-in", WORKER.format("a"))
+        self.ok("task", "verified", "b", "--decisions", "0", "--no-pr")
+        view = self.ok("show")
+        self.assertNotIn("Unpin and settle the worker of a", view)
+        self.refused("task", "settled", "a",
+                     reason="items 1, 2, 3 of a wait on the user; settle its worker after done 1 2 3")
+        self.refused("wait", "--settles", "a", reason="items 1, 2, 3 of a wait on the user")
+        self.assertEqual(self.ok("done", "1", "3").strip(), "Item 1 is done. Item 3 is done.")
+        self.assertEqual(self.ok("done", "2").strip(),
+                         "Item 2 is done. Nothing of a waits on the user: unpin its worker "
+                         f"{WORKER.format('a')} with t3_thread_organize.")
+        self.ok("task", "settled", "a")
+        # A settled task: the lead unsettles and pins its worker, and settles it again when nothing waits.
+        self.assertTrue(self.ok("wait", "--task", "a", "--decisions", "1").strip().endswith(pin))
+        self.assertEqual(self.ok("done", "4").strip(),
+                         "Item 4 is done. Nothing of a waits on the user: unpin and settle its worker "
+                         f"{WORKER.format('a')} again.")
+        # A done item of a running task leaves its worker pinned.
+        self.ok("task", "add", "c", "Task c")
+        self.ok("task", "start", "c", WORKER.format("c"))
+        self.ok("wait", "--task", "c", "--decisions", "1")
+        self.assertEqual(self.ok("done", "5").strip(), "Item 5 is done.")
 
     def test_the_due_line_of_a_check_names_the_count_of_decisions(self) -> None:
         self.ok("init", "demo")
@@ -1100,13 +1147,15 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "start", "close-1", WORKER.format(9))
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         view = self.ok("show")
-        self.assertIn(f"- Unpin and settle the worker of a, then run task settled a: [a thread]({WORKER.format('a')})",
-                      view)
+        # Item 1 of a still waits, so its worker keeps its pin, and no due line settles it (#679).
+        self.assertNotIn("Unpin and settle the worker of a,", view)
         self.assertIn(f"- Unpin and settle the worker of close-1, then run task settled close-1: "
                       f"[close-1 thread]({WORKER.format(9)})", view)
+        self.ok("done", "1")
+        self.assertIn(f"- Unpin and settle the worker of a, then run task settled a: [a thread]({WORKER.format('a')})",
+                      self.ok("show"))
         self.ok("task", "settled", "a")
         self.ok("task", "settled", "close-1")
-        self.ok("done", "1")
         self.assertIn(FINISH_LINE,
                       self.ok("show"))
 
@@ -1563,6 +1612,7 @@ class LeadStateTests(unittest.TestCase):
             f"- 2: Read the log. [thread]({WORKER.format('x')})"])
         self.ok("task", "cancel", "b")
         self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("done", "1")
         self.assertIn(f"\n- Unpin and settle the worker of a, then run task settled a: [a thread]({link})\n",
                       self.ok("show"))
 
@@ -1581,6 +1631,7 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn(f"\n- a (batch 1) running, 0 min: Fix a. Worker: {bare}\n", view)
         self.assertIn(f"\n- 1: [a] 1 decision. {bare}\n", view)
         self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("done", "1")
         self.assertIn(f"\n- Unpin and settle the worker of a, then run task settled a: {bare}\n", self.ok("show"))
 
     def test_finish_deletes_the_state_only_when_everything_is_settled(self) -> None:

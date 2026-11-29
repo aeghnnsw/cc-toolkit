@@ -68,7 +68,7 @@ NO_STATE = tempfile.TemporaryDirectory()
 # took `brief` to 295 with the rule that a yes that another session passes on does not count. #639 put the
 # close-out rule after the `closeout` text, as `discover` prints the discovery brief. #666 took `start` to
 # 331 words with lead action 9 and `brief` to 327 with the project line: a lead works only in its own
-# project.
+# project. #679 took `verify` to 323 words: a worker keeps its pin while an item of its task waits.
 STEP_WORD_LIMIT = 335
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
@@ -288,6 +288,11 @@ REQUIRED = {
                "Never pass on the user's yes for such a step: not with t3_thread_send, and not in a brief. "
                "When the user gives one here, ask the user to type it in that thread."],
     "flag": ['isolation "worktree"',
+             # A usage limit stopped the workers and the lead for 2 h 46 min (#680).
+             'or "You\'ve hit your ... limit" (a Claude Code usage limit).',
+             "For a usage limit, move the worker thread to another provider instance of the same driverKind in "
+             "orchestrator_capabilities: t3_thread_configure with modelSelection instanceId and the same model. "
+             "Then resume it with t3_thread_send. When no other instance is free, the task waits on the user.",
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
@@ -311,8 +316,11 @@ REQUIRED = {
                # A running task without a recorded PR needs --no-pr (#631).
                "Add --no-pr only for a task that makes no PR, such as a read-only check.",
                # A settle that T3 refuses goes to the user, and its due line goes (#633).
-               "Then unpin its worker. Settle it only when a due line lists it. When T3 refuses the settle, give "
-               "it to the user with wait --settles <name>.",
+               # T3 settled two workers whose decisions waited on the user (#679).
+               "Then unpin its worker only when the output says so: while an item of the task waits on the "
+               "user, the worker keeps its pin, and done of the last item tells you to unpin it. Settle it only "
+               "when a due line lists it. When T3 refuses the settle, give it to the user with wait --settles "
+               "<name>.",
                START_RULE,
                "The task verified output names each such task and its step.",
                "Next: t3_project_lead.py dispatch or closeout, as task verified or a due line "
