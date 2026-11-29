@@ -1,11 +1,12 @@
 ---
 name: gtd-setup
-description: "Use when the user invokes gtd-setup to create a GTD database in a Supabase project, to bind an existing GTD database on a new computer, or to turn on agent captures."
+description: "Use when the user invokes gtd-setup to create a GTD database in a Supabase project, to bind an existing GTD database on a new computer, to add the GTD write function to an existing GTD database, or to turn on agent captures."
 ---
 
 Set up the cloud GTD store for one person on this computer. Create the GTD
-tables in a Supabase project, or find an existing GTD database. Then write
-and verify the GTD binding: the private pair of project reference and owner
+tables and the write function in a Supabase project, or find an existing
+GTD database and add its write function when it is missing. Then write and
+verify the GTD binding: the private pair of project reference and owner
 UUID in `~/.config/cc-toolkit/gtd.json`. All database access uses the
 connected route: the host's Supabase connector, which uses the connector's
 sign-in or a personal access token (a token connector).
@@ -18,7 +19,8 @@ end the run without a later step.
 
 ## Limits
 
-- Never repair a partial schema.
+- Never repair a partial schema. Adding the write function to a complete
+  GTD schema is not a repair.
 - Never delete a table, a project, or a GTD binding.
 - Never create a Supabase Auth user.
 - Never restore a paused project without a request from the user.
@@ -54,6 +56,41 @@ Status `ok` proves the connected route, the project, and the GTD tables. It
 does not prove the owner: the renderer copies `owner_id` from the file into
 the result. Only `returned_count` shows whether the database has an open
 item for this owner.
+
+## Write function check
+
+Steps 2 and 6 use this check of the write function, which each GTD write
+calls.
+
+1. Run this read-only catalog query for the project through the connected
+   SQL tool:
+
+   ```sql
+   SELECT jsonb_build_object(
+       'present', f.fn IS NOT NULL,
+       'executable_by', (
+           SELECT COALESCE(jsonb_agg(r.rolname ORDER BY r.rolname), '[]'::jsonb)
+           FROM pg_roles AS r
+           WHERE r.rolname IN ('anon', 'authenticated', 'service_role')
+               AND f.fn IS NOT NULL AND has_function_privilege(r.oid, f.fn::oid, 'EXECUTE'))
+   ) AS result
+   FROM (SELECT to_regprocedure('public.gtd_connector_apply_v1(uuid, uuid, jsonb)') AS fn) AS f;
+   ```
+
+2. `present` is true and `executable_by` is empty: the write function is
+   ready. End the check.
+3. Otherwise, report the state: the write function is missing, or the
+   listed roles of the public Data API can execute it. Show the
+   [shipped write function file](../../references/gtd-write-function.sql)
+   and ask the user to confirm that setup adds it to this project. It
+   changes no table, table grant, policy, or record. Without the
+   confirmation, report that GTD writes fail until the write function
+   exists, and end the check.
+4. Apply the file's content unchanged through the connector's migration
+   tool, under the migration name `gtd_connector_apply_v1`. Use the SQL
+   tool only if the connector has no migration tool, and tell the user.
+5. Run the query of item 1 again. Require `present` true and an empty
+   `executable_by`. If the state differs, report it and stop.
 
 ## 1. Check prerequisites
 
@@ -94,7 +131,9 @@ item for this owner.
    say that the database has no open item for this owner. The owner can be
    wrong, or the connector role cannot bypass row-level security.
 6. Ask whether to keep the valid GTD binding, or to continue and replace
-   it. If the user keeps it, go to [step 9](#9-turn-on-agent-captures).
+   it. If the user keeps it, run the
+   [write function check](#write-function-check) for its project, then go
+   to [step 9](#9-turn-on-agent-captures).
 
 Do not print the owner UUID unless the user asks. Step 7 replaces the file
 only after an explicit confirmation.
@@ -209,9 +248,16 @@ New database (**No GTD tables**):
 2. Apply its content unchanged through the connector's migration tool,
    under the migration name `gtd_schema`. Use the SQL tool only if the
    connector has no migration tool, and tell the user.
-3. Run the catalog query of step 5 again. Require **Complete GTD schema**.
+3. Apply the content of the
+   [shipped write function file](../../references/gtd-write-function.sql)
+   unchanged in the same way, under the migration name
+   `gtd_connector_apply_v1`.
+4. Run the catalog query of step 5 again. Require **Complete GTD schema**.
    If the state differs, report it and stop.
-4. Generate a random UUID (version 4) as the owner:
+5. Run the query of the [write function check](#write-function-check).
+   Require `present` true and an empty `executable_by`. If the state
+   differs, report it and stop.
+6. Generate a random UUID (version 4) as the owner:
 
    ```bash
    uv run --no-project --python '>=3.11' python -c 'import uuid; print(uuid.uuid4())'
@@ -219,7 +265,8 @@ New database (**No GTD tables**):
 
 Existing database (**Complete GTD schema**):
 
-1. List the owners with their item counts:
+1. Run the [write function check](#write-function-check).
+2. List the owners with their item counts:
 
    ```sql
    SELECT COALESCE(jsonb_agg(jsonb_build_object('owner_id', o.owner_id, 'items', o.items)
@@ -227,9 +274,9 @@ Existing database (**Complete GTD schema**):
    FROM (SELECT owner_id, count(*) AS items FROM public.gtd_items GROUP BY owner_id) AS o;
    ```
 
-2. Show each owner UUID with its item count. Ask the user to confirm one
+3. Show each owner UUID with its item count. Ask the user to confirm one
    owner. One listed owner still needs this confirmation.
-3. If the list is empty, the database holds no GTD items. Tell the user.
+4. If the list is empty, the database holds no GTD items. Tell the user.
    After the user confirms, generate an owner as for a new database, and
    use the new-database checks in step 8.
 

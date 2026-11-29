@@ -1,10 +1,18 @@
--- Fixed management-connector transaction. The renderer supplies UUIDs and base64 only.
-BEGIN;
-DO $gtd$
+-- GTD write function for the Productivity Skills GTD workflows. It applies one GTD request in one transaction.
+-- The gtd-setup skill applies this file unchanged, after gtd-schema.sql. It is safe to apply more than one time.
+-- The renderer calls it with UUIDs and base64 only. It runs with the privileges of the caller (SECURITY INVOKER).
+-- No public role can execute it: the file revokes EXECUTE from PUBLIC and from the Supabase Data API roles.
+CREATE OR REPLACE FUNCTION public.gtd_connector_apply_v1(p_owner_id uuid, p_request_id uuid, p_operations jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY INVOKER
+SET search_path = ''
+AS $gtd$
 DECLARE
-    v_owner uuid := '{{OWNER_ID}}';
-    v_request uuid := '{{REQUEST_ID}}';
-    v_operations jsonb := convert_from(decode('{{OPERATIONS_BASE64}}', 'base64'), 'UTF8')::jsonb;
+    v_owner uuid := p_owner_id;
+    v_request uuid := p_request_id;
+    v_operations jsonb := p_operations;
     v_operation jsonb;
     v_name text;
     v_fields text[];
@@ -15,6 +23,7 @@ DECLARE
     v_item public.gtd_items%ROWTYPE;
     v_project public.gtd_items%ROWTYPE;
     v_results jsonb := '[]'::jsonb;
+    v_receipt jsonb;
 BEGIN
     IF jsonb_typeof(v_operations) IS DISTINCT FROM 'array' THEN
         RAISE EXCEPTION 'operations must be an array';
@@ -125,7 +134,7 @@ BEGIN
                     PERFORM (v_date->>'local')::timestamp;
                     IF v_date->>'kind' = 'zoned_datetime' AND (
                         jsonb_typeof(v_date->'time_zone') IS DISTINCT FROM 'string'
-                        OR NOT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = v_date->>'time_zone'))
+                        OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name = v_date->>'time_zone'))
                     THEN
                         RAISE EXCEPTION 'time_zone must name an IANA timezone';
                     END IF;
@@ -141,7 +150,7 @@ BEGIN
         RAISE EXCEPTION 'request payload mismatch';
     END IF;
     IF v_stored.result IS NOT NULL THEN
-        RETURN;
+        RETURN v_stored.result;
     END IF;
     FOR v_operation IN SELECT value FROM jsonb_array_elements(v_operations)
     LOOP
@@ -211,12 +220,26 @@ BEGIN
             THEN jsonb_build_object('project_id', (v_operation->>'project_id')::uuid)
             ELSE '{}'::jsonb END);
     END LOOP;
-    UPDATE public.gtd_requests SET result = jsonb_build_object(
+    v_receipt := jsonb_build_object(
         'status', 'committed', 'owner_id', v_owner, 'request_id', v_request,
         'result_count', jsonb_array_length(v_results), 'results', v_results
-    ) WHERE owner_id = v_owner AND request_id = v_request;
+    );
+    UPDATE public.gtd_requests SET result = v_receipt
+    WHERE owner_id = v_owner AND request_id = v_request;
+    RETURN v_receipt;
 END;
 $gtd$;
-COMMIT;
-SELECT result FROM public.gtd_requests
-WHERE owner_id = '{{OWNER_ID}}'::uuid AND request_id = '{{REQUEST_ID}}'::uuid;
+REVOKE ALL ON FUNCTION public.gtd_connector_apply_v1(uuid, uuid, jsonb) FROM PUBLIC;
+-- Supabase grants EXECUTE on each new function in public to its Data API roles. Plain PostgreSQL does not have them.
+DO $gtd_grants$
+DECLARE
+    v_role text;
+BEGIN
+    FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
+            EXECUTE format(
+                'REVOKE ALL ON FUNCTION public.gtd_connector_apply_v1(uuid, uuid, jsonb) FROM %I', v_role);
+        END IF;
+    END LOOP;
+END
+$gtd_grants$;

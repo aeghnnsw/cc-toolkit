@@ -1,5 +1,10 @@
 # Ship the GTD schema and a setup skill
 
+> **Superseded in part (2026-11-28, issue #662).** The plugin also ships a
+> write function in a second file, and setup adds it to an existing complete
+> database after the user confirms. Read [Write function](#write-function)
+> and [ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md).
+
 The five GTD skills used a Supabase database that the plugin could not
 create. The only schema was a test fixture, and
 [ADR 0003](0003-use-connected-supabase-for-gtd.md) left new database setup
@@ -8,6 +13,8 @@ as separate work. The plugin now ships one schema file and the user-invoked
 and writes the GTD binding. Only a person starts it, so a capture request
 never creates a project. The contract tests create their database from the
 shipped file, so the tested schema and the shipped schema cannot differ.
+(Superseded in part: they also apply the write function file; read
+[Write function](#write-function).)
 
 The owner is a plain UUID. Setup generates it for a new database and creates
 no Supabase Auth user. The renderer and the transaction scope each operation
@@ -37,7 +44,9 @@ was not migrated.
 Consequences:
 
 - Setup never repairs a partial schema and builds no schema upgrade
-  procedure. The schema file is safe to apply more than one time.
+  procedure. (Superseded in part: setup adds the write function; read
+  [Write function](#write-function).) The schema file is safe to apply
+  more than one time.
 - A connector role that cannot bypass row-level security cannot use the
   tables. Setup checks the role and reports this state.
 - Browser access needs a new decision, with policies and an owner identity
@@ -45,3 +54,17 @@ Consequences:
 
 See [#403](https://github.com/aeghnnsw/cc-toolkit/issues/403) and the shipped
 [schema](../../productivity-skills/references/gtd-schema.sql).
+
+## Write function
+
+Since 2026-11-28, the plugin also ships the write function that each GTD
+write calls, in its own file. Setup applies it after the schema to a new
+database. To an existing complete database, setup applies only that file,
+after the user confirms: a second apply of the schema would revoke the
+browser grants of a migrated database. Adding the write function is not a
+repair of a partial schema. The contract tests create their database from
+both shipped files. The function is SECURITY INVOKER, and no public role can
+execute it, so each role of the public Data API still reads and writes
+nothing. [ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md)
+records the decision. See
+[#662](https://github.com/aeghnnsw/cc-toolkit/issues/662).

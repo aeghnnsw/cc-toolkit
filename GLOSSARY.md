@@ -153,6 +153,11 @@ The host's Supabase connector set up with a personal access token instead of
 the connector's sign-in.
 _Avoid_: PAT route
 
+**Write function**:
+The database function that the plugin ships with the GTD schema. Each GTD
+write is one call of it, and it applies the whole request or nothing.
+_Avoid_: RPC, stored procedure
+
 ## Slide language
 
 **Assertion title**:

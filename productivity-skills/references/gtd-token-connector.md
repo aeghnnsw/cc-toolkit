@@ -27,7 +27,8 @@ of the helper script and never reads the token.
    [Supabase list of permissions for MCP tools](https://supabase.com/docs/guides/platform/personal-access-tokens#mcp-tools):
    - Database (Read), for `execute_sql`.
    - Projects (Read), for `list_projects`.
-   - For `gtd-setup` on a new database, also Migrations (Read-write), for
+   - For `gtd-setup` on a new database, or to add the write function to an
+     existing GTD database, also Migrations (Read-write), for
      `apply_migration`.
 4. Copy the token. Supabase shows it one time.
 

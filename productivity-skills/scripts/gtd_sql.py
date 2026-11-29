@@ -24,7 +24,9 @@ import uuid
 from zoneinfo import ZoneInfo
 
 
-TRANSACTION = Path(__file__).resolve().parents[1] / "references" / "gtd-connector-transaction.sql"
+# The write function of references/gtd-write-function.sql. The renderer supplies UUIDs and base64 only.
+WRITE_CALL = ("SELECT public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
+              "convert_from(decode('{payload}', 'base64'), 'UTF8')::jsonb) AS result;\n")
 KINDS = ("inbox", "action", "project")
 DATA_FIELDS = {"kind", "title", "notes", "priority", "duration_label", "due", "start"}
 PRIORITIES = (0, 1, 5, 9)
@@ -97,7 +99,7 @@ def validate_data(data, create=False):
     for key in ("notes", "duration_label"):
         if key in data and data[key] is not None and not isinstance(data[key], str):
             raise ValueError("invalid text field")
-    # The transaction trims the same ASCII whitespace and lowercases the same way.
+    # The write function trims the same ASCII whitespace and lowercases the same way.
     label = data.get("duration_label")
     if isinstance(label, str) and label.strip(" \t\n\r\f\v").lower() == "@agent":
         raise ValueError("duration_label must not be the legacy @agent label")
@@ -158,10 +160,7 @@ def render(args):
         request = validate_request(load_json(args.request))
         request_id = request["request_id"]
         payload = base64.b64encode(json.dumps(request["operations"]).encode()).decode("ascii")
-        query = TRANSACTION.read_text().replace("{{OWNER_ID}}", owner)
-        query = query.replace("{{REQUEST_ID}}", request_id).replace("{{OPERATIONS_BASE64}}", payload)
-        if "{{" in query or "}}" in query:
-            raise ValueError("unresolved transaction placeholder")
+        query = WRITE_CALL.format(owner=owner, request=request_id, payload=payload)
     elif args.command == "read":
         if not 1 <= args.limit <= 100 or (args.request_count is not None and not 0 <= args.request_count <= 9223372036854775807):
             raise ValueError("invalid page limit or request count")
