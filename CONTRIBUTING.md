@@ -413,7 +413,13 @@ git worktree add trees/doc-<description> -b doc-<description>
 Run these checks locally before opening a pull request. On each pull
 request, [.github/workflows/ci.yml](.github/workflows/ci.yml) runs each
 check in its own job, on Linux and on macOS: the package validator, the
-root tests, and each plugin test suite. The jobs run in parallel, up to the
+root tests, and the suite of each plugin that the pull request changes.
+[scripts/ci_suites.py](scripts/ci_suites.py) selects the suites from the
+changed paths. A change to the root documentation, an entry file, or
+`package-validation.json` runs no plugin suite. A change to a root file
+that a suite reads, such as `allowed-models.json` for Dev Skills, runs
+that suite. Each other change outside the plugin folders runs every suite.
+Each push to `master` runs every suite. The jobs run in parallel, up to the
 GitHub limit on concurrent jobs. CI runs the validator and the root tests
 on Python 3.11, their declared minimum; the local commands below accept a
 newer Python. CI does not run the Codex skill validator or `agy`.

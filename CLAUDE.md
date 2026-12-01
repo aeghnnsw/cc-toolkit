@@ -83,4 +83,5 @@ Before you add agent-generated files, apply the
 [.github/workflows/claude.yml](.github/workflows/claude.yml) handles explicit
 `@claude` mentions on GitHub issues, comments, and PR reviews.
 [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the package
-validator and the test suites on each pull request.
+validator, the root tests, and the suites of the changed plugins on each
+pull request.

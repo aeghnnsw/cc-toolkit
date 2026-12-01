@@ -1,54 +1,69 @@
 name: CI
 
-# On each pull request, each check runs in its own job on Linux and on macOS: the package validator, the root tests,
-# and each plugin test suite. The jobs run in parallel, up to the GitHub limit on concurrent jobs; GitHub runs at most
-# five macOS jobs of an account at a time, so some macOS jobs wait in a queue (#661).
+# On each pull request, the package validator and the root tests run, and the suite of each plugin that the pull
+# request changes. scripts/ci_suites.py selects the suites from the changed paths and holds their commands; a change
+# to a shared path, such as scripts/, tests/, or this folder, runs every suite (#688). On each push to master, every
+# suite runs, so that a break that crosses plugins shows on master.
+# Each check runs in its own job on Linux and on macOS. The jobs run in parallel, up to the GitHub limit on concurrent
+# jobs; GitHub runs at most five macOS jobs of an account at a time, so some macOS jobs wait in a queue (#661).
 # The commands match the Verification table in CONTRIBUTING.md, except that the validator and the root tests run on
 # Python 3.11, their declared minimum (#601).
 on:
   pull_request:
+  push:
+    branches: [master]
 
 permissions:
   contents: read
 
+# A new run cancels the older run of the same pull request, or of master.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  suites:
+    name: Select the suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.select.outputs.suites }}
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Fetch master
+        run: git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
+
+      # The assignment fails the step when the script fails. The script prints the suites as one line of JSON.
+      - name: Select the suites
+        id: select
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            suites=$(python3 scripts/ci_suites.py --all)
+          else
+            suites=$(python3 scripts/ci_suites.py --base origin/master)
+          fi
+          echo "$suites"
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+
   checks:
+    needs: suites
     name: ${{ matrix.suite.name }} (${{ matrix.os }})
     # Core Hooks and Dev Skills run on Linux and macOS hosts, so the suites run on both (#496).
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        # Dev Skills runs longest. It is first, so that GitHub creates its job first on each OS. GitHub does not
-        # guarantee the order in which the jobs start.
-        suite:
-          - name: Dev Skills tests
-            # pytest and pytest-cov let the lean-tests checks that run pytest run instead of skip.
-            run: uv run --no-project --python '>=3.11' --with pytest --with pytest-cov python -m unittest discover -s dev-skills/tests -p 'test_*.py'
-          - name: Package validator
-            run: uv run --no-project --python 3.11 python scripts/validate_packages.py --base origin/master
-          - name: Root tests
-            run: uv run --no-project --python 3.11 python -m unittest discover -s tests -p 'test_*.py'
-          - name: CC Customize tests
-            run: python3 -m unittest discover -s cc-customize/tests -p 'test_*.py'
-          - name: Core Hooks tests
-            run: python3 -m unittest discover -s core-hooks/tests -p 'test_*.py'
-          - name: Creator Skills tests
-            run: python3 -m unittest discover -s creator-skills/tests -p 'test_*.py'
-          - name: PyMOL Skills tests
-            run: python3 -m unittest discover -s pymol-skills/tests -p 'test_*.py'
-          - name: Productivity Skills tests
-            run: uv run --no-project --python '>=3.11' python -m unittest discover -s productivity-skills/tests -p 'test_*.py'
+        suite: ${{ fromJSON(needs.suites.outputs.suites) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      # The default ref is the merge of the pull request into its target, so the validator compares the
-      # merged result with the current master.
-      - name: Check out the merge result
+      # On a pull request, the default ref is the merge of the pull request into its target, so the validator
+      # compares the merged result with the current master.
+      - name: Check out the tested commit
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
