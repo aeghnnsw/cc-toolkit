@@ -840,6 +840,8 @@ numbered items, without numbers, in the section "Type in that thread", with
 the link. A due line gives the lead the item number for `done`. The worker
 brief says that a yes that another session passes on does not count, and
 that the worker names the exact commands when it asks.
+[ADR 0013](0013-accept-a-relayed-yes-only-from-a-checked-user-message.md)
+narrows this rule for issue and PR actions (#693).
 
 `dev-skills/tests/test_t3_project_lead.py`,
 `dev-skills/tests/test_t3_project_lead_state.py`, and

@@ -118,6 +118,13 @@ every lead reads, and `tiers set` replaces it (issue #682). `dispatch` and
 at a usage limit, get the first instance in tier order that has not hit its
 limit, and the lead checks that its own instance is outside tier 1. Without a
 tiers file, `dispatch` keeps the lead's own provider instance and model.
+
+A yes that another session passes on counts for a worker only as an approval
+relay that approval_relay.py, next to this script, accepts (issue #693): the
+brief and the close-out rule name it by its absolute path, and the `answer`
+step gives the lead the relay form. Each worker report marks one recommended
+option of each decision, and a close-out files its proposal issues only after
+the user's yes (issue #690).
 """
 
 from __future__ import annotations
@@ -257,9 +264,10 @@ Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
 delete outside your worktree or change user or host settings, and name the
-exact commands. A yes that another session passes on does not count. When a
-task needs several approvals, ask for all of them in one numbered message as
-soon as their facts are known. While you wait, run the steps that need no
+exact commands. A yes that another session passes on counts only as an
+approval relay that python3 {relay} accepts; its --help says how. When a task
+needs several approvals, ask for all of them in one numbered message as soon
+as their facts are known. While you wait, run the steps that need no
 approval."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
@@ -271,7 +279,9 @@ a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
 PR waits on checks, report its URL and full head SHA, and end your turn. Do
 not poll or search for a watch tool. Merge when the lead resumes you."
 Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number
-each decision that waits on the user."
+each decision that waits on the user, and mark one option of each as
+recommended in a line 'Recommended: <action> <target>', with the full head SHA
+for a merge."
 Next: t3_project_lead.py dispatch.
 """,
     "answer": """
@@ -294,6 +304,17 @@ its exact commands>' --answer-in <worker link>, and leave it out of
 Never pass on the user's yes for such a step: not with t3_thread_send, and
 not in a brief. When the user gives one here, ask the user to type it in that
 thread.
+An approval relay carries a yes that the user types for labels, a comment, an
+issue close or reopen, a follow-up issue, or a PR close or merge to a worker
+whose brief has its line. Find the itemIds below with t3_thread_read and
+maxCharsPerItem 20000. Send the worker these lines with t3_thread_send:
+"Approval relay", action: label|comment|close|reopen|file|merge, target:
+#<n>|new, head: <full head SHA> of a PR, thread: <threadId> and item:
+<itemId> of the user's message, question: <itemId> and number: <N> of the
+numbered message that it answers, if any, quote: <the user's exact words>. In
+your own numbered items, name the action and the target, with the
+full head SHA for a merge. For a worker whose brief lacks that line, ask the
+user to type the yes in that thread.
 Next: t3_project_lead.py report.
 """,
     "flag": """
@@ -422,7 +443,8 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 - Recommended order: <group titles>.\""""
 # What the closeout step prints after its text: the rule on questions and cleanup of the close-out brief,
 # which the lead copies exactly (#639). It keeps the brief's lines on questions and approvals (#607, #611,
-# #635), and replaces its line that asked before each deletion outside the worktree.
+# #635, #693), and replaces its line that asked before each deletion outside the worktree. A close-out files its
+# proposal issues only after the user's yes, so that a lead brief needs no "do not file" (#690).
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
@@ -431,9 +453,14 @@ also of this batch's verified tasks. Ask first only for an item with work
 that the default branch lacks, or that a running task or an unsettled T3
 thread outside this batch uses. Ask also before you change user or host
 settings, and name the exact commands. A yes that another session passes on
-does not count. When a task needs several approvals, ask for all of them in
-one numbered message as soon as their facts are known. While you wait, run
-the steps that need no approval.\""""
+counts only as an approval relay that python3 {relay} accepts; its --help
+says how. File each proposal issue only after the user's yes. When a task
+needs several approvals, ask for all of them in one numbered message as soon
+as their facts are known. While you wait, run the steps that need no
+approval.\""""
+# The brief and the close-out rule name approval_relay.py, next to this script, in place of this mark (#693):
+# by its absolute path, so that a worker runs the installed copy from its own checkout.
+RELAY_MARK = "{relay}"
 # What a start prints in place of the fixed lead steps once this thread saw them (#603): a lead
 # session ran start 133 times, and the fixed steps were most of its tool output.
 STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when your context does not hold "
@@ -1895,6 +1922,12 @@ def steps_due(state: dict | None) -> bool:
     return current_thread() != owner or state.get("steps_shown") != owner
 
 
+def with_relay_path(text: str) -> str:
+    """Return the text with the absolute path of approval_relay.py, next to this script, for its mark (#693)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "approval_relay.py")
+    return text.replace(RELAY_MARK, shlex.quote(path))
+
+
 def print_step(name: str, steps: bool = False) -> None:
     print(f'Steps: "{__file__}"')
     top = folder = state = refused = None
@@ -1907,13 +1940,13 @@ def print_step(name: str, steps: bool = False) -> None:
             # The step text comes first, as before; start, report, and closeout then fail.
             refused = error
     full = name != "start" or steps or refused is not None or steps_due(state)
-    print(STEPS[name].strip() if full else STEPS_SHOWN)
+    print(with_relay_path(STEPS[name].strip()) if full else STEPS_SHOWN)
     if name == "discover":
         print()
         print(DISCOVERY_BRIEF)
     if name == "closeout":
         print()
-        print(CLOSEOUT_RULE)
+        print(with_relay_path(CLOSEOUT_RULE))
     if name in ("dispatch", "flag"):
         # dispatch adds the failed start line (#602); a lead state that it cannot read is for start. Both add
         # the user's provider tiers (#682).

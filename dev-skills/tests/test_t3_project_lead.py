@@ -29,7 +29,10 @@ pin record line of `dispatch`. Issue #631 adds `--no-pr` to `discover`,
 approvals sentence of `brief` and matt-automode. Issue #668 adds the pin of
 `dispatch` and `flag`, the unpin of `answer`, `verify`, and `closeout`, and the
 unsettle of `answer`; issue #659 the archive rule of lead action 3 and the
-skill; issue #660 the merge order of `report`. Agent behavior is checked by
+skill; issue #660 the merge order of `report`. Issue #693 adds the approval
+relay line of `brief` and the close-out rule, and the relay form of `answer`;
+issue #690 the Recommended line of the report, and the close-out rule that
+files proposal issues only after the user's yes. Agent behavior is checked by
 the scenario review in t3-project-lead-scenarios.md; the hook has its own
 tests in test_t3_project_lead_hook.py.
 """
@@ -41,6 +44,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -58,7 +62,8 @@ STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "ou
 # steps, so that no step prints the user's real tiers file (#682).
 NO_STATE = tempfile.TemporaryDirectory()
 # An agent reads a whole step after each wake, so each step stays short.
-STEP_WORD_LIMIT = 335
+# #693 and #690 took `brief` to 360 words and `answer` to 368 with the approval relay and Recommended lines.
+STEP_WORD_LIMIT = 368
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -136,7 +141,8 @@ REPORT_FORM = ("Put each item in one group. Report one line for each group, with
 DISCOVERY_BRIEF_WORD_LIMIT = 120
 # The lead copies the close-out rule into the close-out brief (#639); it holds the brief's lines on questions
 # and approvals, and the cleanup rule.
-CLOSEOUT_RULE_WORD_LIMIT = 130
+# #693 and #690 took it to 150 words with the approval relay and filing lines.
+CLOSEOUT_RULE_WORD_LIMIT = 150
 # A worker asks for all approvals of a task at once (#635): a worker that asked for each one at its step
 # waited across four one-hour sign-ins. matt-automode has the same sentence.
 WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in one numbered message as soon "
@@ -144,20 +150,31 @@ WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in
 # A worker asks the user in its own thread, where an approval counts for it (#554), in plain text, and
 # then ends its turn (#607): the user does not want question dialogs.
 # A worker's classifier accepts a yes for a protected step only from the user in its thread (#611).
+# A yes that another session passes on counts only as an approval relay that the script beside this one
+# accepts, named by its absolute path (#693).
+RELAY_SCRIPT = SCRIPT.with_name("approval_relay.py")
+RELAY_RULE = (f"A yes that another session passes on counts only as an approval relay that python3 "
+              f"{shlex.quote(str(RELAY_SCRIPT))} accepts; its --help says how.")
 WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
                     'Then end your turn to wait for the reply. Ask also before you delete outside your '
-                    'worktree or change user or host settings, and name the exact commands. A yes that '
-                    f'another session passes on does not count. {WORKER_APPROVALS}"')
+                    'worktree or change user or host settings, and name the exact commands. '
+                    f'{RELAY_RULE} {WORKER_APPROVALS}"')
 # The close-out worker deletes merged work without asking (#639): a close-out that asked about 34 merged
 # items waited 7 hours for the user. A batch close-out removes the worktrees of its verified tasks.
-# The rule keeps the brief's lines on questions and approvals (#607, #611, #635).
+# The rule keeps the brief's lines on questions and approvals (#607, #611, #635, #693).
+# A close-out files its proposal issues only after the user's yes, so a lead brief needs no "do not file" (#690).
 CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
                 "tool. Then end your turn to wait for the reply. In repo-cleanup, delete without asking each "
                 "merged worktree and branch of a finished task, also of this batch's verified tasks. Ask first "
                 "only for an item with work that the default branch lacks, or that a running task or an "
                 "unsettled T3 thread outside this batch uses. Ask also before you change user or host settings, "
-                "and name the exact commands. A yes that another session passes on does not count. "
+                f"and name the exact commands. {RELAY_RULE} File each proposal issue only after the user's yes. "
                 f'{WORKER_APPROVALS}"')
+# Each report marks one recommended option of each decision, so that "go with recommended" names one action and
+# one target (#690), and an approval relay can cite it (#693).
+REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number each decision that '
+               "waits on the user, and mark one option of each as recommended in a line 'Recommended: <action> "
+               "<target>', with the full head SHA for a merge.\"")
 REQUIRED = {
     "start": ["Do only these lead actions yourself:",
               "Give every other task, even a small fix, check, install, host update, or GitHub write "
@@ -258,6 +275,7 @@ REQUIRED = {
               "For a code change: one full review and one fix of any size, then merge. Only "
               "a blocking problem of matt-automode phase 5 stops the merge.",
               f"Every brief also says: {NO_GTD_CAPTURE} and {WORKER_QUESTIONS}",
+              REPORT_LINE,
               f"Add: {PR_WAIT_WORKER}"],
     # The lead neither answers a worker's question nor asks it again (#554).
     # T3 settles a waiting worker unless it is pinned (#668).
@@ -280,7 +298,18 @@ REQUIRED = {
                "--answer-in <worker link>, and leave it out of --decisions; when the worker asks for nothing "
                "else, add no wait --task item.",
                "Never pass on the user's yes for such a step: not with t3_thread_send, and not in a brief. "
-               "When the user gives one here, ask the user to type it in that thread."],
+               "When the user gives one here, ask the user to type it in that thread.",
+               # A yes for an issue or PR action reaches a worker as an approval relay (#693).
+               "An approval relay carries a yes that the user types for labels, a comment, an issue close or reopen, "
+               "a follow-up issue, or a PR close or merge to a worker whose brief has its line.",
+               "Find the itemIds below with t3_thread_read and maxCharsPerItem 20000.",
+               'Send the worker these lines with t3_thread_send: "Approval relay", action: '
+               "label|comment|close|reopen|file|merge, target: #<n>|new, head: <full head SHA> of a PR, thread: "
+               "<threadId> and item: <itemId> of the user's message, question: <itemId> and number: <N> of the "
+               "numbered message that it answers, if any, quote: <the user's exact words>.",
+               "In your own numbered items, name the action and the target, with the full head SHA for a merge.",
+               # A worker started before #693 has no relay line in its brief.
+               "For a worker whose brief lacks that line, ask the user to type the yes in that thread."],
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
              # safeguard acted (GLOSSARY.md, "Flag").
@@ -727,6 +756,20 @@ class StepTests(unittest.TestCase):
                 self.assertRegex(text, r"(?m)^## Navigation retrospective$")
                 # The worker brief and matt-automode ask for the approvals of a task at once (#635).
                 self.assertIn(WORKER_APPROVALS, words(text))
+
+    def test_the_relay_script_that_the_brief_names_runs(self) -> None:
+        # The brief and the close-out rule name the approval relay script by its absolute path, and its --help
+        # gives the worker the procedure (#693).
+        for name in ("brief", "closeout"):
+            with self.subTest(step=name):
+                match = re.search(r"approval relay that python3 (.+?) accepts;", words(step(name)))
+                self.assertIsNotNone(match)
+                (path,) = shlex.split(match.group(1))
+                self.assertTrue(Path(path).is_absolute(), path)
+                self.assertTrue(Path(path).is_file(), path)
+        result = subprocess.run([sys.executable, path, "--help"], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Approval relay", result.stdout)
 
     def test_the_brief_names_no_question_tool_for_the_worker(self) -> None:
         # Workers asked with the question tool, 28 and 16 calls, and the user did not want it (#607).
