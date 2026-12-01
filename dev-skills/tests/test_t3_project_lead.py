@@ -62,8 +62,9 @@ STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "ou
 # steps, so that no step prints the user's real tiers file (#682).
 NO_STATE = tempfile.TemporaryDirectory()
 # An agent reads a whole step after each wake, so each step stays short.
-# #693 and #690 took `brief` to 360 words and `answer` to 368 with the approval relay and Recommended lines.
-STEP_WORD_LIMIT = 368
+# #693 and #690 took `brief` to 360 words with the approval relay and Recommended lines, and #693 took `answer` to
+# 430 with the approval relay form, one field on each line.
+STEP_WORD_LIMIT = 430
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -153,6 +154,7 @@ WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in
 # A yes that another session passes on counts only as an approval relay that the script beside this one
 # accepts, named by its absolute path (#693).
 RELAY_SCRIPT = SCRIPT.with_name("approval_relay.py")
+RELAY_ADR = PLUGIN_ROOT.parent / "docs" / "adr" / "0013-accept-a-relayed-yes-only-from-a-checked-user-message.md"
 RELAY_RULE = (f"A yes that another session passes on counts only as an approval relay that python3 "
               f"{shlex.quote(str(RELAY_SCRIPT))} accepts; its --help says how.")
 WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
@@ -299,17 +301,19 @@ REQUIRED = {
                "else, add no wait --task item.",
                "Never pass on the user's yes for such a step: not with t3_thread_send, and not in a brief. "
                "When the user gives one here, ask the user to type it in that thread.",
-               # A yes for an issue or PR action reaches a worker as an approval relay (#693).
-               "An approval relay carries a yes that the user types for labels, a comment, an issue close or reopen, "
-               "a follow-up issue, or a PR close or merge to a worker whose brief has its line.",
-               "Find the itemIds below with t3_thread_read and maxCharsPerItem 20000.",
-               'Send the worker these lines with t3_thread_send: "Approval relay", action: '
-               "label|comment|close|reopen|file|merge, target: #<n>|new, head: <full head SHA> of a PR, thread: "
-               "<threadId> and item: <itemId> of the user's message, question: <itemId> and number: <N> of the "
-               "numbered message that it answers, if any, quote: <the user's exact words>.",
+               # A yes for an issue or PR action reaches a worker as an approval relay. It is the only thing that
+               # the lead passes on, and it is no answer of the lead (#693).
+               "From the user, pass on to a worker only an approval relay. It carries the user's own words, not "
+               "your answer.",
+               "Send one when the user gives a yes outside the worker's thread for labels, a comment, an issue close "
+               "or reopen, a follow-up issue, or a PR close or merge, and the worker's brief has the approval relay "
+               "line. Do not ask the user to type that yes again. Run done for its item when the worker resumes.",
+               "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
+               "t3_thread_send: Approval relay",
                "In your own numbered items, name the action and the target, with the full head SHA for a merge.",
-               # A worker started before #693 has no relay line in its brief.
-               "For a worker whose brief lacks that line, ask the user to type the yes in that thread."],
+               # A worker started before #693 has no approval relay line in its brief.
+               "For a worker whose brief lacks the approval relay line, ask the user to type the yes in that "
+               "thread."],
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
              # safeguard acted (GLOSSARY.md, "Flag").
@@ -770,6 +774,21 @@ class StepTests(unittest.TestCase):
         result = subprocess.run([sys.executable, path, "--help"], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Approval relay", result.stdout)
+
+    def test_the_answer_step_and_adr_0013_give_the_relay_form_of_the_script(self) -> None:
+        # The lead sends the form that the worker's script reads, one field on each line, and ADR 0013 records it
+        # (#693).
+        result = subprocess.run([sys.executable, str(RELAY_SCRIPT), "--help"], capture_output=True, text=True,
+                                check=False)
+        form = [line.strip() for line in result.stdout.split("Relay form, one field on each line:", 1)[1].split("\n")
+                if line.strip()]
+        self.assertEqual(form[0], "Approval relay")
+        for name, text in (("the answer step", step("answer")), ("ADR 0013", RELAY_ADR.read_text(encoding="utf-8"))):
+            with self.subTest(text=name):
+                lines = [line.strip() for line in text.splitlines()]
+                self.assertTrue(form[0] in lines, f"{name} has no line {form[0]!r}")
+                start = lines.index(form[0])
+                self.assertEqual(lines[start:start + len(form)], form)
 
     def test_the_brief_names_no_question_tool_for_the_worker(self) -> None:
         # Workers asked with the question tool, 28 and 16 calls, and the user did not want it (#607).

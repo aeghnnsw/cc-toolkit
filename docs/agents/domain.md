@@ -31,6 +31,7 @@ Current decisions:
 - [Use entry files and a version script for parallel pull requests](../adr/0010-use-entry-files-and-a-version-script.md)
 - [Give the merge-lock holder suite priority with a marker](../adr/0011-give-the-merge-lock-holder-suite-priority-with-a-marker.md)
 - [Write GTD changes through a shipped write function](../adr/0012-write-gtd-changes-through-a-shipped-function.md)
+- [Accept a relayed yes only from a checked user message](../adr/0013-accept-a-relayed-yes-only-from-a-checked-user-message.md)
 
 ## Host compatibility
 

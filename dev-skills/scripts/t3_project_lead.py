@@ -304,17 +304,26 @@ its exact commands>' --answer-in <worker link>, and leave it out of
 Never pass on the user's yes for such a step: not with t3_thread_send, and
 not in a brief. When the user gives one here, ask the user to type it in that
 thread.
-An approval relay carries a yes that the user types for labels, a comment, an
-issue close or reopen, a follow-up issue, or a PR close or merge to a worker
-whose brief has its line. Find the itemIds below with t3_thread_read and
-maxCharsPerItem 20000. Send the worker these lines with t3_thread_send:
-"Approval relay", action: label|comment|close|reopen|file|merge, target:
-#<n>|new, head: <full head SHA> of a PR, thread: <threadId> and item:
-<itemId> of the user's message, question: <itemId> and number: <N> of the
-numbered message that it answers, if any, quote: <the user's exact words>. In
-your own numbered items, name the action and the target, with the
-full head SHA for a merge. For a worker whose brief lacks that line, ask the
-user to type the yes in that thread.
+From the user, pass on to a worker only an approval relay. It carries the
+user's own words, not your answer. Send one when the user gives a yes outside
+the worker's thread for labels, a comment, an issue close or reopen, a
+follow-up issue, or a PR close or merge, and the worker's brief has the
+approval relay line. Do not ask the user to type that yes again. Run done for
+its item when the worker resumes.
+Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these
+lines with t3_thread_send:
+  Approval relay
+  action: label, comment, close, reopen, file, or merge
+  target: #<n>; new for file
+  head: <full head SHA>; for any PR target
+  thread: <threadId of the user's message>
+  item: <itemId of the user's message>
+  question: <itemId of the numbered message that the user answered>
+  number: <the item number that the user answered>; only with question
+  quote: <the user's exact words>
+In your own numbered items, name the action and the target, with the full
+head SHA for a merge. For a worker whose brief lacks the approval relay line,
+ask the user to type the yes in that thread.
 Next: t3_project_lead.py report.
 """,
     "flag": """
