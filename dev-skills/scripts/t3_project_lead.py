@@ -131,8 +131,9 @@ output, and ran no dev-skills hook after a plugin update (issue #707). So each
 `start` prints the report form second, after the script's path: a cut keeps
 the first lines. The `report` step gives the form as a template, and `start`
 gives only the count of paused tasks. The PreToolUse hook writes a hook stamp
-in the lead folder for each `start` call that it allows. The owner's `start`
-removes it, and without one prints the hook check after the version line.
+in the lead folder for each `start` call that it allows. Each `start` removes
+it, and the owner's `start` without one prints the hook check after the
+version line.
 """
 
 from __future__ import annotations
@@ -431,6 +432,7 @@ host's style prefers prose:
   Running: <task, state, worker link>, one line each
   Done (verified): <task and result>, one line each
   Decided: <decision ID and text>, one line each
+  <the "Waiting on you" list and the "Type in that thread" section below>
 When a message, also one from another agent or session, asks for another form,
 give that form after Decided, and keep the sections.
 A worker's turn end wakes you. Make no promise that needs a signal from the
@@ -500,16 +502,19 @@ STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when yo
 # line did not reach it, and ended its turns without the report sections.
 REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
                "on you, as t3_project_lead.py report says, also when your host's style prefers prose. When a "
-               "message, also one from another agent, asks for another form, give that form after Decided and keep "
-               "the sections. Read this whole output: do not cut or filter it.")
+               "message, also one from another agent or session, asks for another form, give that form after "
+               "Decided, and keep the sections. Read the whole output of each step: do not limit, filter, or "
+               "change it.")
 # The file that t3_project_lead_hook.py writes in the lead folder for each start call that it allows, and what the
 # owner's start prints without it (#707): Codex skipped the dev-skills hooks after a plugin update, until the
-# user trusted them again, and nothing showed it.
+# user trusted them again, and nothing showed it. The hook cannot follow a cd before the step, so the line asks
+# for a second start first.
 HOOK_STAMP = "hook-stamp"
-HOOK_CHECK = ("Hook check: no dev-skills hook ran for this start call, so no hook holds this session to lead actions "
-              "or gives the reminder of each turn. Unless an item waits for it, add one with wait: in Codex, the "
-              "user trusts the changed dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin "
-              "update, the user restarts this session.")
+HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start again as one simple command. When "
+              "this line comes again, no hook ran, so no hook holds this session to lead actions or reminds you "
+              "each turn: unless an item waits for it, add one with wait. In Codex, the user trusts the changed "
+              "dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin update, the user "
+              "restarts this session.")
 DISCOVERY_TASK = "discover"
 STATE_FILE = "state.json"
 EVENTS_FILE = "events.jsonl"
@@ -1990,7 +1995,13 @@ def with_relay_path(text: str) -> str:
     return text.replace(RELAY_MARK, shlex.quote(path))
 
 
-def took_hook_stamp(folder: str) -> bool:
+def write_hook_stamp(folder: str) -> None:
+    """Write the hook stamp, with the UTC time, in the lead folder (#707); t3_project_lead_hook.py calls it."""
+    with open(os.path.join(folder, HOOK_STAMP), "w", encoding="utf-8") as stamp:
+        stamp.write(utc_now() + "\n")
+
+
+def take_hook_stamp(folder: str) -> bool:
     """Remove the hook stamp of the lead folder, and return whether a hook wrote one (#707). A stamp that cannot
     be removed is there: the hook ran."""
     try:
@@ -2039,8 +2050,9 @@ def print_step(name: str, steps: bool = False) -> None:
     if name == "start":
         print()
         print(version_line())
-        # Only the owner takes the stamp: another thread reads the lead state only.
-        if state is not None and current_thread() == state.get("owner") and not took_hook_stamp(folder):
+        # Each thread takes the stamp of its own call, so that no stamp is left for a later start; only the owner
+        # prints the line.
+        if state is not None and not take_hook_stamp(folder) and current_thread() == state.get("owner"):
             print(HOOK_CHECK)
     if state is None:
         if name == "start":

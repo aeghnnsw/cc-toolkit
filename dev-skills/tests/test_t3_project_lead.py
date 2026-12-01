@@ -95,13 +95,15 @@ SKILL_OUTPUT_RULE = "Read the whole output of each step: do not limit, filter, o
 # The line that start prints second in each run (#707): a cut output keeps its first lines.
 LEAD_REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and "
                     "Waiting on you, as t3_project_lead.py report says, also when your host's style prefers prose. "
-                    "When a message, also one from another agent, asks for another form, give that form after "
-                    "Decided and keep the sections. Read this whole output: do not cut or filter it.")
+                    "When a message, also one from another agent or session, asks for another form, give that form "
+                    "after Decided, and keep the sections. Read the whole output of each step: do not limit, filter, "
+                    "or change it.")
 # The form of the report as a literal template, one section on each line (#707).
 REPORT_TEMPLATE = ("  <one status line>",
                    "  Running: <task, state, worker link>, one line each",
                    "  Done (verified): <task and result>, one line each",
-                   "  Decided: <decision ID and text>, one line each")
+                   "  Decided: <decision ID and text>, one line each",
+                   '  <the "Waiting on you" list and the "Type in that thread" section below>')
 # A lead works only in its own project (#666): each skill copy and the glossary state the rule, and every
 # brief has the project line.
 PROJECT_RULE = ("Work only in this project: the T3 Code project of this thread and its repository. Never list or "

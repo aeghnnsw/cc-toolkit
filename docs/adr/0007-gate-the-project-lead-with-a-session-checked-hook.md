@@ -257,3 +257,27 @@ payload without such a transcript path, as from Codex and Antigravity,
 allows no saved output. A gtd-inbox file is a `.json` file outside every Git
 work tree whose content is a GTD binding or request, by the content check
 of the write rule.
+
+## Hook stamp
+
+Added on 2026-12-01 for
+[#707](https://github.com/aeghnnsw/cc-toolkit/issues/707).
+
+After a plugin update, Codex skipped the dev-skills hooks until the user
+trusted them again, and nothing showed the lead that its gate and reminder
+had stopped. So the PreToolUse hook now writes a hook stamp, a file with the
+UTC time, in the lead folder of the call's working tree, for each `start`
+call that it allows. Each `start` removes the stamp, and the owner's `start`
+without one prints a hook check line. The stamp is in the lead folder, not
+in the per-user state folder, because the step script finds the lead folder
+but does not know the host's session ID.
+
+Rejected alternative: a stamp on each user message (UserPromptSubmit). A
+second `start` in one turn would find no new stamp, and Antigravity has no
+UserPromptSubmit hook, so both would warn falsely. The gate and the reminder
+are in one hooks file, so a `start` call without a stamp also shows a
+missing reminder.
+
+The hook cannot follow a `cd` before the step, so such a call gets no stamp.
+So the hook check line first asks for one more `start` as one simple
+command, and only a second line means that no hook ran.

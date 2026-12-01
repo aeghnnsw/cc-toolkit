@@ -48,8 +48,8 @@ BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a
 REMINDER = ('This is a t3-project-lead session. Before anything else in this turn, run: '
             f'python3 "{STEP_SCRIPT}" start, and read its whole output. End the turn with the sections of the '
             'report step: one status line, then Running, Done (verified), Decided, and Waiting on you, also when '
-            'your host\'s style prefers prose. When this thread is not the lead, as in a worker, run '
-            f'python3 "{STEP_SCRIPT}" unmark instead of these steps.')
+            'your host\'s style prefers prose or a message asks for another form. When this thread is not the lead, '
+            f'as in a worker, run python3 "{STEP_SCRIPT}" unmark instead of these steps.')
 # The file that the hook writes in the lead folder for each start call that it allows (#707).
 HOOK_STAMP = "hook-stamp"
 # The block of an unmark that the hook refuses (#612), and the start of its second line.
@@ -919,13 +919,14 @@ class HookStampTests(HookCase):
         self.tree = Path(temp_dir.name).resolve()
         self.stamp = write_lead_state(self.tree, LEAD_THREAD).parent / HOOK_STAMP
 
-    def assert_stamp(self, host, payload, *, written, recorded=False, env=None):
+    def assert_stamp(self, host, payload, *, written, recorded=False, env=None, code=0):
+        """Run the hook in a session that it has recorded or not, and check its exit status and the stamp."""
         shutil.rmtree(self.state, ignore_errors=True)
         if recorded:
             self.record()
         self.stamp.unlink(missing_ok=True)
         result = self.run_hook(host, payload, {"T3CODE_THREAD_ID": LEAD_THREAD, **(env or {})})
-        self.assertEqual(result.returncode, 0 if written else result.returncode, result.stderr)
+        self.assertEqual(result.returncode, code, result.stderr)
         self.assertEqual(self.stamp.is_file(), written, payload)
 
     def test_a_start_call_writes_the_hook_stamp(self):
@@ -947,16 +948,18 @@ class HookStampTests(HookCase):
     def test_other_calls_write_no_hook_stamp(self):
         cases = (
             # A start that the gate blocks in a recorded session runs no step.
-            ("claude", shell_payload("claude", f"python3 {STEP_SCRIPT} start | head -5", self.tree), True),
-            ("claude", shell_payload("claude", f"python3 {STEP_SCRIPT} show", self.tree), True),
-            ("codex", shell_payload("codex", f"python3 {STEP_SCRIPT} show", self.tree), False),
+            ("claude", shell_payload("claude", f"python3 {STEP_SCRIPT} start | head -5", self.tree), True, 2),
+            ("claude", shell_payload("claude", f"python3 {STEP_SCRIPT} show", self.tree), True, 0),
+            ("codex", shell_payload("codex", f"python3 {STEP_SCRIPT} show", self.tree), False, 0),
             # A developer's copy inside a Git work tree is no step script of the hook.
-            ("claude", shell_payload("claude", f"python3 {self.dev_script} start", self.tree), False),
-            ("codex", prompt_payload("codex", cwd=self.tree), True),
-            ("claude", tool_payload("claude", "Read", {"file_path": str(STEP_SCRIPT)}, self.tree), True))
-        for host, payload, recorded in cases:
+            ("claude", shell_payload("claude", f"python3 {self.dev_script} start", self.tree), False, 0),
+            # The hook cannot follow a cd, so the start of the owner asks for a second start.
+            ("claude", shell_payload("claude", f"cd {self.tree} && python3 {STEP_SCRIPT} start", self.tree), False, 0),
+            ("codex", prompt_payload("codex", cwd=self.tree), True, 0),
+            ("claude", tool_payload("claude", "Read", {"file_path": str(STEP_SCRIPT)}, self.tree), True, 2))
+        for host, payload, recorded, code in cases:
             with self.subTest(host=host, payload=payload, recorded=recorded):
-                self.assert_stamp(host, payload, written=False, recorded=recorded)
+                self.assert_stamp(host, payload, written=False, recorded=recorded, code=code)
         # A start in a work tree without a lead state writes no stamp there.
         self.assert_stamp("claude", shell_payload("claude", f"python3 {STEP_SCRIPT} start", self.dev), written=False)
         self.assertEqual(list((self.dev / ".scratch").glob("*/" + HOOK_STAMP)), [])

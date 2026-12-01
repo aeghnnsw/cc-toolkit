@@ -80,13 +80,15 @@ STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when yo
 # lead folder for a start call, with the line that the owner's start prints without it.
 REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
                "on you, as t3_project_lead.py report says, also when your host's style prefers prose. When a "
-               "message, also one from another agent, asks for another form, give that form after Decided and keep "
-               "the sections. Read this whole output: do not cut or filter it.")
+               "message, also one from another agent or session, asks for another form, give that form after "
+               "Decided, and keep the sections. Read the whole output of each step: do not limit, filter, or "
+               "change it.")
 HOOK_STAMP = "hook-stamp"
-HOOK_CHECK = ("Hook check: no dev-skills hook ran for this start call, so no hook holds this session to lead actions "
-              "or gives the reminder of each turn. Unless an item waits for it, add one with wait: in Codex, the "
-              "user trusts the changed dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin "
-              "update, the user restarts this session.")
+HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start again as one simple command. When "
+              "this line comes again, no hook ran, so no hook holds this session to lead actions or reminds you "
+              "each turn: unless an item waits for it, add one with wait. In Codex, the user trusts the changed "
+              "dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin update, the user "
+              "restarts this session.")
 # The due line of a finished lead names the report rule for decisions first (#567).
 FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that only the user can make "
                "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
@@ -525,18 +527,21 @@ class LeadStateTests(unittest.TestCase):
         self.ok("init", "demo")
         stamp = self.folder() / HOOK_STAMP
         output = self.ok("start")
-        self.assertIn(f"\nInstalled copy: dev-skills Claude Code ", output)
+        self.assertIn("\nInstalled copy: dev-skills Claude Code ", output)
         lines = output.splitlines()
         self.assertTrue(lines[lines.index(HOOK_CHECK) - 1].startswith("Installed copy: "))
         stamp.write_text("2026-12-01T00:00:00Z\n", encoding="utf-8")
         self.assertNotIn(HOOK_CHECK, self.ok("start", "--steps"))
         self.assertFalse(stamp.exists())
         self.assertIn(HOOK_CHECK, self.ok("start"))
-        # Another thread reads the lead state only: it neither prints the line nor takes the stamp.
+        # Another thread prints no line, but takes the stamp of its call: a stamp left for the owner's next start
+        # would hide a start that no hook marked.
         self.assertNotIn(HOOK_CHECK, self.ok("start", thread=OTHER))
         stamp.write_text("", encoding="utf-8")
         self.assertNotIn(HOOK_CHECK, self.ok("start", thread=OTHER))
-        self.assertTrue(stamp.exists())
+        self.assertFalse(stamp.exists())
+        self.assertIn(HOOK_CHECK, self.ok("start"))
+        stamp.write_text("", encoding="utf-8")
         for command in (("show",), ("report",), ("waiting",)):
             with self.subTest(command=command):
                 self.assertNotIn("Hook check:", self.ok(*command))

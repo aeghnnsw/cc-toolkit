@@ -333,15 +333,15 @@ covers both homes.
 
 Codex runs a plugin hook only after you trust it, and the trust ends when a
 file of the plugin changes (measured with codex-cli 0.172.0). So after you
-install or update `core-hooks` or `dev-skills`, trust its hooks again.
+install or update `core-hooks` or `dev-skills`, trust their hooks again.
 `codex plugin marketplace upgrade cc-toolkit` updates an installed
 `core-hooks` and `dev-skills` too, when the marketplace has a new version of
 them. A t3-project-lead `start` prints a "Hook check:" line when no
-dev-skills hook ran for its call, and the lead adds a waiting item for
+`dev-skills` hook ran for its call, and the lead adds a waiting item for
 it. To trust the hooks, start the Codex TUI and choose "Review hooks" or
 "Trust all and continue" at the "Hooks need review" prompt, or use
-`/hooks`. `codex exec` and the Codex app server,
-which T3 Code uses, show no prompt. Until you trust the hooks, they skip a
+`/hooks`. `codex exec` and the Codex app server, which T3 Code uses, show
+no prompt. Until you trust the hooks, they skip a
 new hook, such as the SessionStart stale-install check, without a message,
 and they report each changed hook as failed with "plugin contents changed;
 hook approval required".
