@@ -57,20 +57,7 @@ STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "ou
 # A folder outside every Git work tree, so that no step finds a lead state. It is also the home folder of the
 # steps, so that no step prints the user's real tiers file (#682).
 NO_STATE = tempfile.TemporaryDirectory()
-# An agent reads a whole step after each wake, so each step stays short. Issue #545 took `start`
-# from 210 words to 230 with the reading rule, and `plan` from 186 to 226 with the discover, init, and
-# triage lines. #554, #555, and #560 took `start` to 244 words with the plain-text rule and the show
-# line, `plan` to 243 with the default batch, and `brief` to 237 with the worker's question line.
-# #607 took `brief` to 248 words: the worker asks in plain text, then ends its turn.
-# #623 took `dispatch` to 249 words with the pin record line. #632 and #638 took `start` from 242 to 247
-# words with the page size of t3_thread_read and the include of pull_request_read. #635 took `brief` to
-# 278 words with the approvals line, #631 and #633 took `verify` to 266 with the --no-pr and settle
-# lines, and #634 took `start` to 260 with the brief of lead action 7. #645 added 10 words to `start`
-# with the lead-thread rule of lead action 3. #642 took `start` to 285 words with decision start, and #611
-# took `brief` to 295 with the rule that a yes that another session passes on does not count. #639 put the
-# close-out rule after the `closeout` text, as `discover` prints the discovery brief. #666 took `start` to
-# 331 words with lead action 9 and `brief` to 327 with the project line: a lead works only in its own
-# project. #679 took `verify` to 323 words: a worker keeps its pin while an item of its task waits.
+# An agent reads a whole step after each wake, so each step stays short.
 STEP_WORD_LIMIT = 335
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
@@ -85,7 +72,6 @@ FIELDS = {
     "antigravity-skills": {"name", "description", "disable-model-invocation"},
 }
 PLUGIN_ROOT_LINE = "`<plugin-root>` is two levels above this folder."
-# #666 took the body to 312 words with the project rule.
 BODY_WORD_LIMIT = 320
 # A lead works only in its own project (#666): each skill copy and the glossary state the rule, and every
 # brief has the project line.
@@ -433,6 +419,12 @@ def words(text: str) -> str:
     return " ".join(text.split())
 
 
+def assert_word_limit(test: unittest.TestCase, name: str, text: str, limit: int) -> None:
+    """Fail when the text has more words than the limit, with the name of the text, its count, and the limit."""
+    count = len(text.split())
+    test.assertLessEqual(count, limit, f"{name} has {count} words; the limit is {limit}")
+
+
 def run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
                           cwd=NO_STATE.name, env=dict(os.environ, HOME=NO_STATE.name), check=False)
@@ -508,7 +500,7 @@ class SkillCopyTests(unittest.TestCase):
     def test_skill_starts_the_script_and_stays_short(self) -> None:
         _, body = split_skill("skills")
         self.assertIn('python3 "${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead.py" start', body)
-        self.assertLessEqual(len(body.split()), BODY_WORD_LIMIT)
+        assert_word_limit(self, "the skill body", body, BODY_WORD_LIMIT)
 
     def test_skill_runs_start_at_the_start_of_every_turn(self) -> None:
         self.assertIn("At the start of every turn, after a wake or a user message, run `start` "
@@ -596,7 +588,7 @@ class StepTests(unittest.TestCase):
         text, brief = step("discover").split("\n\n", 1)
         self.assertTrue(brief.startswith('Discovery brief:\n"'), brief)
         self.assertIn("the discovery brief below, copied exactly", words(text))
-        self.assertLessEqual(len(brief.split()), DISCOVERY_BRIEF_WORD_LIMIT)
+        assert_word_limit(self, "the discovery brief", brief, DISCOVERY_BRIEF_WORD_LIMIT)
 
     def test_no_step_tells_the_lead_to_read_issue_or_pr_text(self) -> None:
         for name in STEPS:
@@ -688,7 +680,7 @@ class StepTests(unittest.TestCase):
         # items (#639).
         text = words(step("closeout"))
         self.assertIn(CLEANUP_RULE, text)
-        self.assertLessEqual(len(CLEANUP_RULE.split()), CLOSEOUT_RULE_WORD_LIMIT)
+        assert_word_limit(self, "the close-out rule", CLEANUP_RULE, CLOSEOUT_RULE_WORD_LIMIT)
         for line in ("Ask also before you delete outside your worktree", 'the line "Ask the user your questions'):
             with self.subTest(line=line):
                 self.assertNotIn(line, text)
@@ -697,7 +689,7 @@ class StepTests(unittest.TestCase):
         # The step text ends at the first empty line; the lead state view follows it.
         for name in STEPS:
             with self.subTest(step=name):
-                self.assertLessEqual(len(step(name).split("\n\n")[0].split()), STEP_WORD_LIMIT)
+                assert_word_limit(self, f"the {name} step", step(name).split("\n\n")[0], STEP_WORD_LIMIT)
 
     def test_each_step_ends_with_real_next_steps(self) -> None:
         for name in STEPS:
