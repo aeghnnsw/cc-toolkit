@@ -216,6 +216,22 @@ class CheckTests(unittest.TestCase):
         line = self.accept(numbered(), page(question(headings), answer("6, yes")))
         self.assertIn("(the yes covers: ", line)
 
+    def test_a_yes_to_the_waiting_list_of_the_lead_accepts(self) -> None:
+        # The lead ends its message with the waiting list of t3_project_lead.py, and a wait --recommend item
+        # prints its own Recommended line, so a yes to that list can pass as an approval relay (#693).
+        # The lead script imports planning_folder.py, its sibling (#599).
+        if str(SCRIPT.parent) not in sys.path:
+            sys.path.insert(0, str(SCRIPT.parent))
+        spec = importlib.util.spec_from_file_location("lead_for_relay_test", SCRIPT.with_name("t3_project_lead.py"))
+        lead = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lead)
+        item = {"task": None, "decisions": None, "link": None, "answer_in": False}
+        state = {"items": [{**item, "number": 1, "text": "Merge the docs PR", "recommend": None},
+                           {**item, "number": 2, "text": "Triage #154", "recommend": "close #154 as not planned"}]}
+        waiting = "\n".join(lead.waiting_lines(state))
+        line = self.accept(numbered(number="2", quote="2, yes"), page(question(waiting), answer("2, yes")))
+        self.assertIn('(the yes covers: "close #154 as not planned.")', line)
+
     def test_a_comment_by_the_gh_login_after_the_yes_still_accepts(self) -> None:
         # The account that gh uses is the user's own (#693).
         self.accept(relay(), page(answer(SELF_CONTAINED)), facts(events=[("commented", AFTER, "me")]))

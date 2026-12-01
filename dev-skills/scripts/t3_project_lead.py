@@ -322,9 +322,9 @@ lines with t3_thread_send:
   question: <itemId of the numbered message that the user answered>
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-Give each of your own numbered items a line 'Recommended: <action> <target>',
-with the full head SHA for a PR. When a worker's brief lacks the approval
-relay line, ask the user to type the yes in that thread.
+Add each of your own decisions with wait --recommend '<action> <target>', with
+the full head SHA for a PR. When a worker's brief lacks the approval relay
+line, ask the user to type the yes in that thread.
 Next: t3_project_lead.py report.
 """,
     "flag": """
@@ -1666,8 +1666,9 @@ def with_period(value: str) -> str:
     return value if value.endswith((".", "?", "!")) else value + "."
 
 
-def item_text(item: dict) -> str:
-    """Return a waiting item without its number. An --answer-in item starts with its worker link (#611)."""
+def item_text(item: dict, recommend: bool = True) -> str:
+    """Return a waiting item without its number. An --answer-in item starts with its worker link (#611).
+    recommend=False leaves out the recommendation, which the waiting list prints on its own line."""
     answer_in = item.get("answer_in")
     if answer_in:
         line = f"In {thread_link(item['link'], 'worker thread')}: "
@@ -1676,8 +1677,8 @@ def item_text(item: dict) -> str:
     line += with_period(item["text"])
     if item["decisions"] and not item["text"].endswith(("decision", "decisions")):
         line += f" Decisions: {item['decisions']}."
-    if item["recommend"]:
-        line += f" Lead recommends: {with_period(item['recommend'])}"
+    if item["recommend"] and recommend:
+        line += f" Recommended: {with_period(item['recommend'])}"
     if item["link"] and not answer_in:
         label = f"{item['task']} thread" if item["task"] else "thread"
         line += f" {thread_link(item['link'], label)}"
@@ -1693,12 +1694,26 @@ def waiting_lines(state: dict) -> list[str]:
     """
     items = [item for item in state["items"] if not item.get("answer_in")]
     typed = [item for item in state["items"] if item.get("answer_in")]
-    lines = [f"Waiting on you ({len(items)}):"] + [f"- {item['number']}: {item_text(item)}" for item in items]
+    lines = [f"Waiting on you ({len(items)}):"]
+    for item in items:
+        lines += waiting_item_lines(f"- {item['number']}: ", item)
     if not typed:
         return lines if items else ["Waiting on you: nothing."]
-    return (lines + [""] if items else []) + [
+    lines = (lines + [""] if items else []) + [
         f"Type in that thread ({len(typed)}): write each answer in the linked worker thread, not here. A yes "
-        "written here does not reach the worker."] + [f"- {item_text(item)}" for item in typed]
+        "written here does not reach the worker."]
+    for item in typed:
+        lines += waiting_item_lines("- ", item)
+    return lines
+
+
+def waiting_item_lines(bullet: str, item: dict) -> list[str]:
+    """Return the bullet line of a waiting item and, for a recommendation, a Recommended line below it: an
+    approval relay cites the Recommended line of the decision that the user answered (#693)."""
+    lines = [bullet + item_text(item, recommend=False)]
+    if item["recommend"]:
+        lines.append(f"  Recommended: {with_period(item['recommend'])}")
+    return lines
 
 
 def task_line(task: dict, now: datetime.datetime) -> str:

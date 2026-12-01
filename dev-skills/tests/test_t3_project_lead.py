@@ -317,8 +317,8 @@ REQUIRED = {
                "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
                "t3_thread_send: Approval relay",
                # The check reads the decision that the user answered only from its Recommended line (#693).
-               "Give each of your own numbered items a line 'Recommended: <action> <target>', with the full head "
-               "SHA for a PR.",
+               "Add each of your own decisions with wait --recommend '<action> <target>', with the full head SHA "
+               "for a PR.",
                # A worker started before #693 has no approval relay line in its brief.
                "When a worker's brief lacks the approval relay line, ask the user to type the yes in that "
                "thread."],

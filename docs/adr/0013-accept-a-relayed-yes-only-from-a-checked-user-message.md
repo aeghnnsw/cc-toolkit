@@ -137,7 +137,9 @@ Decisions:
 9. **Reports mark one recommended option.** The report line of the brief and
    the close-out rule ask for a line `Recommended: <action> <target>` for
    each decision that waits on the user, with the full head SHA for a PR.
-   The `answer` step asks the same line for each numbered item of the lead.
+   The lead adds each of its own decisions with
+   `wait --recommend '<action> <target>'`, and its waiting list prints the
+   recommendation as a Recommended line below the item.
    The close-out rule files proposal issues only after the user's yes, so a
    lead brief needs no "do not file".
 
