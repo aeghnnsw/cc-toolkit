@@ -111,6 +111,13 @@ provider instance (issue #680). A worker link is the T3 link that `delegate_task
 as a plugin, in one merge order, and `task later` moves a PR to its end (issue
 #660): only the first PR rebases and merges, so the others do not rebase and
 start CI again after each merge.
+
+`tiers` prints the user's provider tiers, one file under the home folder that
+every lead reads, and `tiers set` replaces it (issue #682). `dispatch` and
+`flag` print the tiers after their text: a new worker, and a worker at a usage
+limit, get the first instance in tier order that has not hit its limit, and the
+lead runs outside tier 1. Without a tiers file, `dispatch` keeps the lead's own
+provider instance and model.
 """
 
 from __future__ import annotations
@@ -215,9 +222,9 @@ also while other workers run; do not wait for the rest of its batch. A due
 line names each task that is ready to start.
 Start no second worker for work that already runs: check t3_thread_list with
 includeSubagents, and pull_request_list.
-Start each worker with delegate_task, isolation "worktree", and no role. Start
-every task this way, research and review tasks included. Never use your host's
-native subagent tool.
+Start each worker with delegate_task, isolation "worktree", and no role. Choose
+its provider instance as the tiers lines below say. Start every task this way,
+research and review tasks included. Never use your host's native subagent tool.
 Write the brief as t3_project_lead.py brief says, with its quoted lines copied
 exactly. Then add the task, its success criteria, the outcome the user named,
 and your decisions. For a scientific task, give the issue link, not the content.
@@ -303,12 +310,15 @@ dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names.
 Otherwise, or after a second flag, the task waits on the user.
 A usage limit is no flag: a failed worker whose message says "You've hit your
-... limit" (Claude Code). Move the worker thread to another provider instance
-of the same driverKind in orchestrator_capabilities: t3_thread_configure with
-modelSelection instanceId and the same model. Then resume it with
-t3_thread_send. When no other instance is free, wait for the reset that the
-message names, then resume the worker. When your own thread hits the limit,
-wait for its reset too: nothing can move it.
+... limit" (Claude Code). Move the worker to the first instance of the tiers
+lines below that has not hit its limit; without a tiers file, to another
+provider instance of the same driverKind in orchestrator_capabilities, with the
+same model. In the same driverKind, move the worker thread: t3_thread_configure
+with modelSelection instanceId, model, and options. Then resume it with
+t3_thread_send. For another driverKind, start a new worker as above, with that
+target and line 1 in the form of its host. When no other instance is free, wait
+for the reset that the message names, then resume the worker. When your own
+thread hits the limit, wait for its reset too: nothing can move it.
 Next: t3_project_lead.py report.
 """,
     "verify": """
@@ -472,6 +482,16 @@ REBASE_CHECKS = ("After a rebase that changes only versions and changelog entrie
 # What task start and task add --kind closeout say about a batch that is not done (#644).
 OPEN_BATCH = "batch {} still has tasks that are not verified or cancelled"
 KINDS = ("work", "check", "closeout")
+# The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
+# delegate_task targets in a fixed order; the first two keys are required.
+TIERS_FILE = os.path.join(".config", "cc-toolkit", "t3-project-lead", "tiers.json")
+TARGET_KEYS = ("providerInstanceId", "model", "options")
+# A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
+# tier 1. The script cannot read the lead's instance; the lead reads it.
+TIERS_RULE = ("Give each new worker the target of the first instance in tier order that has not hit its usage "
+              "limit: its providerInstanceId, model, and options. Your own thread runs outside tier 1: read its "
+              "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
+              "that one usage limit can then stop you and your workers.")
 
 PLANNED, PAUSED, RUNNING, PR_OPEN, MERGED = "planned", "paused", "running", "pr-open", "merged"
 VERIFIED, CLOSED_OUT, SETTLED, CANCELLED = "verified", "closed-out", "settled", "cancelled"
@@ -633,12 +653,18 @@ def load(folder: str) -> dict:
 
 
 def save(folder: str, state: dict) -> None:
-    descriptor, temporary = tempfile.mkstemp(dir=folder, prefix=".state.", suffix=".tmp")
+    write_json(os.path.join(folder, STATE_FILE), state)
+
+
+def write_json(path: str, data: dict) -> None:
+    """Replace the JSON file at `path` in one step."""
+    folder, name = os.path.split(path)
+    descriptor, temporary = tempfile.mkstemp(dir=folder, prefix=f".{os.path.splitext(name)[0]}.", suffix=".tmp")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(state, handle, indent=1)
+            json.dump(data, handle, indent=1)
             handle.write("\n")
-        os.replace(temporary, os.path.join(folder, STATE_FILE))
+        os.replace(temporary, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temporary)
@@ -1883,12 +1909,14 @@ def print_step(name: str, steps: bool = False) -> None:
     if name == "closeout":
         print()
         print(CLOSEOUT_RULE)
-    if name == "dispatch":
-        # dispatch only adds the failed start line (#602); a lead state that it cannot read is for start.
+    if name in ("dispatch", "flag"):
+        # dispatch adds the failed start line (#602); a lead state that it cannot read is for start. Both add
+        # the user's provider tiers (#682).
         failed = failed_start_lines(state) if state is not None else []
-        if failed:
-            print()
-            print("\n".join(failed))
+        for lines in (failed, step_tiers_lines()):
+            if lines:
+                print()
+                print("\n".join(lines))
         return
     if name not in ("start", "report", "closeout"):
         return
@@ -1946,6 +1974,91 @@ def lookup_lines(top: str) -> list[str]:
         return [init]
     return [f"No lead state in {top}. Lead states in other worktrees of this repository:", *others,
             f"{CONTINUE} Do not run init here."]
+
+
+# Provider tiers.
+
+def tiers_file() -> str:
+    """Return the path of the user's tiers file, which every lead reads (#682)."""
+    return os.path.join(os.path.expanduser("~"), TIERS_FILE)
+
+
+def check_tiers(tiers) -> list:
+    """Return `tiers` when it is a non-empty list of tiers, and each tier a non-empty list of delegate_task
+    targets with no instance in two targets; else raise Refused."""
+    if not isinstance(tiers, list) or not tiers:
+        raise Refused("the tiers must be a non-empty JSON list of tiers")
+    seen = set()
+    for number, tier in enumerate(tiers, 1):
+        if not isinstance(tier, list) or not tier or not all(isinstance(target, dict) for target in tier):
+            raise Refused(f"tier {number} must be a non-empty list of JSON objects")
+        for target in tier:
+            unknown = sorted(set(target) - set(TARGET_KEYS))
+            if unknown:
+                raise Refused(f"tier {number} has the unknown key {', '.join(unknown)}; a target has "
+                              f"{', '.join(TARGET_KEYS)}")
+            for key in TARGET_KEYS[:2]:
+                if not isinstance(target.get(key), str) or not target[key].strip():
+                    raise Refused(f"each target of tier {number} needs {key}, a non-empty string")
+            options = target.get("options", {})
+            if not isinstance(options, dict) or not all(isinstance(value, (str, bool)) for value in options.values()):
+                raise Refused(f"the options of tier {number} must be an object of string or boolean values")
+            if target["providerInstanceId"] in seen:
+                raise Refused(f"{target['providerInstanceId']} is in two targets")
+            seen.add(target["providerInstanceId"])
+    return tiers
+
+
+def load_tiers() -> list | None:
+    """Return the tiers of the user's tiers file, or None when there is no file. Raise Refused when the file
+    cannot be read or is not a tiers file."""
+    path = tiers_file()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise Refused(f"cannot read the tiers file {path}: {error}") from None
+    try:
+        return check_tiers(data.get("tiers") if isinstance(data, dict) else None)
+    except Refused as error:
+        raise Refused(f"the tiers file {path} is not valid: {error}") from None
+
+
+def tiers_lines(tiers: list | None) -> list[str]:
+    """Return the tiers lines that tiers, dispatch, and flag print."""
+    if tiers is None:
+        return [f"No tiers file at {tiers_file()}: dispatch starts each worker on your own provider instance "
+                "and model."]
+    return ([f"Tiers file: {tiers_file()}"]
+            + [f"Tier {number}: {'; '.join(json.dumps(target) for target in tier)}"
+               for number, tier in enumerate(tiers, 1)]
+            + [TIERS_RULE])
+
+
+def step_tiers_lines() -> list[str]:
+    """Return the tiers lines after the dispatch or flag text. A file that cannot be read does not stop the step."""
+    try:
+        return tiers_lines(load_tiers())
+    except Refused as error:
+        return [f"Tiers: {error}. Until the user fixes it, dispatch starts each worker on your own provider "
+                "instance and model."]
+
+
+def cmd_tiers(args) -> str:
+    if args.action == "set":
+        try:
+            tiers = check_tiers(json.loads(args.tiers))
+        except ValueError as error:
+            raise Refused(f"the tiers are not JSON: {error}") from None
+        path = tiers_file()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            write_json(path, {"tiers": tiers})
+        except OSError as error:
+            raise Refused(f"cannot write the tiers file {path}: {error}") from None
+    return "\n".join(tiers_lines(load_tiers()))
 
 
 # Arguments.
@@ -2050,6 +2163,12 @@ def parser() -> argparse.ArgumentParser:
     decision.add_parser("start", help="set the number of the next decision ID, such as 76 for D76").add_argument(
         "number", type=int)
     decision.add_parser("drop", help="drop a decision by its ID").add_argument("id")
+
+    tiers = commands.add_parser("tiers", help="print the user's provider tiers, which dispatch and flag print")
+    tiers_actions = tiers.add_subparsers(dest="action")
+    tiers_actions.add_parser("set", help="replace the user's tiers file, after the user agrees").add_argument(
+        "tiers", help='a JSON list of tiers; a tier is a list of targets such as {"providerInstanceId": '
+                      '"claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}')
     return root
 
 
@@ -2067,6 +2186,8 @@ def main(argv: list[str] | None = None) -> int:
             print(cmd_takeover(args))
         elif args.command == "unmark":
             print(cmd_unmark(args))
+        elif args.command == "tiers":
+            print(cmd_tiers(args))
         elif args.command in ("show", "waiting"):
             folder = require_lead()
             state = load(folder)

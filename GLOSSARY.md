@@ -312,6 +312,14 @@ yet, that waits on the user for no item, and whose batch close-out has not
 started. It never reuses a settled worker.
 _Avoid_: Subagent
 
+**Provider tier**:
+An ordered group of provider instances in the user's tiers file, each with a
+model and options. A project lead starts each worker on the first instance,
+in tier order, that has not hit its usage limit. The lead's own thread runs
+outside the first tier, so that one usage limit cannot stop it and its
+workers together.
+_Avoid_: Provider pool
+
 **Brief**:
 The prompt that starts a worker: a line that loads a skill, the task, its
 success criteria, the lead's decisions, a budget, and the form of the worker's
