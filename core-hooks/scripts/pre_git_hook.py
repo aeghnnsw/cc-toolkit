@@ -45,16 +45,21 @@ ATTRIBUTION_PATTERNS = [
     # line; a later trailer reaches no text that the first one misses. A
     # search from every trailer would read the rest of the line again from
     # each one, which is quadratic (#280). `(?:(?!X)[^\n])*` cannot pass the
-    # first X. It needs no atomic group, which Python 3.11 added.
-    r'(?m)^(?:(?!' + CO_AUTHOR_TRAILER + r')[^\n])*' + CO_AUTHOR_TRAILER
-    + r'[^\n]*(?:Claude|Codex|Anthropic|OpenAI)\b',
+    # first X. It needs no atomic group, which Python 3.11 added. The block
+    # message names the `shown` group, from the trailer word on (#687).
+    r'(?m)^(?:(?!' + CO_AUTHOR_TRAILER + r')[^\n])*(?P<shown>' + CO_AUTHOR_TRAILER
+    + r'[^\n]*?(?:Claude|Codex|Anthropic|OpenAI)\b)',
     # Attribution links and addresses.
     r'claude\.ai/code',
     r'claude\.com/claude-code',
     r'noreply@anthropic\.com',
-    r'openai\.com/codex',
+    # The host is `openai.com` or `www.openai.com`. A docs URL on another
+    # subdomain, such as `developers.openai.com/codex/hooks`, passes (#687).
+    r'(?<![\w.-])(?:www\.)?openai\.com/codex',
     r'noreply@openai\.com',
 ]
+# The most characters of the matched text that a block message names.
+MAX_SHOWN_CHARS = 200
 
 # gh subcommands whose text can carry attribution: a PR or issue body or
 # comment, or the squash commit message of `gh pr merge` (#455).
@@ -717,6 +722,24 @@ def payload_cwd(input_data):
     return cwd if isinstance(cwd, str) and cwd else os.getcwd()
 
 
+def find_attribution(texts):
+    """Return the attribution text of the first pattern that one of `texts`
+    matches, or None.
+
+    The text is the `shown` group of the pattern, or else the whole match,
+    cut at MAX_SHOWN_CHARS characters (#687).
+    """
+    for pattern in ATTRIBUTION_PATTERNS:
+        for text in texts:
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                shown = match.groupdict().get('shown') or match.group(0)
+                if len(shown) > MAX_SHOWN_CHARS:
+                    shown = shown[:MAX_SHOWN_CHARS] + '...'
+                return shown
+    return None
+
+
 def check_branch_names(command):
     """Inspect every sub-command for a branch being created.
 
@@ -786,15 +809,14 @@ def main():
                 texts.append(text)
                 if kind in ('pr create', 'pr edit'):
                     pull_request_texts.append(text)
-        if is_contribution_cmd:
-            for pattern in ATTRIBUTION_PATTERNS:
-                if any(re.search(pattern, text, re.IGNORECASE) for text in texts):
-                    block(
-                        "AI tool attribution detected in git operation. "
-                        "Remove AI contribution messages from commit messages, "
-                        "issues, and PR descriptions/comments.",
-                        host,
-                    )
+        attribution = find_attribution(texts) if is_contribution_cmd else None
+        if attribution:
+            block(
+                f"AI tool attribution detected in git operation: '{attribution}'. "
+                "Remove AI contribution messages from commit messages, "
+                "issues, and PR descriptions/comments.",
+                host,
+            )
 
         if any(kind in ('pr create', 'pr edit') for _, kind in contributions) and any(
             TEST_PLAN_HEADING_RE.search(text) for text in pull_request_texts
