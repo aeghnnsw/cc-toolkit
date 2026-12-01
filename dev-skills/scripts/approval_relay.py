@@ -52,19 +52,28 @@ Procedure:
 9. On REFUSE, or when a host gate refuses the step, ask the user in your own
    thread.
 
-Accepted forms of the user's message. Case, curly quotes, extra spaces, and a
-final . or ! do not count. #<n> can also be the URL of the issue or PR in
-this repository.
+Accepted forms of the user's message. Case, curly quotes, spaces, * and `
+marks, and a final . or ! do not count. #<n> can also be the URL of the
+issue or PR in this repository.
 - Without a question, the whole message, after an optional "yes, " or
   "please ": close #<n>, close #<n> as not planned, close #<n> as completed,
   or reopen #<n> for an issue; close #<n> at <head> or merge #<n> at <head>
   for a PR.
-- With a question: a part "<N> yes" for the decision, such as "6, yes",
-  "6: ok", or "Q6 yes", where each other part starts with its own decision
-  number; "yes, go with recommended"; or a plain yes when the question has
-  one decision. The decision needs one line "Recommended: <action> <target>",
-  with the full head SHA for a PR. A label, a comment, or a follow-up issue
-  needs a question.
+- With a question: "yes, go with recommended"; a plain yes when the question
+  has one decision; or one part for each answered decision, such as "6, yes",
+  "6: recommended", or "5: no". Each part starts with a decision number of
+  the question, and is yes, no, skip, later, or recommended.
+A decision runs from its numbered line to the next one or to a blank line.
+Its text names the action word and the target. For a plain yes, its text has
+no "?" and no word such as "not", "unless", or "wait". It has one
+Recommended line in one of these forms:
+  Recommended: close #<n>[ as not planned| as completed]; at <head> for a PR
+  Recommended: reopen #<n>
+  Recommended: merge #<n> at <head>
+  Recommended: label #<n> <label>[, <label>]
+  Recommended: comment on #<n>[: <body>]
+  Recommended: file a follow-up issue[ for <subject>]
+A label, a comment, or a follow-up issue needs a question.
 Any other wording, or a later user message in the source thread, makes the
 script refuse. Then ask the user directly.
 
@@ -93,24 +102,19 @@ FIRST_LINE = "Approval relay"
 TARGET = re.compile(r"#(\d+)")
 HEAD = re.compile(r"[0-9a-fA-F]{40}")
 
-# Normalized text: straight quotes, lowercase, one space between words, and no final run of . or ! on a line.
-STRAIGHT_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
-SPACE_RUN = re.compile(r"[ \t]+")
+# Normalized text: straight quotes, no zero-width character and no * or ` mark, lowercase, one space for each run
+# of spaces, also no-break and thin spaces, and no final run of . or ! on a line.
+CHARACTER_MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "*": None, "`": None,
+                               "\u200b": None, "\u200c": None, "\u200d": None, "\ufeff": None})
+SPACE_RUN = re.compile(r"\s+")
 FINAL_MARKS = re.compile(r"[.!]+$")
-# Characters of Markdown emphasis and code that a Recommended line may hold.
-MARKUP = re.compile(r"[*_`]")
 # A SHA in normalized text; a longer run of hex digits is no SHA of the head either.
 SHA_RUN = re.compile(r"[0-9a-f]{40,}")
 
-# The words of the user's yes, in normalized text (#693).
+# The replies of the user, in normalized text (#693).
 YES = re.compile(r"yes|y|yep|ok|okay|approve|approved|agree|agreed|lgtm|sure|go ahead|do it")
-# A target: #N, or the URL of an issue or PR. The check compares the owner/name of the URL with the current one.
-REF = r"(?:#(?P<number>\d+)|https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?:issues|pull)/(?P<url_number>\d+))\b"
-# A self-contained yes: the whole message, such as "yes, close #154 as not planned".
-YES_START = r"(?:(?:yes|ok|okay)[,.!]? )?(?:please )?"
-# The words after the target of each self-contained form; the form of a PR target ends with the head.
-SELF_CONTAINED_DETAIL = {"close": r"(?: as (?:not planned|completed))?", "reopen": "", "merge": ""}
-AT_HEAD = r" at [0-9a-f]{40}"
+NO = re.compile(r"no|n|nope|skip|later|not now")
+RECOMMENDED_REPLY = re.compile(r"(?:yes[,.]? )?(?:go with )?(?:the )?recommended")
 # A reply that takes the Recommended line of each decision, such as "yes, go with recommended".
 BLANKET_YES = re.compile(r"(?:(?:yes|ok|okay)[,.!]? )?(?:go with|accept|approve|take) (?:all )?(?:the )?recommended"
                          r"(?: options?| ones)?|(?:yes[,.!]? )?all recommended")
@@ -118,30 +122,38 @@ BLANKET_YES = re.compile(r"(?:(?:yes|ok|okay)[,.!]? )?(?:go with|accept|approve|
 DECISION_NUMBER = r"(?:q|item |decision )?\d+\b"
 PART_BREAK = re.compile(rf"[,;] ?(?={DECISION_NUMBER})")
 PART = re.compile(r"(?:q|item |decision )?(\d+) ?[.:),-]? ?(.*)")
-# Words of a part that can speak of every decision, so a part of another decision must not hold them.
-EVERY_DECISION = re.compile(r"recommend|\ball\b")
-# A decision number in an answer, such as 6, Q6, item 6, or decision 6, but not #6, v6, or 1.5.
-NUMBER_TOKEN = re.compile(r"(?<![#\w.])(?:Q|item\s*|decision\s*)?(\d+)(?![\w]|\.\d)", re.IGNORECASE)
+
+# A target: #N, or the URL of an issue or PR, with an optional final /. The check compares the owner/name of the
+# URL with the current one.
+REF = (r"(?:(?<![\w/.-])#(?P<number>\d+)\b"
+       r"|https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?:issues|pull)/(?P<url_number>\d+)(?:/|\b))")
+# The exact forms of an action on its target, in normalized text: the whole self-contained message after
+# YES_START, or the whole text of a Recommended line after "Recommended:" (#693).
+YES_START = r"(?:(?:yes|ok|okay)[,.!]? )?(?:please )?"
+SELF_CONTAINED_ACTIONS = ("close", "reopen", "merge")
+CLOSE_REASON_FORM = r"(?: as (?:not planned|completed))?"
+AT_HEAD = r" at [0-9a-f]{40}"
+LABELS = r" [\w:./-]+(?:, ?[\w:./-]+)*"
+COMMENT_BODY = r"(?:: .+)?"
+# The worker writes the follow-up issue, so the check does not read its subject.
+FILE_FORM = r"(?:file|create) (?:a |an )?(?:new |follow-up )?issue(?:(?::| for| about| on| to) .+)?"
 
 # The first line of a numbered decision of the question, with leading Markdown, such as a heading, or a marker emoji.
 MARKS = "\\s>*_\\-❓➡️"
 ENTRY = re.compile(rf"^[{MARKS}]*(?:#{{1,6}}\s+[{MARKS}]*)?(?:\*\*)?(?:Q|Item\s+|Decision\s+)?(\d+)(?:\*\*)?\s*"
                    r"(?:[.):]|\s[-–—])", re.IGNORECASE)
 RECOMMENDED_LINE = re.compile(rf"^[{MARKS}]*recommended[*_]*\s*:[*_]*\s*(.*)$", re.IGNORECASE)
-# The exact forms of a Recommended line after "Recommended:". Label, close, reopen, and merge share one form: the
-# action word, an optional "on", the target, and the agent's words after it.
-TARGET_LINE = rf"(?: on)? {REF}(?P<detail>.*)"
-COMMENT_LINE = re.compile(rf"comment on {REF}(?:: .*)?")
-FILE_LINE = re.compile(r"(?:file|create) (?P<detail>.*\bissues?\b.*)")
-# The agent's words after the target in a Recommended line hold no negation, condition, or word against the
-# action. "not planned" is GitHub's close reason, no negation.
+# A line that starts like a numbered item, such as "(2) Reopen #150?", also when ENTRY does not match it.
+NUMBERED_LIKE = re.compile(r"^\W*[(\[]?\d+[)\].:]")
+# The text of a decision names the action word of the relay; for a follow-up issue, it also names an issue.
+ACTION_WORD = {"file": re.compile(r"\b(?:file|create)\b")}
+ISSUE_WORD = re.compile(r"\bissues?\b")
+# A plain yes answers the text of the decision, so that text has no question mark and no negation, condition, or
+# word against the action. "not planned" is GitHub's close reason, no negation.
 DOUBT_WORDS = re.compile(r"\b(?:no|not|don[’']?t|do not|never|wait(?:s|ed|ing)?|hold(?:s|ing)?"
                          r"|stop(?:s|ped|ping)?|cancel(?:s|ed|led|ing|ling)?|but|except|unless|only if|instead"
                          r"|reject(?:s|ed|ing)?|refus(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|against)\b", re.IGNORECASE)
-CLOSE_REASON = " as not planned"
-SECOND_OPTION = re.compile(r"\bor\b")
-# Any reference to an issue or PR: #N, owner/repo#N, or the path of its URL.
-ANY_REFERENCE = re.compile(r"#\d|/(?:issues|pull|pulls)/\d")
+CLOSE_REASON = "as not planned"
 REPOSITORY = re.compile(r"[\w.-]+/[\w.-]+")
 
 TIMELINE_JQ = ('.[] | [.event, (.created_at // .submitted_at // ""), ((.actor // .user // {}).login // "")] '
@@ -248,43 +260,64 @@ def is_word_for_word(quote: str, text: str) -> bool:
 # The words of the yes.
 
 def normalized_lines(text: str) -> list[str]:
-    """Return the lines of a text with straight quotes, in lowercase, with one space between words, without
-    empty lines, and each without a final run of . or !."""
-    lines = (SPACE_RUN.sub(" ", line.strip()) for line in text.translate(STRAIGHT_QUOTES).lower().splitlines())
+    """Return the lines of a text with straight quotes, without zero-width characters and * or ` marks, in
+    lowercase, with one space between words, without empty lines, and each without a final run of . or !."""
+    lines = (SPACE_RUN.sub(" ", line).strip() for line in text.translate(CHARACTER_MAP).lower().splitlines())
     return [FINAL_MARKS.sub("", line) for line in lines if line]
+
+
+def agent_words(text: str) -> str:
+    """Return an agent's text normalized on one line, also without _ marks of Markdown emphasis."""
+    return " ".join(normalized_lines(text.replace("_", "")))
 
 
 def is_yes(text: str) -> bool:
     return YES.fullmatch(text) is not None
 
 
-def number_tokens(text: str) -> set[int]:
-    return {int(number) for number in NUMBER_TOKEN.findall(text)}
-
-
 def decisions(text: str) -> list[tuple[int, str]]:
-    """Return the numbered decisions of a question: each runs from its numbered line to the next one."""
+    """Return the numbered decisions of a question: each runs from its numbered line to the next one, or to a
+    blank line."""
     found: list = []
+    open_decision = False
     for line in text.splitlines():
         numbered = ENTRY.match(line)
         if numbered:
             found.append((int(numbered.group(1)), [line]))
-        elif found:
+            open_decision = True
+        elif not line.strip():
+            open_decision = False
+        elif open_decision:
             found[-1][1].append(line)
     return [(number, "\n".join(lines)) for number, lines in found]
+
+
+def has_one_decision(question_text: str) -> bool:
+    """Return whether the question holds one numbered decision, one Recommended line, and no other line that
+    starts like a numbered item."""
+    lines = question_text.splitlines()
+    return (len(decisions(question_text)) == 1
+            and sum(1 for line in lines if RECOMMENDED_LINE.match(line)) == 1
+            and not any(NUMBERED_LIKE.match(line) and not ENTRY.match(line) for line in lines))
 
 
 def ambiguous(detail: str) -> Refusal:
     return Refusal("ambiguous", detail)
 
 
+def named_number(matched: re.Match, repo: str | None) -> int | None:
+    """Return the issue or PR number that a matched target names, or None for a URL of another repository."""
+    if matched.group("number"):
+        return int(matched.group("number"))
+    if repo and matched.group("repo") == repo.lower():
+        return int(matched.group("url_number"))
+    return None
+
+
 def check_target(matched: re.Match, number: int, repo: str | None, where: str) -> None:
     """Refuse when the target of a matched form is of another repository, or is not issue or PR #number."""
-    if matched.group("number"):
-        named = int(matched.group("number"))
-    elif repo and matched.group("repo") == repo.lower():
-        named = int(matched.group("url_number"))
-    else:
+    named = named_number(matched, repo)
+    if named is None:
         raise ambiguous(f"{where} names a repository other than {repo or 'the current one'}.")
     if named != number:
         raise ambiguous(f"{where} names #{named}, not #{number}.")
@@ -299,54 +332,85 @@ def check_head(words: str, head: str, where: str) -> None:
         raise ambiguous(f"{where} does not name head {head}.")
 
 
-def answers_decision(lines: list[str], decision: int, count: int) -> bool:
-    """Return whether the user's normalized lines say yes to `decision` of a question with `count` decisions:
-    a blanket "go with recommended", a plain yes to one decision, or a part "<decision> yes"."""
-    if len(lines) == 1 and (BLANKET_YES.fullmatch(lines[0]) or (count == 1 and is_yes(lines[0]))):
-        return True
-    parts = [PART.fullmatch(FINAL_MARKS.sub("", part)) for line in lines for part in PART_BREAK.split(line)]
-    if not all(parts):
-        return False
-    own = [part.group(2) for part in parts if int(part.group(1)) == decision]
-    others = [part.group(0) for part in parts if int(part.group(1)) != decision]
-    return (len(own) == 1 and is_yes(own[0])
-            and not any(decision in number_tokens(part) or EVERY_DECISION.search(part) for part in others))
+def exact_form(action: str, head: str) -> str:
+    """Return the regular expression of the exact form of the action on its target, with the head for a PR."""
+    if action == "file":
+        return FILE_FORM
+    tail = {"close": CLOSE_REASON_FORM + (AT_HEAD if head else ""), "reopen": "", "merge": AT_HEAD,
+            "label": LABELS, "comment": COMMENT_BODY}[action]
+    return ("comment on " if action == "comment" else f"{action} ") + REF + tail
+
+
+def reply_kind(text: str) -> str | None:
+    """Return the kind of a normalized reply to one decision: "plain" yes, "recommended", "no", or None."""
+    if is_yes(text):
+        return "plain"
+    if RECOMMENDED_REPLY.fullmatch(text):
+        return "recommended"
+    if NO.fullmatch(text):
+        return "no"
+    return None
+
+
+def yes_kind(lines: list[str], decision: int, question_text: str) -> str | None:
+    """Return how the user's normalized lines say yes to `decision`: "plain" for a plain yes, "recommended" for a
+    reply that takes the Recommended line, or None when they are no exact yes to it."""
+    if len(lines) == 1 and BLANKET_YES.fullmatch(lines[0]):
+        return "recommended"
+    if len(lines) == 1 and is_yes(lines[0]):
+        return "plain" if has_one_decision(question_text) else None
+    numbers = {number for number, _ in decisions(question_text)}
+    replies = []
+    for line in lines:
+        for text in PART_BREAK.split(line):
+            part = PART.fullmatch(FINAL_MARKS.sub("", text))
+            if part is None or int(part.group(1)) not in numbers or reply_kind(part.group(2)) is None:
+                return None
+            replies.append((int(part.group(1)), reply_kind(part.group(2))))
+    own = [kind for number, kind in replies if number == decision]
+    return own[0] if len(own) == 1 and own[0] != "no" else None
 
 
 def recommended_line(question_text: str, decision: int) -> tuple[str, str]:
-    """Return the Recommended line of `decision`, as written and normalized without Markdown. Refuse unless the
-    decision has exactly one such line."""
+    """Return the text of the Recommended line of `decision` as written, and the other text of the decision.
+    Refuse unless the decision has exactly one such line."""
     matching = [text for number, text in decisions(question_text) if number == decision]
     if len(matching) != 1:
         raise ambiguous(f"The question has {len(matching)} decisions numbered {decision}.")
-    found = [line.group(1) for line in map(RECOMMENDED_LINE.match, matching[0].splitlines()) if line]
+    lines = matching[0].splitlines()
+    found = [index for index, line in enumerate(lines) if RECOMMENDED_LINE.match(line)]
     if not found:
         raise ambiguous(f"Decision {decision} has no Recommended line.")
     if len(found) > 1:
         raise ambiguous(f"Decision {decision} has {len(found)} Recommended lines.")
-    written = " ".join(found[0].split())
-    return written, " ".join(normalized_lines(MARKUP.sub("", written)))
+    written = " ".join(RECOMMENDED_LINE.match(lines[found[0]]).group(1).split())
+    return written, "\n".join(lines[:found[0]] + lines[found[0] + 1:])
 
 
-def agent_text_problem(words: str) -> str | None:
-    """Return what makes the agent's normalized words after the target unclear, or None."""
-    words = words.replace(CLOSE_REASON, " ", 1)
-    if DOUBT_WORDS.search(words):
-        return "a negation, a condition, or a word against the action"
-    if SECOND_OPTION.search(words) or "?" in words:
-        return "a second option or a question"
-    if ANY_REFERENCE.search(words):
-        return "another target"
-    return None
+def check_decision_text(text: str, action: str, number: int | None, repo: str | None, plain: bool,
+                        decision: int) -> None:
+    """Refuse when the text of a decision does not name the action word and the target of the relay, or, for a
+    plain yes, asks a question or holds a doubt word (#693)."""
+    words = agent_words(text)
+    where = f"The text of decision {decision}"
+    if not ACTION_WORD.get(action, re.compile(rf"\b{action}\b")).search(words):
+        raise ambiguous(f"{where} does not name the action {action}.")
+    if action == "file" and not ISSUE_WORD.search(words):
+        raise ambiguous(f"{where} does not name an issue.")
+    if number is not None and number not in {named_number(matched, repo) for matched in re.finditer(REF, words)}:
+        raise ambiguous(f"{where} does not name #{number}.")
+    rest = words.replace(CLOSE_REASON, " ", 1)
+    if plain and ("?" in rest or DOUBT_WORDS.search(rest)):
+        raise ambiguous(f"{where} asks a question or holds a doubt word, so a plain yes may answer the question, "
+                        "not the Recommended line.")
 
 
 def self_contained_words(action: str, number: int, head: str, text: str, repo: str | None) -> str:
     """Return the user's message when it is the exact self-contained form of the action on the target."""
-    if action not in SELF_CONTAINED_DETAIL:
+    if action not in SELF_CONTAINED_ACTIONS:
         raise ambiguous(f"A {action} needs a numbered question whose decision has a Recommended line.")
-    form = re.compile(YES_START + action + " " + REF + SELF_CONTAINED_DETAIL[action] + (AT_HEAD if head else ""))
     lines = normalized_lines(text)
-    matched = form.fullmatch(lines[0]) if len(lines) == 1 else None
+    matched = re.fullmatch(YES_START + exact_form(action, head), lines[0]) if len(lines) == 1 else None
     if matched is None:
         raise ambiguous(f"The user's message is not an exact form of a {action}"
                         f"{' at the head' if head else ''}: {shorten(text)!r}.")
@@ -357,28 +421,23 @@ def self_contained_words(action: str, number: int, head: str, text: str, repo: s
 
 def recommended_words(action: str, number: int | None, head: str, text: str, question_text: str, decision: int,
                       repo: str | None) -> str:
-    """Return the Recommended line of the decision when the user's message is an exact yes to it, and the line
-    is the exact form of the action on the target."""
-    if not answers_decision(normalized_lines(text), decision, len(decisions(question_text))):
+    """Return the Recommended line of the decision when the user's message is an exact yes to it, the line is
+    the exact form of the action on the target, and the text of the decision names them."""
+    kind = yes_kind(normalized_lines(text), decision, question_text)
+    if kind is None:
         raise ambiguous(f"The user's message is not an exact yes to decision {decision}: {shorten(text)!r}.")
-    written, line = recommended_line(question_text, decision)
+    written, decision_text = recommended_line(question_text, decision)
+    line = agent_words(written)
     where = f"The Recommended line of decision {decision}"
-    if action == "comment":
-        form = COMMENT_LINE
-    elif action == "file":
-        form = FILE_LINE
-    else:
-        form = re.compile(action + TARGET_LINE)
-    matched = form.fullmatch(line)
+    matched = re.fullmatch(exact_form(action, head), line)
     if matched is None:
-        raise ambiguous(f"{where} is not an exact form of a {action}: {written!r}.")
+        raise ambiguous(f"{where} is not the exact form of a {action}{' at the head' if head else ''}: "
+                        f"{written!r}.")
     if number is not None:
         check_target(matched, number, repo, where)
-    if action != "comment":
-        problem = agent_text_problem(matched.group("detail"))
-        if problem:
-            raise ambiguous(f"{where} has {problem}: {written!r}.")
-        check_head(matched.group("detail"), head, where)
+    if action not in ("comment", "file"):
+        check_head(line, head, where)
+    check_decision_text(decision_text, action, number, repo, kind == "plain", decision)
     return written
 
 

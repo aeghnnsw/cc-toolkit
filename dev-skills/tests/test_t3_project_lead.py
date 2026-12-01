@@ -64,8 +64,9 @@ STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "ou
 NO_STATE = tempfile.TemporaryDirectory()
 # An agent reads a whole step after each wake, so each step stays short.
 # #693 and #690 took `brief` to 360 words with the approval relay and Recommended lines, and #693 took `answer` to
-# 447 with the approval relay form, one field on each line, the Recommended line, and the send right after the yes.
-STEP_WORD_LIMIT = 447
+# 464 with the approval relay form, one field on each line, the send right after the yes, and the example of a
+# decision with its action word, target, and Recommended line.
+STEP_WORD_LIMIT = 464
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -143,8 +144,8 @@ REPORT_FORM = ("Put each item in one group. Report one line for each group, with
 DISCOVERY_BRIEF_WORD_LIMIT = 120
 # The lead copies the close-out rule into the close-out brief (#639); it holds the brief's lines on questions
 # and approvals, and the cleanup rule.
-# #693 and #690 took it to 171 words with the approval relay, filing, and Recommended lines.
-CLOSEOUT_RULE_WORD_LIMIT = 171
+# #693 and #690 took it to 180 words with the approval relay, filing, decision text, and Recommended lines.
+CLOSEOUT_RULE_WORD_LIMIT = 180
 # A worker asks for all approvals of a task at once (#635): a worker that asked for each one at its step
 # waited across four one-hour sign-ins. matt-automode has the same sentence.
 WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in one numbered message as soon "
@@ -174,13 +175,15 @@ CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in
                 "only for an item with work that the default branch lacks, or that a running task or an "
                 "unsettled T3 thread outside this batch uses. Ask also before you change user or host settings, "
                 f"and name the exact commands. {RELAY_RULE} File each proposal issue only after the user's yes. "
-                "Give each decision that waits on the user a line 'Recommended: <action> <target>', with the full "
-                f'head SHA for a PR. {WORKER_APPROVALS}"')
+                "Give each decision that waits on the user its action word and target in its text, and a line "
+                "'Recommended: <action> <target>', with the full head SHA for a PR. "
+                f'{WORKER_APPROVALS}"')
 # Each report marks one recommended option of each decision, so that "go with recommended" names one action and
-# one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words (#693).
+# one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words, and
+# the decision text names the action word and target (#693).
 REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number each decision that '
-               "waits on the user, and mark one option of each as recommended in a line 'Recommended: <action> "
-               "<target>', with the full head SHA for a PR.\"")
+               "waits on the user, and write its action word and target in its text. Mark one option of each as "
+               "recommended in a line 'Recommended: <action> <target>', with the full head SHA for a PR.\"")
 REQUIRED = {
     "start": ["Do only these lead actions yourself:",
               "Give every other task, even a small fix, check, install, host update, or GitHub write "
@@ -317,8 +320,11 @@ REQUIRED = {
                "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
                "t3_thread_send: Approval relay",
                # The check reads the decision that the user answered only from its Recommended line (#693).
-               "Add each of your own decisions with wait --recommend '<action> <target>', with the full head SHA "
-               "for a PR.",
+               # The relay also needs the action word and target in the decision text, and a plain yes needs a
+               # statement, not a question (#693).
+               "Add each of your own decisions as a statement with the action word and target: wait 'Close #154 "
+               "as not planned' --recommend 'close #154 as not planned'. For a PR, end --recommend with at <full "
+               "head SHA>.",
                # A worker started before #693 has no approval relay line in its brief.
                "When a worker's brief lacks the approval relay line, ask the user to type the yes in that "
                "thread."],

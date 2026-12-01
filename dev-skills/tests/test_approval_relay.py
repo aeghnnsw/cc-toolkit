@@ -30,13 +30,21 @@ OTHER_HEAD = "fedcba9876543210fedcba9876543210fedcba98"
 BEFORE = "2026-12-01T02:40:00Z"  # a GitHub event before the yes
 YES_TIME = "2026-12-01T02:41:10.720Z"  # the updatedAt of the user's message
 AFTER = "2026-12-01T02:45:00Z"  # a GitHub event after the yes
+# Each decision names its action word and target in a statement, so a plain "6, yes" answers it (#693).
 QUESTION = """Two decisions wait on you.
+5. Label #150 as a bug.
+   Recommended: label #150 bug
+6. **Close #154** as not planned.
+   ➡️ **Recommended:** close #154 as not planned
+"""
+# The same decisions as questions: a plain yes answers the question, not the Recommended line (#693).
+QUESTION_ASKS = """Two decisions wait on you.
 5. Label #150 as a bug, or leave it?
    Recommended: label #150 bug
 6. **Close #154** as not planned, or keep it open?
    ➡️ **Recommended:** close #154 as not planned
 """
-ONE_DECISION = "1. Close #154 as not planned?\n   Recommended: close #154 as not planned\n"
+ONE_DECISION = "1. Close #154 as not planned.\n   Recommended: close #154 as not planned\n"
 SELF_CONTAINED = "Yes, close #154 as not planned."
 MERGE = f"merge #690 at {HEAD}"
 # Phrases that the word-list check of the first version accepted in review, without a question.
@@ -104,6 +112,18 @@ def numbered(**changes: str | None) -> str:
     return relay(**{"question": "q", "number": "6", "quote": "6, yes", **changes})
 
 
+def waiting_list(*items: dict) -> str:
+    """Return the waiting list that t3_project_lead.py prints for the items, as a lead copies it (#693)."""
+    # The lead script imports planning_folder.py, its sibling (#599).
+    if str(SCRIPT.parent) not in sys.path:
+        sys.path.insert(0, str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location("lead_for_relay_test", SCRIPT.with_name("t3_project_lead.py"))
+    lead = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lead)
+    item = {"task": None, "decisions": None, "link": None, "answer_in": False, "recommend": None}
+    return "\n".join(lead.waiting_lines({"items": [{**item, **changes} for changes in items]}))
+
+
 def facts(state: str = "open", pr: bool = False, head: str | None = None, events=(), login: str = "me") -> dict:
     """Return the facts of an open issue whose timeline changed only before the yes, with the changes."""
     return {"state": state, "pr": pr, "head": head, "login": login,
@@ -143,6 +163,16 @@ class CheckTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.accept(relay(quote=text.strip()), page(answer(text)))
 
+    def test_unicode_spaces_markup_and_a_final_url_slash_accept(self) -> None:
+        # A no-break or thin space, a zero-width character, Markdown emphasis or code, and a final / of a URL
+        # change no word of the yes (#693).
+        for text in ("Yes,\u00a0close #154 as not planned.", "close\u2009#154\u200b as not planned",
+                     "**close #154** as not planned", "`close #154`",
+                     "close https://github.com/me/this-repo/issues/154/"):
+            with self.subTest(text=text):
+                self.accept(relay(quote=text.strip()), page(answer(text)))
+        self.accept(numbered(quote="**6**: yes"), page(question(), answer("**6**: yes")))
+
     def test_a_self_contained_reopen_of_a_closed_issue_accepts(self) -> None:
         # "reopen #<n>" is the exact form of a reopen, and a reopen needs a closed issue (#693).
         self.accept(relay(action="reopen", quote="reopen #154"), page(answer("reopen #154")), facts(state="closed"))
@@ -165,9 +195,11 @@ class CheckTests(unittest.TestCase):
                 line = self.accept(numbered(quote=text), page(question(), answer(text)))
                 self.assertIn('(the yes covers: "close #154 as not planned")', line)
 
-    def test_an_answer_with_a_line_for_each_decision_accepts(self) -> None:
-        # Each line starts with its own decision number, so "5. no" does not speak of decision 6 (#693).
-        self.accept(numbered(quote="6. yes"), page(question(), answer("5. no\n6. yes")))
+    def test_an_answer_with_an_exact_part_for_each_decision_accepts(self) -> None:
+        # Each part starts with a decision of the question and is a yes, a no, or a recommended reply (#693).
+        for text in ("5. no\n6. yes", "6 yes; 5: go with recommended", "6 yes, 5 skip", "5 later\n6 recommended"):
+            with self.subTest(text=text):
+                self.accept(numbered(quote=text.splitlines()[0]), page(question(), answer(text)))
 
     def test_a_go_with_recommended_reply_accepts_each_recommended_line(self) -> None:
         # A blanket "go with recommended" takes the Recommended line of each decision (#693, #690).
@@ -181,26 +213,44 @@ class CheckTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.accept(numbered(quote=text), page(question(), answer(text)))
 
+    def test_a_recommended_reply_answers_a_decision_that_asks(self) -> None:
+        # A decision may ask "or keep it open?": a reply that names the recommended option takes it (#693).
+        for text in ("6: go with recommended", "6 recommended", "yes, go with recommended", "5 no\n6 recommended"):
+            with self.subTest(text=text):
+                self.accept(numbered(quote=text.splitlines()[0]), page(question(QUESTION_ASKS), answer(text)))
+
     def test_a_plain_yes_to_a_question_with_one_decision_accepts(self) -> None:
-        # With one decision, a plain yes names it (#693).
+        # With one decision, one Recommended line, and no other numbered line, a plain yes names it (#693).
         self.accept(numbered(number="1", quote="ok"), page(question(ONE_DECISION), answer("ok")))
 
     def test_a_label_decision_accepts(self) -> None:
-        # A label needs the Recommended line "label #<n> <label>" (#693).
+        # A label needs the Recommended line "label #<n> <label>[, <label>]" (#693).
         line = self.accept(numbered(action="label", target="#150", number="5", quote="5: yes"),
                            page(question(), answer("5: yes")))
         self.assertIn('(the yes covers: "label #150 bug")', line)
+        ask = "1. Label #150 as a bug that needs triage.\n   Recommended: label #150 bug, needs-triage\n"
+        self.accept(numbered(action="label", target="#150", number="1", quote="1 yes"),
+                    page(question(ask), answer("1 yes")))
 
     def test_a_comment_decision_accepts_without_a_check_of_its_body(self) -> None:
         # The worker writes the comment, so its body does not change the action; "not" in it is no doubt (#693).
-        ask = "1. Comment on #154?\n   Recommended: comment on #154: not reproducible on master\n"
+        ask = "1. Comment on #154 with the result.\n   Recommended: comment on #154: not reproducible on master\n"
         self.accept(numbered(action="comment", number="1", quote="1 yes"), page(question(ask), answer("1 yes")))
 
     def test_a_follow_up_issue_decision_accepts_without_target_facts(self) -> None:
-        # Target new has no GitHub state to read; the Recommended line files a new issue (#693).
-        ask = "1. File a follow-up?\n   Recommended: file a follow-up issue for the flaky test\n"
-        self.accept(numbered(action="file", target="new", number="1", quote="1, yes"),
-                    page(question(ask), answer("1, yes")), None)
+        # Target new has no GitHub state to read; the worker writes the issue, so its subject is not checked (#693).
+        for line in ("file a follow-up issue for the flaky test", "create a new issue: flaky test", "file issue"):
+            with self.subTest(line=line):
+                ask = f"1. File a follow-up issue for the flaky test.\n   Recommended: {line}\n"
+                self.accept(numbered(action="file", target="new", number="1", quote="1, yes"),
+                            page(question(ask), answer("1, yes")), None)
+
+    def test_a_numbered_merge_at_the_head_accepts(self) -> None:
+        # The Recommended line of a PR decision names the head (#693).
+        ask = f"1. Merge #690.\n   Recommended: merge #690 at {HEAD}\n"
+        line = self.accept(numbered(action="merge", target="#690", head=HEAD, number="1", quote="1 yes"),
+                           page(question(ask), answer("1 yes")), pr_facts())
+        self.assertTrue(line.endswith(f"--match-head-commit {HEAD}"), line)
 
     def test_a_url_of_this_repository_names_the_target(self) -> None:
         # The owner/name that gh reads tells this repository from another one, in any case (#693).
@@ -219,16 +269,9 @@ class CheckTests(unittest.TestCase):
     def test_a_yes_to_the_waiting_list_of_the_lead_accepts(self) -> None:
         # The lead ends its message with the waiting list of t3_project_lead.py, and a wait --recommend item
         # prints its own Recommended line, so a yes to that list can pass as an approval relay (#693).
-        # The lead script imports planning_folder.py, its sibling (#599).
-        if str(SCRIPT.parent) not in sys.path:
-            sys.path.insert(0, str(SCRIPT.parent))
-        spec = importlib.util.spec_from_file_location("lead_for_relay_test", SCRIPT.with_name("t3_project_lead.py"))
-        lead = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(lead)
-        item = {"task": None, "decisions": None, "link": None, "answer_in": False}
-        state = {"items": [{**item, "number": 1, "text": "Merge the docs PR", "recommend": None},
-                           {**item, "number": 2, "text": "Triage #154", "recommend": "close #154 as not planned"}]}
-        waiting = "\n".join(lead.waiting_lines(state))
+        waiting = waiting_list({"number": 1, "text": "Merge the docs PR"},
+                               {"number": 2, "text": "Close #154 as not planned",
+                                "recommend": "close #154 as not planned"})
         line = self.accept(numbered(number="2", quote="2, yes"), page(question(waiting), answer("2, yes")))
         self.assertIn('(the yes covers: "close #154 as not planned.")', line)
 
@@ -337,13 +380,60 @@ class CheckTests(unittest.TestCase):
                     self.refuse("ambiguous", numbered(action=action, target=target, number=number, quote=text),
                                 page(question(), answer(text)))
 
-    def test_a_part_that_speaks_of_the_answered_decision_again_refuses(self) -> None:
-        # A second part for the decision, or a part of another decision that names it, "all", or "recommended",
-        # can change the yes (#693).
+    def test_an_answer_with_a_part_that_is_not_exact_refuses(self) -> None:
+        # Every part must start with a decision of the question and be a yes, a no, or a recommended reply, so a
+        # later part cannot take the yes back (#693).
         for text in ("6: yes\n6: no", "6: yes\n5: same as 6", "6. yes\n5. no, all later",
-                     "6 yes; 5: go with recommended"):
+                     "6 yes\n5 no, and don't close #154 either", "6 yes\n7 wait, I take that back", "6 yes\n7 no",
+                     "6 yes, 5 no. On second thought, hold both.", "6: no"):
             with self.subTest(text=text):
                 self.refuse("ambiguous", numbered(quote=text.splitlines()[0]), page(question(), answer(text)))
+
+    def test_a_plain_yes_to_a_decision_that_asks_or_doubts_refuses(self) -> None:
+        # A plain yes answers the question of the decision, not its Recommended line (#693).
+        for text in ("6, yes", "6: ok", "5 no\n6 yes"):
+            with self.subTest(text=text):
+                self.refuse("ambiguous", numbered(quote=text.splitlines()[0]),
+                            page(question(QUESTION_ASKS), answer(text)))
+        cases = ("1. Should I keep #154 open?\n   Recommended: close #154 as not planned\n",
+                 "1. Close #154 as not planned.\n   Recommended: close #154 as not planned\n   Or should I keep it open?\n",
+                 "1. Close #154 as not planned, unless CI turns green.\n   Recommended: close #154 as not planned\n")
+        for ask in cases:
+            with self.subTest(ask=ask):
+                self.refuse("ambiguous", numbered(number="1", quote="yes"), page(question(ask), answer("yes")))
+
+    def test_a_decision_text_without_the_action_word_and_target_refuses(self) -> None:
+        # The text of the decision must name the action word and the target of the relay, for every form of the
+        # answer (#693).
+        cases = (("6. Triage #154.\n   Recommended: close #154 as not planned\n", "close"),
+                 ("6. Close #155 first.\n   Recommended: close #154 as not planned\n", "close"),
+                 ("6. Close #154 as not planned.\n   Recommended: label #154 bug\n", "label"))
+        for ask, action in cases:
+            for text in ("6, yes", "yes, go with recommended", "6 recommended"):
+                with self.subTest(ask=ask, text=text):
+                    self.refuse("ambiguous", numbered(action=action, quote=text), page(question(ask), answer(text)))
+        ask = "1. File a follow-up for the flaky test.\n   Recommended: file a follow-up issue for the flaky test\n"
+        self.refuse("ambiguous", numbered(action="file", target="new", number="1", quote="1, yes"),
+                    page(question(ask), answer("1, yes")), None)
+
+    def test_a_plain_yes_needs_one_decision_one_recommended_line_and_no_other_numbered_line(self) -> None:
+        # A line that the decision pattern misses, such as "(2) ...", is a second decision (#693).
+        cases = (f"{ONE_DECISION}(2) Should I reopen #150?\n", f"{ONE_DECISION}\n(2) Reopen #150.\n",
+                 f"{ONE_DECISION}\nRecommended: reopen #150\n", f"{ONE_DECISION}2. Reopen #150.\n")
+        for ask in cases:
+            with self.subTest(ask=ask):
+                self.refuse("ambiguous", numbered(number="1", quote="yes"), page(question(ask), answer("yes")))
+
+    def test_a_recommended_line_after_a_blank_line_belongs_to_no_decision(self) -> None:
+        # In the lead's waiting list, the Recommended line of a "Type in that thread" item does not belong to the
+        # numbered decision before the blank line (#693).
+        waiting = waiting_list({"number": 2, "text": "Approve the design of task-b"},
+                               {"number": 3, "text": "Allow the close of #154 as not planned", "answer_in": True,
+                                "link": "t3-thread://v2/env-1/thread-b", "recommend": "close #154 as not planned"})
+        self.assertIn("\n\n", waiting)
+        for text in ("2 yes", "yes, go with recommended"):
+            with self.subTest(text=text):
+                self.refuse("ambiguous", numbered(number="2", quote=text), page(question(waiting), answer(text)))
 
     def test_a_self_contained_label_comment_or_follow_up_issue_refuses(self) -> None:
         # A label, a comment, or a follow-up issue needs a numbered question with a Recommended line (#693).
@@ -354,38 +444,49 @@ class CheckTests(unittest.TestCase):
                 self.refuse("ambiguous", relay(action=action, target=target, quote=text), page(answer(text)),
                             target_facts)
 
-    def test_a_decision_without_one_exact_recommended_line_refuses(self) -> None:
-        # The decision needs exactly one Recommended line, in an exact form for the action and target (#693).
-        cases = (("6. Close #154?\n   a) Close #154\n   b) Keep open (recommended)\n", "6, go with recommended"),
-                 ("6. Close #154?\n   a) Close #154\n   b) Keep open (recommended)\n", "6, yes"),
-                 ("6. Close #154?\n   Recommended: close #154\n   Recommended: keep #154 open\n", "6, yes"),
-                 ("6. Triage #154.\n   Recommended: close or label #154\n", "6, yes"),
-                 ("6. Close #154?\n   Recommended: close #154 unless CI fails\n", "6, yes"),
-                 ("6. Close #154?\n   Recommended: close #154 as not planned, or keep it open\n", "6, yes"),
-                 ("6. Close #154?\n   Recommended: close #154 as not planned?\n", "6, yes"),
-                 ("6. Close #154?\n   Recommended: close #154 as a duplicate of #155\n", "6, yes"),
-                 ("6. Close #155?\n   Recommended: close #155\n", "6, yes"),
-                 (f"6. Close #154?\n   Recommended: close #154 at {HEAD}\n", "6, yes"))
+    def test_a_recommended_line_that_is_not_an_exact_form_refuses(self) -> None:
+        # The Recommended line must fully match an exact form: words after the target can add a condition or a
+        # time (#693).
+        close_lines = ("close #154 as not planned after the release", "close #154 tomorrow",
+                       "close #154 if CI stays red", "close #154's duplicate", "close #154-related PR",
+                       "close #154 unless CI fails", "close #154 as not planned, or keep it open",
+                       "close #154 as not planned?", "close #154 as a duplicate of #155", "close #155",
+                       f"close #154 at {HEAD}", "close on #154", "close or label #154")
+        for line in close_lines:
+            with self.subTest(line=line):
+                self.refuse("ambiguous", numbered(),
+                            page(question(f"6. Close #154 as not planned.\n   Recommended: {line}\n"), answer("6, yes")))
+        for line in ("label #154", "label #154 bug or wontfix", "label #154 bug until Monday", "close or label #154"):
+            with self.subTest(line=line):
+                self.refuse("ambiguous", numbered(action="label"),
+                            page(question(f"6. Label #154 as a bug.\n   Recommended: {line}\n"), answer("6, yes")))
+
+    def test_a_decision_without_one_recommended_line_refuses(self) -> None:
+        # The decision needs exactly one Recommended line; "(recommended)" after an option is none (#693).
+        cases = (("6. Close #154.\n   a) Close #154\n   b) Keep open (recommended)\n", "6, go with recommended"),
+                 ("6. Close #154.\n   a) Close #154\n   b) Keep open (recommended)\n", "6, yes"),
+                 ("6. Close #154.\n   Recommended: close #154\n   Recommended: reopen #154\n", "6, yes"))
         for ask, text in cases:
             with self.subTest(ask=ask, text=text):
                 self.refuse("ambiguous", numbered(quote=text), page(question(ask), answer(text)))
-        # "close or label #154" names neither action exactly.
-        self.refuse("ambiguous", numbered(action="label", quote="6, yes"),
-                    page(question("6. Triage #154.\n   Recommended: close or label #154\n"), answer("6, yes")))
 
-    def test_a_follow_up_issue_line_without_an_issue_or_with_a_target_refuses(self) -> None:
-        # A follow-up line names a new issue and no existing target: "create a branch" files no issue (#693).
-        for line in ("create a branch for the flaky test", "file a follow-up issue for #154"):
+    def test_a_follow_up_line_that_files_no_new_issue_refuses(self) -> None:
+        # A follow-up line files or creates an issue: "create a label for issue triage" files none (#693).
+        for line in ("create a branch for the flaky test", "create a label for issue triage",
+                     "file the report in the existing issue"):
             with self.subTest(line=line):
                 self.refuse("ambiguous", numbered(action="file", target="new", number="1", quote="1, yes"),
-                            page(question(f"1. Next step?\n   Recommended: {line}\n"), answer("1, yes")), None)
+                            page(question(f"1. File an issue for the flaky test.\n   Recommended: {line}\n"),
+                                 answer("1, yes")), None)
 
-    def test_a_merge_line_with_another_sha_refuses(self) -> None:
-        # Each SHA in the words must be the head of the relay; "replaces <HEAD>" beside another SHA is no yes
-        # for HEAD (#693).
-        ask = f"1. Merge #690?\n   Recommended: merge #690 at {OTHER_HEAD} (replaces {HEAD})\n"
-        self.refuse("ambiguous", numbered(action="merge", target="#690", head=HEAD, number="1", quote="1, yes"),
-                    page(question(ask), answer("1, yes")), pr_facts())
+    def test_a_merge_line_that_is_not_the_exact_form_at_the_head_refuses(self) -> None:
+        # The line names the head of the relay and nothing after it; "replaces <HEAD>" beside another SHA is no
+        # yes for HEAD (#693).
+        for line in (f"merge #690 at {OTHER_HEAD} (replaces {HEAD})", f"merge #690 at {OTHER_HEAD}",
+                     f"merge #690 at {HEAD} after CI passes", "merge #690"):
+            with self.subTest(line=line):
+                self.refuse("ambiguous", numbered(action="merge", target="#690", head=HEAD, number="1", quote="1, yes"),
+                            page(question(f"1. Merge #690.\n   Recommended: {line}\n"), answer("1, yes")), pr_facts())
 
     def test_pr_words_without_the_head_of_the_relay_refuse(self) -> None:
         # The user's words name the head, so a push after the yes cannot pass on a head that the lead took (#693).
@@ -394,8 +495,6 @@ class CheckTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.refuse("ambiguous", relay(action=action, target="#690", head=HEAD, quote=text),
                             page(answer(text)), pr_facts())
-        self.refuse("ambiguous", numbered(action="merge", target="#690", head=HEAD, number="1", quote="1, yes"),
-                    page(question("1. Merge #690?\n   Recommended: merge #690\n"), answer("1, yes")), pr_facts())
 
     def test_a_reference_to_another_repository_refuses(self) -> None:
         # #154 of another repository is not #154 of this one (#693).
@@ -403,7 +502,7 @@ class CheckTests(unittest.TestCase):
                      "close someone/other-repo#154"):
             with self.subTest(text=text):
                 self.refuse("ambiguous", relay(quote=text), page(answer(text)))
-        ask = "1. Close it?\n   Recommended: close https://github.com/someone/other-repo/issues/154\n"
+        ask = "1. Close #154.\n   Recommended: close https://github.com/someone/other-repo/issues/154\n"
         self.refuse("ambiguous", numbered(number="1", quote="1, yes"), page(question(ask), answer("1, yes")))
         # Without the owner/name of this repository, each URL is of another repository.
         text = "close https://github.com/me/this-repo/issues/154"
@@ -565,7 +664,11 @@ class CommandLineTests(unittest.TestCase):
                      # The accepted forms, and what happens to every other wording (#693).
                      "close #<n> as not planned", "reopen #<n>", "merge #<n> at <head>", "6, yes",
                      "go with recommended", "a plain yes when the question has one decision",
-                     "Recommended: <action> <target>", "Any other wording, or a later user message",
+                     "6: recommended", "Its text names the action word and the target.",
+                     "A decision runs from its numbered line to the next one or to a blank line.",
+                     'For a plain yes, its text has no "?"', "Recommended: merge #<n> at <head>",
+                     "Recommended: label #<n> <label>", "Recommended: file a follow-up issue",
+                     "Any other wording, or a later user message",
                      "Approval relay", "head: <full head SHA>; for any PR target",
                      "number: <the decision number that the user answered>; only with question",
                      "quote: <the user's exact words>",

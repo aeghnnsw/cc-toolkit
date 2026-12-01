@@ -75,10 +75,13 @@ Decisions:
    worker uses a relay for one action, once.
 3. **The check accepts only exact forms of the yes.** Before it compares a
    text, the check makes its quotes straight and its letters lowercase. It
-   keeps one space between words, drops empty lines, and drops the `.` or `!`
+   removes zero-width characters and the `*` and backtick marks of Markdown,
+   and in an agent's text also `_`. It keeps one space between words, also
+   for a no-break space, drops empty lines, and drops the `.` or `!`
    characters at the end of each line. A target is `#<n>`, or the URL of the
-   issue or PR in the current repository. A URL or an `owner/repo#N`
-   reference to another repository makes the yes ambiguous.
+   issue or PR in the current repository, with an optional final `/`. A URL
+   or an `owner/repo#N` reference to another repository makes the yes
+   ambiguous.
    - Without a question, the whole message is one line: an optional "yes",
      "ok", or "okay" with an optional comma or period, an optional "please",
      and then the action. For an issue, the action is `close #<n>`,
@@ -87,20 +90,42 @@ Decisions:
      label, a comment, or a follow-up issue needs a numbered question.
    - With a question, the message takes the recommended option of each
      decision, such as "yes, go with recommended" or "approve all
-     recommended". Or it is a plain yes, and the question has one decision.
-     Or each of its parts starts with a decision number, such as `5. no` and
-     `6: yes`. The part of the answered decision is a yes alone. No other
-     part names that decision number, "recommended", or "all".
-   - The answered decision has exactly one Recommended line, in the form
-     `Recommended: <action> <target>`. After `Recommended:`, the line starts
-     with the action word `label`, `close`, `reopen`, or `merge`, an optional
-     `on`, and the target. Markdown emphasis and code marks do not count. A
-     comment line is `comment on <target>`, with an optional `: <body>`; the
-     worker writes the body, so the check does not read it. A follow-up line
-     starts with "file" or "create" and names an issue. The agent's words
-     after the target have no negation, condition, or word against the
-     action, no "or", no question mark, no other target, and no SHA other
-     than the head. GitHub's close reason "as not planned" is no negation.
+     recommended". Or it is a plain yes, and the question has one decision,
+     one Recommended line, and no other line that starts like a numbered
+     item, such as `(2)`. Or each of its parts starts with a decision number
+     of the question, such as `5. no` and `6: yes`, and each part is exact:
+     a yes, a no (`no`, `skip`, `later`, or `not now`), or a recommended
+     reply, such as `6: recommended`. The part of the answered decision is a
+     yes or a recommended reply, and it is the only part with that number.
+   - A decision runs from its numbered line to the next numbered line or to
+     a blank line, so a Recommended line after a blank line belongs to no
+     decision. The answered decision has exactly one Recommended line, and
+     the text after `Recommended:` fully matches one of these forms, with the
+     full head SHA for a PR:
+
+     ```text
+     close #<n>, with an optional "as not planned" or "as completed",
+       and "at <head>" for a PR
+     reopen #<n>
+     merge #<n> at <head>
+     label #<n> <label>, with more labels after commas
+     comment on #<n>, with an optional ": <body>"
+     file an issue, with an optional "a", "an", "new", or "follow-up"
+       before "issue", and an optional subject after "for", "about",
+       "on", "to", or ":"
+     ```
+
+     The worker writes the body of a comment and the subject of a follow-up
+     issue, so the check does not read them. "create" can take the place of
+     "file".
+   - The other text of the answered decision names the action word of the
+     relay and its target; for a follow-up issue, it names an issue. So the
+     words that the user answered agree with the Recommended line. A plain
+     yes answers the question that the decision asks, not its Recommended
+     line. So for a plain yes, that text has no question mark and no
+     negation, condition, or word against the action. GitHub's close reason
+     "as not planned" is no negation. A recommended reply can answer a
+     decision that asks a question.
 
    Every other wording refuses with the reason `ambiguous`, and the worker
    asks the user directly.
@@ -137,9 +162,11 @@ Decisions:
 9. **Reports mark one recommended option.** The report line of the brief and
    the close-out rule ask for a line `Recommended: <action> <target>` for
    each decision that waits on the user, with the full head SHA for a PR.
-   The lead adds each of its own decisions with
-   `wait --recommend '<action> <target>'`, and its waiting list prints the
-   recommendation as a Recommended line below the item.
+   Each decision also names its action word and target in its text. The
+   lead adds each of its own decisions as a statement with
+   `wait '<Action> <target>' --recommend '<action> <target>'`, and its
+   waiting list prints the recommendation as a Recommended line below the
+   item.
    The close-out rule files proposal issues only after the user's yes, so a
    lead brief needs no "do not file".
 
@@ -158,7 +185,9 @@ Rejected alternatives:
 - Accept voice approvals. They reach T3 Code as agent messages, so the check
   cannot tell them from an agent's claim.
 - Find a yes with word lists, and add words after each review. The first
-  version did this, and review found new non-yes messages that it accepted.
+  version did this for the user's words, and the second for the agent's words
+  after the target of a Recommended line. Review found new non-yes messages
+  that each accepted, such as "close #154 tomorrow".
 - Join several pages of a read. Positions are not consecutive, so the check
   cannot show that the pages leave no gap.
 

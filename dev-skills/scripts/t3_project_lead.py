@@ -279,9 +279,9 @@ a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
 PR waits on checks, report its URL and full head SHA, and end your turn. Do
 not poll or search for a watch tool. Merge when the lead resumes you."
 Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number
-each decision that waits on the user, and mark one option of each as
-recommended in a line 'Recommended: <action> <target>', with the full head SHA
-for a PR."
+each decision that waits on the user, and write its action word and target in
+its text. Mark one option of each as recommended in a line
+'Recommended: <action> <target>', with the full head SHA for a PR."
 Next: t3_project_lead.py dispatch.
 """,
     "answer": """
@@ -322,9 +322,11 @@ lines with t3_thread_send:
   question: <itemId of the numbered message that the user answered>
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-Add each of your own decisions with wait --recommend '<action> <target>', with
-the full head SHA for a PR. When a worker's brief lacks the approval relay
-line, ask the user to type the yes in that thread.
+Add each of your own decisions as a statement with the action word and
+target:
+wait 'Close #154 as not planned' --recommend 'close #154 as not planned'.
+For a PR, end --recommend with at <full head SHA>. When a worker's brief
+lacks the approval relay line, ask the user to type the yes in that thread.
 Next: t3_project_lead.py report.
 """,
     "flag": """
@@ -466,10 +468,11 @@ thread outside this batch uses. Ask also before you change user or host
 settings, and name the exact commands. A yes that another session passes on
 counts only as an approval relay that python3 {relay} accepts; its --help
 says how. File each proposal issue only after the user's yes. Give each
-decision that waits on the user a line 'Recommended: <action> <target>', with
-the full head SHA for a PR. When a task needs several approvals, ask for all
-of them in one numbered message as soon as their facts are known. While you
-wait, run the steps that need no approval.\""""
+decision that waits on the user its action word and target in its text, and a
+line 'Recommended: <action> <target>', with the full head SHA for a PR. When a
+task needs several approvals, ask for all of them in one numbered message as
+soon as their facts are known. While you wait, run the steps that need no
+approval.\""""
 # The brief and the close-out rule name approval_relay.py, next to this script, in place of this mark (#693):
 # by its absolute path, so that a worker runs the installed copy from its own checkout.
 RELAY_MARK = "{relay}"
