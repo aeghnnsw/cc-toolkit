@@ -513,7 +513,9 @@ class PreGitHookTests(unittest.TestCase):
             ("Co-authored by Codex", "Co-authored by Codex"),
             ("Co-Authored-By: Claude <claude@example.invalid>", "Co-Authored-By: Claude"),
             ("See https://claude.ai/code for details", "claude.ai/code"),
+            ("See https://claude.com/claude-code", "claude.com/claude-code"),
             ("Reported-by: agent <noreply@anthropic.com>", "noreply@anthropic.com"),
+            ("Reported-by: agent <noreply@openai.com>", "noreply@openai.com"),
         ]:
             with self.subTest(message=message):
                 result = run_blocked_hook(
@@ -526,6 +528,8 @@ class PreGitHookTests(unittest.TestCase):
                 )
                 self.assertIn(f"AI tool attribution detected in git operation: '{shown}'.", result.stderr)
 
+    # --- #687: the attribution link needs the host openai.com ---
+
     def test_block_message_cuts_a_long_matched_text(self):
         trailer = "Co-Authored-By: " + "x " * 200 + "Claude"
         result = run_blocked_hook(
@@ -533,8 +537,6 @@ class PreGitHookTests(unittest.TestCase):
         )
         self.assertIn(f"'{trailer[:200]}...'", result.stderr)
         self.assertNotIn("x Claude", result.stderr)
-
-    # --- #687: the attribution link needs the host openai.com ---
 
     def test_blocks_the_codex_attribution_link_on_its_host(self):
         for text, shown in [

@@ -170,8 +170,9 @@ GH_DATA_SUBCOMMANDS = {
     "issue": {"create", "edit", "comment"},
 }
 # A Python form (#671): a bare Python name, which can follow `uv run` with
-# these options, then Python flag groups, then no word or `-`. Python then
-# reads the body as its program, and Python runs no backtick or `$(`.
+# these options, then Python flag groups, then no word, or `-` and its
+# argument words. Python then reads the body as its program, and Python runs
+# no backtick or `$(`.
 PYTHON_PROGRAM_RE = re.compile(r"python(?:3(?:\.[0-9]+)?)?")
 PYTHON_FLAGS_RE = re.compile(r"-[BEIOPSbqsuv]+")
 UV_RUN_FLAGS = {
@@ -749,10 +750,12 @@ def _git_subcommand(words):
 
 
 def _python_reads_body(words):
-    """Report whether `words` run Python on its program from standard input.
+    """Report whether the words of one segment are a Python form: Python
+    reads its program from standard input.
 
-    The words are a Python form of `PYTHON_PROGRAM_RE`. Any other word, such
-    as `-c`, `-m`, a script, a path, or an unknown option, fails closed.
+    `PYTHON_PROGRAM_RE`, `PYTHON_FLAGS_RE`, and the `UV_RUN_*` options define
+    the form. Any other word, such as `-c`, `-m`, a script, a path, or an
+    unknown option, fails closed.
     """
     if words[:2] == ["uv", "run"]:
         index = 2
@@ -774,7 +777,8 @@ def _python_reads_body(words):
 
 
 def _data_form_program(words):
-    """Return the program of a form segment whose body is data, or None.
+    """Return the program of a form segment whose body is data or a Python
+    program, or None.
 
     `cat` writes its input, `git commit` reads a message, and the `gh`
     subcommands read a body. None of them runs its input as code. Python
@@ -823,10 +827,11 @@ def _is_shared_segment(segment, before_form):
 def _command_without_form_body(command):
     """Return `command` without its body when it is one allowed form (#445).
 
-    A quoted heredoc body is data, but the guard reads its backticks as
-    commands. When the whole command is one form whose program runs no
-    shell substitution of its input, return the command without the body
-    lines. Otherwise return None, and the caller scans the whole command.
+    A quoted heredoc body runs no substitution, but the guard reads its
+    backticks as commands. When the whole command is one form whose program
+    runs no shell substitution of its input, return the command without the
+    body lines. Otherwise return None, and the caller scans the whole
+    command.
     """
     lines = command.split("\n")
     segments = _data_form_segments(lines[0])
