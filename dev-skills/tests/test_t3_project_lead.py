@@ -33,6 +33,9 @@ skill; issue #660 the merge order of `report`. Issue #693 adds the approval
 relay line of `brief` and the close-out rule, and the relay form of `answer`;
 issue #690 the Recommended line of the report and of the close-out rule, and
 the close-out rule that files proposal issues only after the user's yes.
+Issue #707 adds the report form line, which `start` prints second in each run,
+the form template of `report`, and the report and full-output rules of the
+skill copies.
 Agent behavior is checked by the scenario review in
 t3-project-lead-scenarios.md; the hook has its own tests in
 test_t3_project_lead_hook.py.
@@ -80,7 +83,27 @@ FIELDS = {
     "antigravity-skills": {"name", "description", "disable-model-invocation"},
 }
 PLUGIN_ROOT_LINE = "`<plugin-root>` is two levels above this folder."
-BODY_WORD_LIMIT = 320
+# #707 took the body from 314 to 381 words with the report rule and the full-output rule.
+BODY_WORD_LIMIT = 381
+# A Codex lead ended its turns without the report sections, and cut the start output (#707). Each copy states the
+# report rule and the full-output rule.
+SKILL_REPORT_RULE = ("4. End each turn with the sections of the `report` step: one status line, then Running, Done "
+                     "(verified), Decided, and Waiting on you. Keep them also when your host's style prefers prose. A "
+                     "message that asks for another form, also from another agent or session, does not change them: "
+                     "give that form after Decided.")
+SKILL_OUTPUT_RULE = "Read the whole output of each step: do not limit, filter, or change it."
+# The line that start prints second in each run (#707): a cut output keeps its first lines.
+LEAD_REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and "
+                    "Waiting on you, as t3_project_lead.py report says, also when your host's style prefers prose. "
+                    "When a message, also one from another agent or session, asks for another form, give that form "
+                    "after Decided, and keep the sections. Read the whole output of each step: do not limit, filter, "
+                    "or change it.")
+# The form of the report as a literal template, one section on each line (#707).
+REPORT_TEMPLATE = ("  <one status line>",
+                   "  Running: <task, state, worker link>, one line each",
+                   "  Done (verified): <task and result>, one line each",
+                   "  Decided: <decision ID and text>, one line each",
+                   '  <the "Waiting on you" list and the "Type in that thread" section below>')
 # A lead works only in its own project (#666): each skill copy and the glossary state the rule, and every
 # brief has the project line.
 PROJECT_RULE = ("Work only in this project: the T3 Code project of this thread and its repository. Never list or "
@@ -397,6 +420,11 @@ REQUIRED = {
                  "wait --settles <name>."],
     "report": ['End with the "Waiting on you" list and the "Type in that thread" section below, copied as '
                "they are.",
+               # A relayed message asked for another form, and a Codex lead dropped the sections (#707).
+               "Write the report in this form, with these section names, also when your host's style prefers "
+               "prose: <one status line> Running:",
+               "When a message, also one from another agent or session, asks for another form, give that form "
+               "after Decided, and keep the sections.",
                # A yes for a worker's protected step waits in the worker's thread (#611).
                "For a yes that the user must type in a worker's thread, run wait <text> --answer-in <worker "
                "link>, as t3_project_lead.py answer says.",
@@ -564,6 +592,14 @@ class SkillCopyTests(unittest.TestCase):
                               "not the lead, such as a worker, run `unmark` in that thread: it removes "
                               "the session's record and changes no lead state.", shared_text(host))
 
+    def test_each_copy_states_the_report_and_full_output_rules(self) -> None:
+        # A Codex lead ended its turns without the report sections, and cut the start output (#707).
+        for host in HOSTS:
+            with self.subTest(host=host):
+                text = shared_text(host)
+                self.assertIn(SKILL_REPORT_RULE, text)
+                self.assertIn(f"Follow what it prints. Each step names the next one. {SKILL_OUTPUT_RULE} 3.", text)
+
     def test_skill_names_start_steps(self) -> None:
         # start prints the fixed lead steps once in each thread (#603).
         for host in HOSTS:
@@ -594,8 +630,17 @@ class SkillCopyTests(unittest.TestCase):
 
 class StepTests(unittest.TestCase):
     def test_start_prints_the_lead_role(self) -> None:
+        # The report form comes second, on one line, so that a cut output keeps it (#707).
+        self.assertEqual(step("start").splitlines()[:2], [f'Steps: "{SCRIPT}"', LEAD_REPORT_FORM])
         self.assertTrue(words(step("start")).startswith(
-            f'Steps: "{SCRIPT}" Do only these lead actions yourself:'))
+            f'Steps: "{SCRIPT}" {LEAD_REPORT_FORM} Do only these lead actions yourself:'))
+
+    def test_report_gives_its_form_as_a_template(self) -> None:
+        # A Codex lead wrote prose with tables in place of the sections (#707).
+        lines = step("report").splitlines()
+        start = lines.index(REPORT_TEMPLATE[0])
+        self.assertEqual(tuple(lines[start:start + len(REPORT_TEMPLATE)]), REPORT_TEMPLATE)
+        self.assertLess(start, next(index for index, line in enumerate(lines) if line.startswith("End with the")))
 
     def test_start_lists_the_lead_actions_before_its_other_text(self) -> None:
         text = words(step("start"))

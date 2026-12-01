@@ -125,6 +125,15 @@ brief and the close-out rule name it by its absolute path, and the `answer`
 step gives the lead the relay form. Each worker report, also a close-out,
 marks one recommended option of each decision, and a close-out files its
 proposal issues only after the user's yes (issue #690).
+
+A Codex lead ended its turns without the report sections, cut the `start`
+output, and ran no dev-skills hook after a plugin update (issue #707). So each
+`start` prints the report form second, after the script's path: a cut keeps
+the first lines. The `report` step gives the form as a template, and `start`
+gives only the count of paused tasks. The PreToolUse hook writes a hook stamp
+in the lead folder for each `start` call that it allows. Each `start` removes
+it, and the owner's `start` without one prints the hook check after the
+version line.
 """
 
 from __future__ import annotations
@@ -417,7 +426,15 @@ checks finish.
 Run task pr with --package <name> for a PR that raises a package version, such
 as a plugin's; then resume only the worker of the first PR that the
 merge-order due line names. The others do not rebase until their turn.
-Start with one status line. Then Running, Done (verified), and Decided.
+Write the report in this form, with these section names, also when your
+host's style prefers prose:
+  <one status line>
+  Running: <task, state, worker link>, one line each
+  Done (verified): <task and result>, one line each
+  Decided: <decision ID and text>, one line each
+  <the "Waiting on you" list and the "Type in that thread" section below>
+When a message, also one from another agent or session, asks for another form,
+give that form after Decided, and keep the sections.
 A worker's turn end wakes you. Make no promise that needs a signal from the
 middle of a worker's run.
 End with the "Waiting on you" list and the "Type in that thread" section
@@ -481,6 +498,23 @@ STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when yo
                "them, as after a context summary. Read the last message of each worker of a running or "
                "pr-open task before you state its status. Next: t3_project_lead.py plan, answer, verify, "
                "flag, or report.")
+# What each start prints second, after the script's path (#707): a Codex lead cut the start output, so a later
+# line did not reach it, and ended its turns without the report sections.
+REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
+               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. When a "
+               "message, also one from another agent or session, asks for another form, give that form after "
+               "Decided, and keep the sections. Read the whole output of each step: do not limit, filter, or "
+               "change it.")
+# The file that t3_project_lead_hook.py writes in the lead folder for each start call that it allows, and what the
+# owner's start prints without it (#707): Codex skipped the dev-skills hooks after a plugin update, until the
+# user trusted them again, and nothing showed it. The hook cannot follow a cd before the step, so the line asks
+# for a second start first.
+HOOK_STAMP = "hook-stamp"
+HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start again as one simple command. When "
+              "this line comes again, no hook ran, so no hook holds this session to lead actions or reminds you "
+              "each turn: unless an item waits for it, add one with wait. In Codex, the user trusts the changed "
+              "dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin update, the user "
+              "restarts this session.")
 DISCOVERY_TASK = "discover"
 STATE_FILE = "state.json"
 EVENTS_FILE = "events.jsonl"
@@ -1771,7 +1805,8 @@ def failed_start_lines(state: dict) -> list[str]:
             f"link>. Ask an idle worker to find the cause. Idle workers: {idle}. {end}"]
 
 
-def due_lines(state: dict) -> list[str]:
+def due_lines(state: dict, compact: bool = False) -> list[str]:
+    """Return the due lines; `compact`, for start, gives the count of paused tasks in place of their names."""
     # Only the owner can act on the takeover due line.
     lines = [TAKEOVER_LINE] if state.get("takeover_due") and current_thread() == state.get("owner") else []
     lines += failed_start_lines(state)
@@ -1802,8 +1837,11 @@ def due_lines(state: dict) -> list[str]:
     # One line for all paused tasks, so that the view does not grow with them (#555).
     paused = [task["name"] for task in state["tasks"] if task["state"] == PAUSED]
     if paused:
-        lines.append(f"Paused: {', '.join(paused)}. Run task resume <name>... to plan them again, or task "
-                     "cancel <name>.")
+        # start gives the count (#707): a due line that named 28 paused tasks made a lead cut the output.
+        names = ", ".join(paused)
+        if compact:
+            names = f"{len(paused)} tasks; show lists them" if len(paused) > 1 else "1 task; show lists it"
+        lines.append(f"Paused: {names}. Run task resume <name>... to plan them again, or task cancel <name>.")
     # While a failed thread start is open, the lead keeps its idle workers for the next tasks (#602).
     kept = set(idle_workers(state)) if open_failed_starts(state) else set()
     # A settle that the lead gave to the user has no due line while its item waits (#633).
@@ -1863,9 +1901,9 @@ def header_lines(state: dict, folder: str, time: str) -> list[str]:
                     f"Criteria: {state['criteria'] or '(none)'}"]
 
 
-def end_lines(state: dict) -> list[str]:
+def end_lines(state: dict, compact: bool = False) -> list[str]:
     """Return the due lines and the waiting list, which each view prints last."""
-    due = due_lines(state)
+    due = due_lines(state, compact)
     lines = ["Due:", *(f"- {line}" for line in due)] if due else []
     # The empty line ends the list above, so that Markdown does not join the waiting list to it.
     return lines + [""] + waiting_lines(state)
@@ -1899,7 +1937,7 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     counts = ", ".join(f"{others.count(name)} {name}" for name in OTHER_STATES if name in others)
     lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}. Run show to list "
                  "them.")
-    return lines + end_lines(state)
+    return lines + end_lines(state, compact=True)
 
 
 def closeout_lines(state: dict, folder: str) -> list[str]:
@@ -1957,8 +1995,28 @@ def with_relay_path(text: str) -> str:
     return text.replace(RELAY_MARK, shlex.quote(path))
 
 
+def write_hook_stamp(folder: str) -> None:
+    """Write the hook stamp, with the UTC time, in the lead folder (#707); t3_project_lead_hook.py calls it."""
+    with open(os.path.join(folder, HOOK_STAMP), "w", encoding="utf-8") as stamp:
+        stamp.write(utc_now() + "\n")
+
+
+def take_hook_stamp(folder: str) -> bool:
+    """Remove the hook stamp of the lead folder, and return whether a hook wrote one (#707). A stamp that cannot
+    be removed is there: the hook ran."""
+    try:
+        os.unlink(os.path.join(folder, HOOK_STAMP))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def print_step(name: str, steps: bool = False) -> None:
     print(f'Steps: "{__file__}"')
+    if name == "start":
+        print(REPORT_FORM)
     top = folder = state = refused = None
     if name in ("start", "dispatch", "report", "closeout"):
         top = working_tree_top()
@@ -1992,6 +2050,10 @@ def print_step(name: str, steps: bool = False) -> None:
     if name == "start":
         print()
         print(version_line())
+        # Each thread takes the stamp of its own call, so that no stamp is left for a later start; only the owner
+        # prints the line.
+        if state is not None and not take_hook_stamp(folder) and current_thread() == state.get("owner"):
+            print(HOOK_CHECK)
     if state is None:
         if name == "start":
             print("\n".join(lookup_lines(top)))
