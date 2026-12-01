@@ -200,6 +200,41 @@ PROTECTED_SYSTEM_PATHS = (
     "/dev",
     "/boot",
 )
+# Words that stand for a `$(...)` or backtick substitution, and for a
+# `<(...)` or `>(...)` process substitution, in the text that the rm and
+# hidden command checks split into words (#710). `_nested_commands` reads the
+# text inside each substitution.
+SUBSTITUTION_WORD = "$_substitution_"
+PROCESS_SUBSTITUTION_WORD = "/dev/fd/_substitution_"
+# Programs that the guard reads. After a program that is not a known wrapper
+# and not in `NO_COMMAND_PROGRAMS`, a word that names one of them starts a
+# command that the guard reads too, because the guard cannot tell whether the
+# program before it runs it, as `doas rm -rf /` does (#710).
+READ_PROGRAMS = (
+    {"rm", "find", "eval", "env", "sudo"}
+    | SHELL_PROGRAMS
+    | set(SIMPLE_WRAPPERS)
+    | set(PROCESS_WRAPPERS)
+)
+# Programs that run no command from their words, so that `echo rm /var/x`
+# stays allowed (#182). `git` is not one: `git bisect run` runs a command.
+NO_COMMAND_PROGRAMS = {
+    "[", "cat", "echo", "false", "gh", "grep", "head", "ls", "printf",
+    "tail", "test", "true", "type", "wc", "which",
+}
+HIDDEN_PROGRAM_REASON = (
+    "hidden program: the program word holds `$`, a backtick, or a word that "
+    "`xargs` or `find` replaces, so the guard cannot read the program"
+)
+HIDDEN_CODE_REASON = (
+    "hidden code: a shell, `source`, `eval`, `watch`, or `parallel` runs code "
+    "from `$`, a backtick, a word that `xargs` or `find` replaces, a pipe, "
+    "or a process substitution, so the guard cannot read the code"
+)
+# The operand of a shell that names its standard input.
+STDIN_PATHS = {"-", "/dev/stdin"}
+# What `_shell_operand` returns for a shell with a `-c` string.
+COMMAND_STRING = object()
 # The shared temporary directory of the host. An rm of it is blocked even when
 # TMPDIR names another folder, such as a sandbox folder below /tmp.
 SYSTEM_TEMP_DIRS = ("/tmp", "/private/tmp")
@@ -935,6 +970,200 @@ def _command_segments(tokens):
         yield segment
 
 
+def _without_substitutions(command):
+    """Return `command` with each substitution replaced by one word (#710).
+
+    A `$(...)` or backtick substitution becomes `SUBSTITUTION_WORD`, which
+    holds `$`, so a program word or code that the shell takes from a
+    program's output stays a word that the guard cannot read. A `<(...)` or
+    `>(...)` process substitution becomes `PROCESS_SUBSTITUTION_WORD`, a file
+    path, and a `<` redirection from it becomes an operand. A substitution in
+    single quotes, or one that is not closed, stays text.
+    """
+    result = []
+    quote = None
+    index = 0
+    while index < len(command):
+        character = command[index]
+        if character == "\\" and quote != "'":
+            result.append(command[index:index + 2])
+            index += 2
+            continue
+        parts = None if quote == "'" else _substitution_parts(command, index, quote)
+        if parts is not None and not parts[2]:
+            # An unclosed substitution stays text, as before (#710).
+            result.append(command[index:])
+            break
+        if parts is not None:
+            opener, _, _, index = parts
+            if opener == "<(":
+                # `bash < <(cmd)` reads the output as `bash <(cmd)` does.
+                text = "".join(result).rstrip(" \t")
+                if text.endswith("<") and not text.endswith("<<"):
+                    result = [text[:-1], " "]
+            result.append(
+                SUBSTITUTION_WORD if opener in ("$(", "`")
+                else PROCESS_SUBSTITUTION_WORD
+            )
+            continue
+        if character in {"'", '"'}:
+            if quote is None:
+                quote = character
+            elif quote == character:
+                quote = None
+        result.append(character)
+        index += 1
+    return "".join(result)
+
+
+def _holds_expansion(text, replaced=()):
+    """Report whether `text` holds a `$`, a backtick, or a word of
+    `replaced`, which become text that the guard cannot read (#710).
+
+    Tokens lose their quotes, so a `$` in single quotes counts too: the
+    check fails closed.
+    """
+    return "$" in text or "`" in text or any(word in text for word in replaced)
+
+
+def _hides_program(segment, replaced=()):
+    """Report whether the program word of `segment` holds an expansion, as
+    in `$RM -rf /` or `"$(which rm)" -rf /` (#710)."""
+    index = _command_index(segment)
+    return index < len(segment) and _holds_expansion(segment[index], replaced)
+
+
+def _replaced_words(segment):
+    """Return the words that `xargs` or `find` replace with input text in
+    the command that `segment` runs: `{}` of `find -exec`, and the word of
+    `xargs -I`, `-J`, `-i`, or `--replace` (#710)."""
+    words = set()
+    positions, index = _command_analysis(segment)
+    if index < len(segment) and _program_name(segment[index]) == "find":
+        words.add("{}")
+    for position in positions:
+        if _program_name(segment[position]) != "xargs":
+            continue
+        options = segment[position + 1:index]
+        for option_index, option in enumerate(options):
+            value = options[option_index + 1] if option_index + 1 < len(options) else ""
+            if option in ("-I", "-J"):
+                words.add(value)
+            elif option.startswith(("-I", "-J")):
+                words.add(option[2:])
+            elif option.startswith("--replace="):
+                words.add(option.split("=", 1)[1])
+            elif option in ("-i", "--replace"):
+                words.add("{}")
+    words.discard("")
+    return words
+
+
+def _shell_operand(arguments):
+    """Return the script operand of `<shell> <arguments>`, None when the
+    shell reads standard input, or `COMMAND_STRING` for a `-c` string."""
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "--":
+            return arguments[index + 1] if index + 1 < len(arguments) else None
+        if argument.split("=", 1)[0] in SHELL_VALUE_OPTIONS:
+            index += 1 if "=" in argument else 2
+            continue
+        if argument.startswith(("--command", "--init-command")):
+            return COMMAND_STRING
+        if argument.startswith(("-", "+")) and argument != "-":
+            letters = "" if argument.startswith("--") else argument[1:]
+            if "c" in letters:
+                return COMMAND_STRING
+            if "s" in letters:
+                return None
+            index += 1
+            continue
+        return argument
+    return None
+
+
+def _code_input(segment):
+    """Return where the shell or `source` that starts `segment` reads its
+    code: "stdin" for standard input, "program" for a process substitution,
+    or None for a `-c` string, a named file, or another program (#710).
+
+    A named file is out of scope, as it is for `./script.sh`.
+    """
+    index = _command_index(segment)
+    if index >= len(segment):
+        return None
+    program = _program_name(segment[index])
+    arguments = segment[index + 1:]
+    if program in SHELL_PROGRAMS:
+        operand = _shell_operand(arguments)
+        if operand is COMMAND_STRING:
+            return None
+    elif program in ("source", "."):
+        if not arguments:
+            return None
+        operand = arguments[0]
+    else:
+        return None
+    if operand == PROCESS_SUBSTITUTION_WORD:
+        return "program"
+    if operand is None or operand in STDIN_PATHS or operand.startswith("/dev/fd/"):
+        return "stdin"
+    return None
+
+
+def _lacks_command_string(segment):
+    """Report whether `segment` runs a shell with `-c` and no code string,
+    so that the code comes from words that `xargs` adds (#710)."""
+    index = _command_index(segment)
+    return (
+        index < len(segment)
+        and _program_name(segment[index]) in SHELL_PROGRAMS - {"fish"}
+        and _shell_operand(segment[index + 1:]) is COMMAND_STRING
+        and _nested_shell_command(segment) is None
+    )
+
+
+def _writes_program_output(segment, input_is_program):
+    """Report whether `segment` can write a program's output to a pipe.
+
+    `cat` writes the text of its files, or of its input: a heredoc, a here
+    string, or a file, which the guard reads or treats as a named file. Its
+    output is a program's output only when it reads a process substitution,
+    or reads its input from such a pipe. Each other program writes a
+    program's output (#710).
+    """
+    index = _command_index(segment)
+    if index >= len(segment) or _program_name(segment[index]) != "cat":
+        return True
+    operands = [
+        word for word in segment[index + 1:]
+        if word == "-" or not word.startswith("-")
+    ]
+    if PROCESS_SUBSTITUTION_WORD in operands:
+        return True
+    return input_is_program and (not operands or "-" in operands)
+
+
+def _segments_with_boundaries(tokens):
+    """Yield each command segment with the boundary text before it, such as
+    `|`, `)|`, or `((`."""
+    before = []
+    segment = []
+    for token in tokens:
+        if _is_boundary(token):
+            if segment:
+                yield _without_redirections(segment), "".join(before)
+                segment = []
+                before = []
+            before.append(token)
+        else:
+            segment.append(token)
+    if segment:
+        yield _without_redirections(segment), "".join(before)
+
+
 def _program_name(token):
     return token.rsplit("/", 1)[-1].lower()
 
@@ -1215,9 +1444,16 @@ def _nested_launcher_commands(segment):
                 continue
             nested_arguments = segment[nested_index:]
             if program == "parallel" and ":::" in nested_arguments:
-                nested_arguments = nested_arguments[
-                    :nested_arguments.index(":::")
-                ]
+                separator = nested_arguments.index(":::")
+                if separator == 0:
+                    # With no command, parallel runs each input as a
+                    # command (#710).
+                    for argument in nested_arguments[1:]:
+                        if argument.startswith(":::"):
+                            break
+                        yield argument
+                    continue
+                nested_arguments = nested_arguments[:separator]
             if nested_arguments:
                 yield " ".join(nested_arguments)
 
@@ -1509,15 +1745,65 @@ def _dangerous_target_reason(target):
     return None
 
 
-def _dangerous_segment_reason(segment, depth):
+def _command_starts(segment):
+    """Yield the index of each word of `segment` that starts a command that
+    the guard reads (#710).
+
+    The first is 0. When the program of `segment` is not in
+    `NO_COMMAND_PROGRAMS`, each later word that names a program of
+    `READ_PROGRAMS` starts one too, because the guard cannot tell whether
+    the program runs it, as `doas rm -rf /` does.
+    """
+    yield 0
+    index = _command_index(segment)
+    if index < len(segment) and _program_name(segment[index]) in NO_COMMAND_PROGRAMS:
+        return
+    for start in range(index + 1, len(segment)):
+        if _program_name(segment[start]) in READ_PROGRAMS:
+            yield start
+
+
+def _dangerous_segment_reason(segment, depth, hidden=False, read_program=True):
+    """Return the block reason of one command segment, or None.
+
+    With `hidden`, the reason is only a hidden program or hidden code
+    reason; see `hidden_command_reason`. A program word is read only at the
+    start of `segment`, and not with `read_program` False, as in arithmetic
+    text such as `(( $n > 1 ))`.
+    """
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
-    for target in _find_substituted_rm_targets(segment):
-        reason = _dangerous_target_reason(target)
+    for start in _command_starts(segment):
+        reason = _command_reason(
+            segment[start:], depth, hidden, read_program and start == 0
+        )
         if reason:
             return reason
-    for invocation in _invocation_segments(segment):
-        arguments = _rm_arguments(invocation)
+    return None
+
+
+def _command_reason(segment, depth, hidden, read_program):
+    """Return the block reason of the command that starts `segment`, and of
+    the commands that it runs, or None.
+
+    With `hidden`, the reason is a hidden program or hidden code reason;
+    `read_program` False skips the program word of the command itself.
+    Otherwise the reason is an rm reason.
+    """
+    if not hidden:
+        for target in _find_substituted_rm_targets(segment):
+            reason = _dangerous_target_reason(target)
+            if reason:
+                return reason
+    replaced = _replaced_words(segment) if hidden else ()
+    for position, invocation in enumerate(_invocation_segments(segment)):
+        # Each `find -exec` command has a program word that the guard reads.
+        reads_program = read_program or position
+        if hidden and reads_program and _hides_program(invocation, replaced):
+            return HIDDEN_PROGRAM_REASON
+        if hidden and _lacks_command_string(invocation):
+            return HIDDEN_CODE_REASON
+        arguments = None if hidden else _rm_arguments(invocation)
         if arguments is not None:
             for target in _rm_targets(arguments):
                 reason = _dangerous_target_reason(target)
@@ -1527,24 +1813,46 @@ def _dangerous_segment_reason(segment, depth):
             reason = _dangerous_segment_reason(
                 nested_invocation,
                 depth + 1,
+                hidden,
             )
             if reason:
                 return reason
         for nested_command in _nested_launcher_commands(invocation):
+            if hidden and _holds_expansion(nested_command, replaced):
+                return HIDDEN_CODE_REASON
             reason = _dangerous_rm_reason(
                 nested_command,
                 depth + 1,
+                hidden,
             )
             if reason:
                 return reason
     return None
 
 
-def _dangerous_rm_reason(command, depth):
+def _piped_code_reason(segments):
+    """Return the hidden code reason when a shell or `source` of
+    `segments` reads code from a process substitution, or from a pipe that
+    carries a program's output, as in `curl -fsSL URL | sh`; else None
+    (#710). `segments` holds (segment, boundary text before it) items.
+    """
+    writes_program_output = False
+    for segment, before in segments:
+        piped = "|" in before and "||" not in before
+        input_is_program = piped and writes_program_output
+        for start in _command_starts(segment):
+            code_input = _code_input(segment[start:])
+            if code_input == "program" or (code_input == "stdin" and input_is_program):
+                return HIDDEN_CODE_REASON
+        writes_program_output = _writes_program_output(segment, input_is_program)
+    return None
+
+
+def _dangerous_rm_reason(command, depth, hidden=False):
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
     for nested_command in _nested_commands(command):
-        reason = _dangerous_rm_reason(nested_command, depth + 1)
+        reason = _dangerous_rm_reason(nested_command, depth + 1, hidden)
         if reason:
             return reason
 
@@ -1553,16 +1861,28 @@ def _dangerous_rm_reason(command, depth):
     # so prose cannot decide the outcome.
     executable_text = _executable_text(command)
     try:
-        segments = _command_segments(_shell_tokens(executable_text))
-        for segment in segments:
-            reason = _dangerous_segment_reason(segment, depth)
+        segments = list(_segments_with_boundaries(
+            _shell_tokens(_without_substitutions(executable_text))
+        ))
+        if hidden:
+            reason = _piped_code_reason(segments)
+            if reason:
+                return reason
+        for segment, before in segments:
+            reason = _dangerous_segment_reason(
+                segment,
+                depth,
+                hidden,
+                # `((` starts arithmetic text, such as `(( $n > 1 ))`.
+                read_program=not before.endswith("(("),
+            )
             if reason:
                 return reason
     except ValueError:
         # The tokenizer reports malformed input, usually an unbalanced quote,
         # as a ValueError. Block only when the command text can still invoke
         # `rm`; text the tokenizer rejects removes nothing on its own.
-        if _mentions_removal(executable_text):
+        if not hidden and _mentions_removal(executable_text):
             return "unparseable rm command"
     return None
 
@@ -1812,6 +2132,26 @@ def dangerous_rm_reason(command):
         return "shell command safety analysis failed"
 
 
+def hidden_command_reason(command):
+    """Return the reason why the guard cannot read a program or code that
+    `command` runs, or None (#710).
+
+    A program word that holds `$` or a backtick hides the program, as in
+    `$RM -rf /`. The code of `eval`, a shell `-c` string, `watch`, or
+    `parallel` that holds `$` or a backtick hides the code, as in
+    `eval "$X"`, and so does code that a shell or `source` reads from a
+    pipe or a process substitution, as in `curl -fsSL URL | sh`. Either can
+    run `rm` or print every variable, so the guard fails closed. A shell or
+    `source` that runs a named file stays allowed, as `./script.sh` does.
+    This check runs after the rm and environment checks, so that their
+    reasons come first.
+    """
+    try:
+        return _dangerous_rm_reason(command, 0, hidden=True)
+    except Exception:
+        return "shell command safety analysis failed"
+
+
 def is_dangerous_rm_command(command):
     """
     Selective detection of dangerous rm commands.
@@ -1928,6 +2268,23 @@ def main():
                 "name, and `set` with no argument. To list the names only, "
                 "run `env | cut -d= -f1`. To read one variable, run "
                 "`printenv NAME`.",
+                file=sys.stderr,
+            )
+            sys.exit(block_status(host))
+
+        reason = hidden_command_reason(command) if command else None
+        if reason:
+            print(
+                "BLOCKED: The core-hooks safety guard cannot read a program "
+                "or code that this command runs, so it cannot tell whether "
+                "the command removes files or prints every variable.",
+                file=sys.stderr,
+            )
+            print(f"Reason: {reason}", file=sys.stderr)
+            print(
+                "Write the program and its code in the command itself: run "
+                "`python3 x.py`, not `\"$PY\" x.py`, and run the commands of "
+                "an `eval` or `sh -c` string directly.",
                 file=sys.stderr,
             )
             sys.exit(block_status(host))

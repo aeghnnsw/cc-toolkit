@@ -19,6 +19,8 @@ from safety_guard import (
     SHELL_PROGRAMS,
     SHELL_VALUE_OPTIONS,
     SIMPLE_WRAPPERS,
+    TURN_OFF_PLUGIN_STEPS,
+    error_status,
     strip_heredoc_bodies,
 )
 
@@ -131,6 +133,7 @@ CONTRIBUTION_MENTION_RE = re.compile(
 COMMIT_FILE_OPTIONS = GitOptions(set('F'), {'--file'})
 GH_BODY_FILE_OPTIONS = GitOptions(set('F'), {'--body-file'})
 MERGE_PIN_OPTION = GitOptions(set(), {'--match-head-commit'})
+FULL_SHA_RE = re.compile(r'[0-9a-fA-F]{40}')
 PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 
 # A git subcommand that can create a branch, at the start of one command
@@ -703,17 +706,22 @@ def body_file_texts(segment, kind, cwd):
 def pinned_merge(segment):
     """Report whether a `gh pr merge` segment pins the merge to a head SHA.
 
-    The value of `--match-head-commit` must be a full 40-digit SHA, or a `$`
-    expansion that the hook cannot read. `--disable-auto` merges nothing.
+    Each value of `--match-head-commit` must be a literal full 40-digit SHA,
+    because gh uses the last one. A value that the hook cannot read, such as
+    `"$SHA"` or `"$(git rev-parse HEAD)"`, pins nothing that the hook can
+    check (#710). `--disable-auto` merges nothing.
     """
     words = shell_words(segment[GH_RE.match(segment).end():])
+    pinned = False
     for word in words:
         if word == '--disable-auto':
             return True
         value = option_value(word, words, MERGE_PIN_OPTION)
-        if value and (re.fullmatch(r'[0-9a-fA-F]{40}', value) or '$' in value):
-            return True
-    return False
+        if value is not None:
+            if not FULL_SHA_RE.fullmatch(value):
+                return False
+            pinned = True
+    return pinned
 
 
 def payload_cwd(input_data):
@@ -762,16 +770,44 @@ def check_branch_names(command):
     return invalid, saw_valid
 
 
+def block_on_error(error, host):
+    """Block the tool call after an error of this script, with a message
+    that names `error` and tells how to turn off the plugin.
+
+    The hook cannot decide, so it fails closed on every host (#710). Claude
+    Code runs the hook with no wrapper and blocks only on status 2. The
+    Codex and Antigravity wrappers block on status 1 with their "hook
+    failed" line; see `error_status`.
+    """
+    print(
+        "BLOCKED: The core-hooks git policy hook failed, so it cannot check "
+        f"this tool call. Error: {type(error).__name__}: {error}",
+        file=sys.stderr,
+    )
+    steps = TURN_OFF_PLUGIN_STEPS.get(host, TURN_OFF_PLUGIN_STEPS[None])
+    print(
+        f"To turn off the core-hooks plugin, {steps}, then start a new session.",
+        file=sys.stderr,
+    )
+    sys.exit(error_status(host))
+
+
 def main():
-    # In Antigravity mode, stdout stays empty: a block is exit 3 with the
-    # reason on stderr, which the root hooks.json changes to 2, and an
-    # allowed command prints nothing.
     host = host_argument(sys.argv[1:])
     try:
-        input_data = json.loads(sys.stdin.read())
-    except json.JSONDecodeError:
-        print("Error: Invalid JSON input", file=sys.stderr)
-        sys.exit(1)
+        check_tool_call(host)
+    except Exception as error:
+        block_on_error(error, host)
+
+
+def check_tool_call(host):
+    """Read the hook payload on stdin, then block, remind, or allow.
+
+    In Antigravity mode, stdout stays empty: a block is exit 3 with the
+    reason on stderr, which the root hooks.json changes to 2, and an
+    allowed command prints nothing.
+    """
+    input_data = json.loads(sys.stdin.read())
 
     command = get_shell_command(input_data)
     if command:
