@@ -305,8 +305,8 @@ REQUIRED = {
              "without a tiers file, to another provider instance of the same driverKind in "
              "orchestrator_capabilities, with the same model. In the same driverKind, move the worker thread: "
              "t3_thread_configure with modelSelection instanceId, model, and options. Then resume it with "
-             "t3_thread_send. For another driverKind, start a new worker as above, with that target and line 1 "
-             "in the form of its host. When no other instance is free, wait for the reset that the message "
+             "t3_thread_send. For another driverKind, start a new worker as for a flag, with that target and line "
+             "1 in the form of its host. When no other instance is free, wait for the reset that the message "
              "names, then resume the worker. When your own thread hits the limit, wait for its reset too: "
              "nothing can move it.",
              "Do not read the flagged thread or give its link.",
@@ -447,8 +447,9 @@ def step(name: str) -> str:
 
 
 def next_line(name: str) -> str:
-    """Return the text from the step's last "Next:" to its end, on one line."""
-    text = step(name)
+    """Return the text from the step's last "Next:" to its end, on one line. The step text ends at the first
+    empty line; the lines after it, such as the tiers lines of dispatch and flag (#682), name no next step."""
+    text = step(name).split("\n\n")[0]
     return words(text[text.rfind("Next:"):])
 
 
@@ -862,7 +863,10 @@ class TiersTests(unittest.TestCase):
                 ("[[]]", "tier 1 must be a non-empty list of JSON objects"),
                 ('[[{"instanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]',
                  "tier 1 has the unknown key instanceId"),
-                ('[[{"providerInstanceId": "claudeAgent_3"}]]', "each target of tier 1 needs model"),
+                ('[[{"providerInstanceId": "claudeAgent_3"}]]', "each target of tier 1 needs model, one word"),
+                # A padded ID would escape the check of an instance in two targets.
+                ('[[{"providerInstanceId": " claudeAgent_3", "model": "m"}]]',
+                 "each target of tier 1 needs providerInstanceId, one word"),
                 ('[[{"providerInstanceId": "claudeAgent_3", "model": "m", "options": {"effort": 3}}]]',
                  "the options of tier 1 must be an object of string or boolean values"),
                 # An instance has one usage limit, so it is in one target only.
@@ -886,8 +890,8 @@ class TiersTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(words(result.stdout).endswith(
                     f"Tiers: the tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of "
-                    "tiers. Until the user fixes it, dispatch starts each worker on your own provider instance "
-                    "and model."), result.stdout)
+                    "tiers. Until the user fixes it, work as without a tiers file: dispatch starts each worker on "
+                    "your own provider instance and model."), result.stdout)
 
 
 if __name__ == "__main__":

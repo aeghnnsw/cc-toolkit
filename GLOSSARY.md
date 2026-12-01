@@ -315,9 +315,9 @@ _Avoid_: Subagent
 **Provider tier**:
 An ordered group of provider instances in the user's tiers file, each with a
 model and options. A project lead starts each worker on the first instance,
-in tier order, that has not hit its usage limit. The lead's own thread runs
-outside the first tier, so that one usage limit cannot stop it and its
-workers together.
+in tier order, that has not hit its usage limit. The lead checks that its own
+thread runs outside the first tier, so that one usage limit cannot stop it
+and its workers together.
 _Avoid_: Provider pool
 
 **Brief**:

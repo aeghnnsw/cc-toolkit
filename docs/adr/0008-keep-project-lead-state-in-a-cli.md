@@ -970,13 +970,16 @@ A worker and its lead ran on one provider instance. At its 5-hour usage limit,
 both failed, and the work stopped for 2 h 46 min. A usage limit is no flag:
 no safeguard acted. The `flag` step moves a worker that failed with "You've
 hit your ... limit" to another provider instance of the same driverKind with
-`t3_thread_configure`, and resumes it with `t3_thread_send`. When no other
+`t3_thread_configure`, and resumes it with `t3_thread_send`. (Superseded in
+part by #682: the move goes to the first instance in tier order, and a move
+to another driverKind starts a new worker; read
+[Provider tiers](#provider-tiers).) When no other
 instance is free, the lead waits for the reset that the message names, then
 resumes the worker. A lead at its own limit waits for the reset: nothing can
 move it. `dispatch` keeps the lead's own provider instance and model; issue
 [#682](https://github.com/aeghnnsw/cc-toolkit/issues/682) proposes provider
-tiers. (Superseded in part: the tiers file chooses the instance of a new
-worker and of a move; read [Provider tiers](#provider-tiers).)
+tiers. (Superseded in part by #682: `dispatch` keeps them only without a
+tiers file; read [Provider tiers](#provider-tiers).)
 `dev-skills/tests/test_t3_project_lead.py` and
 `dev-skills/tests/test_t3_project_lead_state.py` check these rules.
 
@@ -985,24 +988,25 @@ worker and of a move; read [Provider tiers](#provider-tiers).)
 Added on 2026-11-30 for [#682](https://github.com/aeghnnsw/cc-toolkit/issues/682).
 
 The user keeps one tiers file, `~/.config/cc-toolkit/t3-project-lead/tiers.json`,
-which every lead reads. The lead state is deleted at `finish`, and the plugin
-data folder differs for each config folder, so neither holds one rule for
-every run. A tier is an ordered list of `delegate_task` targets: a provider
+which every lead reads. `finish` deletes the lead state, and the plugin data
+folder differs for each config folder, so neither holds one rule for every
+run. A tier is an ordered list of `delegate_task` targets: a provider
 instance ID, a model, and options. `tiers` prints the tiers, and `tiers set`
 checks a list and replaces the file; an instance is in one target only,
 because it has one usage limit. `dispatch` and `flag` print the tiers after
-their text. Each new worker, and a worker at a usage limit, gets the first
-instance in tier order that has not hit its limit. A move in the same
-driverKind keeps `t3_thread_configure`. A move to another driverKind starts
-a new worker, as after a flag, because no one tested whether T3 moves a
-thread to another driverKind. Without a tiers file, `dispatch` keeps the
-lead's own provider instance and model. A tiers file that cannot be read does
-not stop a step: one line names the error.
+their text. The worker of each new task, and a worker at a usage limit, get
+the first instance in tier order that has not hit its limit. A move in the
+same driverKind still uses `t3_thread_configure`. A move to another
+driverKind starts a new worker, as after a flag, because no one tested
+whether T3 moves a thread to another driverKind. A flagged worker still
+restarts on the Claude fallback model. Without a tiers file, `dispatch` keeps
+the lead's own provider instance and model. A tiers file that cannot be read
+does not stop a step: one line names the error.
 
-The lead runs on an instance outside tier 1, so that one usage limit cannot
-stop the lead and its workers together. The script cannot read the lead's
-instance: the tiers lines tell the lead to read it with `t3_thread_configure`,
-and to warn the user when tier 1 lists it. The order in a tier is fixed,
+The lead must run on an instance outside tier 1, so that one usage limit
+cannot stop the lead and its workers together. The script cannot read the
+lead's instance: the tiers lines tell the lead to read it with
+`t3_thread_configure`, and to warn the user when tier 1 lists it. The order in a tier is fixed,
 because no supported source gives the weekly usage of each instance; issue
 [#694](https://github.com/aeghnnsw/cc-toolkit/issues/694) tracks a usage
 check. `dev-skills/tests/test_t3_project_lead.py` checks these rules with a

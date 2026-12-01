@@ -114,10 +114,10 @@ start CI again after each merge.
 
 `tiers` prints the user's provider tiers, one file under the home folder that
 every lead reads, and `tiers set` replaces it (issue #682). `dispatch` and
-`flag` print the tiers after their text: a new worker, and a worker at a usage
-limit, get the first instance in tier order that has not hit its limit, and the
-lead runs outside tier 1. Without a tiers file, `dispatch` keeps the lead's own
-provider instance and model.
+`flag` print the tiers after their text: the worker of a new task, and a worker
+at a usage limit, get the first instance in tier order that has not hit its
+limit, and the lead checks that its own instance is outside tier 1. Without a
+tiers file, `dispatch` keeps the lead's own provider instance and model.
 """
 
 from __future__ import annotations
@@ -315,8 +315,8 @@ lines below that has not hit its limit; without a tiers file, to another
 provider instance of the same driverKind in orchestrator_capabilities, with the
 same model. In the same driverKind, move the worker thread: t3_thread_configure
 with modelSelection instanceId, model, and options. Then resume it with
-t3_thread_send. For another driverKind, start a new worker as above, with that
-target and line 1 in the form of its host. When no other instance is free, wait
+t3_thread_send. For another driverKind, start a new worker as for a flag, with
+that target and line 1 in the form of its host. When no other instance is free, wait
 for the reset that the message names, then resume the worker. When your own
 thread hits the limit, wait for its reset too: nothing can move it.
 Next: t3_project_lead.py report.
@@ -483,15 +483,20 @@ REBASE_CHECKS = ("After a rebase that changes only versions and changelog entrie
 OPEN_BATCH = "batch {} still has tasks that are not verified or cancelled"
 KINDS = ("work", "check", "closeout")
 # The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
-# delegate_task targets in a fixed order; the first two keys are required.
+# delegate_task targets in a fixed order.
 TIERS_FILE = os.path.join(".config", "cc-toolkit", "t3-project-lead", "tiers.json")
-TARGET_KEYS = ("providerInstanceId", "model", "options")
+REQUIRED_KEYS = ("providerInstanceId", "model")
+TARGET_KEYS = REQUIRED_KEYS + ("options",)
+# What dispatch does without tiers: the behavior before #682.
+NO_TIERS = "dispatch starts each worker on your own provider instance and model"
 # A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
-# tier 1. The script cannot read the lead's instance; the lead reads it.
-TIERS_RULE = ("Give each new worker the target of the first instance in tier order that has not hit its usage "
-              "limit: its providerInstanceId, model, and options. Your own thread runs outside tier 1: read its "
-              "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
-              "that one usage limit can then stop you and your workers.")
+# tier 1. The script cannot read the lead's instance; the lead reads it. A flagged worker restarts as the flag
+# step says, not by this order.
+TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage limit, on the first instance in "
+              "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. Your "
+              "own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
+              "modelSelection. When tier 1 lists it, warn the user that one usage limit can then stop you and "
+              "your workers.")
 
 PLANNED, PAUSED, RUNNING, PR_OPEN, MERGED = "planned", "paused", "running", "pr-open", "merged"
 VERIFIED, CLOSED_OUT, SETTLED, CANCELLED = "verified", "closed-out", "settled", "cancelled"
@@ -1997,9 +2002,10 @@ def check_tiers(tiers) -> list:
             if unknown:
                 raise Refused(f"tier {number} has the unknown key {', '.join(unknown)}; a target has "
                               f"{', '.join(TARGET_KEYS)}")
-            for key in TARGET_KEYS[:2]:
-                if not isinstance(target.get(key), str) or not target[key].strip():
-                    raise Refused(f"each target of tier {number} needs {key}, a non-empty string")
+            for key in REQUIRED_KEYS:
+                value = target.get(key)
+                if not isinstance(value, str) or not value or any(char.isspace() for char in value):
+                    raise Refused(f"each target of tier {number} needs {key}, one word")
             options = target.get("options", {})
             if not isinstance(options, dict) or not all(isinstance(value, (str, bool)) for value in options.values()):
                 raise Refused(f"the options of tier {number} must be an object of string or boolean values")
@@ -2029,8 +2035,7 @@ def load_tiers() -> list | None:
 def tiers_lines(tiers: list | None) -> list[str]:
     """Return the tiers lines that tiers, dispatch, and flag print."""
     if tiers is None:
-        return [f"No tiers file at {tiers_file()}: dispatch starts each worker on your own provider instance "
-                "and model."]
+        return [f"No tiers file at {tiers_file()}: {NO_TIERS}."]
     return ([f"Tiers file: {tiers_file()}"]
             + [f"Tier {number}: {'; '.join(json.dumps(target) for target in tier)}"
                for number, tier in enumerate(tiers, 1)]
@@ -2042,8 +2047,7 @@ def step_tiers_lines() -> list[str]:
     try:
         return tiers_lines(load_tiers())
     except Refused as error:
-        return [f"Tiers: {error}. Until the user fixes it, dispatch starts each worker on your own provider "
-                "instance and model."]
+        return [f"Tiers: {error}. Until the user fixes it, work as without a tiers file: {NO_TIERS}."]
 
 
 def cmd_tiers(args) -> str:
