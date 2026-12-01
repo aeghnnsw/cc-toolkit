@@ -31,10 +31,11 @@ approvals sentence of `brief` and matt-automode. Issue #668 adds the pin of
 unsettle of `answer`; issue #659 the archive rule of lead action 3 and the
 skill; issue #660 the merge order of `report`. Issue #693 adds the approval
 relay line of `brief` and the close-out rule, and the relay form of `answer`;
-issue #690 the Recommended line of the report, and the close-out rule that
-files proposal issues only after the user's yes. Agent behavior is checked by
-the scenario review in t3-project-lead-scenarios.md; the hook has its own
-tests in test_t3_project_lead_hook.py.
+issue #690 the Recommended line of the report and of the close-out rule, and
+the close-out rule that files proposal issues only after the user's yes.
+Agent behavior is checked by the scenario review in
+t3-project-lead-scenarios.md; the hook has its own tests in
+test_t3_project_lead_hook.py.
 """
 from __future__ import annotations
 
@@ -63,8 +64,8 @@ STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "ou
 NO_STATE = tempfile.TemporaryDirectory()
 # An agent reads a whole step after each wake, so each step stays short.
 # #693 and #690 took `brief` to 360 words with the approval relay and Recommended lines, and #693 took `answer` to
-# 430 with the approval relay form, one field on each line.
-STEP_WORD_LIMIT = 430
+# 447 with the approval relay form, one field on each line, the Recommended line, and the send right after the yes.
+STEP_WORD_LIMIT = 447
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -142,8 +143,8 @@ REPORT_FORM = ("Put each item in one group. Report one line for each group, with
 DISCOVERY_BRIEF_WORD_LIMIT = 120
 # The lead copies the close-out rule into the close-out brief (#639); it holds the brief's lines on questions
 # and approvals, and the cleanup rule.
-# #693 and #690 took it to 150 words with the approval relay and filing lines.
-CLOSEOUT_RULE_WORD_LIMIT = 150
+# #693 and #690 took it to 171 words with the approval relay, filing, and Recommended lines.
+CLOSEOUT_RULE_WORD_LIMIT = 171
 # A worker asks for all approvals of a task at once (#635): a worker that asked for each one at its step
 # waited across four one-hour sign-ins. matt-automode has the same sentence.
 WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in one numbered message as soon "
@@ -165,18 +166,21 @@ WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text,
 # items waited 7 hours for the user. A batch close-out removes the worktrees of its verified tasks.
 # The rule keeps the brief's lines on questions and approvals (#607, #611, #635, #693).
 # A close-out files its proposal issues only after the user's yes, so a lead brief needs no "do not file" (#690).
+# Its decisions carry a Recommended line, as those of a worker report do: the #690 evidence came from
+# close-outs (#693).
 CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
                 "tool. Then end your turn to wait for the reply. In repo-cleanup, delete without asking each "
                 "merged worktree and branch of a finished task, also of this batch's verified tasks. Ask first "
                 "only for an item with work that the default branch lacks, or that a running task or an "
                 "unsettled T3 thread outside this batch uses. Ask also before you change user or host settings, "
                 f"and name the exact commands. {RELAY_RULE} File each proposal issue only after the user's yes. "
-                f'{WORKER_APPROVALS}"')
+                "Give each decision that waits on the user a line 'Recommended: <action> <target>', with the full "
+                f'head SHA for a PR. {WORKER_APPROVALS}"')
 # Each report marks one recommended option of each decision, so that "go with recommended" names one action and
-# one target (#690), and an approval relay can cite it (#693).
+# one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words (#693).
 REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number each decision that '
                "waits on the user, and mark one option of each as recommended in a line 'Recommended: <action> "
-               "<target>', with the full head SHA for a merge.\"")
+               "<target>', with the full head SHA for a PR.\"")
 REQUIRED = {
     "start": ["Do only these lead actions yourself:",
               "Give every other task, even a small fix, check, install, host update, or GitHub write "
@@ -284,13 +288,14 @@ REQUIRED = {
     # A usage limit is no flag, and the flag step handles it (#680).
     "answer": ["A worker that asks questions, reports BLOCKED, or fails with no flag or usage limit (see flag) "
                "waits on the user.",
-               "Unpin and settle it only when the user cancels its task. When T3 settled it, unsettle and pin "
+               "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Do not answer its questions, with "
                "t3_pending_request or otherwise. Do not ask them again, with a question tool or in text. "
                "Keep no detail of them: give the user the worker's thread link.",
-               "Ask the user to answer in the worker's thread",
+               "Ask the user to answer in the worker's thread and, when this thread does not continue after the "
+               "worker finishes, to write here.",
                "In this turn, run wait --task <name> --decisions <N>.",
-               "Run done <number>... when the worker resumes or finishes.",
+               "When the worker resumes or finishes, run done <number>...",
                # The lead passes on no yes for a protected step (#611).
                "A yes for a protected step, such as a live write, a deletion outside a worktree, or a change "
                "of user or host settings, counts only in the worker's thread: the worker's auto-mode "
@@ -305,14 +310,17 @@ REQUIRED = {
                # the lead passes on, and it is no answer of the lead (#693).
                "From the user, pass on to a worker only an approval relay. It carries the user's own words, not "
                "your answer.",
-               "Send one when the user gives a yes outside the worker's thread for labels, a comment, an issue close "
-               "or reopen, a follow-up issue, or a PR close or merge, and the worker's brief has the approval relay "
-               "line. Do not ask the user to type that yes again. Run done for its item when the worker resumes.",
+               "When the user gives a yes outside the worker's thread for labels, a comment, an issue close or "
+               "reopen, a follow-up issue, or a PR close or merge, and the worker's brief has the approval relay "
+               "line, send a relay right after that yes: a later user message in the thread of the yes withdraws "
+               "it. Do not ask the user to type that yes again. When the worker resumes, run done for its item.",
                "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
                "t3_thread_send: Approval relay",
-               "In your own numbered items, name the action and the target, with the full head SHA for a merge.",
+               # The check reads the decision that the user answered only from its Recommended line (#693).
+               "Give each of your own numbered items a line 'Recommended: <action> <target>', with the full head "
+               "SHA for a PR.",
                # A worker started before #693 has no approval relay line in its brief.
-               "For a worker whose brief lacks the approval relay line, ask the user to type the yes in that "
+               "When a worker's brief lacks the approval relay line, ask the user to type the yes in that "
                "thread."],
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no

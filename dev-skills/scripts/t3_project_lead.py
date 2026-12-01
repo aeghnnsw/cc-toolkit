@@ -122,9 +122,9 @@ tiers file, `dispatch` keeps the lead's own provider instance and model.
 A yes that another session passes on counts for a worker only as an approval
 relay that approval_relay.py, next to this script, accepts (issue #693): the
 brief and the close-out rule name it by its absolute path, and the `answer`
-step gives the lead the relay form. Each worker report marks one recommended
-option of each decision, and a close-out files its proposal issues only after
-the user's yes (issue #690).
+step gives the lead the relay form. Each worker report, also a close-out,
+marks one recommended option of each decision, and a close-out files its
+proposal issues only after the user's yes (issue #690).
 """
 
 from __future__ import annotations
@@ -281,20 +281,20 @@ not poll or search for a watch tool. Merge when the lead resumes you."
 Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number
 each decision that waits on the user, and mark one option of each as
 recommended in a line 'Recommended: <action> <target>', with the full head SHA
-for a merge."
+for a PR."
 Next: t3_project_lead.py dispatch.
 """,
     "answer": """
 A worker that asks questions, reports BLOCKED, or fails with no flag or usage
-limit (see flag) waits on the user. Unpin and settle it only when the user
-cancels its task. When T3 settled it, unsettle and pin it. Do not answer its
-questions, with t3_pending_request or otherwise. Do not ask them again, with a
-question tool or in text. Keep no detail of them: give the user the worker's
-thread link.
+limit (see flag) waits on the user. Only when the user cancels its task,
+unpin and settle it. When T3 settled it, unsettle and pin it. Do not answer
+its questions, with t3_pending_request or otherwise. Do not ask them again,
+with a question tool or in text. Keep no detail of them: give the user the
+worker's thread link.
 In this turn, run wait --task <name> --decisions <N>. The script adds the
-worker's link. Run done <number>... when the worker resumes or finishes.
-Ask the user to answer in the worker's thread, and to write here if this
-thread does not continue when the worker finishes.
+worker's link. When the worker resumes or finishes, run done <number>...
+Ask the user to answer in the worker's thread and, when this thread does not
+continue after the worker finishes, to write here.
 A yes for a protected step, such as a live write, a deletion outside a
 worktree, or a change of user or host settings, counts only in the worker's
 thread: the worker's auto-mode classifier refuses a yes that another session
@@ -305,11 +305,12 @@ Never pass on the user's yes for such a step: not with t3_thread_send, and
 not in a brief. When the user gives one here, ask the user to type it in that
 thread.
 From the user, pass on to a worker only an approval relay. It carries the
-user's own words, not your answer. Send one when the user gives a yes outside
-the worker's thread for labels, a comment, an issue close or reopen, a
-follow-up issue, or a PR close or merge, and the worker's brief has the
-approval relay line. Do not ask the user to type that yes again. Run done for
-its item when the worker resumes.
+user's own words, not your answer. When the user gives a yes outside the
+worker's thread for labels, a comment, an issue close or reopen, a follow-up
+issue, or a PR close or merge, and the worker's brief has the approval relay
+line, send a relay right after that yes: a later user message in the thread
+of the yes withdraws it. Do not ask the user to type that yes again. When the
+worker resumes, run done for its item.
 Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these
 lines with t3_thread_send:
   Approval relay
@@ -319,11 +320,11 @@ lines with t3_thread_send:
   thread: <threadId of the user's message>
   item: <itemId of the user's message>
   question: <itemId of the numbered message that the user answered>
-  number: <the item number that the user answered>; only with question
+  number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-In your own numbered items, name the action and the target, with the full
-head SHA for a merge. For a worker whose brief lacks the approval relay line,
-ask the user to type the yes in that thread.
+Give each of your own numbered items a line 'Recommended: <action> <target>',
+with the full head SHA for a PR. When a worker's brief lacks the approval
+relay line, ask the user to type the yes in that thread.
 Next: t3_project_lead.py report.
 """,
     "flag": """
@@ -453,7 +454,8 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # What the closeout step prints after its text: the rule on questions and cleanup of the close-out brief,
 # which the lead copies exactly (#639). It keeps the brief's lines on questions and approvals (#607, #611,
 # #635, #693), and replaces its line that asked before each deletion outside the worktree. A close-out files its
-# proposal issues only after the user's yes, so that a lead brief needs no "do not file" (#690).
+# proposal issues only after the user's yes, so that a lead brief needs no "do not file" (#690). Its decisions
+# carry a Recommended line, as those of a worker report do, so that an approval relay can cite them (#693).
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
@@ -463,10 +465,11 @@ that the default branch lacks, or that a running task or an unsettled T3
 thread outside this batch uses. Ask also before you change user or host
 settings, and name the exact commands. A yes that another session passes on
 counts only as an approval relay that python3 {relay} accepts; its --help
-says how. File each proposal issue only after the user's yes. When a task
-needs several approvals, ask for all of them in one numbered message as soon
-as their facts are known. While you wait, run the steps that need no
-approval.\""""
+says how. File each proposal issue only after the user's yes. Give each
+decision that waits on the user a line 'Recommended: <action> <target>', with
+the full head SHA for a PR. When a task needs several approvals, ask for all
+of them in one numbered message as soon as their facts are known. While you
+wait, run the steps that need no approval.\""""
 # The brief and the close-out rule name approval_relay.py, next to this script, in place of this mark (#693):
 # by its absolute path, so that a worker runs the installed copy from its own checkout.
 RELAY_MARK = "{relay}"

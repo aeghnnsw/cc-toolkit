@@ -1,6 +1,6 @@
 """Checks of approval_relay.py, which a t3-project-lead worker runs on an approval relay (#693).
 
-`check` is the test seam: it takes the relay text, the pages of the source thread, the project id, the
+`check` is the test seam: it takes the relay text, the one page of the source thread, the project id, the
 target facts, the direct-only flag, and the owner/name of the current repository, and returns the ACCEPT line
 or raises a refusal with one reason. The command-line tests run the script with a stand-in gh first on PATH.
 No test reads or changes GitHub or T3.
@@ -36,8 +36,30 @@ QUESTION = """Two decisions wait on you.
 6. **Close #154** as not planned, or keep it open?
    ➡️ **Recommended:** close #154 as not planned
 """
-MERGE_QUESTION = f"1. Merge #690 now?\n   Recommended: merge #690 at {HEAD}\n"
-SELF_CONTAINED = "Yes, close #154 as not planned. Thanks!"
+ONE_DECISION = "1. Close #154 as not planned?\n   Recommended: close #154 as not planned\n"
+SELF_CONTAINED = "Yes, close #154 as not planned."
+MERGE = f"merge #690 at {HEAD}"
+# Phrases that the word-list check of the first version accepted in review, without a question.
+SELF_CONTAINED_PHRASES = (
+    "Yes, close #154 as not planned if CI passes.",
+    "OK, I wouldn't close #154 as not planned.",
+    "Yes, close #154 as not planned. Nevermind.",
+    "OK, we had not planned to close #154.",
+    "Closing #154 would be premature.",
+    "Closes #154",
+    "Yes, close the duplicate of #154.",
+    "> Yes, close #154 as not planned.\nI disagree with this.",
+    "Yes, close #154 as not planned. Sorry, I meant #155.",
+)
+# Phrases that it accepted as an answer to decision 5 or 6 of QUESTION.
+NUMBERED_PHRASES = (
+    "Yes to 5, 6 later",
+    "5: yes. Back at 6 pm.",
+    "6: yes, close #155 rather",
+    "go with recommended, skip 6",
+    "I wouldn't go with recommended.",
+    "Last time I said go with recommended; this time ask me first.",
+)
 # The default target facts of accept and refuse.
 UNSET = object()
 
@@ -77,22 +99,33 @@ def relay(**changes: str | None) -> str:
                                            if value is not None]) + "\n"
 
 
+def numbered(**changes: str | None) -> str:
+    """Return a relay of a numbered answer to decision 6 of QUESTION, with the changes."""
+    return relay(**{"question": "q", "number": "6", "quote": "6, yes", **changes})
+
+
 def facts(state: str = "open", pr: bool = False, head: str | None = None, events=(), login: str = "me") -> dict:
     """Return the facts of an open issue whose timeline changed only before the yes, with the changes."""
     return {"state": state, "pr": pr, "head": head, "login": login,
             "events": [("labeled", BEFORE, "other"), ("commented", BEFORE, "other"), *events]}
 
 
+def pr_facts(head: str = HEAD, **changes) -> dict:
+    """Return the facts of open PR #690 at the head, with the changes."""
+    return facts(pr=True, head=head, **changes)
+
+
 class CheckTests(unittest.TestCase):
-    def accept(self, text: str, pages: list, target=UNSET, direct_only: bool = False, repo: str | None = REPO) -> str:
-        line = RELAY.check(text, pages, PROJECT, facts() if target is UNSET else target, direct_only, repo)
+    def accept(self, text: str, source: dict, target=UNSET, direct_only: bool = False,
+               repo: str | None = REPO) -> str:
+        line = RELAY.check(text, source, PROJECT, facts() if target is UNSET else target, direct_only, repo)
         self.assertTrue(line.startswith("ACCEPT: "), line)
         return line
 
-    def refuse(self, reason: str, text: str, pages: list, target=UNSET, direct_only: bool = False,
+    def refuse(self, reason: str, text: str, source, target=UNSET, direct_only: bool = False,
                repo: str | None = REPO) -> str:
         with self.assertRaises(RELAY.Refusal) as caught:
-            RELAY.check(text, pages, PROJECT, facts() if target is UNSET else target, direct_only, repo)
+            RELAY.check(text, source, PROJECT, facts() if target is UNSET else target, direct_only, repo)
         self.assertEqual(caught.exception.reason, reason, str(caught.exception))
         self.assertTrue(str(caught.exception).startswith(f"REFUSE ({reason}): "))
         self.assertTrue(str(caught.exception).endswith("Ask the user in this thread for a direct yes."))
@@ -100,314 +133,290 @@ class CheckTests(unittest.TestCase):
 
     # Accepted relays.
 
-    def test_a_self_contained_yes_accepts(self) -> None:
-        # The user's own sentence names the action and one target; "not planned" is a close reason (#693).
-        line = self.accept(relay(), [page(answer(SELF_CONTAINED))])
+    def test_a_self_contained_close_accepts(self) -> None:
+        # The whole message is a close of the target, with an optional yes word and close reason (#693).
+        line = self.accept(relay(), page(answer(SELF_CONTAINED)))
         self.assertEqual(line, 'ACCEPT: close #154 (the yes covers: "Yes, close #154 as not planned."). '
                                "Do only this action now.")
-
-    def test_an_imperative_without_a_yes_word_accepts(self) -> None:
-        # A sentence that starts with the action word asks for the action (#693).
-        for text in ("Close #154 as not planned.", "Please close #154 as not planned."):
+        # Case, extra spaces, and a final . or ! do not count.
+        for text in ("close #154 as not planned", "OK. Please close #154", "  Close   #154 as COMPLETED!  "):
             with self.subTest(text=text):
-                self.accept(relay(quote=text), [page(answer(text))])
+                self.accept(relay(quote=text.strip()), page(answer(text)))
 
-    def test_a_url_of_this_repository_names_the_target(self) -> None:
-        # The owner/name that gh reads in the current checkout tells this repository from another one (#693).
-        for url in ("https://github.com/me/this-repo/issues/154", "https://github.com/Me/This-Repo/pull/154"):
-            with self.subTest(url=url):
-                self.accept(relay(quote=f"close {url} as not planned"),
-                            [page(answer(f"Yes, close {url} as not planned."))])
+    def test_a_self_contained_reopen_of_a_closed_issue_accepts(self) -> None:
+        # "reopen #<n>" is the exact form of a reopen, and a reopen needs a closed issue (#693).
+        self.accept(relay(action="reopen", quote="reopen #154"), page(answer("reopen #154")), facts(state="closed"))
 
-    def test_a_numbered_yes_accepts_the_recommended_option(self) -> None:
-        # "6, yes" answers entry 6 of the question directly before it, and takes its Recommended line (#693).
-        line = self.accept(relay(question="q", number="6", quote="6, yes"),
-                           [page(question(), answer("6, yes"))])
-        self.assertIn('(the yes covers: "close #154 as not planned")', line)
+    def test_a_self_contained_merge_at_the_head_accepts_and_prints_the_merge_command(self) -> None:
+        # The user's words name the head, and the worker merges with it as the match head (#693).
+        line = self.accept(relay(action="merge", target="#690", head=HEAD, quote=MERGE), page(answer(MERGE)),
+                           pr_facts())
+        self.assertTrue(line.endswith(f"gh pr merge 690 --squash --match-head-commit {HEAD}"), line)
 
-    def test_a_go_with_recommended_reply_accepts_each_recommended_option(self) -> None:
-        # A blanket "go with recommended" takes the Recommended line of each entry (#693, #690).
-        pages = [page(question(), answer("yes, go with recommended"))]
-        self.accept(relay(question="q", number="6", quote="yes, go with recommended"), pages)
-        line = self.accept(relay(action="label", target="#150", question="q", number="5",
-                                 quote="yes, go with recommended"), pages)
+    def test_a_self_contained_pr_close_at_the_head_accepts(self) -> None:
+        # A PR close names the head that the user saw, as a merge does (#693).
+        text = f"close #690 at {HEAD}"
+        self.accept(relay(target="#690", head=HEAD, quote=text), page(answer(text)), pr_facts())
+
+    def test_a_numbered_yes_accepts_the_recommended_line(self) -> None:
+        # "<N> yes" answers decision N of the question directly before it and takes its Recommended line (#693).
+        for text in ("6, yes", "6: yes", "Q6 yes"):
+            with self.subTest(text=text):
+                line = self.accept(numbered(quote=text), page(question(), answer(text)))
+                self.assertIn('(the yes covers: "close #154 as not planned")', line)
+
+    def test_an_answer_with_a_line_for_each_decision_accepts(self) -> None:
+        # Each line starts with its own decision number, so "5. no" does not speak of decision 6 (#693).
+        self.accept(numbered(quote="6. yes"), page(question(), answer("5. no\n6. yes")))
+
+    def test_a_go_with_recommended_reply_accepts_each_recommended_line(self) -> None:
+        # A blanket "go with recommended" takes the Recommended line of each decision (#693, #690).
+        source = page(question(), answer("yes, go with recommended"))
+        self.accept(numbered(quote="yes, go with recommended"), source)
+        line = self.accept(numbered(action="label", target="#150", number="5", quote="yes, go with recommended"),
+                           source)
         self.assertIn('"label #150 bug"', line)
         for text in ("Yes, go with the recommended options.", "OK, approve all recommended.",
-                     "Yes, take the recommended ones.", "yes, all recommended"):
+                     "Take the recommended ones", "yes, all recommended"):
             with self.subTest(text=text):
-                self.accept(relay(question="q", number="6", quote=text), [page(question(), answer(text))])
+                self.accept(numbered(quote=text), page(question(), answer(text)))
 
-    def test_a_numbered_entry_in_a_markdown_heading_accepts(self) -> None:
-        # A report may write each numbered entry as a Markdown heading (#693).
+    def test_a_plain_yes_to_a_question_with_one_decision_accepts(self) -> None:
+        # With one decision, a plain yes names it (#693).
+        self.accept(numbered(number="1", quote="ok"), page(question(ONE_DECISION), answer("ok")))
+
+    def test_a_label_decision_accepts(self) -> None:
+        # A label needs the Recommended line "label #<n> <label>" (#693).
+        line = self.accept(numbered(action="label", target="#150", number="5", quote="5: yes"),
+                           page(question(), answer("5: yes")))
+        self.assertIn('(the yes covers: "label #150 bug")', line)
+
+    def test_a_comment_decision_accepts_without_a_check_of_its_body(self) -> None:
+        # The worker writes the comment, so its body does not change the action; "not" in it is no doubt (#693).
+        ask = "1. Comment on #154?\n   Recommended: comment on #154: not reproducible on master\n"
+        self.accept(numbered(action="comment", number="1", quote="1 yes"), page(question(ask), answer("1 yes")))
+
+    def test_a_follow_up_issue_decision_accepts_without_target_facts(self) -> None:
+        # Target new has no GitHub state to read; the Recommended line files a new issue (#693).
+        ask = "1. File a follow-up?\n   Recommended: file a follow-up issue for the flaky test\n"
+        self.accept(numbered(action="file", target="new", number="1", quote="1, yes"),
+                    page(question(ask), answer("1, yes")), None)
+
+    def test_a_url_of_this_repository_names_the_target(self) -> None:
+        # The owner/name that gh reads tells this repository from another one, in any case (#693).
+        for url in ("https://github.com/me/this-repo/issues/154", "https://github.com/Me/This-Repo/pull/154"):
+            with self.subTest(url=url):
+                text = f"Yes, close {url} as not planned."
+                self.accept(relay(quote=text), page(answer(text)))
+
+    def test_a_numbered_decision_in_a_markdown_heading_accepts(self) -> None:
+        # A report may write each numbered decision as a Markdown heading (#693).
         headings = ("### 5. Label #150 as a bug\nRecommended: label #150 bug\n"
-                    "### 6. Close #154\nRecommended: close #154 as not planned\n")
-        line = self.accept(relay(question="q", number="6", quote="6, yes"),
-                           [page(question(headings), answer("6, yes"))])
-        self.assertIn('(the yes covers: "close #154 as not planned")', line)
-
-    def test_a_plain_yes_to_one_numbered_entry_accepts(self) -> None:
-        # With one numbered entry, a plain yes names it (#693).
-        self.accept(relay(question="q", number="1", quote="ok"),
-                    [page(question("1. Close #154 as not planned?"), answer("ok"))])
-
-    def test_go_is_a_yes_only_on_its_own_or_as_go_ahead(self) -> None:
-        # "go" in another phrase, such as "go over", is no yes, even to one numbered entry (#693).
-        one_entry = "1. Close #154 as not planned?"
-        for text in ("go", "Go ahead.", "1, go for it"):
-            with self.subTest(text=text):
-                self.accept(relay(question="q", number="1", quote=text), [page(question(one_entry), answer(text))])
-        text = "Let's go over it tomorrow."
-        self.refuse("ambiguous", relay(question="q", number="1", quote=text),
-                    [page(question(one_entry), answer(text))])
-
-    def test_a_merge_with_the_matching_head_accepts_and_prints_the_merge_command(self) -> None:
-        # A merge counts only for the head SHA of the yes, and the worker merges with it as the match head (#693).
-        line = self.accept(relay(action="merge", target="#690", head=HEAD, question="q", number="1", quote="1, yes"),
-                           [page(question(MERGE_QUESTION), answer("1, yes"))], facts(pr=True, head=HEAD))
-        self.assertTrue(line.endswith(f"gh pr merge 690 --squash --match-head-commit {HEAD}"), line)
+                    "### 6. Close #154\nRecommended: `close #154` as not planned\n")
+        line = self.accept(numbered(), page(question(headings), answer("6, yes")))
+        self.assertIn("(the yes covers: ", line)
 
     def test_a_comment_by_the_gh_login_after_the_yes_still_accepts(self) -> None:
         # The account that gh uses is the user's own (#693).
-        self.accept(relay(), [page(answer(SELF_CONTAINED))], facts(events=[("commented", AFTER, "me")]))
+        self.accept(relay(), page(answer(SELF_CONTAINED)), facts(events=[("commented", AFTER, "me")]))
 
-    def test_a_follow_up_issue_needs_no_target_facts(self) -> None:
-        # Target new has no GitHub state to read (#693).
-        self.accept(relay(action="file", target="new", quote="file a follow-up issue for the flaky test"),
-                    [page(answer("Yes, file a follow-up issue for the flaky test."))], None)
-
-    def test_pages_in_any_order_with_a_repeated_item_accept(self) -> None:
-        # The check sorts the items of all pages by position and reads each item once (#693).
-        pages = [page(answer("6, yes"), message(12, "a", "Done.", kind="assistant_message", by="agent"), reply=False),
-                 page(question(), answer("6, yes"), more=True, reply=False)]
-        self.accept(relay(question="q", number="6", quote="6, yes"), pages)
+    def test_a_later_assistant_message_keeps_the_yes(self) -> None:
+        # The reply of the thread's agent is no user message, so it withdraws nothing (#693).
+        later = message(12, "a", "Closing #154 now. Actually no.", kind="assistant_message", by="agent")
+        self.accept(relay(), page(answer(SELF_CONTAINED), later))
 
     # Refused relays, in the order of the checks.
 
     def test_a_step_marked_direct_only_asks_the_user_even_when_all_else_holds(self) -> None:
         # A protected step, or one that the brief marks direct-only, takes no relay (#693).
-        self.refuse("direct-only", relay(), [page(answer(SELF_CONTAINED))], direct_only=True)
+        self.accept(relay(), page(answer(SELF_CONTAINED)))
+        self.refuse("direct-only", relay(), page(answer(SELF_CONTAINED)), direct_only=True)
 
     def test_an_action_outside_the_relay_classes_refuses(self) -> None:
-        # Only the six issue and PR actions take a relay (#693).
-        self.refuse("outside scope", relay(action="delete"), [page(answer(SELF_CONTAINED))])
-
-    def test_a_merge_of_an_issue_refuses(self) -> None:
-        # Only a PR merges (#693).
-        self.refuse("outside scope", relay(action="merge", head=HEAD, quote="close #154"),
-                    [page(answer(SELF_CONTAINED))])
-
-    def test_a_reopen_of_a_pr_refuses(self) -> None:
-        # The relay classes reopen an issue, not a PR (#693).
-        self.refuse("outside scope", relay(action="reopen", quote="close #154"), [page(answer(SELF_CONTAINED))],
-                    facts(state="closed", pr=True, head=HEAD))
+        # Only the issue actions, and a close or merge of a PR, take a relay (#693).
+        self.refuse("outside scope", relay(action="delete"), page(answer(SELF_CONTAINED)))
+        for action in ("label", "comment", "reopen"):
+            with self.subTest(action=action):
+                self.refuse("outside scope", relay(action=action, target="#690", head=HEAD),
+                            page(answer(SELF_CONTAINED)), pr_facts(state="closed" if action == "reopen" else "open"))
+        self.refuse("outside scope", relay(action="merge", head=HEAD), page(answer(SELF_CONTAINED)))
 
     def test_unread_target_facts_refuse(self) -> None:
         # The check fails closed when gh could not read the target (#693).
-        self.refuse("target unread", relay(), [page(answer(SELF_CONTAINED))], None)
+        self.refuse("target unread", relay(), page(answer(SELF_CONTAINED)), None)
 
     def test_a_malformed_relay_refuses(self) -> None:
         # A relay with a missing or invalid field names no exact action (#693).
-        pages = [page(answer(SELF_CONTAINED))]
-        for text in (relay(item=None), relay(number="6"), relay(head="abc1234"), relay(target="new"),
-                     relay(action="file"), relay().replace("Approval relay", "Relay"), relay() + "note: x\n"):
+        source = page(answer(SELF_CONTAINED))
+        for text in (relay(item=None), relay(number="6"), relay(question="q"), relay(head="abc1234"),
+                     relay(target="new"), relay(action="file"), relay(head=HEAD),
+                     relay().replace("Approval relay", "Relay"), relay() + "note: x\n"):
             with self.subTest(text=text):
-                self.refuse("malformed", text, pages)
+                self.refuse("malformed", text, source)
 
-    def test_a_merge_without_a_head_refuses(self) -> None:
-        # A merge relay counts only with the full head SHA (#693).
-        self.refuse("no head", relay(action="merge", target="#690", question="q", number="1", quote="1, yes"),
-                    [page(question(MERGE_QUESTION), answer("1, yes"))], facts(pr=True, head=HEAD))
-
-    def test_a_relay_on_a_pr_without_a_head_refuses(self) -> None:
-        # A relay on a PR is bound to the head of the yes: a timeline commit has no time, so only the head shows a
-        # commit after the yes (#693).
-        cases = (("close", "close #154 as not planned", SELF_CONTAINED),
-                 ("comment", "comment on #154 with the logs", "Yes, comment on #154 with the logs."),
-                 ("label", "label #154 as a bug", "Yes, label #154 as a bug."))
-        for action, quote, text in cases:
+    def test_a_pr_relay_without_a_head_refuses(self) -> None:
+        # A relay on a PR is bound to the head that the user saw, for a close and a merge (#693).
+        for action, text in (("merge", MERGE), ("close", f"close #690 at {HEAD}")):
             with self.subTest(action=action):
-                self.refuse("no head", relay(action=action, quote=quote), [page(answer(text))],
-                            facts(pr=True, head=HEAD))
+                self.refuse("no head", relay(action=action, target="#690", quote=text), page(answer(text)),
+                            pr_facts())
 
-    def test_pages_that_stop_early_refuse(self) -> None:
-        # Without the end of the thread, a later message could withdraw the yes (#693).
-        self.refuse("incomplete", relay(), [page(answer(SELF_CONTAINED), more=True)])
+    def test_two_pages_refuse(self) -> None:
+        # The check reads one page: across pages, the positions cannot show a gap (#693).
+        self.refuse("incomplete", relay(), [page(answer(SELF_CONTAINED)), page(answer(SELF_CONTAINED))])
 
-    def test_pages_without_an_item_after_the_users_message_refuse(self) -> None:
-        # A read with itemId returns that item alone, so a page that ends at the user's message may hide a later
-        # message that withdraws the yes (#693).
-        self.refuse("incomplete", relay(), [page(answer(SELF_CONTAINED), reply=False)])
-        self.refuse("incomplete", relay(question="q", number="6", quote="6, yes"),
-                    [page(question(), answer("6, yes"), reply=False)])
+    def test_a_page_that_does_not_reach_the_end_refuses(self) -> None:
+        # With hasMore true, a later message could withdraw the yes (#693).
+        self.refuse("incomplete", relay(), page(answer(SELF_CONTAINED), more=True))
+
+    def test_a_page_without_an_item_after_the_users_message_refuses(self) -> None:
+        # A read with itemId returns that item alone, so it can hide a later message (#693).
+        self.refuse("incomplete", relay(), page(answer(SELF_CONTAINED), reply=False))
+        self.refuse("incomplete", numbered(), page(question(), answer("6, yes"), reply=False))
+
+    def test_a_page_without_the_start_item_refuses(self) -> None:
+        # The read starts at the question, or at the user's message without a question (#693).
+        self.refuse("incomplete", relay(item="missing"), page(answer(SELF_CONTAINED)))
+        self.refuse("incomplete", numbered(), page(answer("6, yes")))
+        # A later read, such as one from position 40 to the end, leaves a gap.
+        self.refuse("incomplete", numbered(), page(message(40, "a", "Done.", kind="assistant_message", by="agent")))
 
     def test_a_page_of_another_thread_refuses(self) -> None:
-        # Each page must be a read of the source thread that the relay names (#693).
-        self.refuse("incomplete", relay(), [page(answer(SELF_CONTAINED), thread="thread-other")])
-
-    def test_pages_without_the_cited_items_refuse(self) -> None:
-        # The pages must hold the user's message, and the question when the relay names one (#693).
-        self.refuse("incomplete", relay(item="missing"), [page(answer(SELF_CONTAINED))])
-        self.refuse("incomplete", relay(question="q", number="6", quote="6, yes"), [page(answer("6, yes"))])
+        # The page must be a read of the source thread that the relay names (#693).
+        self.refuse("incomplete", relay(), page(answer(SELF_CONTAINED), thread="thread-other"))
 
     def test_a_cut_off_user_message_refuses(self) -> None:
         # A message that maxCharsPerItem cut off is not the user's whole text (#693).
-        self.refuse("incomplete", relay(), [page(answer(SELF_CONTAINED, truncated=True))])
+        self.refuse("incomplete", relay(), page(answer(SELF_CONTAINED, truncated=True)))
 
     def test_a_thread_of_another_project_refuses(self) -> None:
         # Only a yes in a thread of the worker's own project counts (#693, #666).
-        self.refuse("other project", relay(), [page(answer(SELF_CONTAINED), project="project-2")])
+        self.refuse("other project", relay(), page(answer(SELF_CONTAINED), project="project-2"))
 
     def test_a_message_that_an_agent_sent_refuses(self) -> None:
         # An agent's claim that the user said yes never counts by itself; voice approvals reach T3 this way (#693).
-        self.refuse("agent-only", relay(), [page(answer(SELF_CONTAINED, by="agent"))])
-        self.refuse("agent-only", relay(), [page(answer(SELF_CONTAINED, kind="assistant_message", by="agent"))])
+        self.refuse("agent-only", relay(), page(answer(SELF_CONTAINED, by="agent")))
+        self.refuse("agent-only", relay(), page(answer(SELF_CONTAINED, kind="assistant_message", by="agent")))
 
     def test_a_quote_that_is_not_word_for_word_refuses(self) -> None:
         # The quote is the user's exact words (#693).
-        self.refuse("altered", relay(quote="close #154 and #155"), [page(answer(SELF_CONTAINED))])
-        self.refuse("altered", relay(quote='""'), [page(answer(SELF_CONTAINED))])
+        self.refuse("altered", relay(quote="close #154 and #155"), page(answer(SELF_CONTAINED)))
+        self.refuse("altered", relay(quote='""'), page(answer(SELF_CONTAINED)))
 
     def test_a_question_that_is_not_directly_before_the_answer_refuses(self) -> None:
-        # A numbered answer counts only for the message directly before it (#693).
+        # A numbered answer counts only for the assistant message directly before it (#693).
         between = message(11, "a", "One more point.", kind="assistant_message", by="agent")
-        self.refuse("not directly after", relay(question="q", number="6", quote="6, yes"),
-                    [page(question(), between, answer("6, yes", position=12))])
+        self.refuse("not directly after", numbered(), page(question(), between, answer("6, yes", position=12)))
+        user_question = message(10, "q", QUESTION)
+        self.refuse("not directly after", numbered(), page(user_question, answer("6, yes")))
 
-    def test_a_yes_without_one_exact_target_refuses(self) -> None:
-        # The words must name the action and exactly one target, with no negation, condition, or question (#693).
-        cases = (("Yes, close it as not planned.", "close it as not planned"),
-                 ("Close #154 and #155 as not planned.", "Close #154"),
-                 ("Please do not close #154 yet.", "close #154"),
-                 ("close #154?", "close #154"),
-                 ("Close #154 only if CI passes.", "Close #154"),
-                 ("Yes, label #154 as a bug.", "label #154"))
-        for text, quote in cases:
+    def test_phrases_that_are_not_an_exact_form_refuse(self) -> None:
+        # The word-list check of the first version accepted each of these in review; only exact forms accept (#693).
+        for text in SELF_CONTAINED_PHRASES:
             with self.subTest(text=text):
-                self.refuse("ambiguous", relay(quote=quote), [page(answer(text))])
+                self.refuse("ambiguous", relay(quote=text.splitlines()[0]), page(answer(text)))
+        for text in NUMBERED_PHRASES:
+            for number, action, target in (("5", "label", "#150"), ("6", "close", "#154")):
+                with self.subTest(text=text, decision=number):
+                    self.refuse("ambiguous", numbered(action=action, target=target, number=number, quote=text),
+                                page(question(), answer(text)))
 
-    def test_a_sentence_without_a_yes_word_or_an_imperative_refuses(self) -> None:
-        # A sentence that only names the action, as in a report of what the worker wants, is no yes (#693).
-        for text in ("The worker wants to close #154 as not planned.",
-                     "The worker wants to close #154 as not planned, which I reject."):
+    def test_a_part_that_speaks_of_the_answered_decision_again_refuses(self) -> None:
+        # A second part for the decision, or a part of another decision that names it, "all", or "recommended",
+        # can change the yes (#693).
+        for text in ("6: yes\n6: no", "6: yes\n5: same as 6", "6. yes\n5. no, all later",
+                     "6 yes; 5: go with recommended"):
             with self.subTest(text=text):
-                self.refuse("ambiguous", relay(), [page(answer(text))])
+                self.refuse("ambiguous", numbered(quote=text.splitlines()[0]), page(question(), answer(text)))
 
-    def test_a_word_against_the_action_refuses(self) -> None:
-        # A rejection, a refusal, or a word against the action is a doubt mark (#693).
-        for word in ("reject", "rejected", "refuse", "refused", "decline", "declined", "against"):
-            with self.subTest(word=word):
-                self.refuse("ambiguous", relay(), [page(answer(f"Yes, close #154 as not planned ({word})."))])
+    def test_a_self_contained_label_comment_or_follow_up_issue_refuses(self) -> None:
+        # A label, a comment, or a follow-up issue needs a numbered question with a Recommended line (#693).
+        cases = (("label", "#154", "label #154 bug", UNSET), ("comment", "#154", "comment on #154", UNSET),
+                 ("file", "new", "file a follow-up issue for the flaky test", None))
+        for action, target, text, target_facts in cases:
+            with self.subTest(action=action):
+                self.refuse("ambiguous", relay(action=action, target=target, quote=text), page(answer(text)),
+                            target_facts)
+
+    def test_a_decision_without_one_exact_recommended_line_refuses(self) -> None:
+        # The decision needs exactly one Recommended line, in an exact form for the action and target (#693).
+        cases = (("6. Close #154?\n   a) Close #154\n   b) Keep open (recommended)\n", "6, go with recommended"),
+                 ("6. Close #154?\n   a) Close #154\n   b) Keep open (recommended)\n", "6, yes"),
+                 ("6. Close #154?\n   Recommended: close #154\n   Recommended: keep #154 open\n", "6, yes"),
+                 ("6. Triage #154.\n   Recommended: close or label #154\n", "6, yes"),
+                 ("6. Close #154?\n   Recommended: close #154 unless CI fails\n", "6, yes"),
+                 ("6. Close #154?\n   Recommended: close #154 as not planned, or keep it open\n", "6, yes"),
+                 ("6. Close #154?\n   Recommended: close #154 as not planned?\n", "6, yes"),
+                 ("6. Close #154?\n   Recommended: close #154 as a duplicate of #155\n", "6, yes"),
+                 ("6. Close #155?\n   Recommended: close #155\n", "6, yes"),
+                 (f"6. Close #154?\n   Recommended: close #154 at {HEAD}\n", "6, yes"))
+        for ask, text in cases:
+            with self.subTest(ask=ask, text=text):
+                self.refuse("ambiguous", numbered(quote=text), page(question(ask), answer(text)))
+        # "close or label #154" names neither action exactly.
+        self.refuse("ambiguous", numbered(action="label", quote="6, yes"),
+                    page(question("6. Triage #154.\n   Recommended: close or label #154\n"), answer("6, yes")))
+
+    def test_a_follow_up_issue_line_without_an_issue_or_with_a_target_refuses(self) -> None:
+        # A follow-up line names a new issue and no existing target: "create a branch" files no issue (#693).
+        for line in ("create a branch for the flaky test", "file a follow-up issue for #154"):
+            with self.subTest(line=line):
+                self.refuse("ambiguous", numbered(action="file", target="new", number="1", quote="1, yes"),
+                            page(question(f"1. Next step?\n   Recommended: {line}\n"), answer("1, yes")), None)
+
+    def test_a_merge_line_with_another_sha_refuses(self) -> None:
+        # Each SHA in the words must be the head of the relay; "replaces <HEAD>" beside another SHA is no yes
+        # for HEAD (#693).
+        ask = f"1. Merge #690?\n   Recommended: merge #690 at {OTHER_HEAD} (replaces {HEAD})\n"
+        self.refuse("ambiguous", numbered(action="merge", target="#690", head=HEAD, number="1", quote="1, yes"),
+                    page(question(ask), answer("1, yes")), pr_facts())
+
+    def test_pr_words_without_the_head_of_the_relay_refuse(self) -> None:
+        # The user's words name the head, so a push after the yes cannot pass on a head that the lead took (#693).
+        cases = (("merge", "merge #690"), ("merge", f"merge #690 at {OTHER_HEAD}"), ("close", "close #690"))
+        for action, text in cases:
+            with self.subTest(text=text):
+                self.refuse("ambiguous", relay(action=action, target="#690", head=HEAD, quote=text),
+                            page(answer(text)), pr_facts())
+        self.refuse("ambiguous", numbered(action="merge", target="#690", head=HEAD, number="1", quote="1, yes"),
+                    page(question("1. Merge #690?\n   Recommended: merge #690\n"), answer("1, yes")), pr_facts())
 
     def test_a_reference_to_another_repository_refuses(self) -> None:
         # #154 of another repository is not #154 of this one (#693).
         for text in ("Yes, close https://github.com/someone/other-repo/issues/154 as not planned.",
-                     "Yes, close #154 as not planned, as in someone/other-repo#154."):
+                     "close someone/other-repo#154"):
             with self.subTest(text=text):
-                self.refuse("ambiguous", relay(quote="close"), [page(answer(text))])
+                self.refuse("ambiguous", relay(quote=text), page(answer(text)))
+        ask = "1. Close it?\n   Recommended: close https://github.com/someone/other-repo/issues/154\n"
+        self.refuse("ambiguous", numbered(number="1", quote="1, yes"), page(question(ask), answer("1, yes")))
         # Without the owner/name of this repository, each URL is of another repository.
-        url = "https://github.com/me/this-repo/issues/154"
-        self.refuse("ambiguous", relay(quote=f"close {url}"), [page(answer(f"Yes, close {url} as not planned."))],
-                    repo=None)
+        text = "close https://github.com/me/this-repo/issues/154"
+        self.refuse("ambiguous", relay(quote=text), page(answer(text)), repo=None)
 
-    def test_a_doubt_in_another_sentence_without_a_target_refuses(self) -> None:
-        # A sentence that names the target, or no target, speaks of it, so its doubt counts (#693).
-        self.refuse("ambiguous", relay(), [page(answer("Yes, close #154 as not planned. Actually no, wait."))])
-        self.refuse("ambiguous", relay(), [page(answer("Yes, close #154 as not planned. Hold #154 until Monday."))])
-        # A sentence that names the target and another number speaks of the target too.
-        self.refuse("ambiguous", relay(),
-                    [page(answer("Yes, close #154 as not planned. Do not close #154 before #160 merges."))])
-        self.refuse("ambiguous", relay(question="q", number="6", quote="6, yes"),
-                    [page(question(), answer("6, yes\n5: yes, but do not close #154 before #160 merges"))])
-        self.accept(relay(), [page(answer("Yes, close #154 as not planned. Do not close #155 yet."))])
-
-    def test_a_follow_up_issue_needs_words_that_name_an_issue(self) -> None:
-        # A file word needs a word that names an issue: "keep #154 open" asks for no new issue (#693).
-        self.refuse("ambiguous", relay(action="file", target="new", question="q", number="1", quote="1, yes"),
-                    [page(question("1. Keep #154 open?\n   Recommended: keep #154 open\n"), answer("1, yes"))], None)
-        self.accept(relay(action="file", target="new", quote="create an issue for the flaky test"),
-                    [page(answer("OK, create an issue for the flaky test."))], None)
-        # "open" is no file word, so "keep issue #154 open" files nothing (#693).
-        self.refuse("ambiguous", relay(action="file", target="new", quote="keep issue #154 open"),
-                    [page(answer("Yes, keep issue #154 open."))], None)
-
-    def test_a_numbered_answer_that_names_no_exact_item_refuses(self) -> None:
-        # A numbered answer needs the item number with a yes, a "go with recommended" reply, or one entry (#693).
-        cases = (("7, yes", "number 7 only"), ("yes", "two entries and no number"), ("6, no", "a no"),
-                 ("6, yes, but wait for CI", "a condition"), ("6", "no yes word"))
-        for text, why in cases:
-            with self.subTest(why=why):
-                self.refuse("ambiguous", relay(question="q", number="6", quote=text),
-                            [page(question(), answer(text))])
-        no_recommended = "5. Label #150?\n6. Close #154 as not planned?\n"
-        self.refuse("ambiguous", relay(question="q", number="6", quote="go with recommended"),
-                    [page(question(no_recommended), answer("go with recommended"))])
-
-    def test_a_mention_of_the_recommended_options_is_no_yes(self) -> None:
-        # Only a phrase that takes the recommended options takes them; "go" in another phrase is no yes (#693).
-        text = "Let's go over the recommended options tomorrow."
-        for ask in (QUESTION, "1. Close #154 as not planned?\n   Recommended: close #154 as not planned\n"):
-            with self.subTest(ask=ask):
-                self.refuse("ambiguous", relay(question="q", number="6" if ask == QUESTION else "1", quote=text),
-                            [page(question(ask), answer(text))])
-
-    def test_a_numbered_entry_without_a_recommended_line_is_checked_for_doubt(self) -> None:
-        # Without a Recommended line, the yes covers the whole entry, so a negation, a condition, or a second
-        # option in it refuses (#693).
-        merge = relay(action="merge", target="#690", head=HEAD, question="q", number="1", quote="1, yes")
-        self.refuse("ambiguous", merge,
-                    [page(question(f"1. Do not merge #690 at {HEAD} until the review ends.\n"), answer("1, yes"))],
-                    facts(pr=True, head=HEAD))
-        self.refuse("ambiguous", relay(question="q", number="1", quote="1, yes"),
-                    [page(question("1. Close #154 as not planned, or keep it open?\n"), answer("1, yes"))])
-
-    def test_a_merge_whose_words_name_no_head_refuses(self) -> None:
-        # The head SHA must be in the approved words (#693).
-        self.refuse("ambiguous", relay(action="merge", target="#690", head=HEAD, question="q", number="1",
-                                       quote="1, yes"),
-                    [page(question("1. Merge #690?\n   Recommended: merge #690\n"), answer("1, yes"))],
-                    facts(pr=True, head=HEAD))
-
-    def test_a_later_message_that_names_the_target_withdraws_the_yes(self) -> None:
-        # A later user_message that names the target or the item number withdraws the yes, also one that an agent
-        # sent (#693).
-        later = (message(12, "l", "Actually, keep #154 open."),
-                 message(12, "l", "Lead note: #154 got a new comment.", by="agent"))
+    def test_a_later_user_message_withdraws_the_yes(self) -> None:
+        # Any later user message may change the yes, also one that an agent sent, as a voice message reaches T3
+        # this way (#693).
+        later = (message(12, "l", "Actually, don't close it."), message(12, "l", "Thanks.", by="agent"),
+                 message(12, "l", "Also look at #200."))
         for item in later:
-            with self.subTest(by=item["createdBy"]):
-                self.refuse("withdrawn", relay(), [page(answer(SELF_CONTAINED), item)])
-        self.refuse("withdrawn", relay(question="q", number="6", quote="6, yes"),
-                    [page(question(), answer("6, yes"), message(12, "l", "On 6: hold on."))])
-
-    def test_a_later_message_on_a_follow_up_issue_withdraws_a_file_relay(self) -> None:
-        # A follow-up issue has no number, so a later message that speaks of filing an issue withdraws it (#693).
-        file_relay = relay(action="file", target="new", quote="file a follow-up issue for the flaky test")
-        yes = answer("Yes, file a follow-up issue for the flaky test.")
-        for text in ("Actually, do not file that issue.", "Hold the follow-up, I will create it."):
-            with self.subTest(text=text):
-                self.refuse("withdrawn", file_relay, [page(yes, message(12, "l", text))], None)
-        self.accept(file_relay, [page(yes, message(12, "l", "Thanks, merge #690 when it is green."))], None)
-
-    def test_a_later_message_on_other_work_keeps_the_yes(self) -> None:
-        # Only a reference to the target or the item number withdraws it (#693).
-        self.accept(relay(question="q", number="6", quote="6, yes"),
-                    [page(question(), answer("6, yes"), message(12, "l", "Also look at #200, 7."))])
+            with self.subTest(text=item["text"], by=item["createdBy"]):
+                self.refuse("withdrawn", relay(), page(answer(SELF_CONTAINED), item))
+        self.refuse("withdrawn", numbered(), page(question(), answer("6, yes"), message(12, "l", "Thanks.")))
 
     def test_a_change_of_the_target_after_the_yes_refuses(self) -> None:
         # A close, a comment by another account, a moved head, or a state that does not fit makes the yes stale
         # (#693).
-        pages = [page(answer(SELF_CONTAINED))]
-        self.refuse("stale", relay(), pages, facts(events=[("closed", AFTER, "other"), ("reopened", AFTER, "other")]))
-        self.refuse("stale", relay(), pages, facts(events=[("commented", AFTER, "other")]))
-        self.refuse("stale", relay(), pages, facts(state="closed"))
-        merge = relay(action="merge", target="#690", head=HEAD, question="q", number="1", quote="1, yes")
-        merge_pages = [page(question(MERGE_QUESTION), answer("1, yes"))]
-        self.refuse("stale", merge, merge_pages, facts(pr=True, head=OTHER_HEAD))
-        self.refuse("stale", merge, merge_pages, facts(pr=True, head=HEAD,
-                                                       events=[("head_ref_force_pushed", AFTER, "me")]))
+        source = page(answer(SELF_CONTAINED))
+        self.refuse("stale", relay(), source, facts(events=[("closed", AFTER, "other"), ("reopened", AFTER, "other")]))
+        self.refuse("stale", relay(), source, facts(events=[("commented", AFTER, "other")]))
+        self.refuse("stale", relay(), source, facts(state="closed"))
+        merge = relay(action="merge", target="#690", head=HEAD, quote=MERGE)
+        self.refuse("stale", merge, page(answer(MERGE)), pr_facts(head=OTHER_HEAD))
+        self.refuse("stale", merge, page(answer(MERGE)), pr_facts(events=[("head_ref_force_pushed", AFTER, "me")]))
 
     def test_an_event_in_the_second_of_the_yes_counts_as_after_it(self) -> None:
         # GitHub times have whole seconds, so the check fails closed in the second of the yes (#693).
-        self.refuse("stale", relay(), [page(answer(SELF_CONTAINED))],
+        self.refuse("stale", relay(), page(answer(SELF_CONTAINED)),
                     facts(events=[("commented", "2026-12-01T02:41:10Z", "other")]))
 
 
@@ -453,18 +462,22 @@ class CommandLineTests(unittest.TestCase):
                         STAND_IN_GH_DATA=str(self.tmp / "gh.json"))
         self.data = {"issue": {"number": 154, "state": "open"}, "login": "me", "repo": REPO,
                      "timeline": f"labeled\t{BEFORE}\tother\ncommented\t{BEFORE}\tother\n"}
-        (self.tmp / "relay.txt").write_text(relay(), encoding="utf-8")
-        (self.tmp / "page1.json").write_text(json.dumps(page(answer(SELF_CONTAINED))), encoding="utf-8")
+        self.write(relay(), page(answer(SELF_CONTAINED)))
+
+    def write(self, relay_text: str, source: dict) -> None:
+        (self.tmp / "relay.txt").write_text(relay_text, encoding="utf-8")
+        (self.tmp / "page.json").write_text(json.dumps(source), encoding="utf-8")
 
     def run_script(self, *extra: str) -> subprocess.CompletedProcess[str]:
         (self.tmp / "gh.json").write_text(json.dumps(self.data), encoding="utf-8")
         return subprocess.run([sys.executable, str(SCRIPT), "--relay", str(self.tmp / "relay.txt"), "--project",
-                               PROJECT, *extra, str(self.tmp / "page1.json")],
+                               PROJECT, *extra, str(self.tmp / "page.json")],
                               capture_output=True, text=True, env=self.env, cwd=self.tmp, check=False)
 
     def test_a_valid_relay_exits_0_with_accept(self) -> None:
+        # The script reads the repository, the target, and the gh login, and accepts (#693).
         result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(result.stdout.startswith("ACCEPT: close #154 (the yes covers: "), result.stdout)
         calls = [json.loads(line) for line in (self.tmp / "gh.json.log").read_text(encoding="utf-8").splitlines()]
         self.assertIn(["api", "repos/{owner}/{repo}/issues/154"], calls)
@@ -473,16 +486,15 @@ class CommandLineTests(unittest.TestCase):
 
     def test_a_url_counts_only_for_the_repository_that_gh_reads(self) -> None:
         # The script passes the owner/name of the current repository to the check (#693).
-        url = "https://github.com/me/this-repo/issues/154"
-        (self.tmp / "relay.txt").write_text(relay(quote=f"close {url} as not planned"), encoding="utf-8")
-        (self.tmp / "page1.json").write_text(json.dumps(page(answer(f"Yes, close {url} as not planned."))),
-                                             encoding="utf-8")
+        text = "close https://github.com/me/this-repo/issues/154 as not planned"
+        self.write(relay(quote=text), page(answer(text)))
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.data["repo"] = "someone/other-repo"
         self.assertTrue(self.run_script().stdout.startswith("REFUSE (ambiguous): "))
 
     def test_a_close_after_the_yes_exits_1_with_refuse(self) -> None:
+        # A close after the yes makes it stale (#693).
         self.data["timeline"] += f"closed\t{AFTER}\tother\n"
         self.data["issue"]["state"] = "closed"
         result = self.run_script()
@@ -490,12 +502,10 @@ class CommandLineTests(unittest.TestCase):
         self.assertTrue(result.stdout.startswith("REFUSE (stale): "), result.stdout)
 
     def test_a_merge_reads_the_pr_head(self) -> None:
+        # The head of the PR must still be the head of the yes (#693).
         self.data["issue"] = {"number": 690, "state": "open", "pull_request": {}}
         self.data["pull"] = {"head": {"sha": HEAD}, "merged": False}
-        (self.tmp / "relay.txt").write_text(relay(action="merge", target="#690", head=HEAD, question="q",
-                                                  number="1", quote="1, yes"), encoding="utf-8")
-        (self.tmp / "page1.json").write_text(json.dumps(page(question(MERGE_QUESTION), answer("1, yes"))),
-                                             encoding="utf-8")
+        self.write(relay(action="merge", target="#690", head=HEAD, quote=MERGE), page(answer(MERGE)))
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.data["pull"]["head"]["sha"] = OTHER_HEAD
@@ -509,16 +519,21 @@ class CommandLineTests(unittest.TestCase):
         self.assertTrue(result.stdout.startswith("REFUSE (target unread): "), result.stdout)
 
     def test_direct_only_refuses_without_gh(self) -> None:
+        # A direct-only step needs no read of GitHub (#693).
         result = self.run_script("--direct-only")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stdout.startswith("REFUSE (direct-only): "), result.stdout)
         self.assertFalse((self.tmp / "gh.json.log").exists())
 
     def test_a_usage_error_exits_2(self) -> None:
+        # The script takes exactly one PAGE, and the page must be JSON (#693).
         result = subprocess.run([sys.executable, str(SCRIPT), "--relay", str(self.tmp / "relay.txt")],
                                 capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(result.returncode, 2)
-        (self.tmp / "page1.json").write_text("not json", encoding="utf-8")
+        result = self.run_script(str(self.tmp / "page.json"))
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertFalse((self.tmp / "gh.json.log").exists())
+        (self.tmp / "page.json").write_text("not json", encoding="utf-8")
         self.assertEqual(self.run_script().returncode, 2)
 
     def test_help_gives_the_worker_procedure(self) -> None:
@@ -526,17 +541,27 @@ class CommandLineTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        for line in ("maxCharsPerItem 20000", "afterPosition = nextPosition until hasMore is false",
-                     "projectId of t3_thread_list", "On ACCEPT, do only that action now.", "--direct-only",
-                     "Use a relay for one action once.", "by the absolute path that your brief gives",
-                     "Approval relay", "head: <full head SHA>; for any PR target", "quote: <the user's exact words>",
+        for line in ("afterPosition = the start position minus 1, limit 100, and maxCharsPerItem 20000",
+                     "When hasMore is true, do not run this script: ask the user directly.",
+                     "projectId of t3_thread_list", "--relay FILE --project PROJECT_ID PAGE",
+                     "On ACCEPT, do only that action now.", "--direct-only", "Use a relay for one action once.",
+                     "by the absolute path that your brief gives",
+                     # The accepted forms, and what happens to every other wording (#693).
+                     "close #<n> as not planned", "reopen #<n>", "merge #<n> at <head>", "6, yes",
+                     "go with recommended", "a plain yes when the question has one decision",
+                     "Recommended: <action> <target>", "Any other wording, or a later user message",
+                     "Approval relay", "head: <full head SHA>; for any PR target",
+                     "number: <the decision number that the user answered>; only with question",
+                     "quote: <the user's exact words>",
                      # The reasons name each refusal, also a gh failure, in the order of the checks (#693).
                      "direct-only, outside scope, target unread, malformed, no head, incomplete, other project, "
                      "agent-only, altered, not directly after, ambiguous, withdrawn, stale."):
             with self.subTest(line=line):
                 self.assertIn(line, text)
-        # A worker runs the shipped copy, not a copy of its own checkout.
-        self.assertNotIn("python3 approval_relay.py", text)
+        # A worker reads one page and runs the shipped copy, not a copy of its own checkout.
+        for line in ("nextPosition", "PAGE...", "python3 approval_relay.py"):
+            with self.subTest(line=line):
+                self.assertNotIn(line, text)
 
 
 if __name__ == "__main__":

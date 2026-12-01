@@ -21,16 +21,26 @@ only for a message that the user typed. A message that an agent sends is
 reach T3 Code as such agent messages
 ([#693](https://github.com/aeghnnsw/cc-toolkit/issues/693)).
 
+The first version of the check accepted a message with a yes word and no word
+from a list of doubt words. A later review of the pull request found more
+than 20 messages that it accepted and that are no clear yes, such as "Yes,
+close #154 as not planned if CI passes.", "Closes #154", and "go with
+recommended, skip 6". A word list cannot find a condition or a change of mind
+that uses other words. So the check now accepts only exact forms of a yes,
+and it asks the user for every other wording.
+
 Decisions:
 
-1. **An approval relay carries one issue or PR action.** Six actions in the
-   project's repository take a relay: add or remove labels, comment, close or
-   reopen an issue, file a follow-up issue, and close or merge a PR. A relay
+1. **An approval relay carries one issue or PR action.** Seven operations in
+   the project's repository take a relay: add or remove labels, comment on
+   an issue, close or reopen an issue, file a follow-up issue, and close or
+   merge a PR. Their action words are label, comment, close, reopen, file,
+   and merge. A label, a comment, or a reopen of a PR takes no relay. A relay
    names the action, the target, the full head SHA for any PR target, the
    source thread, and the item of the user's message. For a numbered answer,
-   it also names the item of the question and the item number. It ends with
-   the user's exact words. The `answer` step and the `--help` of the script
-   give the same form, one field on each line:
+   it also names the item of the question and the decision number. It ends
+   with the user's exact words. The `answer` step and the `--help` of the
+   script give the same form, one field on each line:
 
    ```text
    Approval relay
@@ -40,73 +50,96 @@ Decisions:
    thread: <threadId of the user's message>
    item: <itemId of the user's message>
    question: <itemId of the numbered message that the user answered>
-   number: <the item number that the user answered>; only with question
+   number: <the decision number that the user answered>; only with question
    quote: <the user's exact words>
    ```
 2. **The worker checks each relay with a shipped script.**
-   [approval_relay.py](../../dev-skills/scripts/approval_relay.py) reads the
-   worker's own `t3_thread_read` pages of the source thread, the worker's
-   project id, and the target's state and timeline with `gh`. It also reads
-   the owner and name of the current repository with `gh repo view`. It
-   accepts only when all of these hold:
+   [approval_relay.py](../../dev-skills/scripts/approval_relay.py) reads one
+   `t3_thread_read` page of the source thread, the worker's project id, and
+   the target's state and timeline with `gh`. It also reads the owner and
+   name of the current repository with `gh repo view`. It accepts only when
+   all of these hold:
    - The user created the cited message.
    - The quote is word for word in that message.
-   - The pages hold an item after the user's message, such as the reply of
-     the thread's agent. A read with `itemId` returns that item alone, so it
-     can hide a later message.
-   - The user's sentence, or the numbered entry that the user answers (its
-     `Recommended:` line when it has one), names the action and exactly one
-     target. A follow-up issue needs words that name an issue, and "open" is
-     no word for filing one. A URL or an `owner/repo#N` reference to another
-     repository makes the yes ambiguous.
-   - Without a numbered question, a sentence of the yes holds a yes word, or
-     it starts with the action word, as an imperative does. A sentence that
-     only names the action, such as "the worker wants to close #154", is no
-     yes.
-   - The user's message has no negation, condition, word against the action
-     (such as "reject", "refuse", "decline", or "against"), or question mark
-     in the sentence or line of the yes. Each other sentence or line that
-     names the target, also together with another number, or that names no
-     target, has none either.
-   - A numbered entry without a `Recommended:` line has no such word and no
-     second option ("or"). Its question mark only asks the question.
-   - A numbered answer names the item number with a yes word, answers a
-     message with one numbered entry, or takes the recommended options with a
-     phrase such as "go with recommended" or "approve all recommended". Other
-     words about the recommended options make the yes ambiguous.
-   - A numbered entry can start with a Markdown heading, such as `### 2.`.
+   - The user's message has one of the exact forms of point 3.
    - The question is directly before the answer.
-   - No later user message of the source thread names the target or the item
-     number. A user message counts whether the user or an agent sent it; an
-     assistant message does not count. For a follow-up issue, no later user
-     message speaks of filing an issue.
+   - The page is one read of the source thread to its end (point 4), and
+     no later user message is in it.
    - After the yes, the target had no close, reopen, merge, force push, or
      comment or review by an account other than the one that `gh` uses. Its
      head is the head of the relay, and its state fits the action.
-   - The source thread is in the worker's project, and the pages reach the
-     end of the thread.
+   - The source thread is in the worker's project.
 
    Otherwise it refuses with one reason, and the worker asks the user in its
    own thread. A `gh` failure refuses with the reason `target unread`. The
    worker uses a relay for one action, once.
-3. **A yes has no age limit.** A later message or a change of the target
+3. **The check accepts only exact forms of the yes.** Before it compares a
+   text, the check makes its quotes straight and its letters lowercase. It
+   keeps one space between words, drops empty lines, and drops the `.` or `!`
+   characters at the end of each line. A target is `#<n>`, or the URL of the
+   issue or PR in the current repository. A URL or an `owner/repo#N`
+   reference to another repository makes the yes ambiguous.
+   - Without a question, the whole message is one line: an optional "yes",
+     "ok", or "okay" with an optional comma or period, an optional "please",
+     and then the action. For an issue, the action is `close #<n>`,
+     `close #<n> as not planned`, `close #<n> as completed`, or `reopen #<n>`.
+     For a PR, it is `close #<n> at <head>` or `merge #<n> at <head>`. A
+     label, a comment, or a follow-up issue needs a numbered question.
+   - With a question, the message takes the recommended option of each
+     decision, such as "yes, go with recommended" or "approve all
+     recommended". Or it is a plain yes, and the question has one decision.
+     Or each of its parts starts with a decision number, such as `5. no` and
+     `6: yes`. The part of the answered decision is a yes alone. No other
+     part names that decision number, "recommended", or "all".
+   - The answered decision has exactly one Recommended line, in the form
+     `Recommended: <action> <target>`. After `Recommended:`, the line starts
+     with the action word `label`, `close`, `reopen`, or `merge`, an optional
+     `on`, and the target. Markdown emphasis and code marks do not count. A
+     comment line is `comment on <target>`, with an optional `: <body>`; the
+     worker writes the body, so the check does not read it. A follow-up line
+     starts with "file" or "create" and names an issue. The agent's words
+     after the target have no negation, condition, or word against the
+     action, no "or", no question mark, no other target, and no SHA other
+     than the head. GitHub's close reason "as not planned" is no negation.
+
+   Every other wording refuses with the reason `ambiguous`, and the worker
+   asks the user directly.
+4. **The worker reads the source thread once.** The read starts at the item
+   before the question, or before the user's message when the relay names no
+   question, with a limit of 100. The page must have `hasMore` false, and it
+   must hold an item after the user's message, such as the reply of the
+   thread's agent. A read with `itemId` returns that item alone, so it can
+   hide a later message. Within one read, the items are consecutive, so one
+   such page shows that no message is missing. Across reads, the check cannot
+   show it: positions are not consecutive, and a result does not record the
+   `afterPosition` of its read. When `hasMore` is true, the worker asks the
+   user directly.
+5. **Any later user message withdraws the relay.** A user message in the
+   source thread after the yes can change it. It counts whether the user or
+   an agent sent it, because a voice message reaches T3 Code as a user
+   message that an agent sent. An assistant message does not count. So the
+   lead sends the relay right after the user's yes.
+6. **A yes has no age limit.** A later message or a change of the target
    ends it; time alone does not.
-4. **A relay on a PR is bound to the head SHA.** A relay whose target is a
-   PR counts only with the full head SHA, for each action. A timeline
-   `committed` event has no time, so only the head shows a commit after the
-   yes. For a merge, the user's words must also name the head SHA, or the
-   words that the yes covers must name it: the `Recommended:` line of the
-   entry, or the whole entry when it has no such line. The worker merges with
-   that SHA as the match head.
-5. **Protected steps keep the direct yes.** A live write, a deletion outside
+7. **A relay on a PR is bound to the head SHA that the user saw.** A relay
+   whose target is a PR counts only with the full head SHA, for a close and
+   a merge. The words that the yes covers must name that SHA: the user's
+   message, or the `Recommended:` line of the answered decision. Each SHA in
+   those words must be that SHA. The stale check then compares it with the
+   current head of the PR. A timeline `committed` event has no time, so only
+   the head shows a commit after the yes. The worker merges with that SHA as
+   the match head.
+8. **Protected steps keep the direct yes.** A live write, a deletion outside
    a worktree, a change of user or host settings, and a plugin install never
    take a relay. The worker passes `--direct-only` for a step that the brief
    or a policy marks direct-only, and the `answer` step keeps the rule of
    #611 for protected steps.
-6. **Reports mark one recommended option.** The report line of the brief asks
-   for a line `Recommended: <action> <target>` for each numbered decision,
-   with the full head SHA for a merge. The close-out rule files proposal
-   issues only after the user's yes, so a lead brief needs no "do not file".
+9. **Reports mark one recommended option.** The report line of the brief and
+   the close-out rule ask for a line `Recommended: <action> <target>` for
+   each decision that waits on the user, with the full head SHA for a PR.
+   The `answer` step asks the same line for each numbered item of the lead.
+   The close-out rule files proposal issues only after the user's yes, so a
+   lead brief needs no "do not file".
 
 Rejected alternatives:
 
@@ -122,12 +155,17 @@ Rejected alternatives:
   and the checks find both.
 - Accept voice approvals. They reach T3 Code as agent messages, so the check
   cannot tell them from an agent's claim.
+- Find a yes with word lists, and add words after each review. The first
+  version did this, and review found new non-yes messages that it accepted.
+- Join several pages of a read. Positions are not consecutive, so the check
+  cannot show that the pages leave no gap.
 
 Consequences:
 
 - The user types a yes for an issue or PR action once, in any thread of the
-  project.
-- A refused relay costs one question in the worker's thread, as before.
+  project, when the yes has an exact form.
+- A yes in other words, or a later message in the source thread, costs one
+  question in the worker's thread, as before.
 - Workers that already run keep their briefs, and ask the user directly.
 - A host gate, such as the auto-mode classifier, can still refuse the
   action. The worker then asks the user.
