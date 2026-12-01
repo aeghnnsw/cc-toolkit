@@ -394,6 +394,15 @@ a worker's thread, such as a yes for a protected step, has no number in the
 list that the user reads. It is separate from an agent capture.
 _Avoid_: Open item, pending item
 
+**Approval relay**:
+A message to a worker that cites the user's own message in a T3 Code thread
+of the same project, for one issue or pull request action on one target. The
+worker acts on it only after the check of that message passes, and asks the
+user otherwise. A protected step, such as a live write, a deletion outside a
+worktree, a change of user or host settings, or a plugin install, takes no
+approval relay.
+_Avoid_: Forwarded yes, passed-on approval
+
 ## Lean-tests language
 
 **Test seam**:

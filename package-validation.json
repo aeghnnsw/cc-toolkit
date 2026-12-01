@@ -150,7 +150,8 @@
         {"path": "scripts/phase_gate.py", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/avoid_terms.py", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/run_suite.py", "hosts": ["claude", "codex", "antigravity"]},
-        {"path": "scripts/t3_project_lead.py", "hosts": ["claude", "codex", "antigravity"]}
+        {"path": "scripts/t3_project_lead.py", "hosts": ["claude", "codex", "antigravity"]},
+        {"path": "scripts/approval_relay.py", "hosts": ["claude", "codex", "antigravity"]}
       ]
     },
     "productivity-skills": {

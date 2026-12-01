@@ -957,9 +957,11 @@ class LeadStateTests(unittest.TestCase):
         self.ok("done", "1")
         self.refused("done", "1", reason="no waiting item 1")
         self.ok("wait", "Delete the backup files?", "--link", "https://example.com/x")
-        # Each item is a bullet with its number as text: a renderer renumbers a numbered list (#534).
+        # Each item is a bullet with its number as text: a renderer renumbers a numbered list (#534). A
+        # recommendation is its own Recommended line, which an approval relay cites (#693).
         waiting = ["Waiting on you (2):",
-                   "- 2: Triage #503. Lead recommends: ready-for-agent.",
+                   "- 2: Triage #503.",
+                   "  Recommended: ready-for-agent.",
                    "- 3: Delete the backup files? https://example.com/x"]
         self.assertEqual(self.ok("waiting").splitlines(), waiting)
         for command in ("start", "show", "report"):
@@ -978,9 +980,9 @@ class LeadStateTests(unittest.TestCase):
         view = self.ok("show")
         for line in ("- a (batch 1) planned: Fix the cache.", "- b (batch 1) planned: Fix the cache.",
                      "- c (batch 1) planned: Is the cache fast?", "- d (batch 1) planned: Ship it!",
-                     "- 1: Approve the release. Lead recommends: Ship it.",
-                     "- 2: Delete the backup files? Lead recommends: Keep them!",
-                     "- 3: Rotate the key. Lead recommends: Today."):
+                     "- 1: Approve the release.\n  Recommended: Ship it.",
+                     "- 2: Delete the backup files?\n  Recommended: Keep them!",
+                     "- 3: Rotate the key.\n  Recommended: Today."):
             with self.subTest(line=line):
                 self.assertIn(line + "\n", view)
 

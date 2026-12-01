@@ -110,6 +110,12 @@
 > **Superseded in part (2026-11-30, issue #682).** `dispatch` and the move of
 > a worker at a usage limit choose the provider instance from the user's
 > tiers file. Read [Provider tiers](#provider-tiers).
+>
+> **Superseded in part (2026-12-01, issue #693).** For one issue or PR
+> action, a yes that another session passes on counts for a worker as an
+> approval relay that `approval_relay.py` accepts. A protected step keeps the
+> direct yes. Read
+> [ADR 0013](0013-accept-a-relayed-yes-only-from-a-checked-user-message.md).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -839,7 +845,10 @@ lead adds this item in place of a numbered worker item. The waiting list prints 
 numbered items, without numbers, in the section "Type in that thread", with
 the link. A due line gives the lead the item number for `done`. The worker
 brief says that a yes that another session passes on does not count, and
-that the worker names the exact commands when it asks.
+that the worker names the exact commands when it asks. (Superseded in part
+by #693: for one issue or PR action, such a yes counts as an approval relay
+that `approval_relay.py` accepts; read
+[ADR 0013](0013-accept-a-relayed-yes-only-from-a-checked-user-message.md).)
 
 `dev-skills/tests/test_t3_project_lead.py`,
 `dev-skills/tests/test_t3_project_lead_state.py`, and
