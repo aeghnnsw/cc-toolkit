@@ -15,7 +15,9 @@ import sys
 
 
 # (name, the paths that start the suite, command). None means every pull request. An entry that ends with a slash is a
-# folder. The order is the order of the jobs; Dev Skills runs longest, so it is first.
+# folder. The commands match the Verification table in CONTRIBUTING.md, except that the validator and the root tests
+# run on Python 3.11, their declared minimum (#601). Dev Skills runs longest. It is first, so that GitHub creates its
+# job first on each OS. GitHub does not guarantee the order in which the jobs start.
 SUITES = (
     # The Dev Skills tests also read the allowed models, the glossary, .gitignore, and the gtd-setup copies and
     # manifests of Productivity Skills. pytest and pytest-cov let the lean-tests checks that run pytest run instead of
@@ -71,11 +73,11 @@ def selected(paths):
             if reads is None or any(under(path, entry) for path in paths for entry in reads)]
 
 
-def main(argv=None):
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='origin/master', help='the target branch (default: origin/master)')
     parser.add_argument('--all', action='store_true', help='select every suite and read no changed path')
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     suites = [(name, run) for name, _, run in SUITES] if args.all else selected(changed_paths(args.base))
     print(json.dumps([{'name': name, 'run': run} for name, run in suites]))
 

@@ -3,11 +3,9 @@ name: CI
 # On each pull request, the package validator and the root tests run, and the suite of each plugin that the pull
 # request changes. scripts/ci_suites.py selects the suites from the changed paths and holds their commands; a change
 # to a shared path, such as scripts/, tests/, or this folder, runs every suite (#688). On each push to master, every
-# suite runs, so that a break that crosses plugins shows on master.
+# suite runs, so that a break that crosses plugins shows on master; a newer push cancels the run of an older one.
 # Each check runs in its own job on Linux and on macOS. The jobs run in parallel, up to the GitHub limit on concurrent
 # jobs; GitHub runs at most five macOS jobs of an account at a time, so some macOS jobs wait in a queue (#661).
-# The commands match the Verification table in CONTRIBUTING.md, except that the validator and the root tests run on
-# Python 3.11, their declared minimum (#601).
 on:
   pull_request:
   push:

@@ -41,7 +41,7 @@ find newer runtime APIs, such as `tomllib`.
 
 | Component | Declared minimum | Python dependencies and exceptions |
 | --- | --- | --- |
-| [Root package validator](scripts/validate_packages.py), the [release step](scripts/release_changelog.py), the [version script](scripts/next_versions.py), and root tests | 3.11 | Standard library, including `tomllib`. |
+| [Root package validator](scripts/validate_packages.py), the [release step](scripts/release_changelog.py), the [version script](scripts/next_versions.py), the [CI suite selection](scripts/ci_suites.py), and root tests | 3.11 | Standard library, including `tomllib`. |
 | [Core Hooks](core-hooks/scripts/safety_guard.py) | 3.8 | Standard library, except [`chime` for sound notifications](core-hooks/scripts/system_notification.py). |
 | [Productivity Skills: GTD SQL renderer](productivity-skills/scripts/gtd_sql.py) | 3.11 | Standard library. The connected Supabase tool executes the prepared SQL. |
 | [Dev Skills: lean-tests](dev-skills/skills/lean-tests/SKILL.md) | 3.9 | CLI helpers use the standard library. Target test runs need `pytest`; coverage runs also need `pytest-cov` and `coverage`. |
@@ -415,14 +415,16 @@ request, [.github/workflows/ci.yml](.github/workflows/ci.yml) runs each
 check in its own job, on Linux and on macOS: the package validator, the
 root tests, and the suite of each plugin that the pull request changes.
 [scripts/ci_suites.py](scripts/ci_suites.py) selects the suites from the
-changed paths. A change to the root documentation, an entry file, or
-`package-validation.json` runs no plugin suite. A change to a root file
-that a suite reads, such as `allowed-models.json` for Dev Skills, runs
-that suite. Each other change outside the plugin folders runs every suite.
-Each push to `master` runs every suite. The jobs run in parallel, up to the
-GitHub limit on concurrent jobs. CI runs the validator and the root tests
-on Python 3.11, their declared minimum; the local commands below accept a
-newer Python. CI does not run the Codex skill validator or `agy`.
+changed paths. A change to a root file that a suite reads, such as
+`allowed-models.json` or `GLOSSARY.md` for Dev Skills, runs that suite.
+Another change to the root documentation, an entry file, or
+`package-validation.json` runs no plugin suite. Each other change outside
+the plugin folders runs every suite. Each push to `master` runs every
+suite; a newer push cancels the run of an older one. The jobs run in
+parallel, up to the GitHub limit on concurrent jobs. CI runs the validator
+and the root tests on Python 3.11, their declared minimum; the local
+commands below accept a newer Python. CI does not run the Codex skill
+validator or `agy`.
 There is no repository-wide build command. Run every row that matches your
 change from the repository root:
 
