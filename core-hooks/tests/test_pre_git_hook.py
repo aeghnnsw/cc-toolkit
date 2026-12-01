@@ -501,14 +501,21 @@ class PreGitHookTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "")
 
     def test_blocks_attribution_forms(self):
-        for message in [
-            "Generated with [Claude Code](https://claude.com/claude-code)",
-            "Created by Claude",
-            "Written with Codex CLI",
-            "Co-authored by Codex",
-            "Co-Authored-By: Claude <claude@example.invalid>",
-            "See https://claude.ai/code for details",
-            "Reported-by: agent <noreply@anthropic.com>",
+        # The message names the matched text, so that the agent need not read
+        # the hook source (#687).
+        for message, shown in [
+            (
+                "Generated with [Claude Code](https://claude.com/claude-code)",
+                "Generated with [Claude Code",
+            ),
+            ("Created by Claude", "Created by Claude"),
+            ("Written with Codex CLI", "Written with Codex CLI"),
+            ("Co-authored by Codex", "Co-authored by Codex"),
+            ("Co-Authored-By: Claude <claude@example.invalid>", "Co-Authored-By: Claude"),
+            ("See https://claude.ai/code for details", "claude.ai/code"),
+            ("See https://claude.com/claude-code", "claude.com/claude-code"),
+            ("Reported-by: agent <noreply@anthropic.com>", "noreply@anthropic.com"),
+            ("Reported-by: agent <noreply@openai.com>", "noreply@openai.com"),
         ]:
             with self.subTest(message=message):
                 result = run_blocked_hook(
@@ -519,7 +526,47 @@ class PreGitHookTests(unittest.TestCase):
                         },
                     }
                 )
-                self.assertIn("AI tool attribution detected", result.stderr)
+                self.assertIn(f"AI tool attribution detected in git operation: '{shown}'.", result.stderr)
+
+    # --- #687: the attribution link needs the host openai.com ---
+
+    def test_block_message_cuts_a_long_matched_text(self):
+        trailer = "Co-Authored-By: " + "x " * 200 + "Claude"
+        result = run_blocked_hook(
+            {"tool_name": "Bash", "tool_input": {"command": f'git commit -m "Fix" -m "{trailer}"'}}
+        )
+        self.assertIn(f"'{trailer[:200]}...'", result.stderr)
+        self.assertNotIn("x Claude", result.stderr)
+
+    def test_blocks_the_codex_attribution_link_on_its_host(self):
+        for text, shown in [
+            ("https://openai.com/codex", "openai.com/codex"),
+            ("https://www.openai.com/codex", "www.openai.com/codex"),
+            ("Made with [Codex](https://openai.com/codex)", "openai.com/codex"),
+            ("Made with [Codex](https://WWW.OpenAI.com/codex)", "WWW.OpenAI.com/codex"),
+        ]:
+            with self.subTest(text=text):
+                result = run_blocked_hook(
+                    {"tool_name": "Bash", "tool_input": {"command": f'git commit -m "Fix" -m "{text}"'}}
+                )
+                self.assertIn(f"'{shown}'", result.stderr)
+
+    def test_allows_a_codex_docs_url_on_another_subdomain(self):
+        url = "https://developers.openai.com/codex/hooks"
+        with tempfile.TemporaryDirectory() as cwd:
+            Path(cwd, "body.md").write_text(f"See the [Codex hooks docs]({url}).\n")
+            for command in [
+                f'git commit -m "Fix the hook" -m "See {url}"',
+                'git commit -m "Fix" -m "See https://platform.openai.com/codex"',
+                f'gh issue create --title "Fix the hook" --body "See [the docs]({url})."',
+                "gh pr create --title x --body-file body.md",
+                f'echo {url} && git commit -m "Fix the hook"',
+            ]:
+                with self.subTest(command=command):
+                    response = run_hook(
+                        {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
+                    )
+                    self.assertReminds(response, "Contribution Guidelines")
 
     def test_allows_human_co_author_trailer(self):
         response = run_hook(

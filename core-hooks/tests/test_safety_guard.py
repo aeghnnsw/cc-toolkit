@@ -647,22 +647,63 @@ class SafetyGuardTests(unittest.TestCase):
             f"gh issue comment 445 --body-file - <<'EOF'\n{body}EOF",
             "cd /tmp/repo && gh issue create --title 'A title' --body "
             f"\"$(cat <<'EOF'\n{body}EOF\n  )\"",
+            # Python reads the body as its program and runs no backtick (#671).
+            f"python3 - <<'PY'\n{body}PY",
+            f"python3 <<'PY'\n{body}PY",
+            f"python3.12 -BE <<\"PY\"\n{body}PY",
+            f"cd /tmp/work && python -I -u - a1 'a 2' <<'PY' > out.txt 2>&1\n{body}PY",
+            f"uv run python - <<'PY'\n{body}PY",
+            f"uv run --no-project --python '>=3.11' python - <<'PY'\n{body}PY",
+            f"uv run -q --with=pyyaml -p 3.12 python3 <<\\PY\n{body}PY",
         )
         for command in commands:
             for tool_name in ("Bash", "exec_command"):
                 with self.subTest(command=command, tool_name=tool_name):
                     self.assert_allowed(command, tool_name=tool_name)
 
+    def test_reads_a_quoted_python_body_as_text(self):
+        # The replay cases of #671: exit 2 means blocked.
+        for command, status in (
+            ("python3 - <<'PY'\nx = 'with `env` added'\nPY", 0),
+            ("python3 <<'PY'\nx = 1  # `env`\nPY", 0),
+            ("uv run python - <<'PY'\nx = 'with `env`'\nPY", 0),
+            ("cat <<'EOF'\n# with `env` added\nEOF", 0),
+            ("bash -s <<'EOF'\nenv\nEOF", 2),
+        ):
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, status, result.stderr)
+
     def test_blocks_quoted_body_outside_allowed_forms(self):
         env = "prints every environment variable"
         cases = (
             # Programs that run the body as code, or are not on the list.
-            ("python3 - <<'PY'\ntext = \"in `args`, `cwd`, and `env`.\"\nPY", env),
             ("bash <<'EOF'\n`env`\nEOF", env),
             ("sh <<'EOF'\necho `env`\nEOF", env),
             ("ssh host <<'EOF'\n`env`\nEOF", env),
-            ("uv run python - <<'PY'\n`env`\nPY", env),
             ("tee notes.md <<'EOF'\n`env`\nEOF", env),
+            ("perl <<'EOF'\nprint `env`;\nEOF", env),
+            ("ruby <<'EOF'\nputs `env`\nEOF", env),
+            ("node <<'EOF'\n`env`\nEOF", env),
+            # Python reads the body as input, not as its program (#671).
+            ("python3 -c 'import os,sys; os.system(sys.stdin.read())' <<'PY'\n`env`\nPY", env),
+            ("python3 -m code <<'PY'\n`env`\nPY", env),
+            ("python3 run.py <<'PY'\n`rm -rf ~`\nPY", "home directory target"),
+            ("python3 -W ignore - <<'PY'\n`env`\nPY", env),
+            ("python3 -i - <<'PY'\n`env`\nPY", env),
+            # A program word that is not a bare Python name (#671).
+            ("./python3 - <<'PY'\n`env`\nPY", env),
+            ("/usr/bin/python3 - <<'PY'\n`env`\nPY", env),
+            ("FOO=1 python3 - <<'PY'\n`env`\nPY", env),
+            ("uv run --env-file .env python - <<'PY'\n`env`\nPY", env),
+            ("uvx python - <<'PY'\n`env`\nPY", env),
+            # A Python form with another command, or a body that is an
+            # argument (#671).
+            ("python3 - <<'PY' | bash\n`env`\nPY", env),
+            ("python3 - <<'PY' && git log -1\n`env`\nPY", env),
+            ("python3 - \"$(cat <<'EOF'\n`env`\nEOF\n)\"", env),
+            ("python3 - <<'PY'\nPY)\n`env`\nPY", env),
+            ("python3 - <<PY\nx = '`env`'\nPY", env),
             ("eval \"$(cat <<'EOF'\n`env`\nEOF\n)\"", env),
             ("bash -c \"$(cat <<'EOF'\n`rm -rf ~`\nEOF\n)\"", "home directory target"),
             ("cat \"$(cat <<'EOF'\n`env`\nEOF\n)\"", env),

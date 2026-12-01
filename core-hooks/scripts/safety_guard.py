@@ -143,12 +143,12 @@ VARIABLE_LISTING_MENTION_RE = re.compile(
     r"(?<![\w./$-])(?:env|printenv)(?![\w./=-])"
     r"|(?:^|[\n;&|(`])[ \t]*(?:export|declare|typeset|set)[ \t]*(?:$|[\n;&|)`])"
 )
-# Whole-command forms whose quoted heredoc body is data (#445). The first
-# line uses a strict grammar, so the shell ends it in top-level state and
-# reads each word as one argument: words of plain characters, `'...'`
-# strings, and `"..."` strings without expansions other than `$NAME`;
-# redirections with their targets; `&&`; `;`; and one heredoc operator. A
-# line outside this grammar is not an allowed form.
+# Whole-command forms whose quoted heredoc body is data (#445), or a Python
+# program (#671). The first line uses a strict grammar, so the shell ends it
+# in top-level state and reads each word as one argument: words of plain
+# characters, `'...'` strings, and `"..."` strings without expansions other
+# than `$NAME`; redirections with their targets; `&&`; `;`; and one heredoc
+# operator. A line outside this grammar is not an allowed form.
 _HEREDOC_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 _PARAMETER = rf"\${_HEREDOC_NAME}|\$\{{{_HEREDOC_NAME}\}}"
 _QUOTED_DELIMITER = rf"'{_HEREDOC_NAME}'|\"{_HEREDOC_NAME}\"|\\{_HEREDOC_NAME}"
@@ -169,6 +169,17 @@ GH_DATA_SUBCOMMANDS = {
     "pr": {"create", "edit", "comment", "review"},
     "issue": {"create", "edit", "comment"},
 }
+# A Python form (#671): a bare Python name, which can follow `uv run` with
+# these options, then Python flag groups, then no word, or `-` and its
+# argument words. Python then reads the body as its program, and Python runs
+# no backtick or `$(`.
+PYTHON_PROGRAM_RE = re.compile(r"python(?:3(?:\.[0-9]+)?)?")
+PYTHON_FLAGS_RE = re.compile(r"-[BEIOPSbqsuv]+")
+UV_RUN_FLAGS = {
+    "--no-project", "--isolated", "--no-sync", "--frozen", "--locked",
+    "--offline", "-q", "--quiet",
+}
+UV_RUN_VALUE_OPTIONS = {"--python", "-p", "--with"}
 # Git subcommands that may share the first line with a form. Without a
 # redirection or `--output`, which `_is_shared_segment` refuses, none of them
 # changes how a later `git commit` reads its message.
@@ -738,14 +749,46 @@ def _git_subcommand(words):
     return rest[0] if rest else None
 
 
+def _python_reads_body(words):
+    """Report whether the words of one segment are a Python form: Python
+    reads its program from standard input.
+
+    `PYTHON_PROGRAM_RE`, `PYTHON_FLAGS_RE`, and the `UV_RUN_*` options define
+    the form. Any other word, such as `-c`, `-m`, a script, a path, or an
+    unknown option, fails closed.
+    """
+    if words[:2] == ["uv", "run"]:
+        index = 2
+        while index < len(words) and words[index].startswith("-"):
+            name, equals, _ = words[index].partition("=")
+            if name in UV_RUN_VALUE_OPTIONS:
+                index += 1 if equals else 2
+            elif words[index] in UV_RUN_FLAGS:
+                index += 1
+            else:
+                return False
+        words = words[index:]
+    if not words or not PYTHON_PROGRAM_RE.fullmatch(words[0]):
+        return False
+    index = 1
+    while index < len(words) and PYTHON_FLAGS_RE.fullmatch(words[index]):
+        index += 1
+    return index == len(words) or words[index] == "-"
+
+
 def _data_form_program(words):
-    """Return the program of a form segment whose body is data, or None.
+    """Return the program of a form segment whose body is data or a Python
+    program, or None.
 
     `cat` writes its input, `git commit` reads a message, and the `gh`
-    subcommands read a body. None of them runs its input as code.
+    subcommands read a body. None of them runs its input as code. Python
+    runs its body as Python, which runs no shell substitution, and the
+    guard reads no Python code (#671).
     """
     if words[:1] == ["cat"]:
         return "cat"
+    if _python_reads_body(words):
+        return "python"
     if _git_subcommand(words) == "commit":
         return "git"
     if (
@@ -784,10 +827,11 @@ def _is_shared_segment(segment, before_form):
 def _command_without_form_body(command):
     """Return `command` without its body when it is one allowed form (#445).
 
-    A quoted heredoc body is data, but the guard reads its backticks as
-    commands. When the whole command is one form whose program does not run
-    its input as code, return the command without the body lines. Otherwise
-    return None, and the caller scans the whole command.
+    A quoted heredoc body runs no substitution, but the guard reads its
+    backticks as commands. When the whole command is one form whose program
+    runs no shell substitution of its input, return the command without the
+    body lines. Otherwise return None, and the caller scans the whole
+    command.
     """
     lines = command.split("\n")
     segments = _data_form_segments(lines[0])
@@ -803,7 +847,7 @@ def _command_without_form_body(command):
         return None
     position, (kind, _, delimiter) = operators[0]
     program = _data_form_program(_segment_words(segments[position]))
-    if program is None or (kind == "substitution" and program == "cat"):
+    if program is None or (kind == "substitution" and program in ("cat", "python")):
         return None
     if not all(
         _is_shared_segment(segment, index < position)
@@ -811,8 +855,8 @@ def _command_without_form_body(command):
         if index != position
     ):
         return None
-    if program == "cat" and position != len(segments) - 1:
-        # A later command can run the file that `cat` writes.
+    if program in ("cat", "python") and position != len(segments) - 1:
+        # A later command can run a file that `cat` or Python writes.
         return None
 
     end = next(
