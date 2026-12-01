@@ -1,10 +1,12 @@
 import importlib.util
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1252,6 +1254,26 @@ class PreGitHookTests(unittest.TestCase):
             "gh pr merge 1 --squash --match-head-commit abc1234",
             "gh -R owner/repo pr merge 1 --squash",
             "cd repo && gh pr merge 1 --squash",
+            # A value that the hook cannot read pins nothing that it can
+            # check (#710).
+            'gh pr merge 1 --squash --match-head-commit "$SHA"',
+            "gh pr merge 1 --squash --match-head-commit=${SHA}",
+            'gh pr merge 1 --squash --match-head-commit "$(git rev-parse HEAD)"',
+            "gh pr merge 1 --squash --match-head-commit `git rev-parse HEAD`",
+            f"gh pr merge 1 --squash --match-head-commit {SHA[:-1]}\\{SHA[-1]}",
+            # gh uses the last value of a repeated option.
+            f'gh pr merge 1 --squash --match-head-commit {SHA} --match-head-commit "$X"',
+            # A word that the hook cannot read can add a pin or an option,
+            # the value of another option is not a pin, and a word after
+            # `--` is an argument (found by the review of #710).
+            f"gh pr merge 1 --squash --match-head-commit={SHA} $EXTRA",
+            f'gh pr merge 1 --squash --match-head-commit {SHA} "$@"',
+            f"gh pr merge 1 --squash --body --match-head-commit={SHA}",
+            f"gh pr merge 1 --squash -t --match-head-commit={SHA}",
+            "gh pr merge 1 --squash -b --disable-auto",
+            "gh pr merge 1 --squash --disable-auto --disable-auto=false",
+            f"gh pr merge 1 --squash -- --match-head-commit {SHA}",
+            "gh pr $SUB 1 --squash",
         ]:
             for payload in (
                 {"tool_name": "Bash", "tool_input": {"command": command}},
@@ -1265,9 +1287,13 @@ class PreGitHookTests(unittest.TestCase):
         for command in [
             f"gh pr merge 1 --squash --match-head-commit {SHA}",
             f"gh pr merge 1 --squash --match-head-commit={SHA}",
-            'gh pr merge 1 --squash --match-head-commit "$sha"',
+            f"gh pr merge 1 --squash --match-head-commit '{SHA}'",
+            f"gh pr merge 1 --squash --match-head-commit {SHA} --match-head-commit {SHA}",
             # It turns auto-merge off and merges nothing.
             "gh pr merge 1 --disable-auto",
+            # A word after `--` is an argument, such as the PR number.
+            f'gh pr merge --squash --match-head-commit {SHA} -- "$PR"',
+            f"gh pr merge 1 --squash --match-head-commit {SHA} --body 'Fixes #5'",
         ]:
             with self.subTest(command=command):
                 result = run_hook_process({"tool_name": "Bash", "tool_input": {"command": command}})
@@ -1326,6 +1352,67 @@ class PreGitHookTests(unittest.TestCase):
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
                 self.assertIn(reason, result.stderr)
+
+
+class ScriptErrorTests(unittest.TestCase):
+    """An error of the hook blocks the tool call on every host, because the
+    hook cannot decide (#710). Claude Code runs the hook with no wrapper and
+    blocks only on status 2. The Codex and Antigravity wrappers block on each
+    status other than 0 and 3, with their "hook failed" line."""
+
+    def run_script(self, data, *arguments):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *arguments],
+            input=data,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+
+    def test_input_that_is_not_json_blocks_on_each_host(self):
+        for arguments, status in (
+            ((), 2),
+            (("--host", "codex"), 1),
+            (("--host", "antigravity"), 1),
+        ):
+            with self.subTest(arguments=arguments):
+                result = self.run_script("not json", *arguments)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
+                self.assertIn("JSONDecodeError", result.stderr)
+                self.assertIn("To turn off the core-hooks plugin", result.stderr)
+
+    def test_an_error_in_a_check_blocks(self):
+        hook = load_hook_module()
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+        stderr = io.StringIO()
+        with mock.patch.object(hook, "has_bulk_add", side_effect=RuntimeError("boom")), \
+                mock.patch.object(sys, "argv", ["pre_git_hook.py"]), \
+                mock.patch.object(sys, "stdin", io.StringIO(payload)), \
+                mock.patch.object(sys, "stderr", stderr), \
+                self.assertRaises(SystemExit) as raised:
+            hook.main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("RuntimeError: boom", stderr.getvalue())
+
+    def test_a_missing_helper_module_blocks(self):
+        # The hook imports its helpers before `main` runs (#710).
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder, "pre_git_hook.py")
+            script.write_text(SCRIPT.read_text())
+            result = subprocess.run(
+                [sys.executable, str(script)],
+                input="{}",
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
+        self.assertIn("ModuleNotFoundError", result.stderr)
 
 
 if __name__ == "__main__":
