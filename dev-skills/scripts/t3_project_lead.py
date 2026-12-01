@@ -322,11 +322,10 @@ lines with t3_thread_send:
   question: <itemId of the numbered message that the user answered>
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-Add each of your own decisions as a statement with the action word and
-target:
-wait 'Close #154 as not planned' --recommend 'close #154 as not planned'.
-For a PR, end --recommend with at <full head SHA>. When a worker's brief
-lacks the approval relay line, ask the user to type the yes in that thread.
+Give each of your own decisions its Recommended text as its text:
+wait 'close #154 as not planned' --recommend 'close #154 as not planned'.
+For a PR, end both with at <full head SHA>. When a worker's brief lacks the
+approval relay line, ask the user to type the yes in that thread.
 Next: t3_project_lead.py report.
 """,
     "flag": """

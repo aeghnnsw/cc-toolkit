@@ -118,14 +118,17 @@ Decisions:
      The worker writes the body of a comment and the subject of a follow-up
      issue, so the check does not read them. "create" can take the place of
      "file".
-   - The other text of the answered decision names the action word of the
-     relay and its target; for a follow-up issue, it names an issue. So the
-     words that the user answered agree with the Recommended line. A plain
-     yes answers the question that the decision asks, not its Recommended
-     line. So for a plain yes, that text has no question mark and no
-     negation, condition, or word against the action. GitHub's close reason
-     "as not planned" is no negation. A recommended reply can answer a
-     decision that asks a question.
+   - A yes approves only the exact text of the Recommended line. The check
+     does not read the other text of the answered decision. A recommended
+     reply takes the Recommended line as written, which names the action and
+     the target. A plain yes can answer the other text instead, such as
+     "Keep #154 open; we can close it later." So a plain yes counts only when
+     the decision has two lines: its numbered line and its Recommended line.
+     The numbered line, without its number marker, has the text of the
+     Recommended line, after the same normalization. Each of the two can end
+     in one `.`, `!`, or `?`, such as `6. Close #154 as not planned?`. For any
+     other decision, the refusal says that the user can answer
+     `<N>: recommended` or "go with recommended".
 
    Every other wording refuses with the reason `ambiguous`, and the worker
    asks the user directly.
@@ -163,10 +166,11 @@ Decisions:
    the close-out rule ask for a line `Recommended: <action> <target>` for
    each decision that waits on the user, with the full head SHA for a PR.
    Each decision also names its action word and target in its text. The
-   lead adds each of its own decisions as a statement with
-   `wait '<Action> <target>' --recommend '<action> <target>'`, and its
-   waiting list prints the recommendation as a Recommended line below the
-   item.
+   lead gives each of its own decisions its Recommended text as its text,
+   such as
+   `wait 'close #154 as not planned' --recommend 'close #154 as not planned'`,
+   so that a plain yes counts. Its waiting list prints the recommendation as
+   a Recommended line below the item.
    The close-out rule files proposal issues only after the user's yes, so a
    lead brief needs no "do not file".
 
@@ -185,9 +189,11 @@ Rejected alternatives:
 - Accept voice approvals. They reach T3 Code as agent messages, so the check
   cannot tell them from an agent's claim.
 - Find a yes with word lists, and add words after each review. The first
-  version did this for the user's words, and the second for the agent's words
-  after the target of a Recommended line. Review found new non-yes messages
-  that each accepted, such as "close #154 tomorrow".
+  version did this for the user's words, the second for the agent's words
+  after the target of a Recommended line, and the third for the other text of
+  a decision. Review found new texts that each accepted wrongly, such as the
+  message "close #154 tomorrow" and a plain yes to the decision "Keep #154
+  open; we can close it later."
 - Join several pages of a read. Positions are not consecutive, so the check
   cannot show that the pages leave no gap.
 

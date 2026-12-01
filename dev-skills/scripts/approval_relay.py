@@ -64,9 +64,7 @@ issue or PR in this repository.
   "6: recommended", or "5: no". Each part starts with a decision number of
   the question, and is yes, no, skip, later, or recommended.
 A decision runs from its numbered line to the next one or to a blank line.
-Its text names the action word and the target. For a plain yes, its text has
-no "?" and no word such as "not", "unless", or "wait". It has one
-Recommended line in one of these forms:
+It has one Recommended line in one of these forms:
   Recommended: close #<n>[ as not planned| as completed]; at <head> for a PR
   Recommended: reopen #<n>
   Recommended: merge #<n> at <head>
@@ -74,6 +72,12 @@ Recommended line in one of these forms:
   Recommended: comment on #<n>[: <body>]
   Recommended: file a follow-up issue[ for <subject>]
 A label, a comment, or a follow-up issue needs a question.
+A yes approves only the exact text of the Recommended line. The script does
+not read the other text of the decision. Thus a plain yes, such as "6, yes",
+counts only when the decision has two lines: its numbered line, with the text
+of its Recommended line and an optional final . ! or ?, and its Recommended
+line. For any other decision, the user answers "6: recommended" or "go with
+recommended".
 Any other wording, or a later user message in the source thread, makes the
 script refuse. Then ask the user directly.
 
@@ -145,15 +149,8 @@ ENTRY = re.compile(rf"^[{MARKS}]*(?:#{{1,6}}\s+[{MARKS}]*)?(?:\*\*)?(?:Q|Item\s+
 RECOMMENDED_LINE = re.compile(rf"^[{MARKS}]*recommended[*_]*\s*:[*_]*\s*(.*)$", re.IGNORECASE)
 # A line that starts like a numbered item, such as "(2) Reopen #150?", also when ENTRY does not match it.
 NUMBERED_LIKE = re.compile(r"^\W*[(\[]?\d+[)\].:]")
-# The text of a decision names the action word of the relay; for a follow-up issue, it also names an issue.
-ACTION_WORD = {"file": re.compile(r"\b(?:file|create)\b")}
-ISSUE_WORD = re.compile(r"\bissues?\b")
-# A plain yes answers the text of the decision, so that text has no question mark and no negation, condition, or
-# word against the action. "not planned" is GitHub's close reason, no negation.
-DOUBT_WORDS = re.compile(r"\b(?:no|not|don[’']?t|do not|never|wait(?:s|ed|ing)?|hold(?:s|ing)?"
-                         r"|stop(?:s|ped|ping)?|cancel(?:s|ed|led|ing|ling)?|but|except|unless|only if|instead"
-                         r"|reject(?:s|ed|ing)?|refus(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|against)\b", re.IGNORECASE)
-CLOSE_REASON = "as not planned"
+# The final mark that the title of a decision and its Recommended text can differ by.
+FINAL_MARK = re.compile(r"[.!?]$")
 REPOSITORY = re.compile(r"[\w.-]+/[\w.-]+")
 
 TIMELINE_JQ = ('.[] | [.event, (.created_at // .submitted_at // ""), ((.actor // .user // {}).login // "")] '
@@ -371,8 +368,8 @@ def yes_kind(lines: list[str], decision: int, question_text: str) -> str | None:
     return own[0] if len(own) == 1 and own[0] != "no" else None
 
 
-def recommended_line(question_text: str, decision: int) -> tuple[str, str]:
-    """Return the text of the Recommended line of `decision` as written, and the other text of the decision.
+def recommended_line(question_text: str, decision: int) -> tuple[str, list[str]]:
+    """Return the text of the Recommended line of `decision` as written, and the other lines of the decision.
     Refuse unless the decision has exactly one such line."""
     matching = [text for number, text in decisions(question_text) if number == decision]
     if len(matching) != 1:
@@ -384,25 +381,16 @@ def recommended_line(question_text: str, decision: int) -> tuple[str, str]:
     if len(found) > 1:
         raise ambiguous(f"Decision {decision} has {len(found)} Recommended lines.")
     written = " ".join(RECOMMENDED_LINE.match(lines[found[0]]).group(1).split())
-    return written, "\n".join(lines[:found[0]] + lines[found[0] + 1:])
+    return written, lines[:found[0]] + lines[found[0] + 1:]
 
 
-def check_decision_text(text: str, action: str, number: int | None, repo: str | None, plain: bool,
-                        decision: int) -> None:
-    """Refuse when the text of a decision does not name the action word and the target of the relay, or, for a
-    plain yes, asks a question or holds a doubt word (#693)."""
-    words = agent_words(text)
-    where = f"The text of decision {decision}"
-    if not ACTION_WORD.get(action, re.compile(rf"\b{action}\b")).search(words):
-        raise ambiguous(f"{where} does not name the action {action}.")
-    if action == "file" and not ISSUE_WORD.search(words):
-        raise ambiguous(f"{where} does not name an issue.")
-    if number is not None and number not in {named_number(matched, repo) for matched in re.finditer(REF, words)}:
-        raise ambiguous(f"{where} does not name #{number}.")
-    rest = words.replace(CLOSE_REASON, " ", 1)
-    if plain and ("?" in rest or DOUBT_WORDS.search(rest)):
-        raise ambiguous(f"{where} asks a question or holds a doubt word, so a plain yes may answer the question, "
-                        "not the Recommended line.")
+def is_recommended_text(other_lines: list[str], written: str) -> bool:
+    """Return whether the other lines of a decision are only its numbered line, and that line, without its number
+    marker, has the text of the Recommended line, apart from normalization and one final . ! or ? (#693)."""
+    if len(other_lines) != 1:
+        return False
+    title = agent_words(other_lines[0][ENTRY.match(other_lines[0]).end():])
+    return FINAL_MARK.sub("", title) == FINAL_MARK.sub("", agent_words(written))
 
 
 def self_contained_words(action: str, number: int, head: str, text: str, repo: str | None) -> str:
@@ -421,12 +409,13 @@ def self_contained_words(action: str, number: int, head: str, text: str, repo: s
 
 def recommended_words(action: str, number: int | None, head: str, text: str, question_text: str, decision: int,
                       repo: str | None) -> str:
-    """Return the Recommended line of the decision when the user's message is an exact yes to it, the line is
-    the exact form of the action on the target, and the text of the decision names them."""
+    """Return the Recommended line of the decision when the user's message is an exact yes to it and the line is
+    the exact form of the action on the target. A yes approves only that line, so the check does not read the
+    other text of the decision, and a plain yes counts only when that text is the Recommended text (#693)."""
     kind = yes_kind(normalized_lines(text), decision, question_text)
     if kind is None:
         raise ambiguous(f"The user's message is not an exact yes to decision {decision}: {shorten(text)!r}.")
-    written, decision_text = recommended_line(question_text, decision)
+    written, other_lines = recommended_line(question_text, decision)
     line = agent_words(written)
     where = f"The Recommended line of decision {decision}"
     matched = re.fullmatch(exact_form(action, head), line)
@@ -437,7 +426,9 @@ def recommended_words(action: str, number: int | None, head: str, text: str, que
         check_target(matched, number, repo, where)
     if action not in ("comment", "file"):
         check_head(line, head, where)
-    check_decision_text(decision_text, action, number, repo, kind == "plain", decision)
+    if kind == "plain" and not is_recommended_text(other_lines, written):
+        raise ambiguous(f"Decision {decision} has text other than its Recommended line, so a plain yes may answer "
+                        f'that text. The user can answer "{decision}: recommended" or "go with recommended".')
     return written
 
 

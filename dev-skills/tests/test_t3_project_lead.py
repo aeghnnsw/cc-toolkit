@@ -65,7 +65,7 @@ NO_STATE = tempfile.TemporaryDirectory()
 # An agent reads a whole step after each wake, so each step stays short.
 # #693 and #690 took `brief` to 360 words with the approval relay and Recommended lines, and #693 took `answer` to
 # 464 with the approval relay form, one field on each line, the send right after the yes, and the example of a
-# decision with its action word, target, and Recommended line.
+# decision whose text is its Recommended text.
 STEP_WORD_LIMIT = 464
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
@@ -319,12 +319,10 @@ REQUIRED = {
                "it. Do not ask the user to type that yes again. When the worker resumes, run done for its item.",
                "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
                "t3_thread_send: Approval relay",
-               # The check reads the decision that the user answered only from its Recommended line (#693).
-               # The relay also needs the action word and target in the decision text, and a plain yes needs a
-               # statement, not a question (#693).
-               "Add each of your own decisions as a statement with the action word and target: wait 'Close #154 "
-               "as not planned' --recommend 'close #154 as not planned'. For a PR, end --recommend with at <full "
-               "head SHA>.",
+               # A yes approves only the exact Recommended line of the decision, and a plain yes counts only
+               # when the decision text is that line (#693).
+               "Give each of your own decisions its Recommended text as its text: wait 'close #154 as not "
+               "planned' --recommend 'close #154 as not planned'. For a PR, end both with at <full head SHA>.",
                # A worker started before #693 has no approval relay line in its brief.
                "When a worker's brief lacks the approval relay line, ask the user to type the yes in that "
                "thread."],

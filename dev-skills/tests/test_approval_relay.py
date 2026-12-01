@@ -30,14 +30,14 @@ OTHER_HEAD = "fedcba9876543210fedcba9876543210fedcba98"
 BEFORE = "2026-12-01T02:40:00Z"  # a GitHub event before the yes
 YES_TIME = "2026-12-01T02:41:10.720Z"  # the updatedAt of the user's message
 AFTER = "2026-12-01T02:45:00Z"  # a GitHub event after the yes
-# Each decision names its action word and target in a statement, so a plain "6, yes" answers it (#693).
+# The text of each decision is its Recommended text, so a plain "6, yes" answers it (#693).
 QUESTION = """Two decisions wait on you.
-5. Label #150 as a bug.
+5. Label #150 bug.
    Recommended: label #150 bug
 6. **Close #154** as not planned.
    ➡️ **Recommended:** close #154 as not planned
 """
-# The same decisions as questions: a plain yes answers the question, not the Recommended line (#693).
+# The same decisions as questions with other text: only a recommended reply takes the Recommended line (#693).
 QUESTION_ASKS = """Two decisions wait on you.
 5. Label #150 as a bug, or leave it?
    Recommended: label #150 bug
@@ -47,6 +47,17 @@ QUESTION_ASKS = """Two decisions wait on you.
 ONE_DECISION = "1. Close #154 as not planned.\n   Recommended: close #154 as not planned\n"
 SELF_CONTAINED = "Yes, close #154 as not planned."
 MERGE = f"merge #690 at {HEAD}"
+# Texts of a decision with the Recommended line "close #154 as not planned" that a word-list check of the decision
+# text took as a close in review (#693).
+OTHER_DECISION_TEXTS = (
+    "1. I'd keep #154 open rather than close it.",
+    "1. We shouldn't close #154 yet.",
+    "1. Keep #154 open; we can close it later.",
+    "1. Keep #154 open, or close it.",
+    "1. Close #154 after the release.",
+    "1. Close #154 if the reporter stays silent.",
+    "1. Close #154's duplicate, keep #154 itself open.",
+)
 # Phrases that the word-list check of the first version accepted in review, without a question.
 SELF_CONTAINED_PHRASES = (
     "Yes, close #154 as not planned if CI passes.",
@@ -228,26 +239,27 @@ class CheckTests(unittest.TestCase):
         line = self.accept(numbered(action="label", target="#150", number="5", quote="5: yes"),
                            page(question(), answer("5: yes")))
         self.assertIn('(the yes covers: "label #150 bug")', line)
-        ask = "1. Label #150 as a bug that needs triage.\n   Recommended: label #150 bug, needs-triage\n"
+        ask = "1. Label #150 bug, needs-triage.\n   Recommended: label #150 bug, needs-triage\n"
         self.accept(numbered(action="label", target="#150", number="1", quote="1 yes"),
                     page(question(ask), answer("1 yes")))
 
     def test_a_comment_decision_accepts_without_a_check_of_its_body(self) -> None:
-        # The worker writes the comment, so its body does not change the action; "not" in it is no doubt (#693).
-        ask = "1. Comment on #154 with the result.\n   Recommended: comment on #154: not reproducible on master\n"
+        # The worker writes the comment, so the check does not read its body (#693).
+        ask = ("1. Comment on #154: not reproducible on master.\n"
+               "   Recommended: comment on #154: not reproducible on master\n")
         self.accept(numbered(action="comment", number="1", quote="1 yes"), page(question(ask), answer("1 yes")))
 
     def test_a_follow_up_issue_decision_accepts_without_target_facts(self) -> None:
         # Target new has no GitHub state to read; the worker writes the issue, so its subject is not checked (#693).
         for line in ("file a follow-up issue for the flaky test", "create a new issue: flaky test", "file issue"):
             with self.subTest(line=line):
-                ask = f"1. File a follow-up issue for the flaky test.\n   Recommended: {line}\n"
+                ask = f"1. {line}.\n   Recommended: {line}\n"
                 self.accept(numbered(action="file", target="new", number="1", quote="1, yes"),
                             page(question(ask), answer("1, yes")), None)
 
     def test_a_numbered_merge_at_the_head_accepts(self) -> None:
         # The Recommended line of a PR decision names the head (#693).
-        ask = f"1. Merge #690.\n   Recommended: merge #690 at {HEAD}\n"
+        ask = f"1. Merge #690 at {HEAD}.\n   Recommended: merge #690 at {HEAD}\n"
         line = self.accept(numbered(action="merge", target="#690", head=HEAD, number="1", quote="1 yes"),
                            page(question(ask), answer("1 yes")), pr_facts())
         self.assertTrue(line.endswith(f"--match-head-commit {HEAD}"), line)
@@ -262,7 +274,7 @@ class CheckTests(unittest.TestCase):
     def test_a_numbered_decision_in_a_markdown_heading_accepts(self) -> None:
         # A report may write each numbered decision as a Markdown heading (#693).
         headings = ("### 5. Label #150 as a bug\nRecommended: label #150 bug\n"
-                    "### 6. Close #154\nRecommended: `close #154` as not planned\n")
+                    "### 6. Close #154 as not planned\nRecommended: `close #154` as not planned\n")
         line = self.accept(numbered(), page(question(headings), answer("6, yes")))
         self.assertIn("(the yes covers: ", line)
 
@@ -389,32 +401,42 @@ class CheckTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.refuse("ambiguous", numbered(quote=text.splitlines()[0]), page(question(), answer(text)))
 
-    def test_a_plain_yes_to_a_decision_that_asks_or_doubts_refuses(self) -> None:
-        # A plain yes answers the question of the decision, not its Recommended line (#693).
+    def test_a_plain_yes_to_a_question_whose_text_is_its_recommended_line_accepts(self) -> None:
+        # The title asks the Recommended text as a question, so a plain yes approves that text (#693).
+        ask = "6. Close #154 as not planned?\n   Recommended: close #154 as not planned\n"
+        self.accept(numbered(), page(question(ask), answer("6, yes")))
+
+    def test_a_plain_yes_to_a_decision_whose_text_is_not_its_recommended_line_refuses(self) -> None:
+        # A plain yes may answer the other text of the decision, which the check does not read (#693).
+        for title in OTHER_DECISION_TEXTS:
+            for text in ("yes", "1 yes"):
+                with self.subTest(title=title, text=text):
+                    ask = f"{title}\n   Recommended: close #154 as not planned\n"
+                    detail = self.refuse("ambiguous", numbered(number="1", quote=text),
+                                         page(question(ask), answer(text)))
+                    self.assertIn('"1: recommended" or "go with recommended"', detail)
         for text in ("6, yes", "6: ok", "5 no\n6 yes"):
             with self.subTest(text=text):
                 self.refuse("ambiguous", numbered(quote=text.splitlines()[0]),
                             page(question(QUESTION_ASKS), answer(text)))
-        cases = ("1. Should I keep #154 open?\n   Recommended: close #154 as not planned\n",
-                 "1. Close #154 as not planned.\n   Recommended: close #154 as not planned\n   Or should I keep it open?\n",
-                 "1. Close #154 as not planned, unless CI turns green.\n   Recommended: close #154 as not planned\n")
-        for ask in cases:
+        # A third line of context is text that the check does not read either.
+        for ask in ("1. Close #154 as not planned.\n   Recommended: close #154 as not planned\n   It has no reply.\n",
+                    "1. Close #154 as not planned.\n   It has no reply.\n   Recommended: close #154 as not planned\n"):
             with self.subTest(ask=ask):
                 self.refuse("ambiguous", numbered(number="1", quote="yes"), page(question(ask), answer("yes")))
 
-    def test_a_decision_text_without_the_action_word_and_target_refuses(self) -> None:
-        # The text of the decision must name the action word and the target of the relay, for every form of the
-        # answer (#693).
-        cases = (("6. Triage #154.\n   Recommended: close #154 as not planned\n", "close"),
-                 ("6. Close #155 first.\n   Recommended: close #154 as not planned\n", "close"),
-                 ("6. Close #154 as not planned.\n   Recommended: label #154 bug\n", "label"))
-        for ask, action in cases:
-            for text in ("6, yes", "yes, go with recommended", "6 recommended"):
-                with self.subTest(ask=ask, text=text):
-                    self.refuse("ambiguous", numbered(action=action, quote=text), page(question(ask), answer(text)))
-        ask = "1. File a follow-up for the flaky test.\n   Recommended: file a follow-up issue for the flaky test\n"
-        self.refuse("ambiguous", numbered(action="file", target="new", number="1", quote="1, yes"),
-                    page(question(ask), answer("1, yes")), None)
+    def test_a_recommended_reply_approves_the_recommended_line_without_its_other_text(self) -> None:
+        # An explicit recommended reply approves the exact Recommended line as written, which names the action and
+        # the target; the other text of the decision is not read (#693).
+        for title in OTHER_DECISION_TEXTS:
+            for text in ("1: recommended", "yes, go with recommended"):
+                with self.subTest(title=title, text=text):
+                    ask = f"{title}\n   Recommended: close #154 as not planned\n"
+                    line = self.accept(numbered(number="1", quote=text), page(question(ask), answer(text)))
+                    self.assertIn('(the yes covers: "close #154 as not planned")', line)
+        ask = "1. File a follow-up for the flaky test?\n   Recommended: file a follow-up issue for the flaky test\n"
+        self.accept(numbered(action="file", target="new", number="1", quote="1: recommended"),
+                    page(question(ask), answer("1: recommended")), None)
 
     def test_a_plain_yes_needs_one_decision_one_recommended_line_and_no_other_numbered_line(self) -> None:
         # A line that the decision pattern misses, such as "(2) ...", is a second decision (#693).
@@ -664,9 +686,11 @@ class CommandLineTests(unittest.TestCase):
                      # The accepted forms, and what happens to every other wording (#693).
                      "close #<n> as not planned", "reopen #<n>", "merge #<n> at <head>", "6, yes",
                      "go with recommended", "a plain yes when the question has one decision",
-                     "6: recommended", "Its text names the action word and the target.",
+                     "6: recommended", "A yes approves only the exact text of the Recommended line.",
                      "A decision runs from its numbered line to the next one or to a blank line.",
-                     'For a plain yes, its text has no "?"', "Recommended: merge #<n> at <head>",
+                     "The script does not read the other text of the decision.",
+                     'For any other decision, the user answers "6: recommended"',
+                     "Recommended: merge #<n> at <head>",
                      "Recommended: label #<n> <label>", "Recommended: file a follow-up issue",
                      "Any other wording, or a later user message",
                      "Approval relay", "head: <full head SHA>; for any PR target",
