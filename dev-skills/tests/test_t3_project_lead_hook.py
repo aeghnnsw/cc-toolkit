@@ -16,11 +16,13 @@ allows reads of the session's saved tool outputs and gtd-inbox files. Issue
 issue #659 blocks an archive of a lead thread as #645 blocks a settle. Each
 test runs the hook as a process with a JSON payload on stdin, as Claude Code,
 Codex, and Antigravity do, and checks the exit status, stdout, stderr, and
-the state folder.
+the state folder. Issue #692 makes the hook-file tests read the checked
+tools from the tool tables of the hook.
 """
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -1390,15 +1392,38 @@ def matcher_names(entry):
     return set(entry["matcher"].split("|"))
 
 
+def hook_tools():
+    """Return the native tool names and the T3 Code tool names that the hook checks (#692).
+
+    The hook names each checked tool in a module-level table whose name ends in _TOOLS. T3_TOOLS holds the
+    T3 Code tools; the other tables hold native tool names.
+    """
+    spec = importlib.util.spec_from_file_location("t3_project_lead_hook", HOOK)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    tables = [value for key, value in vars(hook).items() if key.endswith("_TOOLS")]
+    return set().union(*tables) - hook.T3_TOOLS, hook.T3_TOOLS
+
+
 class HookFileTests(HookCase):
-    CLAUDE_TOOLS = {"Bash", "Monitor", "Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit",
-                    "Agent", "Task", "AskUserQuestion", *READ_ISSUE["claude"], *PR_READ["claude"],
-                    *PENDING["claude"], *THREAD_READ["claude"], *ORGANIZE["claude"],
-                    *(name for tool in OTHER_PROJECT_CALLS for name in t3_names(tool)["claude"])}
-    CODEX_TOOLS = ("Bash", "exec_command", "shell", "apply_patch", "spawn_agent", "collaborationspawn_agent")
-    ANTIGRAVITY_TOOLS = {"run_command", "read_file", "view_file", "list_dir", "grep_search", "write_file",
-                         "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content",
-                         "invoke_subagent"}
+    # The native tools of each host that the hook checks. test_host_tools checks them against the tool
+    # tables of the hook (#692).
+    HOST_TOOLS = {"claude": {"Bash", "Monitor", "Read", "Grep", "Glob", "Write", "Edit", "MultiEdit",
+                             "NotebookEdit", "Agent", "Task", "AskUserQuestion"},
+                  "codex": {"Bash", "exec_command", "shell", "apply_patch", "spawn_agent", "request_user_input",
+                            "request_user_input_async"},
+                  "antigravity": {"run_command", "read_file", "view_file", "view_file_outline", "view_code_item",
+                                  "list_dir", "grep_search", "find_by_name", "codebase_search", "write_file",
+                                  "edit_file", "write_to_file", "replace_file_content",
+                                  "multi_replace_file_content", "invoke_subagent"}}
+
+    def expected(self, host):
+        """Return the tool names that the matcher of `host` must select: its native tools of the hook's
+        tables and, for Claude Code and Codex, each checked T3 Code tool in each name form (#692)."""
+        names = set(self.HOST_TOOLS[host])
+        if host != "antigravity":
+            names.update(name for tool in hook_tools()[1] for name in t3_names(tool)[host])
+        return names
 
     def load(self, relative):
         return json.loads((PLUGIN_ROOT / relative).read_text(encoding="utf-8"))
@@ -1420,7 +1445,7 @@ class HookFileTests(HookCase):
     def test_claude_hook_file(self):
         events = self.load("hooks/hooks.json")["hooks"]
         entry, command = self.entries(events, "PreToolUse")
-        self.assertEqual(matcher_names(entry), self.CLAUDE_TOOLS)
+        self.assertEqual(matcher_names(entry), self.expected("claude"))
         # Claude Code reads a matcher of letters, digits, "_", "-", and "|" as a list of exact names.
         self.assertRegex(entry["matcher"], r"^[A-Za-z0-9_|-]+$")
         self.assertEqual(command, '[ -f "${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py" ] || exit 0; '
@@ -1434,14 +1459,10 @@ class HookFileTests(HookCase):
         self.assertEqual(manifest["hooks"], "./hooks/hooks.codex.json")
         events = self.load("hooks/hooks.codex.json")["hooks"]
         entry, command = self.entries(events, "PreToolUse")
-        for name in self.CODEX_TOOLS:
-            with self.subTest(name=name):
-                self.assertRegex(name, entry["matcher"])
         # Codex reads a matcher with other characters than letters, digits, "_", and "|" as a regular
-        # expression that can match part of a name. Its environment form needs one (#545).
-        for name in (*READ_ISSUE["codex"], *PR_READ["codex"], *PENDING["codex"], *QUESTION_TOOLS["codex"],
-                     *THREAD_READ["codex"], *ORGANIZE["codex"],
-                     *(name for tool in OTHER_PROJECT_CALLS for name in t3_names(tool)["codex"])):
+        # expression that can match part of a name. Its environment form needs one (#545). The hook checks
+        # each name that ends in spawn_agent, such as collaborationspawn_agent, as an agent tool.
+        for name in (*self.expected("codex"), "collaborationspawn_agent"):
             with self.subTest(name=name):
                 self.assertRegex(name, entry["matcher"])
         for name in ("mcp__t3_code__list_issues_x", "mcp__t3_code__read_issue_x", "mcp__other__read_issue",
@@ -1464,13 +1485,17 @@ class HookFileTests(HookCase):
         events = config["dev-skills"]
         self.assertNotIn("UserPromptSubmit", events)
         entry, command = self.entries(events, "PreToolUse")
-        self.assertLessEqual(self.ANTIGRAVITY_TOOLS, matcher_names(entry))
+        self.assertEqual(matcher_names(entry), self.expected("antigravity"))
         for name in matcher_names(entry):
             self.assertRegex(name, r"^[a-z_]+$")
         self.assertEqual(command, '[ -f "scripts/t3_project_lead_hook.py" ] || exit 0; '
                                   'python3 "scripts/t3_project_lead_hook.py" --host antigravity')
         # Antigravity runs each hook command from the plugin root.
         self.assert_blocks(self.run_configured(command, "antigravity", {}, PLUGIN_ROOT))
+
+    def test_host_tools(self):
+        # Each native tool of the hook's tables belongs to a host, and HOST_TOOLS names no other tool.
+        self.assertEqual(set().union(*self.HOST_TOOLS.values()), hook_tools()[0])
 
     def test_a_missing_hook_script_blocks_nothing(self):
         # Python exits 2 on a missing script, which a host reads as a block of every call.

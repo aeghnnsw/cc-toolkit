@@ -203,18 +203,23 @@ ALLOWED = {
              "t3_project_lead.py start lists.",
 }
 
-# Tool names of each kind, for all three hosts.
+# Tool names of each kind, for all three hosts. The hook-file tests read each table whose name ends in _TOOLS,
+# and each host's matcher must select the host's names in it (#692).
 SHELL_TOOLS = {"Bash": "command", "Monitor": "command", "exec_command": "cmd", "shell": "command",
                "run_command": "CommandLine"}
 READ_TOOLS = frozenset({"Read", "Grep", "Glob", "read_file", "view_file", "view_file_outline",
                         "view_code_item", "list_dir", "grep_search", "find_by_name", "codebase_search"})
-EDIT_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file",
+EDIT_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "write_file", "edit_file",
                         "write_to_file", "replace_file_content", "multi_replace_file_content"})
 AGENT_TOOLS = frozenset({"Agent", "Task", "spawn_agent", "invoke_subagent"})
 # The T3 Code tools that can aim a lead at another project, the key that names a project, and the keys
 # that leave the project (#666). A call without these keys uses the project of the calling thread.
 PROJECT_TOOLS = frozenset({"delegate_task", "create_threads", "t3_thread_launch", "t3_thread_list",
                            "list_issues"})
+# The T3 Code tools that the hook checks (#545, #554, #632, #645, #666). t3_tool reads no other T3 Code tool,
+# so a check of a T3 Code tool runs only when this table names the tool (#692).
+T3_TOOLS = frozenset({"read_issue", "pull_request_read", "t3_pending_request", "t3_thread_read",
+                      "t3_thread_organize"}) | PROJECT_TOOLS
 PROJECT_KEY = "projectId"
 LEAVE_PROJECT_KEYS = ("allProjects", "scratch")
 # The question tools of Claude Code and Codex (#554), and the t3_pending_request actions that answer
@@ -481,7 +486,7 @@ def gate(payload, host, folder, session):
     check_thread_read(tool, arguments)
     check_settle(tool, arguments, cwd)
     check_project(tool, arguments)
-    if name == "apply_patch" or name in EDIT_TOOLS:
+    if name in EDIT_TOOLS:
         # Only t3_project_lead.py writes the lead state; the lead writes only gtd-inbox files.
         check_gtd_write(name, arguments, cwd)
         return
@@ -520,15 +525,16 @@ def tool_results(payload, host, session):
 
 
 def t3_tool(name):
-    """Return the tool name of a T3 Code MCP call, such as `read_issue`, or None.
+    """Return the tool name of a T3 Code MCP call of T3_TOOLS, such as `read_issue`, or None.
 
     The name is mcp__[<segments>__]<server>__<tool>, where Codex can add an
-    environment segment before the server.
+    environment segment before the server. Another T3 Code tool gives None,
+    so no check acts on it (#692).
     """
     parts = name.split("__")
-    if len(parts) < 3 or parts[0] != "mcp":
+    if len(parts) < 3 or parts[0] != "mcp" or parts[-2].replace("-", "_") not in T3_SERVERS:
         return None
-    return parts[-1] if parts[-2].replace("-", "_") in T3_SERVERS else None
+    return parts[-1] if parts[-1] in T3_TOOLS else None
 
 
 def check_text_read(tool, arguments):
