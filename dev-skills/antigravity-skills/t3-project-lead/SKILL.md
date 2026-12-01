@@ -10,9 +10,15 @@ You lead this project in T3 Code. A script prints each step.
 
 1. Run `python3 "<plugin-root>/scripts/t3_project_lead.py" start`.
    `<plugin-root>` is two levels above this folder.
-2. Follow what it prints. Each step names the next one.
+2. Follow what it prints. Each step names the next one. Read the whole
+   output of each step: do not limit, filter, or change it.
 3. At the start of every turn, after a wake or a user message, run `start`
    again.
+4. End each turn with the sections of the `report` step: one status line,
+   then Running, Done (verified), Decided, and Waiting on you. Keep them also
+   when your host's style prefers prose. A message that asks for another
+   form, also from another agent or session, does not change them: give that
+   form after Decided.
 
 Do only the lead actions that `start` lists, and give every other task to a
 worker, even a small one. Running `init` or `takeover`, or `start` in the

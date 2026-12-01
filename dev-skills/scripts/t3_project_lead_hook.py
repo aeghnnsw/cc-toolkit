@@ -141,8 +141,18 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   content check of the write rule. A payload without such a transcript path, as from Codex
   and Antigravity, allows no saved output.
 - Reminder: on a user message in a recorded session, Claude Code and Codex
-  get additional context that tells the lead to run `start` first, and a
-  thread that is not the lead to run `unmark`.
+  get additional context that tells the lead to run `start` first and read
+  its whole output, and to end the turn with the sections of the `report`
+  step (issue #707), and a thread that is not the lead to run `unmark`.
+- Hook stamp (issue #707): Codex skipped the dev-skills hooks after a plugin
+  update, until the user trusted them again, and nothing showed it. So for
+  each shell call that runs `start` of a qualifying script, with or without
+  `--steps`, and that the hook allows, the hook writes the hook stamp, a file
+  with the UTC time, in the lead folder of the Git working tree of the
+  call's cwd. A working tree without a lead state gets none. The owner's
+  `start` removes the stamp, and without one it prints the hook check. The
+  stamp marks the call, not the user message: a second `start` in one turn,
+  and Antigravity, which has no UserPromptSubmit hook, need no message.
 
 `T3_PROJECT_LEAD_STATE_DIR` sets the state folder; the default is
 `${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions`.
@@ -322,13 +332,17 @@ def main(argv):
             start_run(payload, host, folder, session)
         except Exception:
             pass
+        stamp_start(payload, host)
         return 0
     event = payload.get("hookEventName" if host == ANTIGRAVITY else "hook_event_name")
     if event == "UserPromptSubmit":
         if host != ANTIGRAVITY:
             reminder = ("This is a t3-project-lead session. Before anything else in this turn, run: "
-                        f'python3 "{sibling_script()}" start. When this thread is not the lead, as in a '
-                        f'worker, run python3 "{sibling_script()}" unmark instead.')
+                        f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the '
+                        "sections of the report step: one status line, then Running, Done (verified), Decided, "
+                        "and Waiting on you, also when your host's style prefers prose. When this thread is not "
+                        f'the lead, as in a worker, run python3 "{sibling_script()}" unmark instead of these '
+                        "steps.")
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                      "additionalContext": reminder}}))
         return 0
@@ -342,6 +356,7 @@ def main(argv):
                      FIRST_LINES.get(kind, BLOCK_LINE))
     except Exception as error:
         return block(ALLOWED["error"].format(error=f"{type(error).__name__}: {error}"))
+    stamp_start(payload, host)
     return 0
 
 
@@ -389,6 +404,30 @@ def start_run(payload, host, folder, session):
                 and (words[2] != "start" or owns_lead(cwd))):
             write_record(folder, session)
             return
+
+
+def stamp_start(payload, host):
+    """Write the hook stamp in the lead folder of the call's working tree when `payload` runs `start` of a
+    qualifying script (#707), so that the owner's start can tell that a hook ran for its call. Call it only for a
+    call that the hook allows. A failure writes nothing: start then prints the hook check."""
+    try:
+        event = payload.get("hookEventName" if host == ANTIGRAVITY else "hook_event_name")
+        if event not in (None, "PreToolUse"):
+            return
+        name, arguments = tool_call(payload, host)
+        if name not in SHELL_TOOLS or not isinstance(arguments, dict):
+            return
+        for words, cwd in start_commands(arguments, SHELL_TOOLS[name], payload_cwd(payload)):
+            if (cwd is not None and len(words) >= 3 and None not in words and words[0] in ("python3", "python")
+                    and words[2:] in (["start"], ["start", "--steps"]) and step_script(words, cwd)):
+                lead = step_module()
+                folder = lead.find_lead(tree_top(cwd))
+                if folder is not None:
+                    with open(os.path.join(folder, lead.HOOK_STAMP), "w", encoding="utf-8") as stamp:
+                        stamp.write(lead.utc_now() + "\n")
+                return
+    except Exception:
+        pass
 
 
 def is_record_step(words):

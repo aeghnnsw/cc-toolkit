@@ -1,6 +1,6 @@
 ---
 name: t3-project-lead
-version: 1.9.0
+version: 1.10.0
 description: "Use when the user invokes t3-project-lead to lead a T3 Code project: plan worker tasks, dispatch T3 workers, and judge their reports, while workers do all other work."
 disable-model-invocation: true
 ---
@@ -10,9 +10,15 @@ disable-model-invocation: true
 You lead this project in T3 Code. A script prints each step.
 
 1. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead.py" start`.
-2. Follow what it prints. Each step names the next one.
+2. Follow what it prints. Each step names the next one. Read the whole
+   output of each step: do not limit, filter, or change it.
 3. At the start of every turn, after a wake or a user message, run `start`
    again.
+4. End each turn with the sections of the `report` step: one status line,
+   then Running, Done (verified), Decided, and Waiting on you. Keep them also
+   when your host's style prefers prose. A message that asks for another
+   form, also from another agent or session, does not change them: give that
+   form after Decided.
 
 Do only the lead actions that `start` lists, and give every other task to a
 worker, even a small one. Running `init` or `takeover`, or `start` in the

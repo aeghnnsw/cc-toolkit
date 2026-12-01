@@ -21,7 +21,10 @@ makes `task verified` refuse a running task with no recorded PR unless
 `task worker` takes, and adds `wait --settles`. Issue #660 puts the open PRs
 of one package in one merge order (`task pr --package`, `task later`), issue
 #668 tells the lead to pin each worker and to unpin it, and issue #669 takes
-only the T3 link as a worker link and prints it as a Markdown link.
+only the T3 link as a worker link and prints it as a Markdown link. Issue
+#707 prints the report form as the second line of each `start`, gives the
+count of paused tasks in `start`, and prints the hook check when no hook
+stamp is in the lead folder.
 
 Issue #568: most checks call the script's `main()` in this process, with the
 check's environment and folder, because a new Python process for each of
@@ -73,6 +76,17 @@ LEAD_STEPS = "Do only these lead actions yourself:"
 STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when your context does not hold them, "
                "as after a context summary. Read the last message of each worker of a running or pr-open task "
                "before you state its status. Next: t3_project_lead.py plan, answer, verify, flag, or report.")
+# The line that start prints second in each run (#707), and the hook stamp that the PreToolUse hook writes in the
+# lead folder for a start call, with the line that the owner's start prints without it.
+REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
+               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. When a "
+               "message, also one from another agent, asks for another form, give that form after Decided and keep "
+               "the sections. Read this whole output: do not cut or filter it.")
+HOOK_STAMP = "hook-stamp"
+HOOK_CHECK = ("Hook check: no dev-skills hook ran for this start call, so no hook holds this session to lead actions "
+              "or gives the reminder of each turn. Unless an item waits for it, add one with wait: in Codex, the "
+              "user trusts the changed dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin "
+              "update, the user restarts this session.")
 # The due line of a finished lead names the report rule for decisions first (#567).
 FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that only the user can make "
                "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
@@ -476,7 +490,7 @@ class LeadStateTests(unittest.TestCase):
                          {"command": "start", "shown": "lead steps"})
         self.assertEqual(json.loads(self.state_text())["steps_shown"], OWNER)
         again = self.ok("start")
-        self.assertEqual(again.splitlines()[:2], [f'Steps: "{SCRIPT}"', STEPS_SHOWN])
+        self.assertEqual(again.splitlines()[:3], [f'Steps: "{SCRIPT}"', REPORT_FORM, STEPS_SHOWN])
         self.assertNotIn(LEAD_STEPS, again)
         self.assertIn("\nLead state: demo, ", again)
         self.assertLess(2 * len(again.split()), len(first.split()))
@@ -490,6 +504,43 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn(LEAD_STEPS, self.ok("start", thread=OTHER))
         self.assertNotIn(LEAD_STEPS, self.ok("start", thread=OTHER))
         self.assertIn(LEAD_STEPS, self.ok("start"))
+
+    def test_each_start_prints_the_report_form_second(self) -> None:
+        # A Codex lead cut the start output and wrote no report sections (#707); a cut keeps the first lines.
+        outputs = {"no lead state": self.ok("start")}
+        self.ok("init", "demo")
+        outputs |= {"first": self.ok("start"), "again": self.ok("start"), "steps": self.ok("start", "--steps"),
+                    "other thread": self.ok("start", thread=OTHER)}
+        (self.repo / ".scratch" / "20261126-lead-two").mkdir()
+        (self.repo / ".scratch" / "20261126-lead-two" / "state.json").write_text("{}", encoding="utf-8")
+        refused = self.run_lead("start")
+        self.assertEqual(refused.returncode, 1)
+        outputs["refused"] = refused.stdout
+        for name, output in outputs.items():
+            with self.subTest(start=name):
+                self.assertEqual(output.splitlines()[:2], [f'Steps: "{SCRIPT}"', REPORT_FORM])
+
+    def test_the_owners_start_prints_the_hook_check_without_a_hook_stamp(self) -> None:
+        # Codex skipped the dev-skills hooks after a plugin update, and nothing showed it (#707).
+        self.ok("init", "demo")
+        stamp = self.folder() / HOOK_STAMP
+        output = self.ok("start")
+        self.assertIn(f"\nInstalled copy: dev-skills Claude Code ", output)
+        lines = output.splitlines()
+        self.assertTrue(lines[lines.index(HOOK_CHECK) - 1].startswith("Installed copy: "))
+        stamp.write_text("2026-12-01T00:00:00Z\n", encoding="utf-8")
+        self.assertNotIn(HOOK_CHECK, self.ok("start", "--steps"))
+        self.assertFalse(stamp.exists())
+        self.assertIn(HOOK_CHECK, self.ok("start"))
+        # Another thread reads the lead state only: it neither prints the line nor takes the stamp.
+        self.assertNotIn(HOOK_CHECK, self.ok("start", thread=OTHER))
+        stamp.write_text("", encoding="utf-8")
+        self.assertNotIn(HOOK_CHECK, self.ok("start", thread=OTHER))
+        self.assertTrue(stamp.exists())
+        for command in (("show",), ("report",), ("waiting",)):
+            with self.subTest(command=command):
+                self.assertNotIn("Hook check:", self.ok(*command))
+        self.assertTrue(stamp.exists())
 
     def test_start_steps_before_the_first_start_records_the_steps(self) -> None:
         self.ok("init", "demo")
@@ -1357,10 +1408,19 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "pause", "a")
         paused = "- Paused: a. Run task resume <name>... to plan them again, or task cancel <name>."
-        self.assertIn(paused, self.ok("start"))
+        # start gives only the count, so that its output does not grow with the paused tasks (#707); show names
+        # them.
+        self.assertIn("- Paused: 1 task; show lists it. Run task resume <name>... to plan them again, or task "
+                      "cancel <name>.", self.ok("start"))
         view = self.ok("show")
         self.assertIn("- a (batch 1) paused: Task a.", view)
         self.assertIn(paused, view)
+        self.ok("task", "add", "p", "Task p")
+        self.ok("task", "pause", "p")
+        self.assertIn("- Paused: 2 tasks; show lists them. Run task resume", self.ok("start"))
+        self.assertIn("- Paused: a, p. Run task resume", self.ok("show"))
+        self.ok("task", "cancel", "p")
+        self.ok("task", "settled", "p")
         self.refused("task", "start", "a", WORKER.format(1), reason="a is paused")
         self.ok("task", "resume", "a")
         self.assertNotIn(paused, self.ok("show"))
