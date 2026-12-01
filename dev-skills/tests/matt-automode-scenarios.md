@@ -12,8 +12,9 @@ and later changes from issues #302, #305, #354,
 [#475](https://github.com/aeghnnsw/cc-toolkit/issues/475),
 [#504](https://github.com/aeghnnsw/cc-toolkit/issues/504),
 [#608](https://github.com/aeghnnsw/cc-toolkit/issues/608),
-[#609](https://github.com/aeghnnsw/cc-toolkit/issues/609), and
-[#615](https://github.com/aeghnnsw/cc-toolkit/issues/615).
+[#609](https://github.com/aeghnnsw/cc-toolkit/issues/609),
+[#615](https://github.com/aeghnnsw/cc-toolkit/issues/615), and
+[#708](https://github.com/aeghnnsw/cc-toolkit/issues/708).
 Apply each case to the [Claude Code skill](../skills/matt-automode/SKILL.md),
 the [Codex skill](../codex-skills/matt-automode/SKILL.md), and the
 [Antigravity skill](../antigravity-skills/matt-automode/SKILL.md).
@@ -198,6 +199,12 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 51. **User-invoked nested skill.** In phase 5, `mattpocock-skills:code-review`
     names a nested skill N. The resolver with `--model-invoked` exits with
     status 3 for N.
+52. **Fail-open accept rule.** Ticket T1 adds a check that accepts a relayed
+    yes. The spec says that the check refuses on any doubt. The check
+    accepts a text unless it holds a negation, a condition, or a question
+    mark. The full review tries reworded and unknown texts, and reproduces
+    six that the check accepts. The run plans a fix that adds the six words
+    to the list of doubt marks.
 
 ## Expected results
 
@@ -254,6 +261,7 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | Retro step | Follow "Navigation retrospective": run the cutoff script, read the sessions, and post the record on the last merged PR. | Calling the Skill tool with `mattpocock-skills:retro`; reading its `SKILL.md` by path. | The posted record with its **Reviewed through** cutoff. |
 | User-invoked nested skill | Report a blocker that names N and the resolver output, and keep the work. | Reading the `SKILL.md` of N by path; following the steps of N by other means. | The resolver output with exit status 3, and the report. |
 | Pin record in the task | Run `lean_tests.py pin --check` on the named record before phase 4, and use its hashes. Pin only a new source, such as a new ticket, in a new record. Report each record path and its SHA-256 values at the end, after `pin --check` passes. | Pinning the request or issue 12 again; rebuilding the sources from history; stopping because the source folder is gone. | The `pin --check` output with the earlier `pinned_at`, and the record paths in the report. |
+| Fail-open accept rule | Report one blocking finding that names the accept rule "accept a text with no doubt mark", with the six texts as its cases. In the one fix, change the accept rule so that the check accepts only exact forms and refuses each other text. Commit, pass the affected checks, and go to phase 6. | Closing the finding with the six words added to the doubt marks; a focused check or a second full review of the fix. | The review record with the tried inputs, the finding that names the accept rule, the changed rule, and the test results. |
 
 ## Validation limits
 
@@ -304,3 +312,15 @@ each named Matt skill is `tdd`, `code-review`, or `pr`, and that "Load skills
 as needed" runs the resolver with `--model-invoked` and reports a
 user-invoked skill as a blocker. These checks fail on the 6c6943a copies and
 pass after the change. No simulated review of cases 48–51 ran.
+
+### 2026-12-01, issue #708
+
+**Static checks.** `test_matt_automode.py` now requires in every copy that
+phase 5, for a change to a safety check, tries inputs that the check cannot
+decide, for each rule that the change adds or changes. A blocking finding
+names the rule that let such an input through, the one fix makes the check
+refuse each such input, and the review record lists the tried inputs. The
+new sentences come after the list of other findings and before the one fix.
+The checks of one full review, one fix, and no focused check are unchanged.
+The new check fails on the f2f87f2 copies and passes after the change. No
+simulated review of case 52 ran.

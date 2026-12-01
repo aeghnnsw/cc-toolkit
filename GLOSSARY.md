@@ -573,4 +573,5 @@ _Avoid_: Must-fix finding, critical finding
 **Safety check**:
 A check whose purpose is to stop an unsafe action, such as a hook that blocks
 a dangerous shell command. A safety check fails closed when it blocks an
-action that it cannot decide.
+action that it cannot decide. It fails open when it allows an action that it
+cannot decide.

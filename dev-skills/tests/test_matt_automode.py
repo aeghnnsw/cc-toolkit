@@ -7,6 +7,9 @@ Issue #475: phase 5 runs one full review, and only blocking findings block.
 Issue #504: one fix of any size follows the review, then the merge, with no
 focused check. Only a blocking problem that the run cannot settle stops the
 ticket. A fix for a failing check gets no review.
+Issue #708: the review of a safety check change tries inputs that the check
+cannot decide. When the check lets one through, the blocking finding names the
+rule, and the one fix makes the check refuse each such input.
 Issue #446: the retrospective runs the cutoff script that dev-skills ships, in
 every repository.
 Issue #458: phase 4 runs the phase gate and the glossary term scripts, and a
@@ -73,6 +76,21 @@ PLUGIN_ROOT_PATHS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin
                      "antigravity-skills": "<plugin-root>"}
 SAFETY_RULE = ("For a change to a safety check, such as a command hook, the spec states what the "
                "check must block. Where the check cannot decide, it blocks: it fails closed.")
+# Issue #708: the review of a safety check change finds a fail-open rule, and the one fix changes the rule.
+FAIL_OPEN_RULE = (
+    "For a change to a safety check, the review also tries inputs that the check cannot decide: inputs "
+    "where the check cannot tell whether they hold an action that the spec says to block, such as a "
+    "reworded yes, an unknown word, a hidden or wrapped command, or a link to another repository.",
+    "Put this task in the brief of the Spec reviewer.",
+    "This applies to each rule that the change adds or changes.",
+    "When the check lets such an input through, it fails open: the finding blocks, because it breaks the "
+    "safety check rule of phase 2.",
+    "The finding names the rule that let the input through, not only the input.",
+    "The one fix makes the check refuse each input that it cannot decide, for example with an accept rule "
+    "of exact forms.",
+    "A fix that only adds the reported inputs to a list of refused forms does not close the finding.",
+    "The review record lists the inputs that the review tried.",
+)
 PIN_LINK = '"Pin the requirement sources" in the review mode of [lean-tests](../lean-tests/SKILL.md)'
 PIN_RULE = ("Make the pin record with `lean_tests.py pin --record`, which needs Python 3.9 or newer. "
             "Do not write the record with another script: `pin --check` rejects it. Without a file after "
@@ -214,6 +232,17 @@ class ReviewLoopIsBoundedTest(unittest.TestCase):
             phase = between(host, "2. **Spec", "3. **Tickets")
             with self.subTest(host=host):
                 self.assertIn(SAFETY_RULE, phase)
+
+    def test_the_review_of_a_safety_check_change_closes_a_fail_open_rule(self) -> None:
+        for host in HOSTS:
+            phase = between(host, "5. **Review", "6. **PR")
+            with self.subTest(host=host):
+                for rule in FAIL_OPEN_RULE:
+                    self.assertIn(rule, phase)
+                self.assertLess(phase.index("List other findings with a reason in the review record."),
+                                phase.index(FAIL_OPEN_RULE[0]))
+                self.assertLess(phase.index(FAIL_OPEN_RULE[-1]),
+                                phase.index("Close all blocking findings in one fix"))
 
 
 class RetrospectiveRunsTheShippedCutoffScriptTest(unittest.TestCase):
