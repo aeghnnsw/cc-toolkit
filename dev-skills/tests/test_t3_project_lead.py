@@ -50,10 +50,12 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
 STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
 # The commands that keep the lead state (#530), after the steps.
-# unmark removes a wrong lead record of the hook (#612).
+# unmark removes a wrong lead record of the hook (#612). tiers keeps the user's provider tiers, outside the lead
+# state (#682).
 STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "outcome", "criteria", "wait", "done",
-                  "task", "decision")
-# A folder outside every Git work tree, so that no step finds a lead state.
+                  "task", "decision", "tiers")
+# A folder outside every Git work tree, so that no step finds a lead state. It is also the home folder of the
+# steps, so that no step prints the user's real tiers file (#682).
 NO_STATE = tempfile.TemporaryDirectory()
 # An agent reads a whole step after each wake, so each step stays short. Issue #545 took `start`
 # from 210 words to 230 with the reading rule, and `plan` from 186 to 226 with the discover, init, and
@@ -254,7 +256,10 @@ REQUIRED = {
                  "it waits on the user, unless it is pinned. Its threadId is the end of its link.",
                  # A failed thread start has a record and a line (#602).
                  "When a new thread does not start, run task start-failed <name> [<thread link>], and "
-                 "follow the line that it prints."],
+                 "follow the line that it prints.",
+                 # The user's provider tiers choose the instance of each worker (#682).
+                 'Start each worker with delegate_task, isolation "worktree", and no role. Choose its provider '
+                 "instance as the tiers lines below say."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
               "When grilling must lead to implementation, end line 1 with:",
@@ -293,12 +298,17 @@ REQUIRED = {
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
              # safeguard acted (GLOSSARY.md, "Flag").
+             # The move follows the user's provider tiers, and keeps the instance of the same driverKind
+             # without a tiers file (#682). No one tested a move of a thread to another driverKind.
              'A usage limit is no flag: a failed worker whose message says "You\'ve hit your ... limit" (Claude '
-             "Code). Move the worker thread to another provider instance of the same driverKind in "
-             "orchestrator_capabilities: t3_thread_configure with modelSelection instanceId and the same model. "
-             "Then resume it with t3_thread_send. When no other instance is free, wait for the reset that the "
-             "message names, then resume the worker. When your own thread hits the limit, wait for its reset "
-             "too: nothing can move it.",
+             "Code). Move the worker to the first instance of the tiers lines below that has not hit its limit; "
+             "without a tiers file, to another provider instance of the same driverKind in "
+             "orchestrator_capabilities, with the same model. In the same driverKind, move the worker thread: "
+             "t3_thread_configure with modelSelection instanceId, model, and options. Then resume it with "
+             "t3_thread_send. For another driverKind, start a new worker as for a flag, with that target and line "
+             "1 in the form of its host. When no other instance is free, wait for the reset that the message "
+             "names, then resume the worker. When your own thread hits the limit, wait for its reset too: "
+             "nothing can move it.",
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
@@ -425,7 +435,7 @@ def words(text: str) -> str:
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
-                          cwd=NO_STATE.name, check=False)
+                          cwd=NO_STATE.name, env=dict(os.environ, HOME=NO_STATE.name), check=False)
 
 
 @functools.lru_cache(maxsize=None)
@@ -437,8 +447,9 @@ def step(name: str) -> str:
 
 
 def next_line(name: str) -> str:
-    """Return the text from the step's last "Next:" to its end, on one line."""
-    text = step(name)
+    """Return the text from the step's last "Next:" to its end, on one line. The step text ends at the first
+    empty line; the lines after it, such as the tiers lines of dispatch and flag (#682), name no next step."""
+    text = step(name).split("\n\n")[0]
     return words(text[text.rfind("Next:"):])
 
 
@@ -793,6 +804,94 @@ class CloseoutPathTests(unittest.TestCase):
         self.assertEqual(self.batch_lines()[:4], ["Batch 1:", "Workers: t3-thread://v2/env/a",
                                                   "Worktrees: (none recorded)", "Merged PRs in merge order: #5"])
         self.assertIn("Lead state: demo", self.lead("start"))
+
+
+class TiersTests(unittest.TestCase):
+    """The user-level provider tiers that dispatch and flag print (#682)."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        # A temporary home folder: no test reads or writes the user's real tiers file.
+        self.home = Path(temp.name).resolve()
+        self.file = self.home / ".config" / "cc-toolkit" / "t3-project-lead" / "tiers.json"
+        self.env = dict(os.environ, HOME=str(self.home))
+
+    def lead(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
+                              cwd=self.home, env=self.env, check=False)
+
+    def test_without_a_tiers_file_each_worker_starts_on_the_lead_instance(self) -> None:
+        result = self.lead("tiers")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(words(result.stdout),
+                         f"No tiers file at {self.file}: dispatch starts each worker on your own provider instance "
+                         "and model.")
+        self.assertFalse(self.file.exists())
+
+    def test_tiers_set_keeps_the_order_that_dispatch_and_flag_print(self) -> None:
+        tiers = ('[[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": '
+                 '"xhigh"}}], [{"providerInstanceId": "claudeAgent_2", "model": "claude-opus-5-5"}, '
+                 '{"providerInstanceId": "codex", "model": "gpt-6.2-astra", "options": {"reasoningEffort": '
+                 '"xhigh", "fastMode": false}}]]')
+        result = self.lead("tiers", "set", tiers)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = [
+            f"Tiers file: {self.file}",
+            'Tier 1: {"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": '
+            '"xhigh"}}',
+            'Tier 2: {"providerInstanceId": "claudeAgent_2", "model": "claude-opus-5-5"}; {"providerInstanceId": '
+            '"codex", "model": "gpt-6.2-astra", "options": {"reasoningEffort": "xhigh", "fastMode": false}}',
+        ]
+        self.assertEqual(result.stdout.splitlines()[:3], expected)
+        self.assertEqual(self.lead("tiers").stdout, result.stdout)
+        # The lead runs outside tier 1, so that one usage limit cannot stop it and its workers (#680).
+        self.assertIn("Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
+                      "modelSelection. When tier 1 lists it, warn the user", words(result.stdout))
+        for name in ("dispatch", "flag"):
+            with self.subTest(step=name):
+                printed = self.lead(name).stdout
+                self.assertTrue(printed.endswith("\n\n" + result.stdout), printed)
+
+    def test_tiers_set_refuses_a_bad_list_and_keeps_the_file(self) -> None:
+        good = '[[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]'
+        self.assertEqual(self.lead("tiers", "set", good).returncode, 0)
+        before = self.file.read_text(encoding="utf-8")
+        for bad, error in (
+                ("[[", "the tiers are not JSON"),
+                ("[]", "the tiers must be a non-empty JSON list of tiers"),
+                ("[[]]", "tier 1 must be a non-empty list of JSON objects"),
+                ('[[{"instanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]',
+                 "tier 1 has the unknown key instanceId"),
+                ('[[{"providerInstanceId": "claudeAgent_3"}]]', "each target of tier 1 needs model, one word"),
+                # A padded ID would escape the check of an instance in two targets.
+                ('[[{"providerInstanceId": " claudeAgent_3", "model": "m"}]]',
+                 "each target of tier 1 needs providerInstanceId, one word"),
+                ('[[{"providerInstanceId": "claudeAgent_3", "model": "m", "options": {"effort": 3}}]]',
+                 "the options of tier 1 must be an object of string or boolean values"),
+                # An instance has one usage limit, so it is in one target only.
+                ('[[{"providerInstanceId": "claudeAgent_3", "model": "m"}], '
+                 '[{"providerInstanceId": "claudeAgent_3", "model": "n"}]]', "claudeAgent_3 is in two targets")):
+            with self.subTest(tiers=bad):
+                result = self.lead("tiers", "set", bad)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
+    def test_a_tiers_file_that_cannot_be_read_does_not_stop_a_step(self) -> None:
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text('{"tiers": "claudeAgent_3"}', encoding="utf-8")
+        result = self.lead("tiers")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"the tiers file {self.file} is not valid", result.stderr)
+        for name in ("dispatch", "flag"):
+            with self.subTest(step=name):
+                result = self.lead(name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(words(result.stdout).endswith(
+                    f"Tiers: the tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of "
+                    "tiers. Until the user fixes it, work as without a tiers file: dispatch starts each worker on "
+                    "your own provider instance and model."), result.stdout)
 
 
 if __name__ == "__main__":
