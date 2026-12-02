@@ -248,6 +248,7 @@ PINNED_POLICY = {
                                                  'user invokes it (#406)'),
     ('dev-skills', 'repo-cleanup'): (False, 'workflows run repo-cleanup after a merge (#247)'),
     ('dev-skills', 'grill-with-research'): (False, 'matt-automode runs grill-with-research as a step (#365)'),
+    ('dev-skills', 'panel-review'): (False, 't3-project-lead runs panel-review in a panel check (#716)'),
     ('cc-customize', 'claude-prompt-config'): (True, 'claude-prompt-config replaces the global instruction file '
                                                      'only because the user invokes it (#464)'),
 }

@@ -286,6 +286,22 @@ One of the eight areas that an evaluator covers, such as Security or User
 Experience. An angle is a topic inside one dimension.
 _Avoid_: Cluster, direction
 
+## Panel-review language
+
+**Panel review**:
+A review in which several panelists review one target separately, in rounds,
+and one report shows where they agree. The first round is blind. In each later
+round, each panelist votes on one numbered list of the findings of the round
+before, without panelist names. The report comes from the last round only. A
+panel check is a check of a result by a project lead's worker that runs a
+panel review.
+_Avoid_: Council, model vote
+
+**Panelist**:
+One model in a panel review. Every panelist gets the same prompt, and none
+changes anything.
+_Avoid_: Council member
+
 ## Project-lead language
 
 **Project lead**:
@@ -324,8 +340,9 @@ _Avoid_: Provider pool
 The prompt that starts a worker: a line that loads a skill, the task, its
 success criteria, the lead's decisions, a budget, and the form of the worker's
 report. A budget is a round limit; at the limit, the worker ends its turn and
-reports. A brief for a read-only task, such as a check of a result, loads no
-skill and names what the worker must not change.
+reports. A brief for a read-only task, such as a check of a result, names what
+the worker must not change, and loads no skill, except panel-review for a panel
+check.
 _Avoid_: Handoff, worker prompt
 
 **Close-out worker**:

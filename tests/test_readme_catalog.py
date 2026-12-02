@@ -34,6 +34,7 @@ LONG_DESCRIPTION = {
         'grill-with-research': 'research-first grilling',
         'lean-tests': 'lean pytest suites',
         'matt-automode': 'autonomous Matt planning-to-merge workflows',
+        'panel-review': 'panel reviews by several models',
         'pressure-test': 'independent adversarial pressure tests',
         'repo-cleanup': 'repository cleanup',
         'sci-project-layout': 'scientific Python project layouts',

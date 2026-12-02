@@ -82,6 +82,7 @@ Development workflows, repository hygiene, documentation, and review.
 - **sci-project-layout**: Set up or adopt the layout of a scientific Python research project, and find where a file goes in it: one store for data and results that every worktree finds, one folder for each experiment and each run, and read-only cited runs for the results you keep
 - **lean-tests**: Check a pytest suite without changing a file: run time, the slowest tests and fixtures, flaky or order-dependent tests, tests that check nothing, coverage-subset candidates, and diff coverage of recent changes, with one recommended next mode; on request, make the suite faster without deleting a test, with ordered fixes, test tiers with time budgets, the tier commands in each agent instruction file that exists, and a before/after table; or prune redundant tests under one path, deleting a test only when a full kill matrix of bundled mutants and a written rationale show that retained tests detect the same faults, in checked batches of one commit each; or review the tests of a change: a weakening gate that fails a change to product code that also removes, skips, loosens, or rewrites an existing test, a label for each new test from a run against the base code, a mutation check that each new test detects a fault that no existing test detects, the changed lines that no test executes, and pinned requirement sources for the acceptance of an intended test change
 - **project-eval**: Evaluate a feature, a design document, a running web app, or a whole project with skeptical evaluator agents; a separate verifier checks every finding before it enters one report
+- **panel-review**: Give one review target, such as a PR, a plan, a finding, or a decision, to four models in T3 Code child tasks; the first round is blind, each later round votes on one numbered list of the findings without panelist names, and one short report from the last round shows where the models agree, split, and reject; a project lead can start it as a panel check; requires T3 Code
 - **t3-project-lead**: Lead a project in T3 Code when the user invokes it: plan worker tasks with success criteria that a check can pass or fail, start each task in a T3 worker with its own worktree, judge the workers' reports, and report what waits on the user; a new lead finds open work through a read-only discovery task that reports only links; workers do every other task, even a small fix or a check, and a dev-skills hook blocks the lead's other shell commands, file reads, and file edits, and in Claude Code and Codex its reads of issue and PR text, its question tool, its answers to a worker's question, and its calls that aim at another project; requires T3 Code
 
 **Codex skills:**
@@ -90,6 +91,7 @@ Development workflows, repository hygiene, documentation, and review.
 - **grill-with-research**
 - **lean-tests**
 - **matt-automode**
+- **panel-review**
 - **pressure-test**
 - **repo-cleanup**
 - **sci-project-layout**
@@ -104,6 +106,7 @@ project-eval has no Codex copy by decision ([#313](https://github.com/aeghnnsw/c
 - **grill-with-research**
 - **lean-tests**
 - **matt-automode**
+- **panel-review**
 - **pressure-test**
 - **project-eval**
 - **repo-cleanup**
