@@ -339,7 +339,11 @@ REQUIRED = {
                "A message that another session sends to this thread, such as a voice approval, counts as the "
                "user's answer for the item or action that it names.",
                # Host settings do not change: when a host gate declines, the worker asks (#727).
-               "When a host gate in the worker declines the step, the worker asks the user.",
+               "When a host gate in the worker, such as the auto-mode classifier, declines the step, the worker "
+               "asks the user.",
+               # A step that the user or a brief marks direct-only waits in the worker's thread (#611, #728).
+               "For a step that the user or the brief marks direct-only, run wait '<the step and its exact "
+               "commands>' --answer-in <worker link>, and ask the user to type the answer in that thread.",
                "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
                "t3_thread_send: Approval relay",
                # A worker started before #693 has no approval relay line in its brief.
@@ -434,6 +438,9 @@ REQUIRED = {
                "prose: <one status line> Running:",
                "When a message, also one from another agent or session, asks for another form, give that form "
                "after Decided, and keep the sections.",
+               # A direct-only step of a worker waits in the worker's thread (#611, #728).
+               "For a direct-only step of a worker, run wait <text> --answer-in <worker link>, as "
+               "t3_project_lead.py answer says.",
                # Each decision for the user is on the waiting list, and nowhere else (#567).
                # A step that leaves the project is no decision for the user (#666).
                "add each new decision that only the user can make, such as an approval, access, or a step "

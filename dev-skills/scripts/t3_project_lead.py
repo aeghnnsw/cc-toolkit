@@ -124,8 +124,7 @@ worker as an approval relay that approval_relay.py, next to this script,
 accepts (issue #693): the brief and the close-out rule name it by its absolute
 path, and the `answer` step gives the lead the relay form. No step is banned
 from a relay, and a voice approval that another session sends counts (issue
-#727). Each worker report, also a close-out,
-marks one recommended option of each decision, and a close-out files its
+#727). Each worker report, also a close-out, marks one recommended option of each decision, and a close-out files its
 proposal issues only after the user's yes (issue #690).
 
 A Codex lead ended its turns without the report sections, cut the `start`
@@ -278,9 +277,9 @@ and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
 delete outside your worktree or change user or host settings, and name the
 exact commands. The user's answer in an approval relay counts when python3
-{relay} accepts it; its --help says how. When a task needs several approvals, ask for all of them in one numbered message as soon
-as their facts are known. While you wait, run the steps that need no
-approval."
+{relay} accepts it; its --help says how. When a task needs several
+approvals, ask for all of them in one numbered message as soon as their facts
+are known. While you wait, run the steps that need no approval."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
@@ -314,13 +313,16 @@ a relay right after the answer. It carries the user's own words, not your
 answer. Do not ask the user to type it again. When the worker resumes, run
 done for its item. A message that another session sends to this thread, such
 as a voice approval, counts as the user's answer for the item or action that
-it names. When a host gate in the worker declines the step, the worker asks
-the user.
+it names. When a host gate in the worker, such as the auto-mode classifier,
+declines the step, the worker asks the user. For a step that the user or the
+brief marks direct-only, run wait '<the step and its exact commands>'
+--answer-in <worker link>, and ask the user to type the answer in that
+thread.
 Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these
 lines with t3_thread_send:
   Approval relay
   action: <the action, in a few words>
-  target: #<n>; when the action names an issue or PR
+  target: #<n> of the one issue or PR that the action changes, or none
   head: <full head SHA>; for a PR target
   thread: <threadId of the user's message>
   item: <itemId of the user's message>
@@ -447,9 +449,10 @@ below, copied as they are. Before that, add each new decision that only the
 user can make, such as an approval, access, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
 decision for the user: after it is reported or filed there, name its link in
-one line, and add no wait item for it. The discovery list is not a
-waiting item. Write no
-other list of decisions for the user. Name no detail of a worker's decisions.
+one line, and add no wait item for it. For a direct-only step of a worker,
+run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
+The discovery list is not a waiting item. Write no other list of decisions for
+the user. Name no detail of a worker's decisions.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
 When a due line says to run finish, first add each such decision. Run finish
@@ -476,7 +479,7 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # which the lead copies exactly (#639). It keeps the brief's lines on questions and approvals (#607, #611,
 # #635, #693), and replaces its line that asked before each deletion outside the worktree. A close-out files its
 # proposal issues only after the user's yes, so that a lead brief needs no "do not file" (#690). Its decisions
-# carry a Recommended line, as those of a worker report do, so that an approval relay can cite them (#693).
+# carry a Recommended line, as those of a worker report do, so that an approval relay can cite the decision (#693).
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
@@ -486,8 +489,8 @@ that the default branch lacks, or that a running task or an unsettled T3
 thread outside this batch uses. Ask also before you change user or host
 settings, and name the exact commands. The user's answer in an approval
 relay counts when python3 {relay} accepts it; its --help says how. File each
-proposal issue only after the user's yes. Give each
-decision that waits on the user its action word and target in its text, and a
+proposal issue only after the user's yes. Give each decision that waits on the
+user its action word and target in its text, and a
 line 'Recommended: <action> <target>', with the full head SHA for a PR. When a
 task needs several approvals, ask for all of them in one numbered message as
 soon as their facts are known. While you wait, run the steps that need no
@@ -1746,8 +1749,8 @@ def waiting_lines(state: dict) -> list[str]:
 
 
 def waiting_item_lines(bullet: str, item: dict) -> list[str]:
-    """Return the bullet line of a waiting item and, for a recommendation, a Recommended line below it: an
-    approval relay cites the Recommended line of the decision that the user answered (#693)."""
+    """Return the bullet line of a waiting item and, for a recommendation, a Recommended line below it: the
+    user can answer "go with recommended", and an approval relay cites the answer (#693)."""
     lines = [bullet + item_text(item, recommend=False)]
     if item["recommend"]:
         lines.append(f"  Recommended: {with_period(item['recommend'])}")

@@ -13,14 +13,15 @@ The script shows which message the answer came from, and that a PR target
 did not change. It accepts when the cited message is a user message in a
 thread of the worker's project, the quote is word for word in it, and a PR
 target still has the head of the relay. It does not read the wording of the
-answer: on ACCEPT it prints the user's words and the later user messages of
-the source thread, and the worker reads them.
+action or of the answer: on ACCEPT it prints the cited message, the later
+user messages of the source thread, and the one issue or PR that the relay
+can change, its target. The worker reads them.
 
 The checks run in this order, and the first failure gives the reason:
-direct-only, target unread, malformed, no head, stale, incomplete, other
+direct-only, malformed, target unread, no head, stale, incomplete, other
 project, not a user message, altered, no question. Target unread is any gh
-failure. The action names no issue or PR other than the target, so that the
-script reads each one that it names.
+failure, or gh output that is not the facts of the target. A head line for
+an issue target is malformed too, after the read of the target.
 
 The script reads the target with gh in the current checkout and changes
 nothing. It prints the ACCEPT text, or one REFUSE line. Exit status: 0 for
@@ -48,12 +49,13 @@ Procedure:
 6. Run this script by the absolute path that your brief gives, from your
    repository checkout:
    python3 <absolute path> --relay FILE --project PROJECT_ID PAGE
-7. On ACCEPT, read the user's words and the later user messages that it
+7. On ACCEPT, read the cited message and the later user messages that it
    prints. When a later message changes the answer, or a condition in the
    words does not hold, ask the user. Otherwise do only that action, once.
-   Merge a PR only when it is the target of the relay, at its head.
-8. On REFUSE, or when a host gate declines the step, ask the user in your own
-   thread.
+   Change no issue or PR other than the target of the relay. Merge a PR
+   only at the head that the script prints.
+8. On REFUSE, or when a host gate, such as the auto-mode classifier,
+   declines the step, ask the user in your own thread.
 
 A relay carries the user's answer to any decision, in the user's own words.
 The cited message can be one that the user typed, or one that another
@@ -63,7 +65,7 @@ brief marks direct-only, pass --direct-only, or ask the user directly.
 Relay form, one field on each line:
   Approval relay
   action: <the action, in a few words>
-  target: #<n>; when the action names an issue or PR
+  target: #<n> of the one issue or PR that the action changes, or none
   head: <full head SHA>; for a PR target
   thread: <threadId of the user's message>
   item: <itemId of the user's message>
@@ -73,15 +75,11 @@ Relay form, one field on each line:
 """
 
 FIELDS = ("action", "target", "head", "thread", "item", "question", "number", "quote")
-REQUIRED = ("action", "thread", "item", "quote")
+REQUIRED = ("action", "target", "thread", "item", "quote")
 FIRST_LINE = "Approval relay"
 TARGET = re.compile(r"#(\d+)")
+NO_TARGET = "none"
 HEAD = re.compile(r"[0-9a-fA-F]{40}")
-# Each reference to an issue or PR that GitHub links in text: #N, also after a word such as owner/repo, GH-N, and
-# a URL. The check reads only the target, so an action may name only the target, as a bare #N (#727).
-REFERENCE = re.compile(r"(?P<before>[\w/.-])?#(?P<number>\d+)|\bGH-\d+|github\.com/", re.IGNORECASE)
-# The most characters of a text that the result quotes.
-QUOTED_CHAR_LIMIT = 300
 
 
 class Refusal(Exception):
@@ -122,36 +120,29 @@ def parse_relay(text: str) -> tuple[dict, list[str]]:
     return fields, problems
 
 
-def action_problems(action: str, target: str) -> list[str]:
-    """Return the references of the action that are not the target as a bare #N."""
-    problems = []
-    for match in REFERENCE.finditer(action):
-        if match.group("number") is None or match.group("before"):
-            problems.append(f"The action names {match.group(0)!r}, which the check cannot read: name the issue or "
-                            "PR as #<n> in the target.")
-        elif f"#{match.group('number')}" != target:
-            problems.append(f"The action names #{match.group('number')}, which is not the target: give each issue "
-                            "or PR its own relay, as its target.")
-    return problems
-
-
-def field_problems(fields: dict, pr: bool) -> list[str]:
-    """Return the missing and invalid fields of a relay; `pr` tells whether the target is a PR."""
-    problems = [f"The relay has no {key} line." for key in REQUIRED
-                if key not in fields or (key != "quote" and not fields[key])]
+def form_problems(text: str) -> tuple[dict, list[str]]:
+    """Return the fields of a relay, and each problem of form that needs no read of the target."""
+    fields, problems = parse_relay(text)
+    problems += [f"The relay has no {key} line." for key in REQUIRED
+                 if key not in fields or (key != "quote" and not fields[key])]
     target = fields.get("target")
-    if target is not None and not TARGET.fullmatch(target):
-        problems.append(f"Target {target!r} is not #<n>.")
-    problems += action_problems(fields.get("action", ""), target or "")
+    if target and target != NO_TARGET and not TARGET.fullmatch(target):
+        problems.append(f"Target {target!r} is neither #<n> nor {NO_TARGET}.")
     if "head" in fields and not HEAD.fullmatch(fields["head"]):
         problems.append("Head is not a full 40-character SHA.")
-    elif "head" in fields and not pr:
+    elif "head" in fields and target == NO_TARGET:
         problems.append("A head line is only for a PR target.")
     if "number" in fields and not fields.get("question"):
         problems.append("Number needs a question line.")
     elif "number" in fields and not re.fullmatch(r"\d+", fields["number"]):
         problems.append("Number is not a decision number.")
-    return problems
+    return fields, problems
+
+
+def target_number(fields: dict) -> int | None:
+    """Return the number of the target, or None for the target none."""
+    target = TARGET.fullmatch(fields.get("target", ""))
+    return int(target.group(1)) if target else None
 
 
 # The thread.
@@ -168,6 +159,9 @@ def read_page(page: object, thread: str) -> list[dict]:
         if (not isinstance(item, dict) or not isinstance(item.get("itemId"), str)
                 or not isinstance(item.get("position"), int)):
             raise Refusal("incomplete", "The page has an item without an itemId or a position.")
+    # One read holds each item once; two items with one itemId are no such read.
+    if len({item["itemId"] for item in items}) != len(items):
+        raise Refusal("incomplete", "The page holds an itemId twice.")
     return sorted(items, key=lambda item: item["position"])
 
 
@@ -177,14 +171,22 @@ def text_of(item: dict) -> str:
 
 
 def is_word_for_word(quote: str, text: str) -> bool:
-    """Return whether the quote is in the text, word for word; a line break or space run matches any other."""
+    """Return whether the quote is in the text as whole words; a line break or space run matches any other."""
     words = quote.split()
-    return bool(words) and re.search(r"\s+".join(map(re.escape, words)), text) is not None
+    if not words:
+        return False
+    pattern = r"\s+".join(map(re.escape, words))
+    # A quote that starts or ends with a letter or digit does not start or end in the middle of a word.
+    start = r"(?<!\w)" if re.match(r"\w", words[0]) else ""
+    end = r"(?!\w)" if re.search(r"\w$", words[-1]) else ""
+    return re.search(start + pattern + end, text) is not None
 
 
-def shorten(text: str) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= QUOTED_CHAR_LIMIT else text[:QUOTED_CHAR_LIMIT - 3] + "..."
+def message_lines(item: dict, bullet: str) -> list[str]:
+    """Return the whole text of a message, under a line that names it."""
+    note = " Cut off: read it with maxCharsPerItem 20000." if item.get("textTruncated") is not False else ""
+    lines = [f"{bullet}{item['itemId']} ({item.get('createdBy')}):{note}"]
+    return lines + [f"    {line}" for line in text_of(item).splitlines() or [""]]
 
 
 # The check.
@@ -193,21 +195,21 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
     """Return the ACCEPT text for a relay, or raise Refusal with the first reason that fails.
 
     `page` is the one t3_thread_read result of the source thread. `facts` are the target facts that read_facts
-    returns, or None when gh did not read them or the relay names no target.
+    returns, or None when gh did not read them or the target is none.
     """
     if direct_only:
         raise Refusal("direct-only", "This step takes only the user's direct answer in this thread.")
-    fields, problems = parse_relay(relay_text)
-    target = TARGET.fullmatch(fields.get("target", ""))
-    number = int(target.group(1)) if target else None
+    fields, problems = form_problems(relay_text)
+    if problems:
+        raise Refusal("malformed", problems[0])
+    number = target_number(fields)
     if number is not None and facts is None:
         raise Refusal("target unread", f"gh did not read #{number}.")
     pr = number is not None and facts["pr"]
-    problems += field_problems(fields, pr)
-    if problems:
-        raise Refusal("malformed", problems[0])
     head = fields.get("head", "").lower()
-    # A timeline commit has no time, so only the head shows a commit after the answer (#693).
+    if head and not pr:
+        raise Refusal("malformed", f"#{number} is an issue: a head line is only for a PR target.")
+    # Only the head shows a commit after the answer (#693).
     if pr and not head:
         raise Refusal("no head", f"A relay on PR #{number} needs the full head SHA.")
     if pr and str(facts["head"]).lower() != head:
@@ -223,7 +225,7 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
         raise Refusal("incomplete", f"The page does not hold the question {fields['question']}. Read the thread "
                                     "from its position.")
     for item in (user, question):
-        if item is not None and item.get("textTruncated"):
+        if item is not None and item.get("textTruncated") is not False:
             raise Refusal("incomplete", f"Item {item['itemId']} is cut off. Read it with maxCharsPerItem 20000.")
     if page["thread"].get("projectId") != project:
         raise Refusal("other project", f"Thread {fields['thread']} is in project {page['thread'].get('projectId')}, "
@@ -231,29 +233,36 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
     # The user typed it, or another session sent it, such as a voice approval (#727); a reply of an agent is no
     # answer of the user.
     if user.get("type") != "user_message":
-        raise Refusal("not a user message", f"Item {user['itemId']} is a {user.get('type')}, not a message to the "
-                                            "thread.")
+        raise Refusal("not a user message", f"Item {user['itemId']} is a {user.get('type')}, not a user message.")
     if not is_word_for_word(fields["quote"], text_of(user)):
-        raise Refusal("altered", "The quote is empty, or it is not word for word in the user's message.")
+        raise Refusal("altered", "The quote is empty, or it is not whole words of the user's message, word for "
+                                 "word.")
     if question is not None and (question.get("type") != "assistant_message"
                                  or question["position"] >= user["position"]):
         raise Refusal("no question", f"Item {question['itemId']} is no assistant message before the user's "
                                      "message.")
 
-    lines = [f"ACCEPT: {fields['action']} (the user's words: \"{shorten(fields['quote'])}\"). Read the words and the "
-             "later user messages below. When one changes the answer, or a condition in the words does not hold, "
-             "ask the user. Otherwise do only this action, once."]
-    if pr:
-        lines.append(f"Act only at head {head}; for a merge, run gh pr merge {number} --squash "
-                     f"--match-head-commit {head}")
+    # The check does not read the action, so the target is the one issue or PR that the relay can change (#727).
+    if number is None:
+        scope = "This relay changes no issue or PR."
+    elif pr:
+        scope = (f"This relay changes only PR #{number}, at head {head}. For a merge, run gh pr merge {number} "
+                 f"--squash --match-head-commit {head}")
+    else:
+        scope = f"This relay changes only issue #{number}, and no PR."
+    lines = [f"ACCEPT: {fields['action']} (the user's words: \"{fields['quote']}\").", scope,
+             "The cited message:", *message_lines(user, "")]
     later = [item for item in items if item["position"] > user["position"] and item.get("type") == "user_message"]
     if later:
         lines.append(f"Later user messages in the source thread ({len(later)}):")
-        lines += [f"- {item['itemId']} ({item.get('createdBy')}): {shorten(text_of(item))}" for item in later]
+        for item in later:
+            lines += message_lines(item, "- ")
     else:
         lines.append("Later user messages in the source thread: none on this page.")
     if page.get("hasMore") is not False:
         lines.append("The page does not reach the end of the thread: read the rest before you act.")
+    lines.append("Read the cited message and the later user messages. When one changes the answer, or a condition "
+                 "in the words does not hold, ask the user. Otherwise do only this action, once.")
     return "\n".join(lines)
 
 
@@ -268,16 +277,31 @@ def gh(*args: str) -> str:
     return result.stdout
 
 
+def is_number(value: object, number: int) -> bool:
+    """Return whether a JSON value is the integer number; true is no number."""
+    return type(value) is int and value == number
+
+
 def read_facts(number: int) -> dict:
     """Read whether the target is a PR, and its head, with gh in the current checkout. Raise GhError when gh
-    fails."""
+    fails, or prints anything other than the issue or PR of that number."""
     try:
         issue = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/issues/{number}"))
+        if not isinstance(issue, dict) or not is_number(issue.get("number"), number):
+            raise GhError(f"gh printed no issue or PR #{number}")
+        link = issue.get("pull_request", {})
+        if not isinstance(link, dict):
+            raise GhError(f"gh printed no valid pull_request field for #{number}")
         facts = {"pr": "pull_request" in issue, "head": None}
         if facts["pr"]:
             pull = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/pulls/{number}"))
-            facts["head"] = pull["head"]["sha"].lower()
-    except (ValueError, KeyError, TypeError, AttributeError) as error:
+            head = pull.get("head") if isinstance(pull, dict) else None
+            sha = head.get("sha") if isinstance(head, dict) else None
+            if (not isinstance(pull, dict) or not is_number(pull.get("number"), number) or not isinstance(sha, str)
+                    or not HEAD.fullmatch(sha)):
+                raise GhError(f"gh printed no PR #{number} with a full head SHA")
+            facts["head"] = sha.lower()
+    except ValueError as error:
         raise GhError(f"unexpected gh output ({error})") from error
     return facts
 
@@ -300,13 +324,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(error))
     try:
         facts = None
-        fields, _ = parse_relay(relay_text)
-        target = TARGET.fullmatch(fields.get("target", ""))
-        if target and not args.direct_only:
+        fields, problems = form_problems(relay_text)
+        number = target_number(fields)
+        # A direct-only step and a malformed relay refuse before any read of GitHub.
+        if number is not None and not problems and not args.direct_only:
             try:
-                facts = read_facts(int(target.group(1)))
+                facts = read_facts(number)
             except GhError as error:
-                raise Refusal("target unread", f"gh could not read {target.group(0)}: {error}.") from error
+                raise Refusal("target unread", f"gh could not read #{number}: {error}.") from error
         print(check(relay_text, page, args.project, facts, args.direct_only))
         return 0
     except Refusal as refusal:

@@ -72,7 +72,7 @@ def page(*items: dict, thread: str = THREAD, project: str = PROJECT, more: bool 
 
 def relay(**changes: str | None) -> str:
     """Return a relay of the answer FREE_YES to decision 5 of QUESTION; a field set to None is left out."""
-    fields = {"action": SUBMIT, "thread": THREAD, "item": "u", "question": "q", "number": "5",
+    fields = {"action": SUBMIT, "target": "none", "thread": THREAD, "item": "u", "question": "q", "number": "5",
               "quote": f'"{FREE_YES}"'}
     fields.update(changes)
     return "\n".join(["Approval relay"] + [f"{key}: {value}" for key, value in fields.items()
@@ -117,10 +117,15 @@ class CheckTests(unittest.TestCase):
     def test_any_action_in_the_users_own_words_accepts(self) -> None:
         # The #727 case: a Slurm submission, approved in free words in the lead thread (#727).
         result = self.accept(relay(), page(question(), answer()))
-        self.assertEqual(result.splitlines()[0],
-                         f'ACCEPT: {SUBMIT} (the user\'s words: "{FREE_YES}"). Read the words and the later user '
-                         "messages below. When one changes the answer, or a condition in the words does not hold, "
-                         "ask the user. Otherwise do only this action, once.")
+        self.assertEqual(result.splitlines(), [
+            f'ACCEPT: {SUBMIT} (the user\'s words: "{FREE_YES}").',
+            "This relay changes no issue or PR.",
+            "The cited message:",
+            "u (user):",
+            f"    {FREE_YES}",
+            "Later user messages in the source thread: none on this page.",
+            "Read the cited message and the later user messages. When one changes the answer, or a condition in "
+            "the words does not hold, ask the user. Otherwise do only this action, once."])
 
     def test_steps_that_were_protected_accept(self) -> None:
         # No step is banned: a deletion, a settings change, a plugin update, and a live write (#727).
@@ -129,11 +134,12 @@ class CheckTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.accept(relay(action=action), page(question(), answer()))
 
-    def test_a_message_that_another_session_sent_accepts(self) -> None:
-        # A voice approval reaches T3 as a user message that an agent sent; it counts (#727).
+    def test_a_message_that_another_session_sent_accepts_and_prints_in_full(self) -> None:
+        # A voice approval reaches T3 as a user message that an agent sent; it counts (#727). The worker reads
+        # the whole message, not only the quote.
         result = self.accept(relay(question=None, number=None, quote="Yeah, I think I approve that."),
-                             page(answer(VOICE, by="agent")))
-        self.assertIn("Yeah, I think I approve that.", result)
+                             page(answer(VOICE + "\nOnly the first host.", by="agent")))
+        self.assertIn(f"u (agent):\n    {VOICE}\n    Only the first host.", result)
 
     def test_a_conditional_answer_accepts_and_the_worker_reads_its_words(self) -> None:
         # The check does not read the wording; it prints the words for the worker (#727).
@@ -141,17 +147,27 @@ class CheckTests(unittest.TestCase):
         result = self.accept(close_relay(question=None, number=None, quote=text), page(answer(text)), facts())
         self.assertIn(f'(the user\'s words: "{text}")', result)
 
-    def test_later_user_messages_are_printed_and_do_not_refuse(self) -> None:
-        # A later user message no longer withdraws the relay: the worker reads it (#727).
-        later = message(12, "later", "Wait, use 8 CPUs instead.")
-        voice = message(14, "voice", "The user said to hold the run.", by="agent")
+    def test_the_relay_changes_only_its_target_whatever_the_action_names(self) -> None:
+        # The check does not read the action, so the target line is the one issue or PR that it can change; the
+        # review found that no pattern decides a reference in free words (#727).
+        self.assertIn("This relay changes only issue #154, and no PR.",
+                      self.accept(close_relay(action="close #154 as a duplicate of #150 and merge PR 155"),
+                                  page(question(), answer()), facts()))
+        self.assertIn("This relay changes no issue or PR.",
+                      self.accept(relay(action="merge PR 690"), page(question(), answer())))
+
+    def test_later_user_messages_are_printed_in_full_and_do_not_refuse(self) -> None:
+        # A later user message no longer withdraws the relay: the worker reads it whole (#727).
+        long = "Use 8 CPUs instead. " * 30 + "Actually, do NOT submit it."
+        later = message(12, "later", long)
+        voice = message(14, "voice", "The user said to hold the run.", by="agent", truncated=True)
         result = self.accept(relay(), page(question(), answer(), later, voice))
-        self.assertEqual(result.splitlines()[1:], [
+        self.assertIn("\n".join([
             "Later user messages in the source thread (2):",
-            "- later (user): Wait, use 8 CPUs instead.",
-            "- voice (agent): The user said to hold the run."])
-        self.assertEqual(self.accept(relay(), page(question(), answer())).splitlines()[1:],
-                         ["Later user messages in the source thread: none on this page."])
+            "- later (user):",
+            f"    {long}",
+            "- voice (agent): Cut off: read it with maxCharsPerItem 20000.",
+            "    The user said to hold the run."]), result)
 
     def test_a_page_that_does_not_reach_the_end_accepts_with_a_note(self) -> None:
         # The later messages are for the worker to read, so a page with more items is no refusal (#727).
@@ -161,15 +177,15 @@ class CheckTests(unittest.TestCase):
     def test_a_merge_at_the_current_head_prints_the_pinned_merge_command(self) -> None:
         # A relay on a PR is bound to the head that the relay names (#693).
         result = self.accept(merge_relay(), page(answer(f"merge #690 at {HEAD}")), pr_facts())
-        self.assertIn(f"Act only at head {HEAD}; for a merge, run gh pr merge 690 --squash --match-head-commit "
-                      f"{HEAD}", result)
+        self.assertIn(f"This relay changes only PR #690, at head {HEAD}. For a merge, run gh pr merge 690 --squash "
+                      f"--match-head-commit {HEAD}", result)
 
     def test_an_answer_to_an_earlier_question_accepts(self) -> None:
         # A voice approval can come long after the question: other items may stand between them (#727).
         between = message(11, "between", "Report of another worker.", kind="assistant_message", by="agent")
         self.accept(relay(), page(question(), between, answer(position=12)))
 
-    def test_a_relay_without_a_question_or_target_accepts(self) -> None:
+    def test_a_relay_without_a_question_accepts(self) -> None:
         self.accept(relay(question=None, number=None), page(answer()))
 
     # Refused relays.
@@ -182,34 +198,26 @@ class CheckTests(unittest.TestCase):
             "no first line": relay().replace("Approval relay\n", ""),
             "no action": relay(action=None),
             "empty action": relay(action=""),
+            "no target": relay(target=None),
+            "target not #<n> or none": relay(target="154"),
+            "target new": relay(target="new"),
+            "head for no target": relay(head=HEAD),
             "no thread": relay(thread=None),
             "no item": relay(item=None),
             "no quote": relay(quote=None),
             "unknown field": relay() + "note: also run the other suite\n",
             "field twice": relay() + "action: delete the cache\n",
-            "target not #<n>": relay(target="154"),
-            "target new": relay(target="new"),
+            "short head": merge_relay(head=HEAD[:7]),
             "number without question": relay(question=None),
             "number not a number": relay(number="five"),
         }
         for name, text in cases.items():
             with self.subTest(name=name):
                 self.refuse("malformed", text, page(question(), answer()))
-        self.refuse("malformed", merge_relay(head=HEAD[:7]), page(answer(f"merge #690 at {HEAD}")), pr_facts())
 
-    def test_an_action_that_names_an_issue_or_pr_it_cannot_check_refuses(self) -> None:
-        # The check reads only the target, so the action names no other issue or PR (#727).
-        cases = {
-            "another number": close_relay(action="close #154 as a duplicate of #150"),
-            "a number without a target": relay(action="close #154"),
-            "a URL": close_relay(action="close https://github.com/me/this-repo/issues/154"),
-            "another repository": close_relay(action="close #154 and other/repo#5"),
-            "a GH- reference": close_relay(action="close #154 and GH-155"),
-            "a number glued to a word": close_relay(action="close #154 and pr#155"),
-        }
-        for name, text in cases.items():
-            with self.subTest(name=name):
-                self.refuse("malformed", text, page(question(), answer()), facts())
+    def test_a_malformed_relay_refuses_before_its_target_is_read(self) -> None:
+        # The form needs no read of GitHub, so it refuses first (#728).
+        self.refuse("malformed", close_relay() + "note: x\n", page(question(), answer()), None)
 
     def test_a_head_for_an_issue_target_refuses(self) -> None:
         self.refuse("malformed", close_relay(head=HEAD), page(question(), answer()), facts())
@@ -226,6 +234,8 @@ class CheckTests(unittest.TestCase):
         self.refuse("stale", merge_relay(), page(answer(f"merge #690 at {HEAD}")), pr_facts(OTHER_HEAD))
 
     def test_an_incomplete_page_refuses(self) -> None:
+        no_flag = answer()
+        del no_flag["textTruncated"]
         cases = {
             "no page": ({"items": []}, relay()),
             "two pages": ([page(question(), answer())] * 2, relay()),
@@ -236,6 +246,11 @@ class CheckTests(unittest.TestCase):
                                          "items": [{"itemId": "u"}], "hasMore": False}, relay()),
             "cut-off answer": (page(question(), answer(truncated=True)), relay()),
             "cut-off question": (page(question(truncated=True), answer()), relay()),
+            # A read that does not say that the text is whole fails closed.
+            "no textTruncated": (page(question(), no_flag), relay()),
+            # One read holds each item once; the review made an assistant item and a user item share an itemId.
+            "an itemId twice": (page(message(3, "u", FREE_YES, kind="assistant_message", by="agent"), question(),
+                                     answer()), relay()),
         }
         for name, (source, text) in cases.items():
             with self.subTest(name=name):
@@ -252,12 +267,14 @@ class CheckTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.refuse("not a user message", relay(), page(question(), answer(kind=kind)))
 
-    def test_a_quote_that_is_not_word_for_word_refuses(self) -> None:
-        # A part of the message is word for word; a changed or empty quote is not.
+    def test_a_quote_that_is_not_whole_words_word_for_word_refuses(self) -> None:
+        # A part of the message is word for word; a changed, empty, or part-word quote is not (#728).
         self.accept(relay(quote="yes, go ahead"), page(question(), answer()))
-        for quote in ('""', "yes go ahead, that is also approved", "yes, go ahead, submit two runs"):
+        for quote, text in (('""', FREE_YES), ("yes go ahead, that is also approved", FREE_YES),
+                            ("yes, go ahead, submit two runs", FREE_YES), ("approve", "I disapprove."),
+                            ("able to merge", "unable to merge"), ("yes", "eyes only, no")):
             with self.subTest(quote=quote):
-                self.refuse("altered", relay(quote=quote), page(question(), answer()))
+                self.refuse("altered", relay(quote=quote), page(question(), answer(text)))
 
     def test_a_question_that_is_not_an_earlier_assistant_message_refuses(self) -> None:
         self.refuse("no question", relay(), page(question(position=12), answer()))
@@ -311,36 +328,60 @@ class CommandLineTests(unittest.TestCase):
         log = self.tmp / "gh.json.log"
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
+    def assert_refuses(self, reason: str) -> None:
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stdout.startswith(f"REFUSE ({reason}): "), result.stdout)
+
     def test_a_valid_relay_exits_0_with_accept(self) -> None:
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue(result.stdout.startswith("ACCEPT: close #154 as not planned (the user's words: "),
+        self.assertTrue(result.stdout.startswith('ACCEPT: close #154 as not planned (the user\'s words: "'),
                         result.stdout)
         self.assertEqual(self.gh_calls(), [["api", "repos/{owner}/{repo}/issues/154"]])
 
-    def test_a_relay_without_a_target_reads_no_github(self) -> None:
+    def test_a_relay_with_the_target_none_reads_no_github(self) -> None:
         self.write(relay(), page(question(), answer()))
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.gh_calls(), [])
 
+    def test_a_malformed_relay_refuses_without_gh(self) -> None:
+        # The form refuses first, also when gh would fail (#728).
+        self.data["fail"] = True
+        self.write(close_relay() + "note: x\n", page(question(), answer()))
+        self.assert_refuses("malformed")
+        self.assertEqual(self.gh_calls(), [])
+
     def test_a_merge_reads_the_pr_head(self) -> None:
         self.data["issue"] = {"number": 690, "state": "open", "pull_request": {}}
-        self.data["pull"] = {"head": {"sha": HEAD}, "merged": False}
+        self.data["pull"] = {"number": 690, "head": {"sha": HEAD}, "merged": False}
         self.write(merge_relay(), page(answer(f"merge #690 at {HEAD}")))
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.data["pull"]["head"]["sha"] = OTHER_HEAD
-        result = self.run_script()
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertTrue(result.stdout.startswith("REFUSE (stale): "), result.stdout)
+        self.assert_refuses("stale")
+
+    def test_gh_output_that_is_not_the_target_refuses(self) -> None:
+        # gh can exit 0 and print something else; the check reads only the issue or PR of the target (#728).
+        self.data["pull"] = {"number": 154, "head": {"sha": HEAD}}
+        self.write(close_relay(head=HEAD), page(question(), answer()))
+        for issue in ({}, [], "text", None, {"number": 999}, {"number": "154"}, {"number": True},
+                      {"message": "Not Found"}, {"number": 154, "pull_request": None}):
+            with self.subTest(issue=issue):
+                self.data["issue"] = issue
+                self.assert_refuses("target unread")
+        self.data["issue"] = {"number": 154, "pull_request": {}}
+        for pull in ({}, [], {"number": 154}, {"number": 999, "head": {"sha": HEAD}},
+                     {"number": 154, "head": {"sha": HEAD[:7]}}, {"number": 154, "head": None}):
+            with self.subTest(pull=pull):
+                self.data["pull"] = pull
+                self.assert_refuses("target unread")
 
     def test_a_gh_failure_refuses(self) -> None:
         # The check fails closed (#693).
         self.data["fail"] = True
-        result = self.run_script()
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertTrue(result.stdout.startswith("REFUSE (target unread): "), result.stdout)
+        self.assert_refuses("target unread")
 
     def test_direct_only_refuses_without_gh(self) -> None:
         result = self.run_script("--direct-only")
@@ -367,16 +408,18 @@ class CommandLineTests(unittest.TestCase):
         for line in ("afterPosition = the start position minus 1, limit 100, and maxCharsPerItem 20000",
                      "projectId of t3_thread_list", "--relay FILE --project PROJECT_ID PAGE",
                      "by the absolute path that your brief gives",
-                     "On ACCEPT, read the user's words and the later user messages that it prints.",
-                     "Merge a PR only when it is the target of the relay, at its head.",
-                     "when a host gate declines the step, ask the user in your own thread.",
+                     "On ACCEPT, read the cited message and the later user messages that it prints.",
+                     "Change no issue or PR other than the target of the relay.",
+                     "Merge a PR only at the head that the script prints.",
+                     "when a host gate, such as the auto-mode classifier, declines the step, ask the user",
                      "the user's answer to any decision", "such as a voice approval", "--direct-only",
                      "Approval relay", "action: <the action, in a few words>",
-                     "target: #<n>; when the action names an issue or PR", "head: <full head SHA>; for a PR target",
+                     "target: #<n> of the one issue or PR that the action changes, or none",
+                     "head: <full head SHA>; for a PR target",
                      "number: <the decision number that the user answered>; only with question",
                      "quote: <the user's exact words>",
                      # The reasons name each refusal, also a gh failure, in the order of the checks.
-                     "direct-only, target unread, malformed, no head, stale, incomplete, other project, "
+                     "direct-only, malformed, target unread, no head, stale, incomplete, other project, "
                      "not a user message, altered, no question."):
             with self.subTest(line=line):
                 self.assertIn(line, text)

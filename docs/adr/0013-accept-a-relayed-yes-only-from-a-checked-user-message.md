@@ -5,7 +5,8 @@
 > from a message that another session sent, such as a voice approval. No
 > step is banned from a relay. The check keeps the relay form, the head of a
 > PR target, the read of the source thread, the project, and the
-> word-for-word quote. Read [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).
+> word-for-word quote. Read
+> [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).
 
 A t3-project-lead worker asks the user in its own thread
 ([#554](https://github.com/aeghnnsw/cc-toolkit/issues/554)). Leads passed on
@@ -34,7 +35,8 @@ than 20 messages that it accepted and that are no clear yes, such as "Yes,
 close #154 as not planned if CI passes.", "Closes #154", and "go with
 recommended, skip 6". A word list cannot find a condition or a change of mind
 that uses other words. So the check now accepts only exact forms of a yes,
-and it asks the user for every other wording.
+and it asks the user for every other wording. (Superseded: the check does
+not read the wording; read ADR 0014.)
 
 Decisions:
 
@@ -171,7 +173,9 @@ Decisions:
    (Superseded: the check prints a later user message, and the worker reads
    it.)
 6. **A yes has no age limit.** A later message or a change of the target
-   ends it; time alone does not.
+   ends it; time alone does not. (Superseded in part: a later message no
+   longer ends it, and of the changes of a target, only a new head of a PR
+   does.)
 7. **A relay on a PR is bound to the head SHA that the user saw.** A relay
    whose target is a PR counts only with the full head SHA, for a close and
    a merge. The words that the yes covers must name that SHA: the user's
@@ -179,7 +183,9 @@ Decisions:
    those words must be that SHA. The stale check then compares it with the
    current head of the PR. A timeline `committed` event has no time, so only
    the head shows a commit after the yes. The worker merges with that SHA as
-   the match head.
+   the match head. (Superseded in part: the check does not read the words,
+   so they need not name the SHA; the head of the relay must be the current
+   head.)
 8. **Protected steps keep the direct yes.** A live write, a deletion outside
    a worktree, a change of user or host settings, and a plugin install never
    take a relay. The worker passes `--direct-only` for a step that the brief
@@ -196,8 +202,8 @@ Decisions:
    such as
    `wait 'close #154 as not planned' --recommend 'close #154 as not planned'`,
    so that a plain yes counts. (Superseded: with no exact forms, the
-   `answer` step no longer asks for this.) Its waiting list prints the recommendation as
-   a Recommended line below the item.
+   `answer` step no longer asks for this.) Its waiting list prints the
+   recommendation as a Recommended line below the item.
    The close-out rule files proposal issues only after the user's yes, so a
    lead brief needs no "do not file".
 
@@ -212,7 +218,8 @@ Rejected alternatives:
   settings, or hooks to accept a relay. The classifier strips tool results,
   so it cannot see the check.
 - Give a yes an age limit. The risk is a later message or a changed target,
-  and the checks find both.
+  and the checks find both. (Superseded in part: the check prints a later
+  message for the worker, and finds only a new head of a PR target.)
 - Accept voice approvals. They reach T3 Code as agent messages, so the check
   cannot tell them from an agent's claim. (Superseded: the user chose to
   accept them; read ADR 0014.)
@@ -228,9 +235,10 @@ Rejected alternatives:
 Consequences:
 
 - The user types a yes for an issue or PR action once, in any thread of the
-  project, when the yes has an exact form.
+  project, when the yes has an exact form. (Superseded: the user answers
+  any decision once, in any words; read ADR 0014.)
 - A yes in other words, or a later message in the source thread, costs one
-  question in the worker's thread, as before.
+  question in the worker's thread, as before. (Superseded: read ADR 0014.)
 - Workers that already run keep their briefs, and ask the user directly.
 - A host gate, such as the auto-mode classifier, can still refuse the
   action. The worker then asks the user.
