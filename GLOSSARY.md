@@ -406,17 +406,16 @@ An entry in the lead state for something that only the user can give: a
 decision, an approval, access, or the answers to a worker's questions. It keeps
 one number, which is never reused. A worker's item points to the worker's
 thread and holds no detail of its decisions. An item that the user answers in
-a worker's thread, such as a yes for a protected step, has no number in the
-list that the user reads. It is separate from an agent capture.
+a worker's thread has no number in the list that the user reads. It is
+separate from an agent capture.
 _Avoid_: Open item, pending item
 
 **Approval relay**:
-A message to a worker that cites the user's own message in a T3 Code thread
-of the same project, for one issue or pull request action on one target. The
-worker acts on it only after the check of that message passes, and asks the
-user otherwise. A protected step, such as a live write, a deletion outside a
-worktree, a change of user or host settings, or a plugin install, takes no
-approval relay.
+A message to a worker that carries the user's answer to one decision from
+another T3 Code thread of the same project. It cites the message with the
+answer: one that the user typed, or one that another session sent, such as a
+voice approval. The worker acts on it only after the check of that message
+passes, and asks the user otherwise. Any decision can take an approval relay.
 _Avoid_: Forwarded yes, passed-on approval
 
 ## Lean-tests language
