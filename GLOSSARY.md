@@ -298,8 +298,8 @@ panel review.
 _Avoid_: Council, model vote
 
 **Panelist**:
-One model in a panel review. It runs in its own T3 Code child task, with the
-same brief as the other panelists, and changes nothing.
+One model in a panel review. Every panelist gets the same prompt, and none
+changes anything.
 _Avoid_: Council member
 
 ## Project-lead language

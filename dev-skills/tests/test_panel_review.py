@@ -1,10 +1,11 @@
 """Contract checks for panel-review.
 
-Issue #716 sets the design: four panelists by default from the enabled providers, named by model line and not
-by model ID; two rounds by default, the first one blind; a vote in each later round on one numbered list without
-panelist names; a report from the last round only, in the sections Panel, Agreed, Split, and Rejected; no
-substitute for a panelist that fails; and at most 40 lines in each SKILL.md copy, frontmatter included, with no
-reference files. tests/test_host_copies.py compares the copies.
+Issue #716 sets the design: four panelists by default, the caller's models first, then models of the enabled
+providers, named by model line and not by model ID; two rounds by default, the first one blind; a vote in each
+later round on one numbered list without panelist names; a report in the final message, from the last round
+only, in the sections Panel, Agreed, Split, and Rejected, with no score; no substitute for a panelist that fails;
+and at most 40 lines in each SKILL.md copy, frontmatter included, with no reference files.
+tests/test_host_copies.py compares the copies and pins the invocation policy.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 # The decisions of #716 that the text states, each as words that the body holds.
 DECISIONS = {
     "four panelists by default": "Choose four panelists",
-    "caller's models first": "the models that the caller names",
+    "caller's models first": "first the models that the caller names, then flagship models",
     "model lines, not IDs": "such as Claude Opus and Sonnet and GPT Sol and Astra, at high effort",
     "providers from T3": "`orchestrator_capabilities`",
     "one T3 child task per panelist": "`delegate_task`",
@@ -30,10 +31,13 @@ DECISIONS = {
     "two rounds by default": "Run two rounds, or the number that the caller names",
     "no substitute": "no retry and no substitute",
     "too few answers": "With fewer than two answers, report BLOCKED.",
-    "last round only": "Report from the last round only",
+    "report in the final message": "Report in your final message, from the last round only",
+    "one round": "With one round, merge as step 4 says",
     "no view of its own": "add no view of your own",
+    "no score": "give no score",
 }
-SECTIONS = ("- Panel:", "- Agreed:", "- Split:", "- Rejected:")
+SECTIONS = ["Panel", "Agreed", "Split", "Rejected"]
+SECTION = re.compile(r"^   - (\w+):", re.MULTILINE)
 
 
 def split_skill(path: Path) -> tuple[dict[str, str], str]:
@@ -63,12 +67,14 @@ class PanelReviewTest(unittest.TestCase):
                 extra = {p.relative_to(path.parent).as_posix() for p in path.parent.rglob("*") if p.is_file()}
                 self.assertEqual(extra, {"SKILL.md"})
 
-    def test_agents_and_skills_can_start_it(self) -> None:
+    def test_the_description_names_review_targets_only(self) -> None:
+        # tests/test_host_copies.py PINNED_POLICY keeps the skill model-invoked, so a project lead's brief can
+        # load it.
         for host, path in self.copies().items():
             with self.subTest(host=host):
                 fields, _ = split_skill(path)
                 self.assertEqual(fields["name"], "panel-review")
-                self.assertNotIn("disable-model-invocation", fields)
+                self.assertIn("PR, plan, finding, or decision", fields["description"])
                 self.assertIn("Not for implementation.", fields["description"])
 
     def test_the_body_states_each_decision(self) -> None:
@@ -78,14 +84,10 @@ class PanelReviewTest(unittest.TestCase):
                 with self.subTest(host=host, decision=decision):
                     self.assertIn(text, body)
 
-    def test_the_report_has_the_sections_in_order(self) -> None:
+    def test_the_report_has_exactly_its_sections_in_order(self) -> None:
         for host, path in self.copies().items():
             with self.subTest(host=host):
-                body = split_skill(path)[1]
-                places = [body.find(section) for section in SECTIONS]
-                self.assertNotIn(-1, places, body)
-                self.assertEqual(places, sorted(places))
-                self.assertNotIn("- Missing:", body)
+                self.assertEqual(SECTION.findall(split_skill(path)[1]), SECTIONS)
 
     def test_the_text_names_no_model_id(self) -> None:
         for host, path in self.copies().items():

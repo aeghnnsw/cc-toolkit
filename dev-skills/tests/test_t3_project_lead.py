@@ -377,9 +377,10 @@ REQUIRED = {
                "For a scientific task, read no artifact, and always start the read-only worker.",
                "with no line 1 or 2", "edits nothing; its verdict completes the check",
                # Several models check a plan, a finding, or a decision in a panel check (#716).
-               "For a panel check, the brief has line 1, which loads panel-review: several models check the "
-               "result separately, and the worker reports where they agree. Start one when the user asks for it, "
-               "or by your choice for a plan, a finding, or a decision.",
+               "For a panel check, the brief has line 1, which loads panel-review, and no line 2: several models "
+               "check the result separately, and the worker reports where they agree, with ISSUES when Agreed or "
+               "Split holds a finding. Start one when the user asks for it, or by your choice for a plan, a "
+               "finding, or a decision.",
                "Give each finding to one follow-up worker, even a small one.",
                # A finding of another project goes to that project (#666).
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "
