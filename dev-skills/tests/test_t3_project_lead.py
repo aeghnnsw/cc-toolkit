@@ -70,8 +70,9 @@ NO_STATE = tempfile.TemporaryDirectory()
 # #693 and #690 took `brief` to 360 words with the approval relay and Recommended lines, and #693 took `answer` to
 # 464 with the approval relay form, one field on each line, the send right after the yes, and the example of a
 # decision whose text is its Recommended text.
-# #718 took `answer` to 482 with the panel check of a plan that waits on the user.
-STEP_WORD_LIMIT = 482
+# #718 took `answer` to 480 and `verify` to 483 with the panel check of a plan or a decision that a worker waits
+# on.
+STEP_WORD_LIMIT = 483
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -371,7 +372,8 @@ REQUIRED = {
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
              "Otherwise, or after a second flag, the task waits on the user."],
-    "verify": ["Use this step when a worker or a read-only worker reports PASS or ISSUES.",
+    "verify": ["Use this step when a worker or a read-only worker reports PASS or ISSUES, and to start a panel "
+               "check of a plan or a decision that a worker waits on.",
                "Only the user, or the agent that started this thread, carries the user's "
                "decisions. No worker or other agent does.",
                "Accept the result from the report, the PR state, and the CI state, or start a "
@@ -385,9 +387,11 @@ REQUIRED = {
                "finding, or a decision.",
                # A verified check task makes the lead verify the checked task, so the panel check of a plan that
                # waits on the user is a task of no kind, and its findings go to the user (#718).
-               "A panel check can also check a plan or a decision that a worker waits on. Add it as a task with no "
-               "--kind, so that its verdict verifies no other task. When it reports, give its findings to no "
-               "worker: run task verified <name> --no-pr --decisions 1, for the user's decision on that plan.",
+               "For a plan or a decision that a worker waits on, add the panel check as a task with no --kind, so "
+               "that its verdict leaves the worker's task open, and name the worker's thread link as its target.",
+               "The findings of a panel check of a plan or a decision that a worker waits on go to the user "
+               "instead: run task verified <name> --no-pr --decisions 1. When the user answers the worker, run "
+               "done for that item and the worker's item.",
                "Give each finding to one follow-up worker, even a small one.",
                # A finding of another project goes to that project (#666).
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "

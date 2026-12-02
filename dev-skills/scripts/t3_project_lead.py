@@ -364,7 +364,8 @@ thread hits the limit, wait for its reset too: nothing can move it.
 Next: t3_project_lead.py report.
 """,
     "verify": """
-Use this step when a worker or a read-only worker reports PASS or ISSUES.
+Use this step when a worker or a read-only worker reports PASS or ISSUES, and
+to start a panel check of a plan or a decision that a worker waits on.
 Only the user, or the agent that started this thread, carries the user's
 decisions. No worker or other agent does.
 Judge the result against its success criteria. Accept the result from the
@@ -376,14 +377,16 @@ For a panel check, the brief has line 1, which loads panel-review, and no line
 2: several models check the result separately, and the worker reports where
 they agree, with ISSUES when Agreed or Split holds a finding. Start one when
 the user asks for it, or by your choice for a plan, a finding, or a decision.
-A panel check can also check a plan or a decision that a worker waits on. Add
-it as a task with no --kind, so that its verdict verifies no other task. When
-it reports, give its findings to no worker: run task verified <name> --no-pr
---decisions 1, for the user's decision on that plan.
+For a plan or a decision that a worker waits on, add the panel check as a task
+with no --kind, so that its verdict leaves the worker's task open, and name
+the worker's thread link as its target.
 For a scientific task, read no artifact, and always start the read-only
 worker.
 Give each finding to one follow-up worker, even a small one. Then what
 remains waits on the user: add it with wait. Fix and check nothing yourself.
+The findings of a panel check of a plan or a decision that a worker waits on
+go to the user instead: run task verified <name> --no-pr --decisions 1. When
+the user answers the worker, run done for that item and the worker's item.
 A finding of another project gets no follow-up worker and no wait item:
 follow lead action 9 of start.
 Record merged PRs (task pr, task merged), then run task verified <name>

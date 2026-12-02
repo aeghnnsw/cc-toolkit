@@ -1192,6 +1192,9 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn("Keep its worker pinned while item 2 waits on the user", output)
         self.assertIn(WORKER.format("panel-w"), self.ok("waiting"))
         self.assertNotIn("run task verified w", words(self.ok("show")))
+        # When the user answers the worker, the lead ends both items.
+        self.ok("done", "1", "2")
+        self.assertNotIn(WORKER.format("panel-w"), self.ok("waiting"))
 
     def test_wait_records_the_decisions_of_a_finished_worker(self) -> None:
         # A lead that records a finished worker's decisions late still points to its thread (#567).
