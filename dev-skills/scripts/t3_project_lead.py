@@ -269,6 +269,8 @@ thread with the matt-automode skill of dev-skills."
 Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
 For a read-only task (audit, research, or check), write no line 1, keep line 2,
 and name what the worker must not change.
+Only a panel check (see verify) has line 1 in a read-only brief: it loads
+panel-review.
 Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
@@ -371,6 +373,10 @@ report, the PR state, and the CI state, or start a read-only worker that
 checks it. Start that worker as t3_project_lead.py dispatch says, with no line
 1 or 2, as a task with --kind check --of <name>. It checks the artifact and
 edits nothing; its verdict completes the check.
+For a panel check, the brief has line 1, which loads panel-review: several
+models check the result separately, and the worker reports where they agree.
+Start one when the user asks for it, or by your choice for a plan, a finding,
+or a decision.
 For a scientific task, read no artifact, and always start the read-only
 worker.
 Give each finding to one follow-up worker, even a small one. Then what

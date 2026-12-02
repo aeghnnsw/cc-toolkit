@@ -301,6 +301,8 @@ REQUIRED = {
               'Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."',
               "For a read-only task (audit, research, or check), write no line 1, keep line 2, and "
               "name what the worker must not change.",
+              # A panel check is the one read-only task that loads a skill (#716).
+              "Only a panel check (see verify) has line 1 in a read-only brief: it loads panel-review.",
               "Budget: name a round limit, and add:",
               '"At the limit, end your turn and report where you are, with links and what '
               'remains."',
@@ -374,6 +376,10 @@ REQUIRED = {
                "read-only worker that checks it.",
                "For a scientific task, read no artifact, and always start the read-only worker.",
                "with no line 1 or 2", "edits nothing; its verdict completes the check",
+               # Several models check a plan, a finding, or a decision in a panel check (#716).
+               "For a panel check, the brief has line 1, which loads panel-review: several models check the "
+               "result separately, and the worker reports where they agree. Start one when the user asks for it, "
+               "or by your choice for a plan, a finding, or a decision.",
                "Give each finding to one follow-up worker, even a small one.",
                # A finding of another project goes to that project (#666).
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "
