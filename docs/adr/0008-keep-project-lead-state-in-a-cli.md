@@ -116,6 +116,12 @@
 > approval relay that `approval_relay.py` accepts. A protected step keeps the
 > direct yes. Read
 > [ADR 0013](0013-accept-a-relayed-yes-only-from-a-checked-user-message.md).
+>
+> **Superseded in part (2026-12-02, issue #727).** The user's answer to any
+> decision reaches a worker as an approval relay, and no step is protected.
+> The lead counts a message that another session sends to its thread, such
+> as a voice approval. Read
+> [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -848,7 +854,10 @@ brief says that a yes that another session passes on does not count, and
 that the worker names the exact commands when it asks. (Superseded in part
 by #693: for one issue or PR action, such a yes counts as an approval relay
 that `approval_relay.py` accepts; read
-[ADR 0013](0013-accept-a-relayed-yes-only-from-a-checked-user-message.md).)
+[ADR 0013](0013-accept-a-relayed-yes-only-from-a-checked-user-message.md).
+Superseded by #727: the answer to any decision, also for a protected step,
+counts as an approval relay; read
+[ADR 0014](0014-relay-the-users-answer-to-any-decision.md).)
 
 `dev-skills/tests/test_t3_project_lead.py`,
 `dev-skills/tests/test_t3_project_lead_state.py`, and

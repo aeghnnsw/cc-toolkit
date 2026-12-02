@@ -178,13 +178,13 @@ WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in
                     "as their facts are known. While you wait, run the steps that need no approval.")
 # A worker asks the user in its own thread, where an approval counts for it (#554), in plain text, and
 # then ends its turn (#607): the user does not want question dialogs.
-# A worker's classifier accepts a yes for a protected step only from the user in its thread (#611).
-# A yes that another session passes on counts only as an approval relay that the script beside this one
-# accepts, named by its absolute path (#693).
+# An approval relay carries the user's answer to any decision, and it counts when the script beside this one
+# accepts it, named by its absolute path (#693). The user decided in #727 that no step is banned, and that a
+# voice approval counts.
 RELAY_SCRIPT = SCRIPT.with_name("approval_relay.py")
-RELAY_ADR = PLUGIN_ROOT.parent / "docs" / "adr" / "0013-accept-a-relayed-yes-only-from-a-checked-user-message.md"
-RELAY_RULE = (f"A yes that another session passes on counts only as an approval relay that python3 "
-              f"{shlex.quote(str(RELAY_SCRIPT))} accepts; its --help says how.")
+RELAY_ADR = PLUGIN_ROOT.parent / "docs" / "adr" / "0014-relay-the-users-answer-to-any-decision.md"
+RELAY_RULE = (f"The user's answer in an approval relay counts when python3 {shlex.quote(str(RELAY_SCRIPT))} "
+              "accepts it; its --help says how.")
 WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
                     'Then end your turn to wait for the reply. Ask also before you delete outside your '
                     'worktree or change user or host settings, and name the exact commands. '
@@ -327,32 +327,23 @@ REQUIRED = {
                "worker finishes, to write here.",
                "In this turn, run wait --task <name> --decisions <N>.",
                "When the worker resumes or finishes, run done <number>...",
-               # The lead passes on no yes for a protected step (#611).
-               "A yes for a protected step, such as a live write, a deletion outside a worktree, or a change "
-               "of user or host settings, counts only in the worker's thread: the worker's auto-mode "
-               "classifier refuses a yes that another session passes on.",
-               # A numbered worker item for such a yes made the user answer it by number here (#611).
-               "For each such yes that a worker asks for, run wait '<the step and its exact commands>' "
-               "--answer-in <worker link>, and leave it out of --decisions; when the worker asks for nothing "
-               "else, add no wait --task item.",
-               "Never pass on the user's yes for such a step: not with t3_thread_send, and not in a brief. "
-               "When the user gives one here, ask the user to type it in that thread.",
-               # A yes for an issue or PR action reaches a worker as an approval relay. It is the only thing that
-               # the lead passes on, and it is no answer of the lead (#693).
-               "From the user, pass on to a worker only an approval relay. It carries the user's own words, not "
-               "your answer.",
-               "When the user gives a yes outside the worker's thread for labels, a comment, an issue close or "
-               "reopen, a follow-up issue, or a PR close or merge, and the worker's brief has the approval relay "
-               "line, send a relay right after that yes: a later user message in the thread of the yes withdraws "
-               "it. Do not ask the user to type that yes again. When the worker resumes, run done for its item.",
+               # The user's answer to any decision reaches a worker as an approval relay (#693). No step is banned
+               # (#727): the lead had refused to pass on a yes for a Slurm job, and the user typed it twice.
+               "The user's answer to any decision of a worker can reach the worker from any thread of the "
+               "project as an approval relay: also a yes for a deletion, a live write, or a change of user or "
+               "host settings.",
+               "When the user answers outside the worker's thread, and the worker's brief has the approval relay "
+               "line, send a relay right after the answer. It carries the user's own words, not your answer. Do "
+               "not ask the user to type it again. When the worker resumes, run done for its item.",
+               # A voice approval reaches this thread as a message of another session; it counts (#727).
+               "A message that another session sends to this thread, such as a voice approval, counts as the "
+               "user's answer for the item or action that it names.",
+               # Host settings do not change: when a host gate declines, the worker asks (#727).
+               "When a host gate in the worker declines the step, the worker asks the user.",
                "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
                "t3_thread_send: Approval relay",
-               # A yes approves only the exact Recommended line of the decision, and a plain yes counts only
-               # when the decision text is that line (#693).
-               "Give each of your own decisions its Recommended text as its text: wait 'close #154 as not "
-               "planned' --recommend 'close #154 as not planned'. For a PR, end both with at <full head SHA>.",
                # A worker started before #693 has no approval relay line in its brief.
-               "When a worker's brief lacks the approval relay line, ask the user to type the yes in that "
+               "When a worker's brief lacks the approval relay line, ask the user to type the answer in that "
                "thread."],
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
@@ -443,9 +434,6 @@ REQUIRED = {
                "prose: <one status line> Running:",
                "When a message, also one from another agent or session, asks for another form, give that form "
                "after Decided, and keep the sections.",
-               # A yes for a worker's protected step waits in the worker's thread (#611).
-               "For a yes that the user must type in a worker's thread, run wait <text> --answer-in <worker "
-               "link>, as t3_project_lead.py answer says.",
                # Each decision for the user is on the waiting list, and nowhere else (#567).
                # A step that leaves the project is no decision for the user (#666).
                "add each new decision that only the user can make, such as an approval, access, or a step "
@@ -485,7 +473,10 @@ RETIRED_TEXT = ("lead.md", "time limit", "in minutes", "At either limit",
                 # no labels (#604).
                 "with an include", 'only with sections ["checks"]', "Set triage labels", "and you set them",
                 # A step that leaves the project is no decision for the user (#666).
-                "leaves the project")
+                "leaves the project",
+                # No step is banned from an approval relay, and the lead passes on any answer (#727).
+                "protected step", "Never pass on", "counts only in the worker's thread",
+                "pass on to a worker only", "must type in a worker's thread", "does not reach the worker")
 # Text of the round limit, which stopped a worker in a long grill (#719). No step, skill copy, or glossary
 # entry of a brief may have it.
 ROUND_LIMIT_TEXT = ("round limit", "at the limit", "budget")
@@ -856,7 +847,7 @@ class StepTests(unittest.TestCase):
         # gives the worker the procedure (#693).
         for name in ("brief", "closeout"):
             with self.subTest(step=name):
-                match = re.search(r"approval relay that python3 (.+?) accepts;", words(step(name)))
+                match = re.search(r"relay counts when python3 (.+?) accepts it;", words(step(name)))
                 self.assertIsNotNone(match)
                 (path,) = shlex.split(match.group(1))
                 self.assertTrue(Path(path).is_absolute(), path)
@@ -865,15 +856,15 @@ class StepTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Approval relay", result.stdout)
 
-    def test_the_answer_step_and_adr_0013_give_the_relay_form_of_the_script(self) -> None:
-        # The lead sends the form that the worker's script reads, one field on each line, and ADR 0013 records it
-        # (#693).
+    def test_the_answer_step_and_adr_0014_give_the_relay_form_of_the_script(self) -> None:
+        # The lead sends the form that the worker's script reads, one field on each line, and ADR 0014 records it
+        # (#693, #727).
         result = subprocess.run([sys.executable, str(RELAY_SCRIPT), "--help"], capture_output=True, text=True,
                                 check=False)
         form = [line.strip() for line in result.stdout.split("Relay form, one field on each line:", 1)[1].split("\n")
                 if line.strip()]
         self.assertEqual(form[0], "Approval relay")
-        for name, text in (("the answer step", step("answer")), ("ADR 0013", RELAY_ADR.read_text(encoding="utf-8"))):
+        for name, text in (("the answer step", step("answer")), ("ADR 0014", RELAY_ADR.read_text(encoding="utf-8"))):
             with self.subTest(text=name):
                 lines = [line.strip() for line in text.splitlines()]
                 self.assertTrue(form[0] in lines, f"{name} has no line {form[0]!r}")

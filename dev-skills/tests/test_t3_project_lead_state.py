@@ -1679,8 +1679,8 @@ class LeadStateTests(unittest.TestCase):
         self.assertEqual(output, f"Item 2 added: In [worker thread]({link}): Remove /wt/x: git worktree remove "
                                  "/wt/x. Ask the user to type the answer in that thread. Run done 2 when the worker "
                                  "resumes.")
-        section = ("Type in that thread (1): write each answer in the linked worker thread, not here. A yes "
-                   "written here does not reach the worker.")
+        # An answer given elsewhere reaches the worker as an approval relay (#727).
+        section = "Type in that thread (1): write each answer in the linked worker thread."
         self.assertEqual(self.ok("waiting").splitlines(), [
             "Waiting on you (1):", "- 1: Approve the release.", "", section,
             f"- In [worker thread]({link}): Remove /wt/x: git worktree remove /wt/x."])

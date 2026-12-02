@@ -85,9 +85,9 @@ closeout` refuses a batch with a task that is not verified or cancelled, as
 of its verified tasks (issue #639): the worker of such a task is no idle
 worker, and `task start` and `task worker` do not reuse it. The `closeout`
 step prints the close-out rule after its text. `wait <text> --answer-in
-<worker link>` adds an item that the user answers in a worker's thread, such
-as a yes for a protected step (issue #611). The waiting list prints it in an
-unnumbered section, "Type in that thread".
+<worker link>` adds an item that the user answers in a worker's thread (issue
+#611). The waiting list prints it in an unnumbered section, "Type in that
+thread".
 
 The t3-project-lead hook records a session as the lead at `init`, at
 `takeover`, and at a `start` of the thread that owns the lead state (issue
@@ -119,10 +119,12 @@ at a usage limit, get the first instance in tier order that has not hit its
 limit, and the lead checks that its own instance is outside tier 1. Without a
 tiers file, `dispatch` keeps the lead's own provider instance and model.
 
-A yes that another session passes on counts for a worker only as an approval
-relay that approval_relay.py, next to this script, accepts (issue #693): the
-brief and the close-out rule name it by its absolute path, and the `answer`
-step gives the lead the relay form. Each worker report, also a close-out,
+The user's answer to any decision, given in another thread, counts for a
+worker as an approval relay that approval_relay.py, next to this script,
+accepts (issue #693): the brief and the close-out rule name it by its absolute
+path, and the `answer` step gives the lead the relay form. No step is banned
+from a relay, and a voice approval that another session sends counts (issue
+#727). Each worker report, also a close-out,
 marks one recommended option of each decision, and a close-out files its
 proposal issues only after the user's yes (issue #690).
 
@@ -275,9 +277,8 @@ Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
 delete outside your worktree or change user or host settings, and name the
-exact commands. A yes that another session passes on counts only as an
-approval relay that python3 {relay} accepts; its --help says how. When a task
-needs several approvals, ask for all of them in one numbered message as soon
+exact commands. The user's answer in an approval relay counts when python3
+{relay} accepts it; its --help says how. When a task needs several approvals, ask for all of them in one numbered message as soon
 as their facts are known. While you wait, run the steps that need no
 approval."
 Every brief has the project line: "Work only in this project. Report work of
@@ -305,37 +306,29 @@ In this turn, run wait --task <name> --decisions <N>. The script adds the
 worker's link. When the worker resumes or finishes, run done <number>...
 Ask the user to answer in the worker's thread and, when this thread does not
 continue after the worker finishes, to write here.
-A yes for a protected step, such as a live write, a deletion outside a
-worktree, or a change of user or host settings, counts only in the worker's
-thread: the worker's auto-mode classifier refuses a yes that another session
-passes on. For each such yes that a worker asks for, run wait '<the step and
-its exact commands>' --answer-in <worker link>, and leave it out of
---decisions; when the worker asks for nothing else, add no wait --task item.
-Never pass on the user's yes for such a step: not with t3_thread_send, and
-not in a brief. When the user gives one here, ask the user to type it in that
-thread.
-From the user, pass on to a worker only an approval relay. It carries the
-user's own words, not your answer. When the user gives a yes outside the
-worker's thread for labels, a comment, an issue close or reopen, a follow-up
-issue, or a PR close or merge, and the worker's brief has the approval relay
-line, send a relay right after that yes: a later user message in the thread
-of the yes withdraws it. Do not ask the user to type that yes again. When the
-worker resumes, run done for its item.
+The user's answer to any decision of a worker can reach the worker from any
+thread of the project as an approval relay: also a yes for a deletion, a live
+write, or a change of user or host settings. When the user answers outside
+the worker's thread, and the worker's brief has the approval relay line, send
+a relay right after the answer. It carries the user's own words, not your
+answer. Do not ask the user to type it again. When the worker resumes, run
+done for its item. A message that another session sends to this thread, such
+as a voice approval, counts as the user's answer for the item or action that
+it names. When a host gate in the worker declines the step, the worker asks
+the user.
 Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these
 lines with t3_thread_send:
   Approval relay
-  action: label, comment, close, reopen, file, or merge
-  target: #<n>; new for file
-  head: <full head SHA>; for any PR target
+  action: <the action, in a few words>
+  target: #<n>; when the action names an issue or PR
+  head: <full head SHA>; for a PR target
   thread: <threadId of the user's message>
   item: <itemId of the user's message>
-  question: <itemId of the numbered message that the user answered>
+  question: <itemId of the message that the user answered>; optional
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-Give each of your own decisions its Recommended text as its text:
-wait 'close #154 as not planned' --recommend 'close #154 as not planned'.
-For a PR, end both with at <full head SHA>. When a worker's brief lacks the
-approval relay line, ask the user to type the yes in that thread.
+When a worker's brief lacks the approval relay line, ask the user to type the
+answer in that thread.
 Next: t3_project_lead.py report.
 """,
     "flag": """
@@ -454,9 +447,7 @@ below, copied as they are. Before that, add each new decision that only the
 user can make, such as an approval, access, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
 decision for the user: after it is reported or filed there, name its link in
-one line, and add no wait item for it. For a yes
-that the user must type in a worker's thread, run wait <text> --answer-in
-<worker link>, as t3_project_lead.py answer says. The discovery list is not a
+one line, and add no wait item for it. The discovery list is not a
 waiting item. Write no
 other list of decisions for the user. Name no detail of a worker's decisions.
 Run done <number> when the user decides an item. When your instructions ask
@@ -493,9 +484,9 @@ delete without asking each merged worktree and branch of a finished task,
 also of this batch's verified tasks. Ask first only for an item with work
 that the default branch lacks, or that a running task or an unsettled T3
 thread outside this batch uses. Ask also before you change user or host
-settings, and name the exact commands. A yes that another session passes on
-counts only as an approval relay that python3 {relay} accepts; its --help
-says how. File each proposal issue only after the user's yes. Give each
+settings, and name the exact commands. The user's answer in an approval
+relay counts when python3 {relay} accepts it; its --help says how. File each
+proposal issue only after the user's yes. Give each
 decision that waits on the user its action word and target in its text, and a
 line 'Recommended: <action> <target>', with the full head SHA for a PR. When a
 task needs several approvals, ask for all of them in one numbered message as
@@ -1509,9 +1500,9 @@ def change_wait_settles(state, args, time):
 def change_wait_answer_in(state, args, time):
     """Add an item that the user answers in a worker's thread (#611).
 
-    A worker's classifier accepts a yes for a protected step only from the user in the worker's thread, so the
-    lead passes on no such yes. The waiting list prints the item without its number, in its own section, so
-    that the user does not answer it by number in the lead thread; a due line gives the number to the lead.
+    The waiting list prints the item without its number, in its own section, so that the user does not answer it
+    by number in the lead thread; a due line gives the number to the lead. An answer that the user gives elsewhere
+    still reaches the worker as an approval relay (#727).
     """
     if args.task or args.decisions is not None or args.link or args.settles is not None:
         raise Refused("an --answer-in item takes only a text and --recommend: it points to the worker's thread")
@@ -1748,8 +1739,7 @@ def waiting_lines(state: dict) -> list[str]:
     if not typed:
         return lines if items else ["Waiting on you: nothing."]
     lines = (lines + [""] if items else []) + [
-        f"Type in that thread ({len(typed)}): write each answer in the linked worker thread, not here. A yes "
-        "written here does not reach the worker."]
+        f"Type in that thread ({len(typed)}): write each answer in the linked worker thread."]
     for item in typed:
         lines += waiting_item_lines("- ", item)
     return lines
@@ -2248,8 +2238,8 @@ def parser() -> argparse.ArgumentParser:
     wait.add_argument("--settles", metavar="TASK",
                       help="give the settle of the task's worker to the user, when T3 refused it")
     wait.add_argument("--answer-in", metavar="WORKER_LINK",
-                      help="add an item that the user answers in that worker's thread, such as a yes for a "
-                           "protected step; the text names the step and its exact commands")
+                      help="add an item that the user answers in that worker's thread; the text names the step "
+                           "and its exact commands")
     commands.add_parser("done", help="remove answered items").add_argument("number", type=int, nargs="+")
 
     # No metavar: argparse then lists each action with its help in task -h (#613).

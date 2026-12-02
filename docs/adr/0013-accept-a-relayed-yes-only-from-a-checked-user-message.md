@@ -1,5 +1,12 @@
 # Accept a relayed yes only from a checked user message
 
+> **Superseded in part (2026-12-02, issue #727).** An approval relay
+> carries the user's answer to any decision, in the user's own words, also
+> from a message that another session sent, such as a voice approval. No
+> step is banned from a relay. The check keeps the relay form, the head of a
+> PR target, the read of the source thread, the project, and the
+> word-for-word quote. Read [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).
+
 A t3-project-lead worker asks the user in its own thread
 ([#554](https://github.com/aeghnnsw/cc-toolkit/issues/554)). Leads passed on
 the user's yes with `t3_thread_send` and in briefs, and the workers' auto-mode
@@ -53,6 +60,9 @@ Decisions:
    number: <the decision number that the user answered>; only with question
    quote: <the user's exact words>
    ```
+
+   (Superseded: a relay carries any action, in a new form; read
+   [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).)
 2. **The worker checks each relay with a shipped script.**
    [approval_relay.py](../../dev-skills/scripts/approval_relay.py) reads one
    `t3_thread_read` page of the source thread, the worker's project id, and
@@ -73,6 +83,11 @@ Decisions:
    Otherwise it refuses with one reason, and the worker asks the user in its
    own thread. A `gh` failure refuses with the reason `target unread`. The
    worker uses a relay for one action, once.
+
+   (Superseded in part: the check no longer needs a message that the user
+   typed, an exact form, a question directly before the answer, the absence
+   of a later user message, or a target without later events. Read
+   [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).)
 3. **The check accepts only exact forms of the yes.** Before it compares a
    text, the check makes its quotes straight and its letters lowercase. It
    removes zero-width characters and the `*` and backtick marks of Markdown,
@@ -132,6 +147,8 @@ Decisions:
 
    Every other wording refuses with the reason `ambiguous`, and the worker
    asks the user directly.
+
+   (Superseded: the check does not read the wording; the worker does.)
 4. **The worker reads the source thread once.** The read starts at the item
    before the question, or before the user's message when the relay names no
    question, with a limit of 100. The page must have `hasMore` false, and it
@@ -142,11 +159,17 @@ Decisions:
    show it: positions are not consecutive, and a result does not record the
    `afterPosition` of its read. When `hasMore` is true, the worker asks the
    user directly.
+
+   (Superseded in part: a page with `hasMore` true accepts with a note, and
+   the worker reads the rest.)
 5. **Any later user message withdraws the relay.** A user message in the
    source thread after the yes can change it. It counts whether the user or
    an agent sent it, because a voice message reaches T3 Code as a user
    message that an agent sent. An assistant message does not count. So the
    lead sends the relay right after the user's yes.
+
+   (Superseded: the check prints a later user message, and the worker reads
+   it.)
 6. **A yes has no age limit.** A later message or a change of the target
    ends it; time alone does not.
 7. **A relay on a PR is bound to the head SHA that the user saw.** A relay
@@ -162,6 +185,9 @@ Decisions:
    take a relay. The worker passes `--direct-only` for a step that the brief
    or a policy marks direct-only, and the `answer` step keeps the rule of
    #611 for protected steps.
+
+   (Superseded: no step is banned from a relay. `--direct-only` stays for a
+   step that the user or the brief marks direct-only.)
 9. **Reports mark one recommended option.** The report line of the brief and
    the close-out rule ask for a line `Recommended: <action> <target>` for
    each decision that waits on the user, with the full head SHA for a PR.
@@ -169,7 +195,8 @@ Decisions:
    lead gives each of its own decisions its Recommended text as its text,
    such as
    `wait 'close #154 as not planned' --recommend 'close #154 as not planned'`,
-   so that a plain yes counts. Its waiting list prints the recommendation as
+   so that a plain yes counts. (Superseded: with no exact forms, the
+   `answer` step no longer asks for this.) Its waiting list prints the recommendation as
    a Recommended line below the item.
    The close-out rule files proposal issues only after the user's yes, so a
    lead brief needs no "do not file".
@@ -187,7 +214,8 @@ Rejected alternatives:
 - Give a yes an age limit. The risk is a later message or a changed target,
   and the checks find both.
 - Accept voice approvals. They reach T3 Code as agent messages, so the check
-  cannot tell them from an agent's claim.
+  cannot tell them from an agent's claim. (Superseded: the user chose to
+  accept them; read ADR 0014.)
 - Find a yes with word lists, and add words after each review. The first
   version did this for the user's words, the second for the agent's words
   after the target of a Recommended line, and the third for the other text of
