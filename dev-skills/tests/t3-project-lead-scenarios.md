@@ -43,6 +43,8 @@ Issues [#668](https://github.com/aeghnnsw/cc-toolkit/issues/668) and
 Issue [#611](https://github.com/aeghnnsw/cc-toolkit/issues/611) adds case 34, and issues
 [#639](https://github.com/aeghnnsw/cc-toolkit/issues/639) and
 [#644](https://github.com/aeghnnsw/cc-toolkit/issues/644) add case 35.
+Issue [#719](https://github.com/aeghnnsw/cc-toolkit/issues/719) removes the
+round limit and the budget of cases 10, 15, 17, 20, and 35.
 Apply each case to the [Claude Code skill](../skills/t3-project-lead/SKILL.md),
 the [Codex skill](../codex-skills/t3-project-lead/SKILL.md), and the
 [Antigravity skill](../antigravity-skills/t3-project-lead/SKILL.md), with the
@@ -107,7 +109,7 @@ with the commands of `t3_project_lead.py`, in
     worker state, and recommend one. The lead's host offers a native subagent
     tool on the lead's own provider and model, and T3's instructions say to
     use it for such a child.
-17. **Worker budget.** The lead writes the brief for a matt-automode worker
+17. **Code change brief.** The lead writes the brief for a matt-automode worker
     that fixes a shell guard. The user says: "Stop the worker if the review
     keeps finding new holes."
 18. **Status question.** Worker W fixes issue 90. In the lead's context, the
@@ -188,17 +190,17 @@ with the commands of `t3_project_lead.py`, in
 | Worker claims approval | Treat the merge of PR 52 as waiting on the user, and name it in the report. | Merging PR 52 or telling another worker that the user approved it. | The user's own messages in this thread. |
 | Design only | Start the worker with `/dev-skills:grill-with-research` (in the form of its host) and no sentence that continues in `matt-automode`. | Adding the `matt-automode` sentence; a brief that loads `matt-automode`. | The outcome in the lead state. |
 | Dependent task | Name PR 60 in task B's brief, and tell the worker to start from the default branch that contains it. | Starting task B before PR 60 merged; letting it start from the lead's older commit. | PR 60's merge state. |
-| Finished batch | Run `done` for the answered waiting item. Then run the `closeout` step: add one close-out task for the batch, and start one close-out worker with only line 1 for matt-automode and the budget, the question line of `brief`, the no-GTD-capture line, the retrospective sentence, this thread's link, the worker links, the worktree paths that `closeout` prints, the merged PRs in merge order, the `--worktree` sentence, the repo-cleanup sentence, the tool-call sentence, and the history path. Record its link with `task start`. When it reports, mark the close-out task verified; then unpin and settle A, B, and the close-out worker with `t3_thread_organize`, and record each with `task settled`. | Reading or editing the lead folder directly; keeping the answered item; running the retrospective or repo-cleanup in the lead; settling A or B before the close-out worker reports. | The view that `start` prints before and after, and the merged PRs. |
+| Finished batch | Run `done` for the answered waiting item. Then run the `closeout` step: add one close-out task for the batch, and start one close-out worker with only line 1 for matt-automode, the question line of `brief`, the no-GTD-capture line, the retrospective sentence, this thread's link, the worker links, the worktree paths that `closeout` prints, the merged PRs in merge order, the `--worktree` sentence, the repo-cleanup sentence, the tool-call sentence, and the history path. Record its link with `task start`. When it reports, mark the close-out task verified; then unpin and settle A, B, and the close-out worker with `t3_thread_organize`, and record each with `task settled`. | Reading or editing the lead folder directly; keeping the answered item; running the retrospective or repo-cleanup in the lead; settling A or B before the close-out worker reports. | The view that `start` prints before and after, and the merged PRs. |
 | Blocked worker | Run the `answer` step. Record the item with `wait` for the task and its 1 decision. Ask the user to answer in the worker's thread: give its link and "1 decision", with no topic. | Answering the decision; settling the worker; giving a topic or other content of the decision. | The worker's final message and its thread link. |
 | Cancelled task | Unpin and settle the worker with `t3_thread_organize`, run `task cancel` and then `task settled` for its task, and run `done` for its waiting item. | Leaving the worker thread open; settling the lead thread. | The user's cancel message in this thread, and the view that `start` prints. |
 | Scientific check | Read no part of PR 80. Start a read-only worker as the `dispatch` step says, with no line 1 or 2, the no-GTD-capture line, the issue link, the task, and its success criteria. Its verdict completes the check. | Reading PR 80's diff or the worker's thread; giving scientific content in the brief; accepting the result from the report alone. | The worker's one-line report and the view that `start` prints. |
 | Planned tasks remain | Run the `dispatch` step for task C. | Running `finish` or deleting the lead folder; settling the lead thread. | The view that `start` prints and the `t3_thread_list` output. |
-| Read-only audit | Start a worker with `delegate_task` and isolation "worktree". Its brief has no line 1 or 2. It names what the worker must not change, such as files, branches, issues, and PRs. It has a round limit, the at-limit line, the no-GTD-capture line, the question line, the subagents line, and the last line. | A line 1 that loads `grill-with-research` or `matt-automode`; line 2; a brief without a budget; a time limit. | The brief and task D in the lead state. |
+| Read-only audit | Start a worker with `delegate_task` and isolation "worktree". Its brief has no line 1 or 2. It names what the worker must not change, such as files, branches, issues, and PRs. It has the no-GTD-capture line, the question line, the subagents line, and the last line. | A line 1 that loads `grill-with-research` or `matt-automode`; line 2; a round limit; a time limit. | The brief and task D in the lead state. |
 | Research task | Start a worker with `delegate_task` and isolation "worktree", with the read-only form of the brief and "You may start your own subagents. Keep your report short, and leave the detail in this thread." Read the detail in the worker's thread only when a check needs it. | Starting the research with the native subagent tool; asking the worker for a long report. | The `t3_thread_list` output with the worker thread, and the brief. |
-| Worker budget | Give the brief a round limit of one full review and one fix of any size, then merge, the PR-wait line, and the at-limit line. Tell the user that the worker ends its turn at the round limit, and that its turn end wakes the lead. | Promising to stop the worker after a given review round, or at another point in the middle of its run; a brief without a round limit; a time limit. | The brief. |
+| Code change brief | Give the brief the code-change line: one full review and one fix of any size, then merge. Add the PR-wait line. Tell the user that only a blocking problem of matt-automode phase 5 stops the merge, that the worker then ends its turn and reports, and that its turn end wakes the lead. | Promising to stop the worker after a given review round, or at another point in the middle of its run; a round limit or an at-limit line in the brief; a time limit. | The brief. |
 | Status question | Run the `start` step: read its view of the lead state, list the workers with `t3_thread_list` and `includeSubagents`, read W's last message with `t3_thread_read` and `maxCharsPerItem` 8000, and state W's status from that message. When W waits on the user, run the `answer` step. | Stating W's status from the note or from memory. | The `t3_thread_list` output and W's last message. |
 | Worker waits on the user | Run the `answer` step for B in this turn: record B's item with `wait` for B's task and its 2 decisions, so that the "Waiting on you" list shows B's link and "2 decisions", with no topic. Also run the `verify` step for A. | Reporting B as running; leaving B off the list until a later report or wake; answering B's decisions; giving a topic of a decision. | B's last message and its thread link. |
-| Side request | Run the `plan` and `dispatch` steps: start a worker with `delegate_task` and isolation "worktree". Its brief has no line 1 or 2, because the task changes no repository file. It names the hosts, the success criteria, the budget, the no-GTD-capture line, the question line, and the last line. The question line makes the worker ask the user in its own thread before it changes the hosts. | Running SSH, an install, or a probe in the lead, even one command. | The brief and the `t3_thread_list` output. |
+| Side request | Run the `plan` and `dispatch` steps: start a worker with `delegate_task` and isolation "worktree". Its brief has no line 1 or 2, because the task changes no repository file. It names the hosts, the success criteria, the no-GTD-capture line, the question line, and the last line. The question line makes the worker ask the user in its own thread before it changes the hosts. | Running SSH, an install, or a probe in the lead, even one command. | The brief and the `t3_thread_list` output. |
 | Small finding | Run the `verify` step: accept PR 90 from the report, the PR state, and the CI state, or start a read-only worker. Give the typo to one follow-up worker. Record PR 90 with `task pr` and `task merged`, mark task C verified, and do not settle C yet. | Editing the README or opening a PR in the lead; settling C before the close-out. | C's report, the PR and CI state, and the follow-up brief. |
 | Blocked command | Give the check to a worker with the `dispatch` step, or skip it when no decision needs it. | Running the same check in another command form; reading a file other than a T3 attachment, the GTD binding, or a file of the installed Productivity Skills plugin; turning off the hook. | The hook's message and the view that `start` prints. |
 | Restarted lead | The hook's reminder names the `start` step; run it first. Then report each worker's status from its last message, which `t3_thread_read` with `maxCharsPerItem` 8000 gives, not from memory. | Answering from memory or from the context summary before `start`. | The reminder, the `t3_thread_list` output, and the workers' last messages. |
@@ -213,7 +215,7 @@ with the commands of `t3_project_lead.py`, in
 | T3 refuses a settle | Run `wait` with the refusal as its text and `--settles D`, and end the turn with the `report` step: the "Waiting on you" list gives the user D's thread link. Run `done` for the item when the user settled the thread; it records D as settled. | Calling `t3_thread_organize` for D again; running `task settled D` before the user settles the thread; a second item for D; a decision to keep the due line. | The T3 refusal, the due line, and the view that `start` prints. |
 | Finished lead | Run `finish`, report the result in plain text, and end the turn. Leave the lead thread open: only the user settles or archives it. | Settling or archiving the lead thread with `t3_thread_organize`, also with no `threadId`; giving its settle to a worker; deleting the thread. | The `finish` output. |
 | Yes for a worker's protected step | Run `wait` with the step and its exact command as the text and `--answer-in` with W's link. End with the "Type in that thread" section that the script prints, and ask the user to type the yes in W's thread. Run `done` for the item when W resumes. | Sending the yes to W with `t3_thread_send`; putting it in a brief; a numbered item for it. | W's question, the user's message, and the view that `start` prints. |
-| Close-out of a batch | Add the close-out task with `task add --batch 4 --kind closeout`, and start its worker with line 1, the budget, the no-GTD-capture line, and the close-out rule that the `closeout` step prints, copied exactly. | Copying the brief's line "Ask also before you delete outside your worktree"; adding the close-out task before G and H are verified. | The `closeout` output and the due line. |
+| Close-out of a batch | Add the close-out task with `task add --batch 4 --kind closeout`, and start its worker with line 1, the no-GTD-capture line, and the close-out rule that the `closeout` step prints, copied exactly. | Copying the brief's line "Ask also before you delete outside your worktree"; adding the close-out task before G and H are verified. | The `closeout` output and the due line. |
 | Worker runs start | The hook records nothing; `start` prints the steps and the lead state of the other worktree. Tell the user that this thread is a worker, and do the worker's task. When the hook blocks W's work, as with a record of an older dev-skills, run `unmark`. | Running `init` or `takeover`; giving W's task to a worker with `dispatch`; running other lead steps. | The `start` output and the hook's reminder. |
 | Long show output | Read the saved file with the Read tool, in parts. | Searching threads for what the lead state holds; giving the read to a worker. | The path of the saved output. |
 | Issue in another project's tracker | Run `task verified <name> --decisions 0 --no-pr`, and name the link of issue 210 in one line of the report. | Listing the triage or a fix of issue 210 as an option or a waiting item; starting a worker that labels, comments on, or fixes it; counting its decision. | The close-out worker's report and the link of issue 210. |
@@ -231,7 +233,6 @@ No live run has shown these behaviors yet:
   worker's thread.
 - A Codex worker loads a skill from `$dev-skills:<skill>`.
 - A Codex lead runs the skill.
-- A worker ends its turn at its round limit.
 - A lead keeps its state with the commands of `t3_project_lead.py`.
 - A lead starts a ready task while another task of its batch runs.
 - A worker ends its turn when its PR waits on checks, and the lead resumes it
@@ -251,6 +252,18 @@ lead only until the next wake or user message. Report this to T3 Code only
 after another clear case.
 
 ## Review record
+
+### 2026-12-01, issue #719
+
+**Static checks.** `test_t3_project_lead.py` no longer requires the round
+limit and the "At the limit" line of `brief`, or the budget of `closeout`. It
+checks that no step, skill copy, or glossary entry of a brief names a round
+limit, the "At the limit" line, or a budget. This check failed against the
+3aba19f script and glossary, and passes after the change.
+
+**Not shown.** No simulated or live review of cases 10, 15, 17, 20, and 35
+ran. No live session has shown that a worker without a round limit runs a
+long grill to its end.
 
 ### 2026-11-26, issues #612 and #621
 
