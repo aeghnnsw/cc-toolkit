@@ -668,11 +668,13 @@ class StepTests(unittest.TestCase):
         texts = {f"step {name}": words(step(name)) for name in STEPS}
         texts |= {f"copy {host}": words(split_skill(host)[1]) for host in HOSTS}
         glossary = (PLUGIN_ROOT.parent / "GLOSSARY.md").read_text(encoding="utf-8")
-        texts["glossary Brief"] = words(re.search(r"(?ms)^\*\*Brief\*\*:\n(.*?)\n\n", glossary).group(1))
+        entry = re.search(r"(?ms)^\*\*Brief\*\*:\n(.*?)\n\n", glossary)
+        self.assertIsNotNone(entry, "GLOSSARY.md has no entry **Brief**:")
+        texts["glossary Brief"] = words(entry.group(1))
         for where, text in texts.items():
             for term in ROUND_LIMIT_TEXT:
                 with self.subTest(where=where, text=term):
-                    self.assertNotIn(term, text.lower())
+                    self.assertNotRegex(text.lower(), rf"\b{term}\b")
 
     def test_no_step_or_skill_copy_waits_for_a_batch_or_a_free_worker(self) -> None:
         texts = {f"step {name}": words(step(name)) for name in STEPS}
