@@ -283,8 +283,6 @@ approval."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
-Budget: name a round limit, and add: "At the limit, end your turn and report
-where you are, with links and what remains."
 For a code change: one full review and one fix of any size, then merge. Only
 a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
 PR waits on checks, report its URL and full head SHA, and end your turn. Do
@@ -402,9 +400,9 @@ Add one close-out task for the batch with task add <name> <title> --batch N
 --kind closeout, unless a due line names a planned one. The script refuses it
 until each task of the batch is verified or cancelled. Start its worker as
 t3_project_lead.py dispatch says.
-From t3_project_lead.py brief, use only line 1 for matt-automode, the
-budget, and the project line. Write: "Add no GTD capture; report what waits
-on the user." and the close-out rule below, copied exactly. Then write:
+From t3_project_lead.py brief, use only line 1 for matt-automode and the
+project line. Write: "Add no GTD capture; report what waits on the user." and
+the close-out rule below, copied exactly. Then write:
 "Run only the Navigation retrospective of matt-automode, once, in place of the
 leader of these runs:", with this thread's link and the worker links, worktree
 paths, and merged PRs below. Then write: "Pass each worktree path to

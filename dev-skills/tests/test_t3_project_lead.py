@@ -35,7 +35,8 @@ issue #690 the Recommended line of the report and of the close-out rule, and
 the close-out rule that files proposal issues only after the user's yes.
 Issue #707 adds the report form line, which `start` prints second in each run,
 the form template of `report`, and the report and full-output rules of the
-skill copies.
+skill copies. Issue #719 removes the round limit of `brief` and the budget of
+`closeout`.
 Agent behavior is checked by the scenario review in
 t3-project-lead-scenarios.md; the hook has its own tests in
 test_t3_project_lead_hook.py.
@@ -303,9 +304,6 @@ REQUIRED = {
               "name what the worker must not change.",
               # A panel check is the one read-only task that loads a skill (#716).
               "Only a panel check (see verify) has line 1 in a read-only brief: it loads panel-review.",
-              "Budget: name a round limit, and add:",
-              '"At the limit, end your turn and report where you are, with links and what '
-              'remains."',
               "For a code change: one full review and one fix of any size, then merge. Only "
               "a blocking problem of matt-automode phase 5 stops the merge.",
               f"Every brief also says: {NO_GTD_CAPTURE} and {WORKER_QUESTIONS}",
@@ -407,8 +405,8 @@ REQUIRED = {
                  "The script refuses it until each task of the batch is verified or cancelled.",
                  # The close-out brief has the project line, and the lead triages no issue of another
                  # project (#666).
-                 "From t3_project_lead.py brief, use only line 1 for matt-automode, the budget, and the project "
-                 "line.",
+                 # The close-out brief has no budget (#719).
+                 "From t3_project_lead.py brief, use only line 1 for matt-automode and the project line.",
                  "An issue that the retrospective files in another project's tracker belongs to that project: "
                  "name its link, and do not triage it or count it as a decision.",
                  f"Write: {NO_GTD_CAPTURE} and the close-out rule below, copied exactly.",
@@ -461,7 +459,7 @@ FORBIDDEN_LINES = ("Fix a small non-scientific finding yourself",
                    "You may fix a small non-scientific finding yourself",
                    "Check a non-scientific result against its criteria on the artifact")
 # Text that no step may print after #530: the lead state replaced lead.md, and a
-# brief names only a round limit.
+# brief names no time limit.
 RETIRED_TEXT = ("lead.md", "time limit", "in minutes", "At either limit",
                 # init no longer waits for the approved outcome (#545).
                 "init <slug>, once, after the user approves the outcome",
@@ -475,6 +473,9 @@ RETIRED_TEXT = ("lead.md", "time limit", "in minutes", "At either limit",
                 "with an include", 'only with sections ["checks"]', "Set triage labels", "and you set them",
                 # A step that leaves the project is no decision for the user (#666).
                 "leaves the project")
+# Text of the round limit, which stopped a worker in a long grill (#719). No step, skill copy, or glossary
+# entry of a brief may have it.
+ROUND_LIMIT_TEXT = ("round limit", "at the limit", "budget")
 # Text that tells the lead to read issue or PR text (#545). No step may print it.
 TEXT_READS = ("read_issue", "PR, issue, and CI state", "include body", "include comments", "include threads",
               "include diff", "issue body", "PR body", "read the issue", "read the PR")
@@ -662,6 +663,18 @@ class StepTests(unittest.TestCase):
             for retired in RETIRED_TEXT:
                 with self.subTest(step=name, text=retired):
                     self.assertNotIn(retired, words(step(name)))
+
+    def test_no_step_skill_copy_or_glossary_brief_sets_a_round_limit(self) -> None:
+        texts = {f"step {name}": words(step(name)) for name in STEPS}
+        texts |= {f"copy {host}": words(split_skill(host)[1]) for host in HOSTS}
+        glossary = (PLUGIN_ROOT.parent / "GLOSSARY.md").read_text(encoding="utf-8")
+        entry = re.search(r"(?ms)^\*\*Brief\*\*:\n(.*?)\n\n", glossary)
+        self.assertIsNotNone(entry, "GLOSSARY.md has no entry **Brief**:")
+        texts["glossary Brief"] = words(entry.group(1))
+        for where, text in texts.items():
+            for term in ROUND_LIMIT_TEXT:
+                with self.subTest(where=where, text=term):
+                    self.assertNotRegex(text.lower(), rf"\b{term}\b")
 
     def test_no_step_or_skill_copy_waits_for_a_batch_or_a_free_worker(self) -> None:
         texts = {f"step {name}": words(step(name)) for name in STEPS}

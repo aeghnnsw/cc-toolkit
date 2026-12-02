@@ -338,10 +338,9 @@ _Avoid_: Provider pool
 
 **Brief**:
 The prompt that starts a worker: a line that loads a skill, the task, its
-success criteria, the lead's decisions, a budget, and the form of the worker's
-report. A budget is a round limit; at the limit, the worker ends its turn and
-reports. A brief for a read-only task, such as a check of a result, names what
-the worker must not change, and loads no skill, except panel-review for a panel
+success criteria, the lead's decisions, and the form of the worker's report.
+A brief for a read-only task, such as a check of a result, names what the
+worker must not change, and loads no skill, except panel-review for a panel
 check.
 _Avoid_: Handoff, worker prompt
 
