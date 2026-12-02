@@ -293,8 +293,8 @@ A review in which several panelists review one target separately, in rounds,
 and one report shows where they agree. The first round is blind. In each later
 round, each panelist votes on one numbered list of the findings of the round
 before, without panelist names. The report comes from the last round only. A
-panel check is a check of a result by a project lead's worker that runs a
-panel review.
+panel check is a check that a project lead's worker runs as a panel review. It
+checks a worker's result, or a plan or a decision that a worker waits on.
 _Avoid_: Council, model vote
 
 **Panelist**:

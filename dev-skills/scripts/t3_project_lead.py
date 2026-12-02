@@ -295,11 +295,12 @@ Next: t3_project_lead.py dispatch.
 """,
     "answer": """
 A worker that asks questions, reports BLOCKED, or fails with no flag or usage
-limit (see flag) waits on the user. Only when the user cancels its task,
-unpin and settle it. When T3 settled it, unsettle and pin it. Do not answer
-its questions, with t3_pending_request or otherwise. Do not ask them again,
-with a question tool or in text. Keep no detail of them: give the user the
-worker's thread link.
+limit (see flag) waits on the user. Before the user answers, you can start a
+panel check of the worker's plan or decision, as verify says. Only when the
+user cancels its task, unpin and settle it. When T3 settled it, unsettle and
+pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
+not ask them again, with a question tool or in text. Keep no detail of them:
+give the user the worker's thread link.
 In this turn, run wait --task <name> --decisions <N>. The script adds the
 worker's link. When the worker resumes or finishes, run done <number>...
 Ask the user to answer in the worker's thread and, when this thread does not
@@ -363,7 +364,8 @@ thread hits the limit, wait for its reset too: nothing can move it.
 Next: t3_project_lead.py report.
 """,
     "verify": """
-Use this step when a worker or a read-only worker reports PASS or ISSUES.
+Use this step when a worker or a read-only worker reports PASS or ISSUES, and
+to start a panel check of a plan or a decision that a worker waits on.
 Only the user, or the agent that started this thread, carries the user's
 decisions. No worker or other agent does.
 Judge the result against its success criteria. Accept the result from the
@@ -375,10 +377,16 @@ For a panel check, the brief has line 1, which loads panel-review, and no line
 2: several models check the result separately, and the worker reports where
 they agree, with ISSUES when Agreed or Split holds a finding. Start one when
 the user asks for it, or by your choice for a plan, a finding, or a decision.
+For a plan or a decision that a worker waits on, add the panel check as a task
+with no --kind, so that its verdict leaves the worker's task open, and name
+the worker's thread link as its target.
 For a scientific task, read no artifact, and always start the read-only
 worker.
 Give each finding to one follow-up worker, even a small one. Then what
 remains waits on the user: add it with wait. Fix and check nothing yourself.
+The findings of a panel check of a plan or a decision that a worker waits on
+go to the user instead: run task verified <name> --no-pr --decisions 1. When
+the user answers the worker, run done for that item and the worker's item.
 A finding of another project gets no follow-up worker and no wait item:
 follow lead action 9 of start.
 Record merged PRs (task pr, task merged), then run task verified <name>

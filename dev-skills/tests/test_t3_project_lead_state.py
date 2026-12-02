@@ -1178,6 +1178,24 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn("- Check chk is verified: run task verified a --decisions <N> when its verdict passes.\n",
                       self.ok("show"))
 
+    def test_a_panel_check_of_a_waiting_plan_verifies_no_other_task(self) -> None:
+        # The verify step adds the panel check of a plan that waits on the user as a task of no kind, and gives
+        # its findings to the user (#718).
+        self.ok("init", "demo")
+        self.ok("task", "add", "w", "Task w")
+        self.ok("task", "start", "w", WORKER.format("w"))
+        self.ok("wait", "--task", "w", "--decisions", "1")
+        self.ok("task", "add", "panel-w", "Panel check of the plan of w")
+        self.ok("task", "start", "panel-w", WORKER.format("panel-w"))
+        output = words(self.ok("task", "verified", "panel-w", "--no-pr", "--decisions", "1"))
+        self.assertIn("Item 2 added", output)
+        self.assertIn("Keep its worker pinned while item 2 waits on the user", output)
+        self.assertIn(WORKER.format("panel-w"), self.ok("waiting"))
+        self.assertNotIn("run task verified w", words(self.ok("show")))
+        # When the user answers the worker, the lead ends both items.
+        self.ok("done", "1", "2")
+        self.assertNotIn(WORKER.format("panel-w"), self.ok("waiting"))
+
     def test_wait_records_the_decisions_of_a_finished_worker(self) -> None:
         # A lead that records a finished worker's decisions late still points to its thread (#567).
         self.ok("init", "demo")
