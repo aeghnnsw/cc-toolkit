@@ -70,7 +70,8 @@ NO_STATE = tempfile.TemporaryDirectory()
 # #693 and #690 took `brief` to 360 words with the approval relay and Recommended lines, and #693 took `answer` to
 # 464 with the approval relay form, one field on each line, the send right after the yes, and the example of a
 # decision whose text is its Recommended text.
-STEP_WORD_LIMIT = 464
+# #718 took `answer` to 482 with the panel check of a plan that waits on the user.
+STEP_WORD_LIMIT = 482
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -314,6 +315,9 @@ REQUIRED = {
     # A usage limit is no flag, and the flag step handles it (#680).
     "answer": ["A worker that asks questions, reports BLOCKED, or fails with no flag or usage limit (see flag) "
                "waits on the user.",
+               # A plan or a decision that waits on the user can get a panel check first (#718).
+               "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
+               "says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Do not answer its questions, with "
                "t3_pending_request or otherwise. Do not ask them again, with a question tool or in text. "
@@ -379,6 +383,11 @@ REQUIRED = {
                "check the result separately, and the worker reports where they agree, with ISSUES when Agreed or "
                "Split holds a finding. Start one when the user asks for it, or by your choice for a plan, a "
                "finding, or a decision.",
+               # A verified check task makes the lead verify the checked task, so the panel check of a plan that
+               # waits on the user is a task of no kind, and its findings go to the user (#718).
+               "A panel check can also check a plan or a decision that a worker waits on. Add it as a task with no "
+               "--kind, so that its verdict verifies no other task. When it reports, give its findings to no "
+               "worker: run task verified <name> --no-pr --decisions 1, for the user's decision on that plan.",
                "Give each finding to one follow-up worker, even a small one.",
                # A finding of another project goes to that project (#666).
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "
