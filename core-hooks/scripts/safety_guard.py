@@ -928,12 +928,34 @@ def _command_without_form_body(command):
 
     A quoted heredoc body runs no substitution, but the guard reads its
     backticks as commands. When the whole command is one form whose program
-    runs no shell substitution of its input, return the command without the
-    body lines. Otherwise return None, and the caller scans the whole
-    command.
+    runs no shell substitution of its input (see `_form_lines`), return the
+    command without the body lines. Otherwise return None, and the caller
+    scans the whole command.
     """
     lines = command.split("\n")
-    segments = _data_form_segments(lines[0])
+    form = _form_lines(lines, 0)
+    if form is None:
+        return None
+    end, after = form
+    if any(line.strip(" \t") for line in lines[after:]):
+        return None
+    return "\n".join([lines[0]] + lines[end:])
+
+
+def _form_lines(lines, start):
+    """Return (end, after) when `lines[start]` starts an allowed form
+    (#445, #671), else None.
+
+    `end` is the index of the closing line of the body, and `after` is the
+    index of the first line after the form. The first line fits the grammar
+    of `DATA_FORM_TOKEN_RE`, so the shell reads it in top-level state, and
+    the line after the form starts in that state too. It holds one heredoc
+    operator, whose program `_data_form_program` names, and its other
+    segments pass `_is_shared_segment`. The body ends at a line equal to the
+    delimiter, and no body line starts with the delimiter or holds a control
+    character.
+    """
+    segments = _data_form_segments(lines[start])
     if segments is None:
         return None
     operators = [
@@ -959,19 +981,21 @@ def _command_without_form_body(command):
         return None
 
     end = next(
-        (index for index in range(1, len(lines)) if lines[index] == delimiter),
+        (
+            index for index in range(start + 1, len(lines))
+            if lines[index] == delimiter
+        ),
         None,
     )
     if end is None:
         return None
-    body = lines[1:end]
+    body = lines[start + 1:end]
     if any(
         line.lstrip().startswith(delimiter) or DATA_BODY_CONTROL_RE.search(line)
         for line in body
     ):
         # Bash 3.2 and ksh end a heredoc at a line such as `EOF)`.
         return None
-    rest = lines[end + 1:]
     if kind == "substitution":
         # Bash 3.2 reads `"$(cat <<'EOF'` to the first `)` of the body and
         # runs the text after it. Before it reads the heredoc, it also
@@ -980,12 +1004,42 @@ def _command_without_form_body(command):
         # reaches the heredoc unchanged.
         if any(character in line for line in body for character in ")\\$"):
             return None
-        if not rest or not re.fullmatch(r"[ \t]*\)\"[ \t]*", rest[0]):
+        if end + 1 == len(lines) or not re.fullmatch(
+            r"[ \t]*\)\"[ \t]*", lines[end + 1]
+        ):
             return None
-        rest = rest[1:]
-    if any(line.strip(" \t") for line in rest):
-        return None
-    return "\n".join([lines[0]] + lines[end:])
+        return end, end + 2
+    return end, end + 1
+
+
+def _without_data_bodies(command):
+    """Return `command` without the bodies that the hidden command check
+    reads as data, or `command` unchanged (#731).
+
+    A body is data when its heredoc is an allowed form (see `_form_lines`)
+    that starts the command or the line after another such form, and the
+    rest of the command runs nothing that can read code: no shell, `eval`,
+    `source`, `.`, `parallel`, `sudo` with no command, or program named by a
+    path, also in a nested command. A later command could run a file that
+    a form writes. Text that does not split into words counts as such a
+    command, so the check fails closed. The lines after the forms stay.
+    """
+    lines = command.split("\n")
+    kept = []
+    index = 0
+    while index < len(lines):
+        form = _form_lines(lines, index)
+        if form is None:
+            break
+        end, after = form
+        kept += [lines[index]] + lines[end:after]
+        index = after
+    if not kept:
+        return command
+    reduced = "\n".join(kept + lines[index:])
+    if _reads_code(_heredoc_parts(reduced)[0]) or _runs_code_reader(reduced, 0):
+        return command
+    return reduced
 
 
 def remove_data_heredoc_body(command):
@@ -2518,11 +2572,15 @@ def hidden_command_reason(command):
     expanded heredoc or here string, as in `bash <<< "$X"`. A command that
     does not split into words is unreadable. Each can run `rm` or print
     every variable, so the guard fails closed. A shell or `source` that
-    runs a named file stays allowed, as `./script.sh` does. This check runs
-    after the rm and environment checks, so that their reasons come first.
+    runs a named file stays allowed, as `./script.sh` does. A quoted heredoc
+    body that `_without_data_bodies` finds is data, also when a command
+    follows it (#731). This check runs after the rm and environment checks,
+    so that their reasons come first.
     """
     try:
-        return _hidden_reason(command, 0, HiddenInput(False, (PLACEHOLDER_RE,)))
+        return _hidden_reason(
+            _without_data_bodies(command), 0, HiddenInput(False, (PLACEHOLDER_RE,))
+        )
     except Exception:
         return "shell command safety analysis failed"
 
