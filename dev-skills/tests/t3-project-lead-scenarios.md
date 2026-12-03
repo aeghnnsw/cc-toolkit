@@ -270,7 +270,8 @@ tiers file, and with a tiers file that cannot be read, and the refusal of a
 flagged thread, in each link form, as a worker. `test_t3_project_lead_hook.py`
 checks that the hook blocks `t3_thread_send` and `t3_thread_send_attachments`
 to a flagged thread in each form of its bare thread ID, blocks each other
-`threadId` form, passes other sends, and fails closed on each input that it
+`threadId` form, reads each lead state of the working tree, passes other
+sends, also without a lead state, and fails closed on each input that it
 cannot check. These tests failed against the 5be70f8 script and hook, and
 pass after the change.
 

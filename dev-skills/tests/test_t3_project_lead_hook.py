@@ -149,8 +149,8 @@ UNLINKED_BODIES = ("Facts.", "", "https://github.com/o/r/issues/1", f"x{SOURCE_L
 SEND_LINES = ["BLOCKED: t3-project-lead: Send nothing more to a flagged worker.",
               "A rephrased request in a flagged thread is the same flagged session: run t3_project_lead.py flag, "
               "and start the next worker as task flag says. The hook allows a send only when threadId is a bare "
-              "thread ID, the end of a worker link, and it can read one lead state in the Git working tree of the "
-              "call's absolute cwd."]
+              "thread ID, the end of a worker link, and it can read each lead state in the Git working tree of "
+              "the call's absolute cwd."]
 FLAGGED_ID = "thread:worker-2"
 FLAGGED_TASK_ID = TASK_LINK.rsplit("/", 1)[1]
 CURRENT_WORKER = "thread:worker-3"
@@ -1143,9 +1143,9 @@ class ProjectScopeTests(HookCase):
         super().setUp()
         self.record()
 
-    def check_project(self, calls, *, allowed, env=None, cwd=None):
+    def check_project(self, calls, *, allowed, env=None):
         """Check each call of `calls`; a blocked call prints the project lines."""
-        jobs = [(host, tool_payload(host, name, tool_input, cwd or self.main)) for host, name, tool_input in calls]
+        jobs = [(host, tool_payload(host, name, tool_input, self.main)) for host, name, tool_input in calls]
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda job: self.run_hook(*job, env), jobs))
         for (host, payload), result in zip(jobs, results):
@@ -1166,14 +1166,7 @@ class ProjectScopeTests(HookCase):
             self.check_project(project_calls(OWN_PROJECT_CALLS), allowed=True, env=env)
 
     def test_a_report_or_an_issue_in_another_project_passes(self):
-        # A send needs a lead state that the hook can read for its flagged workers (#756).
-        temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(temp_dir.cleanup)
-        tree = Path(temp_dir.name).resolve()
-        state = tree / ".scratch" / "20261203-lead-y" / "state.json"
-        state.parent.mkdir(parents=True)
-        state.write_text(json.dumps(flagged_state()), encoding="utf-8")
-        self.check_project(project_calls(ALLOWED_PROJECT_CALLS), allowed=True, cwd=tree)
+        self.check_project(project_calls(ALLOWED_PROJECT_CALLS), allowed=True)
 
     def test_a_call_that_the_hook_cannot_check_is_blocked(self):
         # The hook fails closed: it cannot tell the lead's own project ID from another one, and it blocks
@@ -1293,21 +1286,48 @@ class FlaggedSendTests(HookCase):
                           {"threadId": "thread:worker-22", "message": "Continue."},
                           {"threadId": "0b7e5c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c", "message": "Continue."}), allowed=True)
 
+    def test_a_working_tree_without_a_lead_state_passes_its_sends(self):
+        # No lead state records no flag, as after finish: the lead still reports to another project's lead.
+        current = ({"threadId": CURRENT_WORKER, "message": "Continue."}, {"threadId": FLAGGED_ID, "message": "Hi."})
+        self.check_sends(current, allowed=True, cwd=self.main)
+        self.lead_state.unlink()
+        self.check_sends(current, allowed=True)
+        # A lead folder without a state file, such as one that finish left, is no lead state.
+        self.lead_state.parent.rmdir()
+        self.check_sends(current, allowed=True)
+
+    def test_each_lead_state_of_the_working_tree_counts(self):
+        # A second lead state in the folder: a thread that either state records as flagged blocks, and the
+        # other sends pass.
+        second = self.tree / ".scratch" / "20261203-lead-z" / "state.json"
+        second.parent.mkdir()
+        second.write_text(json.dumps(flagged_state(flags=[{"worker": "t3-thread://v2/env-1/thread:worker-7",
+                                                           "instance": "codex", "model": "gpt-6.2-astra",
+                                                           "time": "2026-12-03T12:00:00Z"}])), encoding="utf-8")
+        self.check_sends([{"threadId": thread, "message": "Hi."} for thread in (FLAGGED_ID, "thread:worker-7")],
+                         allowed=False)
+        self.check_sends(({"threadId": CURRENT_WORKER, "message": "Continue."},
+                          {"threadId": "thread:other-lead", "message": "Report."}), allowed=True)
+        # A second lead state that cannot be read blocks each send.
+        second.write_text("{not json", encoding="utf-8")
+        self.check_sends(({"threadId": CURRENT_WORKER, "message": "Continue."},), allowed=False)
+
     def test_a_state_from_before_flags_passes_its_sends(self):
         self.lead_state.write_text(json.dumps(flagged_state(tasks=[{"name": "a", "worker": "t3-thread://v2/e/x"}])),
                                    encoding="utf-8")
         self.check_sends(({"threadId": "x", "message": "Continue."},), allowed=True)
 
     def test_a_send_that_the_hook_cannot_check_is_blocked(self):
-        # The hook fails closed: an input that it cannot read, a call without an absolute cwd, a working tree
-        # without one lead state, and a lead state or a flag that it cannot read block.
+        # The hook fails closed: an input that it cannot read, a call without an absolute cwd, a cwd where Git
+        # fails, and a lead state or a flag that it cannot read block.
         self.check_sends(("not a dict", None, [], {}, {"message": "Hi."},
                           *({"threadId": value, "message": "Hi."} for value in (None, "", "  ", 7, True,
                                                                                 [CURRENT_WORKER], {"id": "x"}))),
                          allowed=False)
         current = ({"threadId": CURRENT_WORKER, "message": "Continue."},)
         self.check_sends(current, allowed=False, cwd="relative/cwd")
-        self.check_sends(current, allowed=False, cwd=self.main)
+        self.check_sends(current, allowed=False, cwd=self.tree / "missing")
+        self.check_sends(current, allowed=False, cwd=self.lead_state)
         bad_flags = (None, "", 0, False, {}, "x", {"worker": FLAGGED_ID}, [None], ["x"], [{}], [{"worker": 7}],
                      [{"worker": ""}], [{"worker": "T3-THREAD://v2/env-1/thread:worker-2"}],
                      [{"worker": "<t3-thread://v2/env-1/thread:worker-2>"}],
@@ -1320,10 +1340,14 @@ class FlaggedSendTests(HookCase):
             with self.subTest(state=bad):
                 self.lead_state.write_text(bad, encoding="utf-8")
                 self.check_sends(current, allowed=False, tools=("t3_thread_send",))
+        # A .scratch that is a file, or a lead folder that cannot be read, may hide a lead state.
         self.lead_state.write_text(json.dumps(flagged_state()), encoding="utf-8")
-        second = self.tree / ".scratch" / "20261203-lead-z" / "state.json"
-        second.parent.mkdir()
-        second.write_text(json.dumps(flagged_state(flags=[])), encoding="utf-8")
+        self.lead_state.chmod(0)
+        self.check_sends(current, allowed=False)
+        self.lead_state.chmod(0o644)
+        scratch = self.tree / ".scratch"
+        shutil.rmtree(scratch)
+        scratch.write_text("", encoding="utf-8")
         self.check_sends(current, allowed=False)
 
 

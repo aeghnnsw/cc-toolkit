@@ -1118,11 +1118,12 @@ In a recorded session, the hook checks `t3_thread_send` and
 `t3_thread_send_attachments`. It accepts only one form of `threadId`: a bare
 thread ID of letters, digits, ":", "-", and percent-encodings, as T3 Code gave
 on 2026-12-03. A call blocks when its thread key is the key of a flagged
-worker in the lead state of the Git working tree of its `cwd`. The check
-fails closed: any other `threadId` form, a call without an absolute `cwd`, a
-working tree without one lead state, and a lead state or a flag that it
-cannot read block. A lead after `finish` has no lead state, so its sends
-block too. The Claude Code and Codex hook matchers select both tools. In
+worker in a lead state of the Git working tree of its `cwd`. The hook reads
+each lead state there, also when there is more than one. A working tree
+without a lead state, as after `finish`, records no flag, so its sends pass.
+The check fails closed: any other `threadId` form, a call without an absolute
+`cwd`, and a working tree, a lead state, or a flag that it cannot read block.
+The Claude Code and Codex hook matchers select both tools. In
 Antigravity, only the step text holds the rule. A worker on a linked machine
 still restarts as the route says, on this machine.
 

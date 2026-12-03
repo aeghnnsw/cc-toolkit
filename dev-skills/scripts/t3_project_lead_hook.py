@@ -152,11 +152,13 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   link. It compares the ID percent-decoded, because a delegated task's link
   writes each ":" as %3A, and without regard to case. A call blocks when the
   ID is the thread of a flagged worker that `task flag` recorded in the lead
-  state of the Git working tree of the call's `cwd`. The check fails closed:
-  an input that is not an object, a `threadId` in any other form, such as a
-  T3 link or an ID with spaces or punctuation, a call without an absolute
-  `cwd`, a working tree without one lead state, as after `finish`, and a
-  lead state or a flag that it cannot read block. The block's first line
+  state of the Git working tree of the call's `cwd`. It reads each lead
+  state there, also when there is more than one. A working tree without a
+  lead state, as after `finish`, records no flag, so its sends pass. The
+  check fails closed: an input that is not an object, a `threadId` in any
+  other form, such as a T3 link or an ID with spaces or punctuation, a call
+  without an absolute `cwd`, and a working tree, a lead state, or a flag
+  that it cannot read block. The block's first line
   says to send nothing more to a flagged worker. In Antigravity, only the
   step text holds the rule.
 - GTD (issue #531): the gate also allows the calls of a gtd-inbox capture:
@@ -243,8 +245,8 @@ ALLOWED = {
                 "t3_pending_request may only list or read."),
     "send": ("A rephrased request in a flagged thread is the same flagged session: run t3_project_lead.py flag, "
              "and start the next worker as task flag says. The hook allows a send only when threadId is a bare "
-             "thread ID, the end of a worker link, and it can read one lead state in the Git working tree of the "
-             "call's absolute cwd."),
+             "thread ID, the end of a worker link, and it can read each lead state in the Git working tree of "
+             "the call's absolute cwd."),
     "text": ("Read no issue or PR text: a lead that read issues was flagged. Allowed: list_issues, "
              'pull_request_list, and pull_request_read with sections or include, as your tool names it, '
              'set to ["checks"]. Give a triage that needs issue text to a read-only worker.'),
@@ -771,10 +773,11 @@ def check_send(tool, arguments, cwd):
     A lead sent a rephrased request to a flagged worker: it is the same flagged session. The check reads
     `t3_thread_send` and `t3_thread_send_attachments`. It accepts only one form of `threadId`: a bare thread ID
     with the ID characters of T3 Code, as `thread_key` of the step script reads it, percent-decoded and without
-    regard to case. The call blocks when that key is the key of a flagged worker of the lead state in the Git
-    working tree of `cwd`. The check fails closed: an input that is not an object, a `threadId` in any other
-    form, a call without an absolute cwd, a working tree without one lead state, and a lead state or a flag that
-    it cannot read block.
+    regard to case. The call blocks when that key is the key of a flagged worker of a lead state in the Git
+    working tree of `cwd`; the check reads each lead state there. A working tree without a lead state, as after
+    `finish`, records no flag, so its sends pass. The check fails closed: an input that is not an object, a
+    `threadId` in any other form, a call without an absolute cwd, and a working tree, a lead state, or a flag
+    that it cannot read block.
     """
     if tool not in SENDS:
         return
@@ -791,16 +794,16 @@ def check_send(tool, arguments, cwd):
 
 
 def flagged_threads(cwd):
-    """Return the thread keys of the flagged workers of the lead state in the Git working tree of `cwd` (#756).
-    Raise an error when the call has no absolute cwd, the tree has no lead state or more than one, or the state
-    or a flag cannot be read."""
+    """Return the thread keys of the flagged workers of each lead state in the Git working tree of `cwd`, or of
+    `cwd` outside a work tree (#756). No lead state gives no key. Raise an error when the call has no absolute
+    cwd, Git fails in it, or a lead folder, a lead state, or a flag cannot be read."""
     if cwd is None:
         raise ValueError("the call has no absolute cwd")
     module = step_module()
-    folder = module.find_lead(tree_top(cwd))
-    if folder is None:
-        raise ValueError("no lead state")
-    return module.flagged_keys(module.load(folder))
+    keys = set()
+    for folder in module.lead_folders(tree_top(cwd)):
+        keys |= module.flagged_keys(module.load(folder))
+    return keys
 
 
 def lead_threads(cwd):
