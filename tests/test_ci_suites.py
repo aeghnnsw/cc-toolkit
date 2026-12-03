@@ -105,8 +105,10 @@ class RepositoryTests(unittest.TestCase):
     def test_each_registered_plugin_with_tests_has_a_suite(self):
         result = subprocess.run([sys.executable, str(SCRIPT), '--all'], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        folders = {re.search(r' -s (\S+) ', suite['run']).group(1) for suite in json.loads(result.stdout)
-                   if ' -s ' in suite['run']}
+        # The test folder is the -s value of a unittest discovery, or the last argument of a pytest command.
+        found = (re.search(r' -s (\S+) ', suite['run']) or re.search(r' -m pytest .* (\S+)$', suite['run'])
+                 for suite in json.loads(result.stdout))
+        folders = {match.group(1) for match in found if match}
         registry = json.loads((ROOT / '.claude-plugin' / 'marketplace.json').read_text())
         plugins = {Path(plugin['source']).name for plugin in registry['plugins']}
 

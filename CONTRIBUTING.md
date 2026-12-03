@@ -448,7 +448,7 @@ change from the repository root:
 | A skill, an agent, a plugin Python file, a root Python helper or test, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, a Codex manifest, `allowed-models.json`, or `package-validation.json` | `uv run --no-project --python '>=3.11' python -m unittest discover -s tests -p 'test_*.py'` |
 | A Codex copy of a skill | `uv run --no-project --with pyyaml python "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" <plugin>/codex-skills/<name>` |
 | A plugin with an Antigravity manifest, when `agy` is installed | `agy plugin validate <plugin>` |
-| `allowed-models.json`, a `pressure-test` `SKILL.md`, or code or a test in `dev-skills` | `uv run --no-project --python '>=3.11' --with pytest --with pytest-cov python -m unittest discover -s dev-skills/tests -p 'test_*.py'` |
+| `allowed-models.json`, a `pressure-test` `SKILL.md`, or code or a test in `dev-skills` | `uv run --no-project --python '>=3.11' --with pytest --with pytest-cov --with pytest-xdist python -m pytest -p no:cacheprovider -n auto dev-skills/tests` |
 | Code or a test in `cc-customize`, `core-hooks`, `creator-skills`, or `pymol-skills` | `python3 -m unittest discover -s <plugin>/tests -p 'test_*.py'` |
 | Code or a test in `productivity-skills` | `uv run --no-project --python '>=3.11' python -m unittest discover -s productivity-skills/tests -p 'test_*.py'` |
 | A GitHub Actions workflow | Validate the YAML. Check its triggers and permissions against the intended behavior. |
@@ -527,10 +527,14 @@ contract tests. To run the SQL contract tests again on the same tree, add
 `--rerun`. CI installs PostgreSQL and does not set the variable, so the SQL
 contract tests run in CI.
 
-The `dev-skills` suite takes about 5 minutes on an idle machine, and
-longer when other test runs share the machine. Of this time,
-`dev-skills/tests/test_codex_critic.py` takes about 1.5 minutes, and
-`dev-skills/tests/test_lean_tests.py` about 1 minute.
+The `dev-skills` command runs pytest in pytest-xdist workers, one for each
+CPU. On a 12-core Mac, the suite takes about 1 minute, and longer when
+other test runs share the machine. The tests are `unittest` test cases, so
+`python -m unittest discover -s dev-skills/tests -p 'test_*.py'` also runs
+them, one at a time, in about 5 minutes. Of this time,
+`dev-skills/tests/test_codex_critic.py` takes about 1.5 minutes. To run one
+test file, give its path to pytest, and leave out `-n auto`: a run with
+workers first starts one process for each CPU.
 
 To run a full suite, put `python3 dev-skills/scripts/run_suite.py --` before
 its command. A suite is one command in one folder. The script takes one
@@ -551,7 +555,8 @@ The lean-tests checks in `dev-skills/tests/test_lean_tests.py` that run
 pytest need pytest and pytest-cov, which the `dev-skills` command
 supplies. Under a `python3` without them, these checks skip; their skip
 reason, which `-v` shows, gives the command. The checks that also need
-pytest-xdist skip unless you add `--with pytest-xdist`.
+pytest-xdist skip unless the interpreter has it; the `dev-skills` command
+supplies it.
 
 The PyMOL startup suite requires `uv` and access to download missing script
 dependencies. It checks MCP initialization and tool discovery without changing

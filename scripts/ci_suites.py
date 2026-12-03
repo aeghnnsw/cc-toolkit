@@ -20,11 +20,11 @@ import sys
 # job first on each OS. GitHub does not guarantee the order in which the jobs start.
 SUITES = (
     # The Dev Skills tests also read the allowed models, the glossary, .gitignore, and the gtd-setup copies and
-    # manifests of Productivity Skills. pytest and pytest-cov let the lean-tests checks that run pytest run instead of
-    # skip.
+    # manifests of Productivity Skills. pytest runs the tests in pytest-xdist workers, one for each CPU, with its cache
+    # off. pytest, pytest-cov, and pytest-xdist also let the lean-tests checks that run pytest run instead of skip.
     ('Dev Skills tests', ('dev-skills/', 'allowed-models.json', 'GLOSSARY.md', '.gitignore', 'productivity-skills/'),
-     "uv run --no-project --python '>=3.11' --with pytest --with pytest-cov python -m unittest discover"
-     " -s dev-skills/tests -p 'test_*.py'"),
+     "uv run --no-project --python '>=3.11' --with pytest --with pytest-cov --with pytest-xdist python -m pytest"
+     " -p no:cacheprovider -n auto dev-skills/tests"),
     ('Package validator', None,
      'uv run --no-project --python 3.11 python scripts/validate_packages.py --base origin/master'),
     ('Root tests', None, "uv run --no-project --python 3.11 python -m unittest discover -s tests -p 'test_*.py'"),
