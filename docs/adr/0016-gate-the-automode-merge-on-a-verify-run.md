@@ -55,7 +55,9 @@ Decisions:
    a session with a session record for an open automode run that the session
    owns. (Superseded in part on 2026-12-03 by #767: the gates and the
    reminder act only there, and a skill load gets one line of context in
-   each session. Read [A line when the skill loads](#a-line-when-the-skill-loads).) As in [ADR 0007](0007-gate-the-project-lead-with-a-session-checked-hook.md),
+   each session. Read
+   [A line when the skill loads](#a-line-when-the-skill-loads).) As in
+   [ADR 0007](0007-gate-the-project-lead-with-a-session-checked-hook.md),
    the session record is a file named by the session ID, in a per-user state
    folder outside every repository. The hook writes it when the session runs
    a command of the step script that ships beside the hook; a copy of the

@@ -177,7 +177,8 @@ class AutomodeHookTests(unittest.TestCase):
         line = self.context(self.load_skill())
 
         self.assertIn(f"no automode run is open in {self.repo}", line)
-        self.assertIn(f'Run python3 "{SCRIPT}" init <slug> from this checkout, then python3 "{SCRIPT}" status', line)
+        self.assertIn(f'Run python3 "{SCRIPT}" init <slug> from the checkout where the session started, then '
+                      f'python3 "{SCRIPT}" status', line)
         self.assertFalse(self.state_dir.exists())
         self.assertEqual(list(self.repo.glob(".scratch/*/automode.json")), [])
 

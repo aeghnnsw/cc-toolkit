@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""The automode hook: record the session of an automode run, remind it after a compaction, and gate its merge (#754).
+"""The automode hook: point a session that loads matt-automode to its run, and record, remind, and gate the run.
+
+It records the session of an automode run, reminds it after a compaction, and
+gates its merge (#754). It also adds one line of context when a session loads
+the matt-automode skill (#767).
 
 Claude Code runs this hook; Codex and Antigravity do not (issue #754;
 Antigravity stays off until #746). It reads the hook's JSON payload on stdin.
 Its gates and its reminder act only in a session that has a session record for
-an open automode run that the session owns. In each other session, it changes
-nothing and exits 0; it only adds the line of a skill load.
+an open automode run that the session owns. In each other session, the hook
+writes nothing, blocks nothing, and exits 0; it adds only the line of a skill
+load.
 
-- Skill load (#767): when a session loads this skill, as a Skill tool call
-  that did not fail (PostToolUse) or as a typed skill command
+- Skill load (#767): when a session loads the matt-automode skill, as a Skill
+  tool call that did not fail (PostToolUse) or as a typed skill command
   (UserPromptExpansion), with the exact name matt-automode or
   dev-skills:matt-automode, the hook adds one line of context in each
   session, also without a session record. With no open run in the Git
-  working tree of the call, the line says to run `init <slug>`, then
-  `status`, with the command of the sibling step script; with an open run, it
+  working tree of the call, the line says to run `init <slug>` from the
+  checkout where the session started, then `status`, with the command of the
+  sibling step script; with an open run, it
   names the run and says to run `status`. When the hook cannot tell, such as
   outside Git or with two open runs, it says to run `status`, which names
   `init` when no run is open. The line reads only: it writes no session record
@@ -95,7 +101,7 @@ RECORD_DAYS = 30
 SHELL_TOOLS = ("Bash", "Monitor")
 MERGE_TOOL = "mcp__t3-code__pull_request_merge"
 VERIFY = "verify"
-# The names of this skill in a Skill tool call and in a typed skill command (#767), exactly.
+# The names of the matt-automode skill in a Skill tool call and in a typed skill command (#767), exactly.
 SKILL_NAMES = frozenset({"matt-automode", "dev-skills:matt-automode"})
 SKILL_WORD = "matt-automode"
 PROJECT_SOURCE = "projectSettings"
@@ -990,7 +996,8 @@ def verify_skill_name(payload: dict, event: object, tool: object) -> str | None:
 
 
 def skill_loaded(payload: dict, event: object, tool: object) -> bool:
-    """Return whether the session loads this skill: a Skill tool call that did not fail, or a typed skill command."""
+    """Return whether the session loads the matt-automode skill: a Skill tool call that did not fail, or a typed
+    skill command."""
     if event == "PostToolUse" and tool == "Skill":
         arguments, response = payload.get("tool_input"), payload.get("tool_response")
         if isinstance(response, dict) and response.get("success") is False:
@@ -1003,19 +1010,19 @@ def skill_loaded(payload: dict, event: object, tool: object) -> bool:
     return isinstance(name, str) and name in SKILL_NAMES
 
 
-def entry_line(payload: dict) -> str:
-    """Return the line of context for a session that loads this skill (#767).
+def skill_load_line(payload: dict) -> str:
+    """Return the line of context for a session that loads the matt-automode skill (#767).
 
     It names init when the working tree of the call has no open automode run,
     and status when it has one. When the hook cannot tell, it names status,
     which names init when no run is open. It reads only.
     """
     command = f'python3 "{sibling()}"'
-    unknown = (f"matt-automode: run {command} status from the checkout where the session started, and follow its "
-               "steps and its Next: line; it names init when no automode run is open.")
+    status_only = (f"matt-automode: run {command} status from the checkout where the session started, and follow "
+                   "its steps and its Next: line; it names init when no automode run is open.")
     cwd = payload_cwd(payload)
     if cwd is None:
-        return unknown
+        return status_only
     try:
         import matt_automode as automode
 
@@ -1023,10 +1030,10 @@ def entry_line(payload: dict) -> str:
         folder = automode.find_run(top)
         slug = automode.load(folder)["slug"] if folder else None
     except Exception:
-        return unknown
+        return status_only
     if folder is None:
-        return (f"matt-automode: no automode run is open in {top}. Run {command} init <slug> from this checkout, "
-                f"then {command} status, and follow its steps and its Next: line.")
+        return (f"matt-automode: no automode run is open in {top}. Run {command} init <slug> from the checkout "
+                f"where the session started, then {command} status, and follow its steps and its Next: line.")
     return (f"matt-automode: the automode run {slug} is open in {folder}. Run {command} status, and follow its "
             "steps and its Next: line.")
 
@@ -1105,7 +1112,7 @@ def main() -> int:
         # A skill load is a PostToolUse or a UserPromptExpansion event, never a merge call; the line blocks nothing.
         if skill_loaded(payload, event, tool):
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
-                                                     "additionalContext": entry_line(payload)}}))
+                                                     "additionalContext": skill_load_line(payload)}}))
             return 0
         session = session_id(payload)
         if session is None:
