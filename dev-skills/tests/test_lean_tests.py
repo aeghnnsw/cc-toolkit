@@ -706,7 +706,10 @@ class XdistTest(unittest.TestCase):
     """A run whose order matters adds -n 0 when the project's pytest options start pytest-xdist workers.
 
     The project's addopts set -n 2. test_in_one_process fails in a
-    pytest-xdist worker.
+    pytest-xdist worker. When the suite itself runs in pytest-xdist workers,
+    each worker sets PYTEST_XDIST_WORKER; the checks run lean_tests.py
+    without the PYTEST_XDIST_ variables, so that only the workers of the
+    fixture project set them.
     """
 
     @classmethod
@@ -719,10 +722,12 @@ class XdistTest(unittest.TestCase):
             path = cls.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(textwrap.dedent(text), encoding="utf-8")
+        cls.env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_XDIST_")}
         cls.common = ("suite", "--python", sys.executable, "--project", str(cls.root), "--work-dir", str(cls.work))
         cls.scope = cls.work / "scope.json"
         cls.reversed = run_cli(
-            *cls.common, "--label", "scope", "--reverse", "--coverage-source", "pkg", "--out", str(cls.scope)
+            *cls.common, "--label", "scope", "--reverse", "--coverage-source", "pkg", "--out", str(cls.scope),
+            env=cls.env,
         )
 
     @classmethod
@@ -739,14 +744,14 @@ class XdistTest(unittest.TestCase):
         self.assertEqual(data["summary"]["counts"]["passed"], 2, data["log_tail"])
 
     def test_pytest_addopts_is_a_source_too(self) -> None:
-        env = {**os.environ, "PYTEST_ADDOPTS": "--dist load"}
+        env = {**self.env, "PYTEST_ADDOPTS": "--dist load"}
         code, data, stderr = run_cli(*self.common, "--label", "env", "--reverse", env=env)
         self.assertEqual(code, 0, stderr)
         self.assertEqual(data["summary"]["xdist_off"], ["addopts", "PYTEST_ADDOPTS"])
         self.assertEqual(data["summary"]["counts"]["passed"], 2, data["log_tail"])
 
     def test_file_order_run_keeps_the_project_workers(self) -> None:
-        code, data, stderr = run_cli(*self.common, "--label", "plain")
+        code, data, stderr = run_cli(*self.common, "--label", "plain", env=self.env)
         self.assertEqual(code, 0, stderr)
         self.assertEqual(data["summary"]["xdist_off"], [])
         self.assertNotEqual(data["command"][-2:], ["-n", "0"])
@@ -755,7 +760,7 @@ class XdistTest(unittest.TestCase):
     def test_mutate_runs_each_copy_in_one_process(self) -> None:
         code, data, stderr = run_cli(
             "mutate", "--python", sys.executable, "--suite", str(self.scope), "--work-dir", str(self.work),
-            "--workers", "1",
+            "--workers", "1", env=self.env,
         )
         self.assertEqual(code, 0, stderr)
         summary = data["summary"]
