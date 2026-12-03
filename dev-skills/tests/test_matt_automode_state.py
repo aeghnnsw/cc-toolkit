@@ -108,6 +108,14 @@ class MattAutomodeStateTests(unittest.TestCase):
     def lines(self, result: subprocess.CompletedProcess[str], prefix: str) -> list[str]:
         return [line for line in result.stdout.splitlines() if line.startswith(prefix)]
 
+    def steps(self, result: subprocess.CompletedProcess[str]) -> list[str]:
+        """Return the step block of a view: the lines from the Current: line to the Next: line, which is last."""
+        out = result.stdout.splitlines()
+        self.assertTrue(out[-1].startswith("Next: "), result.stdout)
+        current = [index for index, line in enumerate(out) if line.startswith("Current: ")]
+        self.assertEqual(len(current), 1, result.stdout)
+        return out[current[0] + 1:-1]
+
     def state(self) -> dict:
         return json.loads((self.folder / "automode.json").read_text())
 
@@ -148,6 +156,84 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertEqual(json.loads(events[0])["command"], "init")
         self.assertIn("must finish first", self.refused("init", "other"))
 
+    def test_each_position_prints_its_steps_before_the_next_line(self):
+        """#766: an agent can do the current phase from the view alone, also after a context summary."""
+        result = self.run_script("init", "demo")
+        steps = self.steps(result)
+        research = self.folder.resolve() / "01_research.md"
+        self.assertEqual(steps[0], "Steps of phase 1 grilling:")
+        self.assertTrue(steps[1].startswith("1. Load the skill dev-skills:grill-with-research. Answer its questions "
+                                            "and confirmations yourself"), steps)
+        block = "\n".join(steps)
+        self.assertIn(f"Write the research file {research}: one section, a heading of level 2 or more, for each "
+                      'question, with the finding, the source, and one line in the form "- Status: verified" or '
+                      '"- Status: assumed".', block)
+        self.assertIn("Leave the phase when no meaningful unresolved decision remains and no pending research "
+                      "could change one.", block)
+        self.assertEqual(self.steps(self.run_script("status")), steps)
+        (self.folder / "02_notes.md").write_text("notes\n")
+        self.assertIn(f"Write the research file {self.folder.resolve() / '03_research.md'}:",
+                      "\n".join(self.steps(self.run_script("status"))))
+        (self.folder / "02_notes.md").unlink()
+
+        steps = self.steps(self.run_script("pass", "grilling", "--evidence", str(self.research())))
+        block = "\n".join(steps)
+        self.assertEqual(steps[0], "Steps of phase 2 spec:")
+        self.assertIn(f"Settle each conflict that no decision names with a reason in {research}", block)
+        self.assertIn("the problem statement, the solution, a numbered list of user stories, the implementation "
+                      "decisions, the testing decisions with the test seams, and what is out of scope", block)
+        self.assertIn("Where the check cannot decide, it blocks: it fails closed.", block)
+        self.assertIn(f"one open issue with the {LABEL} label", block)
+
+        self.issues[10] = issue(10, subs=(issue(11, TICKET_BODY),))
+        self.issues[11] = issue(11, TICKET_BODY)
+        self.github()
+        steps = self.steps(self.run_script("pass", "spec", "--issue", "10"))
+        block = "\n".join(steps)
+        self.assertEqual(steps[0], "Steps of phase 3 tickets:")
+        self.assertIn("four sections with these headings: ## Parent, which references #10; ## What to build; "
+                      "## Acceptance criteria; and ## Blocked by", block)
+        self.assertNotIn("## Parent (#10)", block)
+        self.assertIn("gh api -X POST repos/{owner}/{repo}/issues/10/sub_issues -F sub_issue_id=<id>", block)
+        self.assertIn("lean_tests.py pin --record", block)
+        self.assertIn("Leave the phase when the tickets cover the spec.", block)
+
+        steps = self.steps(self.run_script("pass", "tickets"))
+        block = "\n".join(steps)
+        self.assertEqual(steps[0], "Steps of phase 4 for ticket #11:")
+        self.assertIn(f"{COMMAND} ticket start 11", block)
+        self.assertIn(f"Save git diff --binary <merge-base> as a patch in {self.folder.resolve()}.", block)
+
+        steps = self.steps(self.run_script("ticket", "start", "11"))
+        block = "\n".join(steps)
+        self.assertEqual(steps[0], "Steps of phases 4 to 6 for ticket #11:")
+        for text in ("Load the skill mattpocock-skills:tdd", f'python3 "{SCRIPTS / "run_suite.py"}" -- <suite command>',
+                     f'python3 "{SCRIPTS / "avoid_terms.py"}" --base {self.head}',
+                     "Load the skill mattpocock-skills:code-review", f"comparison commit {self.head}",
+                     "Load the skill mattpocock-skills:pr", "Closes #11",
+                     "gh pr view <PR> --json headRefOid --jq .headRefOid",
+                     "gh pr review <PR> --comment --body-file <file>",
+                     f"With the PR head checked out, run {COMMAND} status again, and copy the Verify: line",
+                     "gh pr merge <PR> --match-head-commit <head SHA>",
+                     "Write the 40-character head SHA as a literal", "use no --auto, no cd before the command"):
+            self.assertIn(text, block)
+        self.assertEqual([line[:3] for line in steps[1:]], [f"{n}. " for n in range(1, len(steps))])
+
+        self.issues[11] = issue(11, TICKET_BODY, state="CLOSED", prs=((20, "MERGED"),))
+        self.github()
+        result = self.run_script("status")
+        steps = self.steps(result)
+        block = "\n".join(steps)
+        self.assertEqual(steps[0], "Steps of phases 7 and 8:")
+        self.assertIn("Load the skill dev-skills:repo-cleanup, and give it the tickets (#11), the spec #10, and the "
+                      "merged PRs (#20).", block)
+        self.assertIn(f'python3 "{SCRIPTS / "open_closing_issues.py"}" 20', block)
+        self.assertIn("navigation retrospective", block)
+        self.assertEqual(self.lines(result, "Next:"), [f"Next: Do the steps above, then run: {COMMAND} finish"])
+
+        result = self.run_script("finish")
+        self.assertEqual(self.steps(result), [])
+
     def test_status_without_a_run_names_init(self):
         result = self.run_script("status")
 
@@ -160,7 +246,11 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.run_script("init", "demo")
         missing = self.folder / "01_research.md"
 
-        self.assertIn("is not a file", self.refused("pass", "grilling", "--evidence", str(missing)))
+        reason = self.refused("pass", "grilling", "--evidence", str(missing))
+        self.assertIn("is not a file", reason)
+        self.assertIn("one section, a heading of level 2 or more, for each question, with the finding, the source, "
+                      "and one line in the form '- Status: verified' or '- Status: assumed'", reason)
+        self.assertNotIn("grill-with-research says", reason)
         self.research("# Notes\n\nGrilling is done.\n")
         self.assertIn("it has no question section", self.refused("pass", "grilling", "--evidence", str(missing)))
         self.research(RESEARCH + "\n## Q3\n\n- Status: pending\n\n## Q4\n\n- Status: decided\n")
@@ -282,6 +372,13 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.git("commit", "-q", "-am", "early work")
         result = self.run_script("ticket", "start", "10", code=1)
         self.assertIn("FAIL commits: HEAD has 1 commit that origin/master lacks", result.stdout)
+        following = result.stderr.splitlines()[-1]
+        self.assertIn("When the worktree or commits line fails, run git fetch origin and git merge-base HEAD <ref>",
+                      following)
+        self.assertIn(f"as a patch in {self.folder.resolve()}.", following)
+        self.assertIn("run git apply --3way <patch>", following)
+        self.assertTrue(following.endswith(f"Then run: {COMMAND} ticket start 10"), following)
+        self.assertNotIn("of the skill says", result.stderr)
         self.assertEqual(self.state()["tickets"], [{"number": 10, "state": "planned"}])
 
     def test_ticket_start_fails_while_a_blocker_has_no_merged_pr(self):
@@ -311,8 +408,8 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertEqual(self.lines(result, "Current:")[0][:len("Current: phases 4 to 6 for ticket #11")],
                          "Current: phases 4 to 6 for ticket #11")
         self.assertEqual(self.lines(result, "Next:"), [
-            "Next: Implement, review, and merge #11 as phases 4 to 6 of the skill say. This script does not "
-            f"record phases 5 and 6 yet. After the merge, run: {COMMAND} status"])
+            "Next: Do the steps above for #11. This script does not record phases 5 and 6 yet. After the merge, "
+            f"run: {COMMAND} status"])
         self.assertIn("ticket #11 is implementing since", self.refused("ticket", "start", "11"))
 
         self.issues[11] = issue(11, TICKET_BODY, state="CLOSED", prs=((20, "MERGED"),))
@@ -325,7 +422,7 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.issues[12] = issue(12, TICKET_BODY, prs=((22, "MERGED"),))
         self.github()
         self.assertEqual(self.lines(self.run_script("status"), "Next:"),
-                         [f"Next: Do phases 7 and 8 as the skill says, then run: {COMMAND} finish"])
+                         [f"Next: Do the steps above, then run: {COMMAND} finish"])
 
     def test_status_reads_the_spec_from_github_at_each_call(self):
         self.through_tickets()

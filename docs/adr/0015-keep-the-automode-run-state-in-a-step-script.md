@@ -4,6 +4,10 @@
 > guards the merge with a verify gate, which decision 6 did not plan. Each
 > gate of the hook has a mode in a tracked file, and starts in observe mode.
 > Read [ADR 0016](0016-gate-the-automode-merge-on-a-verify-run.md).
+>
+> **Superseded in part (2026-12-03, issue #766).** `status` also prints the
+> fixed steps of the current phase, not only a pointer to the skill. Read
+> [Steps of the current phase](#steps-of-the-current-phase).
 
 matt-automode held its phase order, its gates, and its position only as text
 in three skill copies. In 35 recorded failures, runs started coding before
@@ -43,7 +47,9 @@ Decisions:
    ticket, the paths of the records, one `Current:` line, and one `Next:`
    line with the command to run. The lead script prints fixed step text;
    this script holds a pointer, because the order of the phases is the rule
-   that it enforces.
+   that it enforces. (Superseded in part on 2026-12-03 by #766: the script
+   also prints the steps of the current phase. Read
+   [Steps of the current phase](#steps-of-the-current-phase).)
 5. **`ticket start` is the phase 4 gate.** It needs the records of phases 1
    to 3, and runs the checks of `phase_gate.py` by import. It records the
    comparison commit.
@@ -93,3 +99,30 @@ Decisions:
   its text rules.
 - The text tests of the skill lose the assertions for the sentences that
   leave the skill, and gain tests that run the script.
+
+## Steps of the current phase
+
+The user decided on 2026-12-03 that `status` prints the steps of the current
+phase ([#766](https://github.com/aeghnnsw/cc-toolkit/issues/766)). With only
+a pointer, the agent needed the text of the skill for the work of each phase,
+and it can lose that text after a context summary. In phase 1, it learned the
+form of the research file only from a refusal of `pass grilling`.
+
+- The script keeps one fixed step text for each position of a run: phase 1,
+  2, or 3, phase 4 of a planned ticket, phases 4 to 6 of a ticket in
+  implementation, and phases 7 and 8. Each view prints the steps of the
+  current position after the `Current:` line; the `Next:` line stays last.
+- Each step says what to do, the skill to load, the file to write with its
+  form, and the condition to leave the position. The script fills in the
+  facts that it knows, such as the research file, the comparison commit, and
+  the merged PRs. The text is the same for each host.
+- The steps print at each call. A short block at each call costs less than a
+  lost step after a context summary, the case that the steps are for.
+- A rule that needs judgment, such as which review findings block, stays in
+  the skill, and the step names the phase that gives it. The skill copies
+  keep the other phase text, because a run with a tracker other than GitHub
+  has no step script. They lose only the description of the `FAIL` lines of
+  the phase 4 gate and the procedure that sets aside changes from before the
+  gate. The refusal of `ticket start` now gives that procedure.
+- The script still records no phase 5 or 6, so one block gives the steps of
+  phases 4 to 6.
