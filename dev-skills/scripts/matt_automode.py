@@ -1,0 +1,732 @@
+#!/usr/bin/env python3
+"""Keep the run state of a matt-automode run, show its next step, and gate phase 4.
+
+Usage, from the checkout where the session started:
+
+    python3 dev-skills/scripts/matt_automode.py init SLUG [--issue N]
+    python3 dev-skills/scripts/matt_automode.py status
+    python3 dev-skills/scripts/matt_automode.py pass grilling --evidence FILE
+    python3 dev-skills/scripts/matt_automode.py pass spec --issue N
+    python3 dev-skills/scripts/matt_automode.py pass tickets
+    python3 dev-skills/scripts/matt_automode.py ticket start N [--worktree PATH]
+    python3 dev-skills/scripts/matt_automode.py finish
+
+The run state is automode.json, with the event history automode-events.jsonl
+and the lock .automode.lock, in the planning folder that planning_folder.py
+makes in the Git working tree of the current folder. The script finds the
+state by a search of .scratch/*/automode.json, so a rename of the folder at
+--issue does not lose it. A working tree has at most one open run: init holds
+a lock on .scratch while it looks for one. The state changes only through
+these commands, one UTC-stamped event for each change. It records
+T3CODE_THREAD_ID as the owner when the variable is set.
+
+- init makes or reuses the planning folder and starts a run. It refuses
+  while the working tree has an open run.
+- status changes nothing. It prints each phase record with its evidence, the
+  spec and each ticket with their state, label, and merged PRs as GitHub
+  reports them at this call, one Current: line, and one Next: line with the
+  command to run. The value that GitHub reports wins over a stored value.
+  When gh fails, the Next: line says that the script cannot decide.
+- pass records an attested fact: the agent states that a judgment phase is
+  complete and names its evidence. The script checks only the structure of
+  the evidence, and needs the record of the earlier phase:
+  - grilling: the evidence is a research file, as grill-with-research writes
+    it. Each section under a heading of level 2 or more that has text has a
+    status line, and each status line has the form "Status: <word>", with an
+    optional list marker and bold label. The word is verified or assumed, and
+    the rest of the line does not name pending or unresolved. A line that
+    names a status in another form, or inside a code block, cannot be read,
+    so the script refuses.
+  - spec: issue N exists in the current repository, is open, and has the
+    ready-for-agent label.
+  - tickets: each sub-issue of the spec has the ## Parent, ## What to build,
+    ## Acceptance criteria, and ## Blocked by sections, a ## Parent section
+    that references the spec, and the ready-for-agent label. A spec without
+    sub-issues is its own ticket. pass tickets can run again to add a new
+    sub-issue.
+- ticket start needs the records of phases 1 to 3 and a planned ticket N of
+  the run. It runs the checks of phase_gate.py in the work tree (the working
+  tree of --worktree, by default of the current folder) and prints their
+  lines. When all pass, it records the full SHA of HEAD as the comparison
+  commit, and the ticket becomes implementing.
+- finish needs the records of phases 1 to 3 and closes the run.
+
+The first output line names this script, so that an agent can run it again.
+A refusal prints the reason and a Next: line with the command to run.
+
+Exit status: 0 on success; 1 when the script refuses a command or a check
+fails or cannot be decided, with the reason on stderr; 2 for a usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+
+# Python puts the folder of this script on sys.path, so the sibling modules load.
+import phase_gate
+import planning_folder
+
+SCRIPT = os.path.abspath(__file__)
+COMMAND = f'python3 "{SCRIPT}"'
+STATE_FILE = "automode.json"
+EVENTS_FILE = "automode-events.jsonl"
+LOCK_FILE = ".automode.lock"
+SCHEMA = 1
+THREAD_VARIABLE = "T3CODE_THREAD_ID"
+LABEL = "ready-for-agent"
+PHASES = ("grilling", "spec", "tickets")
+PHASE_NUMBER = {phase: number for number, phase in enumerate(PHASES, 1)}
+TICKET_SECTIONS = ("Parent", "What to build", "Acceptance criteria", "Blocked by")
+PLANNED, IMPLEMENTING = "planned", "implementing"
+# The research file of grill-with-research: one section for each question, each with a status line.
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+HEADING = re.compile(r"^ {0,3}(#{1,6})\s")
+STATUS_WORD = re.compile(r"\bstatus\b", re.IGNORECASE)
+# The one form of a status line that the script reads (an accept rule): a list marker, the label Status, plain
+# or bold, a colon, a space, and one word. A line that names a status in any other form cannot be read.
+STATUS_FORM = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:Status:|\*\*Status:\*\*|\*\*Status\*\*:|__Status:__|"
+                         r"__Status__:)[ \t]+([A-Za-z]+)(.*)$", re.IGNORECASE)
+DONE_WORDS = ("verified", "assumed")
+OPEN_WORDS = re.compile(r"\b(pending|unresolved)\b", re.IGNORECASE)
+
+LABELS = "labels(first: 100) { nodes { name } }"
+ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issue(number: $number) {
+      number
+      state
+      %s
+      subIssues(first: 100) {
+        totalCount
+        nodes { number body repository { nameWithOwner } %s }
+      }
+    }
+  }
+}""" % (LABELS, LABELS)
+FACT = """
+fragment Fact on Issue {
+  number
+  state
+  %s
+  closedByPullRequestsReferences(first: 100) { totalCount nodes { number merged } }
+}""" % LABELS
+
+
+class Refused(Exception):
+    """The command is not allowed in the current run state, or a check cannot pass.
+
+    next_step is the command to run next; without one, main prints the refused command.
+    """
+
+    def __init__(self, reason: str, next_step: str = "") -> None:
+        super().__init__(reason)
+        self.next_step = next_step
+
+
+# Time, Git, GitHub, and files.
+
+def utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def git(cwd: str, *args: str) -> str:
+    """Return the output of a read-only git command in cwd; refuse when git fails."""
+    if not os.path.isdir(cwd):
+        raise Refused(f"{cwd} is not a folder")
+    try:
+        return phase_gate.git(*args, cwd=cwd).strip()
+    except phase_gate.CannotDecide as error:
+        raise Refused(str(error)) from None
+
+
+def working_tree(folder: str) -> str:
+    return git(folder, "rev-parse", "--show-toplevel")
+
+
+def read_github(query: str, *fields: str) -> dict:
+    """Return the repository of a gh GraphQL query; refuse when gh fails."""
+    try:
+        return phase_gate.graphql(query, *fields)
+    except phase_gate.CannotDecide as error:
+        raise Refused(f"cannot decide: {error}") from None
+
+
+def label_names(issue: dict) -> list[str]:
+    return [label["name"] for label in (issue.get("labels") or {}).get("nodes") or []]
+
+
+def facts_query(numbers: list[int]) -> str:
+    fields = "\n".join(f"    i{n}: issue(number: {n}) {{ ...Fact }}" for n in numbers)
+    return ("query($owner: String!, $name: String!) {\n"
+            f"  repository(owner: $owner, name: $name) {{\n{fields}\n  }}\n}}" + FACT)
+
+
+def github_facts(numbers: list[int]) -> dict[int, dict]:
+    """Return what GitHub reports for each issue: its state, its labels, and its merged closing PRs.
+
+    Raise phase_gate.CannotDecide when gh fails, or when an issue or a field cannot be read.
+    """
+    repository = phase_gate.graphql(facts_query(numbers))
+    facts = {}
+    try:
+        for number in numbers:
+            issue = repository.get(f"i{number}")
+            if issue is None:
+                raise phase_gate.CannotDecide(f"issue #{number} does not exist")
+            prs = issue["closedByPullRequestsReferences"]
+            if prs["totalCount"] > len(prs["nodes"]):
+                raise phase_gate.CannotDecide(f"#{number} has more closing PRs than the script reads")
+            facts[number] = {"state": issue["state"].lower(), "labels": label_names(issue),
+                             "merged": [pr["number"] for pr in prs["nodes"] if pr["merged"]]}
+    except (KeyError, TypeError, AttributeError) as error:
+        raise phase_gate.CannotDecide(f"gh gave an answer without the field {error}") from None
+    return facts
+
+
+def ticket_text(fact: dict) -> str:
+    merged = ", ".join(f"#{number}" for number in fact["merged"])
+    return f"{fact['state']}, " + (f"merged PR {merged}" if merged else "no merged PR")
+
+
+def spec_text(fact: dict) -> str:
+    return f"{fact['state']}, " + ("" if LABEL in fact["labels"] else "no ") + f"{LABEL} label"
+
+
+def done(fact: dict) -> bool:
+    """Return whether a ticket needs no more work: a merged PR closes it, or it is closed."""
+    return fact["state"] == "closed" or bool(fact["merged"])
+
+
+def load(folder: str) -> dict:
+    path = os.path.join(folder, STATE_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise Refused(f"cannot read the run state {path}: {error}") from None
+    valid = (isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] == SCHEMA
+             and isinstance(state.get("phases"), dict) and isinstance(state.get("tickets"), list))
+    if not valid:
+        raise Refused(f"unknown run state schema in {path}")
+    return state
+
+
+def save(folder: str, state: dict) -> None:
+    """Replace the state file in one step."""
+    descriptor, temporary = tempfile.mkstemp(dir=folder, prefix=".automode.", suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(state, handle, indent=1)
+            handle.write("\n")
+        os.replace(temporary, os.path.join(folder, STATE_FILE))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def append_event(folder: str, event: dict) -> None:
+    with open(os.path.join(folder, EVENTS_FILE), "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(event, sort_keys=True) + "\n")
+
+
+@contextlib.contextmanager
+def locked(folder: str):
+    import fcntl
+
+    with open(os.path.join(folder, LOCK_FILE), "a", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def folder_locked(folder: str):
+    """Hold a lock on the folder itself, so that no lock file in .scratch keeps a worktree from cleanup."""
+    import fcntl
+
+    descriptor = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def open_runs(top: str) -> list[str]:
+    """Return the planning folders in top that hold a run state without a finish time."""
+    try:
+        folders = planning_folder.list_folders(top)
+    except planning_folder.Failed as error:
+        raise Refused(f"cannot look for a run state: {error}") from None
+    return [folder for folder in folders if os.path.isfile(os.path.join(folder, STATE_FILE))
+            and not load(folder).get("finished")]
+
+
+def find_run(top: str) -> str | None:
+    folders = open_runs(top)
+    if len(folders) > 1:
+        raise Refused(f"more than one open run in {os.path.join(top, planning_folder.SCRATCH)}: "
+                      f"{', '.join(folders)}. init makes one open run in each working tree, so a copy or a "
+                      "hand edit made the others",
+                      f"move the {STATE_FILE} file of each run that this task did not start out of its folder, "
+                      f"then run: {COMMAND} status")
+    return folders[0] if folders else None
+
+
+def require_run(top: str) -> str:
+    folder = find_run(top)
+    if folder is None:
+        raise Refused(f"no open automode run in {os.path.join(top, planning_folder.SCRATCH)}",
+                      f"run: {COMMAND} init <slug>")
+    return folder
+
+
+# The view.
+
+def evidence_path(folder: str, value: str) -> str:
+    path = os.path.join(folder, value)
+    return path if os.path.exists(path) else f"{path} (missing)"
+
+
+def phase_line(folder: str, state: dict, phase: str, facts: dict[int, dict] | None, error: str) -> str:
+    record = state["phases"].get(phase)
+    head = f"Phase {PHASE_NUMBER[phase]} {phase}: "
+    if not record:
+        return head + "not passed"
+    if phase == "grilling":
+        detail = f"evidence {evidence_path(folder, record['evidence'])}"
+    elif phase == "spec":
+        spec = record["issue"]
+        detail = f"#{spec}; GitHub: " + (spec_text(facts[spec]) if facts else f"cannot read ({error})")
+    else:
+        detail = ", ".join(f"#{number}" for number in record["tickets"])
+    return head + f"passed at {record['time']} ({record['kind']}; {detail})"
+
+
+def first_missing(state: dict) -> str | None:
+    return next((phase for phase in PHASES if phase not in state["phases"]), None)
+
+
+def missing_next(state: dict, phase: str) -> str:
+    if phase == "grilling":
+        return (f"When no meaningful unresolved decision remains, run: {COMMAND} pass grilling "
+                "--evidence <research file>")
+    if phase == "spec":
+        return f"Publish the spec with the {LABEL} label, then run: {COMMAND} pass spec --issue <N>"
+    spec = state["phases"]["spec"]["issue"]
+    return (f"Publish the tickets as sub-issues of #{spec} with the {LABEL} label, or none when "
+            f"#{spec} is its own ticket, then run: {COMMAND} pass tickets")
+
+
+def position(state: dict, facts: dict[int, dict] | None, error: str) -> tuple[str, str]:
+    """Return the Current: and Next: text of a run."""
+    if state.get("finished"):
+        return (f"the run finished at {state['finished']}",
+                f"none. To start another run in this working tree, run: {COMMAND} init <slug>")
+    missing = first_missing(state)
+    if missing:
+        return f"phase {PHASE_NUMBER[missing]} {missing}", missing_next(state, missing)
+    if facts is None:
+        return ("phases 4 to 6", f"cannot decide, because GitHub cannot be read: {error}. Fix gh, "
+                f"then run: {COMMAND} status")
+    for ticket in state["tickets"]:
+        number = ticket["number"]
+        if done(facts[number]):
+            continue
+        if ticket["state"] == IMPLEMENTING:
+            return (f"phases 4 to 6 for ticket #{number}, started at {ticket['started']}, comparison "
+                    f"commit {ticket['comparison']}",
+                    f"Implement, review, and merge #{number} as phases 4 to 6 of the skill say. This "
+                    f"script does not record phases 5 and 6 yet. After the merge, run: {COMMAND} status")
+        return f"phase 4 for ticket #{number}", f"run: {COMMAND} ticket start {number}"
+    return "phases 7 and 8", f"Do phases 7 and 8 as the skill says, then run: {COMMAND} finish"
+
+
+def view_lines(folder: str, state: dict) -> list[str]:
+    owner = state.get("owner") or "none"
+    lines = [f"Run: {state['slug']}   Folder: {folder}   Owner: {owner}   Now: {utc_now()}"]
+    numbers = [ticket["number"] for ticket in state["tickets"]]
+    spec = (state["phases"].get("spec") or {}).get("issue")
+    if spec and spec not in numbers:
+        numbers.append(spec)
+    facts, error = None, ""
+    if numbers:
+        try:
+            facts = github_facts(numbers)
+        except phase_gate.CannotDecide as problem:
+            error = str(problem)
+    lines += [phase_line(folder, state, phase, facts, error) for phase in PHASES]
+    for ticket in state["tickets"]:
+        line = f"Ticket #{ticket['number']}: {ticket['state']}"
+        if ticket["state"] == IMPLEMENTING:
+            line += (f" since {ticket['started']} in {ticket['worktree']}, comparison commit "
+                     f"{ticket['comparison']}")
+        lines.append(line + "; GitHub: " + (ticket_text(facts[ticket["number"]]) if facts
+                                            else f"cannot read ({error})"))
+    current, following = position(state, facts, error)
+    return lines + [f"Current: {current}", f"Next: {following}"]
+
+
+# Commands.
+
+def change(folder: str, label: str, event: dict, update) -> dict:
+    """Apply update to the state under the lock, save it, and add one event; return the new state."""
+    with locked(folder):
+        state = load(folder)
+        update(state)
+        save(folder, state)
+        append_event(folder, {"time": utc_now(), "command": label, **event})
+    return state
+
+
+def require_records(state: dict, command: str, needed: tuple[str, ...]) -> None:
+    """Refuse unless each needed phase has a record."""
+    for phase in needed:
+        if phase not in state["phases"]:
+            raise Refused(f"{command} needs the record of phase {PHASE_NUMBER[phase]} {phase}",
+                          missing_next(state, phase))
+
+
+def earlier(phase: str) -> tuple[str, ...]:
+    return PHASES[:PHASES.index(phase)]
+
+
+def cmd_init(top: str, args) -> list[str]:
+    try:
+        ignore = planning_folder.ensure_ignored(top)
+        scratch = os.path.join(top, planning_folder.SCRATCH)
+        os.makedirs(scratch, exist_ok=True)
+    except (planning_folder.Failed, OSError) as error:
+        raise Refused(str(error)) from None
+    with folder_locked(scratch):
+        folder = find_run(top)
+        if folder:
+            raise Refused(f"the open run {load(folder)['slug']} in {folder} must finish first",
+                          f"run: {COMMAND} status")
+        try:
+            folder, made = planning_folder.make_folder(top, args.slug, args.issue)
+        except planning_folder.Failed as error:
+            raise Refused(str(error)) from None
+        if os.path.exists(os.path.join(folder, STATE_FILE)):
+            raise Refused(f"{folder} already holds a finished run", f"run: {COMMAND} init <another slug>")
+        time, owner = utc_now(), os.environ.get(THREAD_VARIABLE, "").strip() or None
+        state = {"schema": SCHEMA, "slug": args.slug, "created": time, "owner": owner, "finished": None,
+                 "phases": {}, "tickets": []}
+        with locked(folder):
+            save(folder, state)
+            append_event(folder, {"time": time, "command": "init", "slug": args.slug, "owner": owner})
+    return [ignore, f"Planning folder: {folder} ({made})", f"Started run {args.slug}."] + view_lines(folder, state)
+
+
+def research_problems(lines: list[str]) -> tuple[int, int, list[str]]:
+    """Return the count of sections and of status lines in a research file, and the problems."""
+    problems: list[str] = []
+    sections: list[list] = []  # [line, title, has text, statuses] of each heading of level 2 or more
+    current, statuses, fence = None, 0, ""
+    for number, line in enumerate(lines, 1):
+        mark = FENCE.match(line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = ""
+            elif STATUS_WORD.search(line):
+                problems.append(f"line {number} names a status inside a code block")
+            continue
+        if mark:
+            fence = mark.group(1)
+            continue
+        heading = HEADING.match(line)
+        if heading:
+            current = [number, line.strip(), False, 0] if len(heading.group(1)) > 1 else None
+            if current:
+                sections.append(current)
+            if STATUS_WORD.search(line):
+                problems.append(f"line {number} names a status in a heading")
+            continue
+        if line.strip() and current:
+            current[2] = True
+        if not STATUS_WORD.search(line):
+            continue
+        form = STATUS_FORM.match(line)
+        if not form:
+            problems.append(f"line {number} names a status in a form that the script cannot read; write "
+                            "it as '- Status: verified'")
+            continue
+        word, rest = form.group(1).lower(), form.group(2)
+        statuses += 1
+        if current:
+            current[3] += 1
+        if word not in DONE_WORDS:
+            problems.append(f"line {number} has the status {word}" + (
+                "" if OPEN_WORDS.fullmatch(word) else ", which is not verified, assumed, pending, or unresolved"))
+        elif OPEN_WORDS.search(rest):
+            problems.append(f"line {number} names {OPEN_WORDS.search(rest).group(1).lower()} after its status")
+    if not sections:
+        problems.append("it has no question section: no heading of level 2 or more")
+    problems += [f"the section at line {line} ({title}) has no status line"
+                 for line, title, text, count in sections if text and not count]
+    return len(sections), statuses, problems
+
+
+def research_check(path: str) -> str:
+    """Return what the structure check of a research file found; refuse when it fails."""
+    again = f"fix the file, then run: {COMMAND} pass grilling --evidence {shlex.quote(path)}"
+    if not os.path.isfile(path):
+        raise Refused(f"the evidence {path} is not a file. Write the research file of phase 1 with one section "
+                      "for each question and its status, as grill-with-research says", again)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise Refused(f"cannot read the evidence {path}: {error}", again) from None
+    sections, statuses, problems = research_problems(lines)
+    if problems:
+        raise Refused(f"phase 1 grilling is not complete in {path}: {'; '.join(problems)}. Settle each open "
+                      "question, or record it as a safe assumption", again)
+    return f"{sections} sections and {statuses} statuses, each verified or assumed"
+
+
+def stored_path(folder: str, path: str) -> str:
+    """Return the path relative to the planning folder when it is inside it, else the absolute path."""
+    real, base = os.path.realpath(path), os.path.realpath(folder)
+    return os.path.relpath(real, base) if real.startswith(base + os.sep) else real
+
+
+def already(state: dict, phase: str) -> None:
+    """Refuse a second pass of a phase."""
+    record = state["phases"].get(phase)
+    if record:
+        raise Refused(f"phase {PHASE_NUMBER[phase]} {phase} already passed at {record['time']}",
+                      f"run: {COMMAND} status")
+
+
+def cmd_pass_grilling(folder: str, args) -> list[str]:
+    state = load(folder)
+    already(state, "grilling")
+    path = os.path.abspath(args.evidence)
+    checked = research_check(path)
+    record = {"kind": "attested", "evidence": stored_path(folder, path), "checked": checked}
+
+    def update(state: dict) -> None:
+        already(state, "grilling")
+        state["phases"]["grilling"] = {"time": utc_now(), **record}
+
+    state = change(folder, "pass grilling", record, update)
+    return [f"Passed phase 1 grilling: {checked}."] + view_lines(folder, state)
+
+
+def spec_issue(number: int) -> tuple[str, dict]:
+    repository = read_github(ISSUE, "-F", f"number={number}")
+    repo, issue = repository["nameWithOwner"], repository["issue"]
+    if issue is None:
+        raise Refused(f"issue #{number} does not exist in {repo}")
+    return repo, issue
+
+
+def cmd_pass_spec(folder: str, args) -> list[str]:
+    state = load(folder)
+    require_records(state, "phase 2 spec", earlier("spec"))
+    already(state, "spec")
+    repo, issue = spec_issue(args.issue)
+    if issue["state"] != "OPEN":
+        raise Refused(f"the spec #{args.issue} is {issue['state'].lower()}; a spec issue is open",
+                      f"publish the spec as an open issue, then run: {COMMAND} pass spec --issue <N>")
+    if LABEL not in label_names(issue):
+        raise Refused(f"the spec #{args.issue} has no {LABEL} label",
+                      f"add the label when the spec is complete, then run: {COMMAND} pass spec --issue "
+                      f"{args.issue}")
+    record = {"kind": "attested", "issue": args.issue, "repository": repo,
+              "checked": f"#{args.issue} exists in {repo}, is open, and has the {LABEL} label"}
+
+    def update(state: dict) -> None:
+        require_records(state, "phase 2 spec", earlier("spec"))
+        already(state, "spec")
+        state["phases"]["spec"] = {"time": utc_now(), **record}
+
+    state = change(folder, "pass spec", record, update)
+    return [f"Passed phase 2 spec: {record['checked']}."] + view_lines(folder, state)
+
+
+def ticket_problems(node: dict, spec: int, repo: str) -> list[str]:
+    """Return what the ticket sub-issue lacks."""
+    number, body = node["number"], node.get("body") or ""
+    if node["repository"]["nameWithOwner"].lower() != repo.lower():
+        return [f"#{number} is in another repository"]
+    headings = {match.group(1).lower() for match in map(phase_gate.HEADING.match, body.splitlines()) if match}
+    problems = [f"#{number} has no ## {title} section" for title in TICKET_SECTIONS
+                if title.lower() not in headings]
+    parent, parent_problems = phase_gate.section_parent(body, repo)
+    problems += [f"#{number}: ## Parent section: {problem}" for problem in parent_problems]
+    if "parent" in headings and not parent_problems and parent != spec:
+        problems.append(f"#{number}: the ## Parent section names "
+                        + (f"#{parent}" if parent else "no issue") + f", not the spec #{spec}")
+    if LABEL not in label_names(node):
+        problems.append(f"#{number} has no {LABEL} label")
+    return problems
+
+
+def cmd_pass_tickets(folder: str, args) -> list[str]:
+    state = load(folder)
+    require_records(state, "phase 3 tickets", earlier("tickets"))
+    spec = state["phases"]["spec"]["issue"]
+    repo, issue = spec_issue(spec)
+    subs = issue["subIssues"]
+    if subs["totalCount"] > len(subs["nodes"]):
+        raise Refused(f"the spec #{spec} has more than {len(subs['nodes'])} sub-issues, and the script "
+                      "cannot read them all")
+    problems = [problem for node in subs["nodes"] for problem in ticket_problems(node, spec, repo)]
+    if problems:
+        raise Refused("the tickets are not complete: " + "; ".join(problems),
+                      f"fix each ticket, then run: {COMMAND} pass tickets")
+    numbers = [node["number"] for node in subs["nodes"]] or [spec]
+    checked = (f"#{spec} has no sub-issues, so it is its own ticket" if not subs["nodes"] else
+               f"each sub-issue of #{spec} has the four ticket sections, references #{spec} in ## Parent, "
+               f"and has the {LABEL} label")
+    added: list[int] = []
+
+    def update(state: dict) -> None:
+        require_records(state, "phase 3 tickets", earlier("tickets"))
+        known = {ticket["number"] for ticket in state["tickets"]}
+        added[:] = [number for number in numbers if number not in known]
+        state["tickets"] += [{"number": number, "state": PLANNED} for number in added]
+        state["phases"]["tickets"] = {"time": utc_now(), "kind": "attested",
+                                      "tickets": [ticket["number"] for ticket in state["tickets"]],
+                                      "checked": checked}
+
+    state = change(folder, "pass tickets", {"tickets": numbers, "checked": checked}, update)
+    new = ", ".join(f"#{number}" for number in added) or "none"
+    return [f"Passed phase 3 tickets: {checked}. New tickets: {new}."] + view_lines(folder, state)
+
+
+def find_ticket(state: dict, number: int) -> dict:
+    for ticket in state["tickets"]:
+        if ticket["number"] == number:
+            return ticket
+    known = ", ".join(f"#{ticket['number']}" for ticket in state["tickets"])
+    raise Refused(f"#{number} is not a ticket of this run, which has {known}",
+                  f"when #{number} is a new sub-issue of the spec, run: {COMMAND} pass tickets")
+
+
+def require_planned(state: dict, number: int) -> None:
+    require_records(state, "ticket start", PHASES)
+    ticket = find_ticket(state, number)
+    if ticket["state"] != PLANNED:
+        raise Refused(f"ticket #{number} is {ticket['state']} since {ticket['started']}; ticket start "
+                      f"needs a {PLANNED} ticket", f"run: {COMMAND} status")
+
+
+def cmd_ticket_start(top: str, folder: str, args) -> list[str]:
+    number = args.number
+    require_planned(load(folder), number)
+    tree = working_tree(os.path.abspath(args.worktree or os.getcwd()))
+    common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if os.path.realpath(git(tree, *common)) != os.path.realpath(git(top, *common)):
+        raise Refused(f"the work tree {tree} is not a worktree of the repository of {top}")
+    with locked(folder):
+        state = load(folder)
+        require_planned(state, number)
+        results: list[bool] = []
+        here = os.getcwd()
+        os.chdir(tree)
+        try:
+            try:
+                phase_gate.gate(number, results)
+            except phase_gate.CannotDecide as error:
+                phase_gate.check(results, False, f"cannot decide: {error}")
+            phase_gate.git_checks(results)
+        finally:
+            os.chdir(here)
+        failed = results.count(False)
+        if failed:
+            raise Refused(f"do not start coding ticket #{number}; {failed} of {len(results)} checks failed",
+                          f"fix each FAIL line, as phase 4 of the skill says, then run: {COMMAND} ticket "
+                          f"start {number}" + (f" --worktree {shlex.quote(tree)}" if args.worktree else ""))
+        comparison, time = git(tree, "rev-parse", "HEAD"), utc_now()
+        ticket = find_ticket(state, number)
+        ticket.update({"state": IMPLEMENTING, "started": time, "comparison": comparison, "worktree": tree})
+        save(folder, state)
+        append_event(folder, {"time": time, "command": "ticket start", "ticket": number,
+                              "comparison": comparison, "worktree": tree, "checks": len(results)})
+    return [f"PASS: ticket #{number} can start coding; all {len(results)} checks passed. Comparison "
+            f"commit: {comparison}."] + view_lines(folder, state)
+
+
+def cmd_finish(folder: str, args) -> list[str]:
+    def update(state: dict) -> None:
+        require_records(state, "finish", PHASES)
+        state["finished"] = utc_now()
+
+    state = change(folder, "finish", {}, update)
+    return [f"Finished run {state['slug']}."] + view_lines(folder, state)
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = root.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="start a run in the planning folder of SLUG")
+    init.add_argument("slug", help="the task slug, as planning_folder.py takes it")
+    init.add_argument("--issue", type=int, metavar="N", help="the issue that names the planning folder")
+    commands.add_parser("status", help="print the phases, the tickets, and the next step")
+    passing = commands.add_parser("pass", help="record that a judgment phase is complete")
+    phases = passing.add_subparsers(dest="phase", required=True)
+    phases.add_parser("grilling", help="phase 1").add_argument(
+        "--evidence", required=True, metavar="FILE", help="the research file of grill-with-research")
+    phases.add_parser("spec", help="phase 2").add_argument(
+        "--issue", type=int, required=True, metavar="N", help="the spec issue")
+    phases.add_parser("tickets", help="phase 3: read the sub-issues of the spec")
+    ticket = commands.add_parser("ticket", help="gate a ticket").add_subparsers(dest="action", required=True)
+    start = ticket.add_parser("start", help="run the phase 4 gate and start a ticket")
+    start.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
+    start.add_argument("--worktree", metavar="PATH", help="the worktree that holds the code of the ticket")
+    commands.add_parser("finish", help="close the run")
+    return root
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    args = parser().parse_args(argv)
+    if args.command == "init" and not planning_folder.SLUG.fullmatch(args.slug):
+        parser().error("a slug has lowercase letters, digits, and hyphens, at most 60 characters")
+    for name in ("issue", "number"):
+        if getattr(args, name, 1) is not None and getattr(args, name, 1) < 1:
+            parser().error(f"the {name} number is positive")
+    print(f'Steps: "{SCRIPT}"', flush=True)
+    try:
+        top = working_tree(os.getcwd())
+        if args.command == "init":
+            lines = cmd_init(top, args)
+        elif args.command == "status":
+            folder = find_run(top)
+            lines = view_lines(folder, load(folder)) if folder else [
+                f"No open automode run in {os.path.join(top, planning_folder.SCRATCH)}.",
+                f"Next: run: {COMMAND} init <slug>"]
+        elif args.command == "pass":
+            folder = require_run(top)
+            lines = {"grilling": cmd_pass_grilling, "spec": cmd_pass_spec,
+                     "tickets": cmd_pass_tickets}[args.phase](folder, args)
+        elif args.command == "ticket":
+            lines = cmd_ticket_start(top, require_run(top), args)
+        else:
+            lines = cmd_finish(require_run(top), args)
+    except Refused as refused:
+        print(f"matt_automode: {refused}", file=sys.stderr)
+        print("Next: " + (refused.next_step or f"fix the cause above, then run again: {COMMAND} {shlex.join(argv)}"),
+              file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

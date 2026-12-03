@@ -58,7 +58,15 @@ comparison commit, and which retro findings justify a proposal issue.
 
 ## Phases and completion checks
 
-Record each phase's completion evidence and next action in the planning files.
+When the tracker is GitHub, the step script
+`python3 "<plugin-root>/scripts/matt_automode.py"` keeps the run state in the
+planning folder. Run each of its commands from the checkout where the
+session started: `init <slug>` once, and `status` first, after each context
+summary, and when the next action is unclear. Do what the `Next:` line of
+`status` says. Phases 1–3 pass only through its `pass` command, which records
+your statement that the phase is complete and checks the structure of the
+evidence. Record the completion evidence and next action of the other
+phases, and of each phase with another tracker, in the planning files.
 Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
 Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
@@ -112,8 +120,10 @@ Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
 4. **Implement.** Start coding or coding delegation only after phases 1–3
    pass and every blocking ticket's PR merges. When the tracker is GitHub,
    first run
-   `python3 "<plugin-root>/scripts/phase_gate.py" --ticket <N>`. On exit status 1,
-   do not start. Each `FAIL` line names the missing issue, the blocker
+   `python3 "<plugin-root>/scripts/matt_automode.py" ticket start <N>`, with
+   `--worktree <path>` when the code is in another worktree. On exit status
+   1, do not start. It refuses while phases 1–3 have no record, and it runs
+   the checks of `phase_gate.py`. Each `FAIL` line names the missing issue, the blocker
    without a merged PR, the tracked files that differ from `HEAD`, the
    commits that the default branch of `origin` lacks, or the reason that the
    script cannot decide. When the `worktree` or `commits` line fails, run
