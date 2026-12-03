@@ -218,6 +218,9 @@ blocker and keep the work. Respect branch protection.
 When a task needs several approvals, ask for all of them in one numbered
 message as soon as their facts are known. While you wait, run the steps that
 need no approval.
+An approval covers only the actions and the number of runs that it names.
+Before you repeat a paid or live action, ask again, or ask for a run count
+and a cost limit in the first question.
 
 ## Navigation retrospective
 

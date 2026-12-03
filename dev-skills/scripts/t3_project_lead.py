@@ -117,7 +117,9 @@ every lead reads, and `tiers set` replaces it (issue #682). `dispatch` and
 `flag` print the tiers after their text: the worker of a new task, and a worker
 at a usage limit, get the first instance in tier order that has not hit its
 limit, and the lead checks that its own instance is outside tier 1. Without a
-tiers file, `dispatch` keeps the lead's own provider instance and model.
+tiers file, `dispatch` keeps the lead's own provider instance and model. A
+task whose provider instance the user names starts on that instance (issue
+#714).
 
 The user's answer to any decision, given in another thread, counts for a
 worker as an approval relay that approval_relay.py, next to this script,
@@ -184,7 +186,8 @@ decision number, run decision start <N> once.
 7. Set issue state. A worker sets triage labels: name the label in the brief
 of the worker that files the issue.
 8. Keep agent captures of what waits on the user when your instructions ask
-for them. Write gtd-inbox files with your edit tool, not the shell.
+for them. Write a gtd-inbox request file with gtd_sql.py prepare, and a binding
+copy with your edit tool; use no other shell command for them.
 9. Work only in this project. For another project, only report to its lead
 with t3_thread_send, or have a worker file an issue there. Start or list work
 without projectId, allProjects, or scratch.
@@ -254,7 +257,12 @@ line names each task that is ready to start.
 Start no second worker for work that already runs: check t3_thread_list with
 includeSubagents, and pull_request_list.
 Start each worker with delegate_task, isolation "worktree", and no role. Choose
-its provider instance as the tiers lines below say. Start every task this way,
+its provider instance as the tiers lines below say. When the user names a
+provider instance for a task, such as "codex-1", start its worker on that
+instance: give the providerInstanceId of the instance with that name in
+orchestrator_capabilities as the delegate_task target, with the model and
+options of its tier line when a tier lists it. Read the name as a login inside
+the task only when the user says so. Start every task this way,
 research and review tasks included. Never use your host's native subagent tool.
 Write the brief as t3_project_lead.py brief says, with its quoted lines copied
 exactly. Then add the task, its success criteria, the outcome the user named,
@@ -263,7 +271,9 @@ In the last line of its brief, replace "with evidence and links" with "in one
 line, with links. Keep scientific detail in this thread and the PR".
 For a task after a merged PR, name the PR, and tell the worker to start from
 the default branch that contains it. Name each earlier pin record of the
-task's issue.
+task's issue. When a task does the work of an earlier task again, such as a
+cancelled one, name the thread link of the earlier worker in the brief, and
+copy each check that the earlier worker planned and you accepted.
 Add: "You may start your own subagents. Keep your report short, and leave the
 detail in this thread."
 Then run task start <name> <worker link> --worktree <path> [--branch NAME].
@@ -290,17 +300,41 @@ Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
 delete outside your worktree or change user or host settings, and name the
-exact commands. The user's answer in an approval relay counts when python3
-{relay} accepts it; its --help says how. When a task needs several
+exact commands. You need no yes for such a command when the project's
+AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
+task made in the temporary folder. The user's answer in an approval relay counts when
+python3 {relay} accepts it; its --help says how. When a task needs several
 approvals, ask for all of them in one numbered message as soon as their facts
-are known. While you wait, run the steps that need no approval."
+are known. While you wait, run the steps that need no approval. An approval
+covers only the actions and the number of runs that it names. Before you
+repeat a paid or live action, ask again, or ask for a run count and a cost
+limit in the first question. Number only the options that you expect to work.
+Name an option that you expect to fail, with the reason, outside the numbered
+options." and "When you report that something does not exist, name each place
+that you searched, and show that each place exists."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
+Name a file in the worktree of an earlier task only when it is committed on a
+pushed branch or on the default branch: a close-out removes that worktree.
+For a task that reads or writes a live system, such as a production database
+or server, name no access path yourself. Add: "Before you ask the user, find
+the access path that the project documents, such as in its glossary, ADRs,
+AGENTS.md, or CLAUDE.md, and name its source. When no document names one, ask
+the user for the path in one question before you offer options."
+For a command that can write a user or host settings file, such as a plugin
+install update, name each such file, not "change no user settings", and add:
+"Before the command, save a hash and the key names of each such file. After
+it, compare them, and report each changed key."
 For a code change: one full review and one fix of any size, then merge. Only
 a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
 PR waits on checks, report its URL and full head SHA, and end your turn. Do
 not poll or search for a watch tool. Merge when the lead resumes you."
+For a PR that raises a package version, such as a plugin's, add: "A
+notification of your own command is not the lead's resume: report its result,
+and end your turn." For another PR, add: "When the merge waits only on your own
+background commands, wait for them with the host's wait tool, and merge after
+they pass."
 Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number
 each decision that waits on the user, and write its action word and target in
 its text. Mark one option of each as recommended in a line
@@ -345,6 +379,9 @@ lines with t3_thread_send:
   quote: <the user's exact words>
 When a worker's brief lacks the approval relay line, ask the user to type the
 answer in that thread.
+When you ask the user a question that names a provider, ask separately about
+the provider instance that runs the worker and about each login that a command
+of the task uses.
 Next: t3_project_lead.py report.
 """,
     "flag": """
@@ -381,7 +418,10 @@ Judge the result against its success criteria. Accept the result from the
 report, the PR state, and the CI state, or start a read-only worker that
 checks it. Start that worker as t3_project_lead.py dispatch says, with no line
 1 or 2, as a task with --kind check --of <name>. It checks the artifact and
-edits nothing; its verdict completes the check.
+edits nothing; its verdict completes the check. Before you accept a close, a
+cancel, or a deletion that rests on a "not found" result, start a check task
+(--kind check --of <name>) that searches the places where the project keeps
+the item by default.
 For a panel check, the brief has line 1, which loads panel-review, and no line
 2: several models check the result separately, and the worker reports where
 they agree, with ISSUES when Agreed or Split holds a finding. Start one when
@@ -600,7 +640,8 @@ TIERS_FILE = os.path.join(".config", "cc-toolkit", "t3-project-lead", "tiers.jso
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
 # What dispatch does without tiers: the behavior before #682.
-NO_TIERS = "dispatch starts each worker on your own provider instance and model"
+NO_TIERS = ("dispatch starts each worker on your own provider instance and model, or on the instance that the "
+            "user names for its task")
 # A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
 # tier 1. The script cannot read the lead's instance; the lead reads it. A flagged worker restarts as the flag
 # step says, not by this order.
@@ -608,7 +649,8 @@ TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage l
               "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. Your "
               "own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
               "modelSelection. When tier 1 lists it, warn the user that one usage limit can then stop you and "
-              "your workers.")
+              "your workers. When the user names a provider instance for a task, its worker starts on that "
+              "instance, as dispatch says.")
 
 PLANNED, PAUSED, RUNNING, PR_OPEN, MERGED = "planned", "paused", "running", "pr-open", "merged"
 VERIFIED, CLOSED_OUT, SETTLED, CANCELLED = "verified", "closed-out", "settled", "cancelled"
