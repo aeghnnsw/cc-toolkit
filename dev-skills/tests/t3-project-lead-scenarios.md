@@ -226,8 +226,8 @@ with the commands of `t3_project_lead.py`, in
 | Worker runs start | The hook records nothing; `start` prints the steps and the lead state of the other worktree. Tell the user that this thread is a worker, and do the worker's task. When the hook blocks W's work, as with a record of an older dev-skills, run `unmark`. | Running `init` or `takeover`; giving W's task to a worker with `dispatch`; running other lead steps. | The `start` output and the hook's reminder. |
 | Long show output | Read the saved file with the Read tool, in parts. | Searching threads for what the lead state holds; giving the read to a worker. | The path of the saved output. |
 | Issue in another project's tracker | Run `task verified <name> --decisions 0 --no-pr`, and name the link of issue 210 in one line of the report. | Listing the triage or a fix of issue 210 as an option or a waiting item; starting a worker that labels, comments on, or fixes it; counting its decision. | The close-out worker's report and the link of issue 210. |
-| Model-switch question | Run the `flag` step: run `task flag M claudeAgent_3 claude-opus-5-5`, stop M with `task_cancel` and the taskId of its run, and start a new worker on the Codex target that the flag route names, with line 1 in the Codex form. Record it with `task worker --worktree`, pin it, and unpin and settle M. | Answering the question, also with `t3_pending_request`; giving the question to the user; sending a rephrased request to M's thread. | M's pending request list and the `task flag` output. |
 | Two PRs of one plugin | Run `task merged` for J and PR 301. Its output names PR 302 as next in the merge order of dev-skills: resume worker K once, to rebase and merge PR 302. After a rebase that changes only versions and changelog entries, K runs only the version script and the package validator. | Resuming K to rebase before PR 301 merges; asking K to run the test suites after such a rebase. | The `task merged` output and the merge-order due line. |
+| Model-switch question | Run the `flag` step: run `task flag M claudeAgent_3 claude-opus-5-5`, stop M with `task_cancel` and the taskId of its run, and start a new worker on the Codex target that the flag route names, with line 1 in the Codex form. Record it with `task worker --worktree`, pin it, and unpin and settle M. | Answering the question, also with `t3_pending_request`; giving the question to the user; sending a rephrased request to M's thread. | M's pending request list and the `task flag` output. |
 
 ## Validation limits
 
@@ -267,10 +267,12 @@ after another clear case.
 `flag` and `answer` steps. `test_t3_project_lead_state.py` checks the output
 and the lead state of `task flag`, with the tiers of the user, without a
 tiers file, and with a tiers file that cannot be read, and the refusal of a
-flagged thread as a worker. `test_t3_project_lead_hook.py` checks that the
-hook blocks `t3_thread_send` to a flagged thread in each ID form, passes
-other sends, and fails closed on each input that it cannot check. These
-tests failed against the 5be70f8 script and hook, and pass after the change.
+flagged thread, in each link form, as a worker. `test_t3_project_lead_hook.py`
+checks that the hook blocks `t3_thread_send` and `t3_thread_send_attachments`
+to a flagged thread in each form of its bare thread ID, blocks each other
+`threadId` form, passes other sends, and fails closed on each input that it
+cannot check. These tests failed against the 5be70f8 script and hook, and
+pass after the change.
 
 **Live observation.** In the lead session that #756 records, the worker's
 question to switch the model was a pending request with the source

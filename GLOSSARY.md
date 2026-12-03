@@ -234,7 +234,8 @@ _Avoid_: Skeptic
 **Flag**:
 A safeguard action by a model provider on one critic call, one worker, or the
 thread of a project lead, such as a policy error or a refusal. A flagged lead
-is a project lead whose thread got a flag.
+is a project lead whose thread got a flag. A Claude Code question to switch
+the model after a refusal is a flag too.
 _Avoid_: Safety stop, safety block
 
 **Starting model**:
@@ -341,8 +342,7 @@ _Avoid_: Provider pool
 The order of targets for the next worker after a flag of a project lead's
 worker: the Codex targets of the provider tiers, then claude-sonnet-5-5 on the
 Claude Code targets, then the user. A step that a flag of the task ran on drops
-out. A Claude Code worker that waits on a question to switch the model has a
-flag too.
+out.
 _Avoid_: Fallback order, retry order
 
 **Brief**:

@@ -178,6 +178,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 # Python puts the folder of this script on sys.path, so the sibling module loads.
 import planning_folder
@@ -638,6 +639,14 @@ COMMIT = re.compile(r"[0-9a-f]{7,40}")
 # The link of a T3 thread, which delegate_task and t3_thread_read return, and the Markdown link around it
 # (#669): T3 opens [title](t3-thread://v2/<environmentId>/<threadId>).
 T3_LINK = re.compile(r"t3-thread://v2/[^/\s()\[\]]+/([^/\s()\[\]]+)")
+# The exact forms of a thread that thread_key reads (#756): a T3 link or a bare thread ID, and the ID after
+# percent-decoding. On 2026-12-03, a T3 Code thread ID was a UUID or held UUIDs, as
+# thread:delegated-task:command%3Amcp%3A<UUID>%3Adelegate-task%3A<UUID> does: letters, digits, ":", and "-", with
+# each ":" of a delegated task's link written as %3A. No other character is in a key.
+THREAD_ID = re.compile(r"[A-Za-z0-9:%-]+")
+DECODED_THREAD_ID = re.compile(r"[A-Za-z0-9:-]+")
+EXACT_LINK = re.compile(r"t3-thread://v2/[A-Za-z0-9._~:%-]+/([A-Za-z0-9:%-]+)")
+DECODE_LIMIT = 4
 MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\((.*)\)")
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
 # A decision label of the lead at the start of a decision's text, such as "D189: " (#614).
@@ -687,7 +696,8 @@ TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage l
 # the kind of a target from its providerInstanceId, as T3 Code names an instance after its driverKind.
 SONNET = "claude-sonnet-5-5"
 CODEX_KIND, CLAUDE_KIND = "codex", "claudeAgent"
-ROUTE_STEPS = {CODEX_KIND: "Codex", CLAUDE_KIND: "Sonnet"}
+# The label of each step of the flag route, in route order.
+ROUTE_LABELS = {CODEX_KIND: "Codex", CLAUDE_KIND: "Sonnet"}
 LINE_ONE = {CODEX_KIND: "the Codex form, $dev-skills:<skill>", CLAUDE_KIND: "the Claude Code form, /dev-skills:<skill>"}
 # A Sonnet target keeps only these options of its tier target: another option, such as fastMode, may not apply.
 SONNET_OPTIONS = ("effort",)
@@ -1366,18 +1376,65 @@ def settle_items(state: dict) -> dict[str, dict]:
             if item.get("settles") and item["task"] in tasks}
 
 
-def flagged_task(state: dict, worker: str) -> dict | None:
-    """Return the task that recorded a flag of the thread `worker`, or None (#756)."""
-    return next((task for task in state["tasks"] for flag in task.get("flags") or [] if flag["worker"] == worker),
-                None)
+def thread_key(value: str, links: bool = True) -> str | None:
+    """Return the thread ID of a T3 link, or of a bare thread ID, percent-decoded and in lower case; None for any
+    other form (#756). With links=False, only a bare thread ID has a key. Two forms with one key name one thread."""
+    match = EXACT_LINK.fullmatch(value) if links else None
+    key = match.group(1) if match else value
+    if not THREAD_ID.fullmatch(key):
+        return None
+    for _ in range(DECODE_LIMIT):
+        decoded = urllib.parse.unquote(key)
+        if decoded == key:
+            break
+        key = decoded
+    else:
+        return None
+    return key.casefold() if DECODED_THREAD_ID.fullmatch(key) else None
+
+
+def same_thread(first: str, second: str) -> bool:
+    """Return whether two worker links name one thread: the same text, or the same thread_key."""
+    key = thread_key(first)
+    return first == second or (key is not None and key == thread_key(second))
+
+
+def flagged_keys(state: dict) -> set[str]:
+    """Return the thread_key of each flagged worker of the lead state, for the hook's send check (#756). Raise
+    ValueError when a task or a flag is in another form, or a flagged worker has no key: the hook then fails
+    closed."""
+    tasks = state.get("tasks")
+    if not isinstance(tasks, list):
+        raise ValueError("the lead state has no task list")
+    keys = set()
+    for task in tasks:
+        flags = task.get("flags", []) if isinstance(task, dict) else None
+        if not isinstance(flags, list):
+            raise ValueError("a task or its flags are in another form")
+        for flag in flags:
+            worker = flag.get("worker") if isinstance(flag, dict) else None
+            key = thread_key(worker) if isinstance(worker, str) else None
+            if key is None:
+                raise ValueError(f"the flagged worker {worker!r} has no thread ID")
+            keys.add(key)
+    return keys
+
+
+def worker_flag(state: dict, worker: str) -> tuple[dict, int] | None:
+    """Return the task that recorded a flag of the thread `worker` and the number of that flag, or None (#756)."""
+    for task in state["tasks"]:
+        for number, flag in enumerate(task.get("flags") or [], 1):
+            if same_thread(flag["worker"], worker):
+                return task, number
+    return None
 
 
 def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
     """Return why `task` cannot take `worker`, a thread that other tasks may record, or None (#602). A flagged
     thread is never a worker again (#756)."""
-    flagged = flagged_task(state, worker)
+    flagged = worker_flag(state, worker)
     if flagged is not None:
-        return f"{worker} is a flagged worker of {flagged['name']}; never reuse a flagged thread"
+        return f"{worker} is a flagged worker of {flagged[0]['name']}; never reuse a flagged thread"
     others = worker_tasks(state, worker, task)
     busy = busy_task(state, worker, task)
     if busy is not None:
@@ -1503,7 +1560,7 @@ def route_step(kind: str, tiers: list | None) -> str:
         where = f"a provider instance of driverKind {kind} in orchestrator_capabilities, with its first model"
     else:
         where = f"{SONNET} on a provider instance of driverKind {kind} in orchestrator_capabilities"
-    return f"{ROUTE_STEPS[kind]}: {where}, with line 1 in {LINE_ONE[kind]}."
+    return f"{ROUTE_LABELS[kind]}: {where}, with line 1 in {LINE_ONE[kind]}."
 
 
 def change_task_flag(state, args, time):
@@ -1518,19 +1575,19 @@ def change_task_flag(state, args, time):
     name, worker = task["name"], task["worker"]
     instance, model = one_word(args.instance, "providerInstanceId"), one_word(args.model, "model")
     flags = task.get("flags") or []
-    for number, flag in enumerate(flags, 1):
-        if flag["worker"] == worker:
-            raise Refused(f"{worker} is flagged already (flag {number} of {name}): send nothing more to it. Start "
-                          f"the next worker as the flag route says, and run task worker {name} <new link> "
-                          "--worktree <path>")
+    flagged = worker_flag(state, worker)
+    if flagged is not None:
+        raise Refused(f"{worker} is flagged already (flag {flagged[1]} of {flagged[0]['name']}): send nothing more "
+                      f"to it. Start the next worker as the flag route says, and run task worker {name} <new link> "
+                      "--worktree <path>")
     try:
         tiers, note = load_tiers(), None
     except Refused as error:
         tiers, note = None, f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
-    used = {CODEX_KIND for flag in task["flags"] if flag["instance"].startswith(CODEX_KIND)}
-    used |= {CLAUDE_KIND for flag in task["flags"] if flag["model"] == SONNET}
-    steps = [kind for kind in ROUTE_STEPS if kind not in used]
+    used = {CODEX_KIND for flag in task["flags"] if flag["instance"].casefold().startswith(CODEX_KIND)}
+    used |= {CLAUDE_KIND for flag in task["flags"] if flag["model"].casefold().startswith(SONNET)}
+    steps = [kind for kind in ROUTE_LABELS if kind not in used]
     event = {"task": name, "from": task["state"], "to": task["state"], "flag": len(task["flags"]),
              "worker": worker, "instance": instance, "model": model, "next": steps[0] if steps else "user"}
     lines = [f"{name}: flag {len(task['flags'])} recorded: {model} on {instance}, worker {worker}. Send nothing "
@@ -1544,7 +1601,8 @@ def change_task_flag(state, args, time):
     else:
         item = add_item(state, time, body=ROUTE_USED_UP, task=task)
         event["item"] = item["number"]
-        lines.append(f"Flag route of {name}: used up. Item {item['number']} added: {item_text(item)}")
+        lines.append(f"Flag route of {name}: used up, so {name} waits on the user. Item {item['number']} added: "
+                     f"{item_text(item)}")
     return "\n".join(lines), event
 
 

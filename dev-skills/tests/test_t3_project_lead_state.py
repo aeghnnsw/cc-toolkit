@@ -152,6 +152,23 @@ CHANGE_COMMANDS = (
     ("finish",),
 )
 
+# The user's tiers when a worker asked "keep Opus 5.5 or switch to Opus 5" after a flag (#756): Codex is tier 3.
+USER_TIERS = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}],
+              [{"providerInstanceId": "claudeAgent_2", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}},
+               {"providerInstanceId": "claudeAgent", "model": "claude-opus-5-5",
+                "options": {"effort": "high", "fastMode": False}}],
+              [{"providerInstanceId": "codex", "model": "gpt-6.2-astra", "options": {"reasoningEffort": "xhigh"}}]]
+CODEX_STEP = ('Codex: {"providerInstanceId": "codex", "model": "gpt-6.2-astra", "options": {"reasoningEffort": '
+              '"xhigh"}}, with line 1 in the Codex form, $dev-skills:<skill>.')
+SONNET_STEP = ('Sonnet: {"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5", "options": {"effort": '
+               '"xhigh"}}; {"providerInstanceId": "claudeAgent_2", "model": "claude-sonnet-5-5", "options": '
+               '{"effort": "xhigh"}}; {"providerInstanceId": "claudeAgent", "model": "claude-sonnet-5-5", '
+               '"options": {"effort": "high"}}, with line 1 in the Claude Code form, /dev-skills:<skill>.')
+ROUTE_END = ("Start the next worker on the first target of step 1. When that target has hit its usage limit, take "
+             "the next target of the step that has not; when none is free, wait for the reset that its message "
+             "names. Take the next step only when orchestrator_capabilities lists no target of a step. Then run "
+             "task worker {name} <new link> --worktree <path>.")
+
 
 def words(text: str) -> str:
     """Return the text on one line, so that line wrapping does not change a match."""
@@ -2024,8 +2041,8 @@ class LeadStateTests(unittest.TestCase):
         self.assertEqual(output.strip().splitlines(), [
             f"a: flag 3 recorded: claude-sonnet-5-5 on claudeAgent_2, worker {WORKER.format(3)}. Send nothing "
             "more to that thread.",
-            "Flag route of a: used up. Item 1 added: [a] Each step of the flag route flagged a worker: name a "
-            "provider instance and model for this task, or cancel it. "
+            "Flag route of a: used up, so a waits on the user. Item 1 added: [a] Each step of the flag route "
+            "flagged a worker: name a provider instance and model for this task, or cancel it. "
             f"[a thread]({WORKER.format(3)})"])
         self.assertEqual(self.events()[-1]["next"], "user")
         self.assertIn("Each step of the flag route flagged a worker", self.ok("waiting"))
@@ -2041,11 +2058,13 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "add", "b", "Task b")
         self.ok("task", "start", "b", WORKER.format(5))
         # A worker on Sonnet goes to Codex, and then to the user.
-        lines = self.ok("task", "flag", "b", "claudeAgent", "claude-sonnet-5-5").strip().splitlines()
+        # The Sonnet step is used for any form of the model, also with a context-window suffix.
+        lines = self.ok("task", "flag", "b", "claudeAgent", "Claude-Sonnet-5-5[1m]").strip().splitlines()
         self.assertEqual(lines[2:4], [f"1. {CODEX_STEP}", "2. The user: run wait --task b."])
         self.ok("task", "worker", "b", WORKER.format(6))
-        lines = self.ok("task", "flag", "b", "codex_2", "gpt-6.2-astra-mini").strip().splitlines()
-        self.assertTrue(lines[1].startswith("Flag route of b: used up. Item 1 added: [b]"), lines)
+        lines = self.ok("task", "flag", "b", "Codex_2", "gpt-6.2-astra-mini").strip().splitlines()
+        self.assertTrue(lines[1].startswith("Flag route of b: used up, so b waits on the user. Item 1 added: [b]"),
+                        lines)
 
     def test_without_targets_in_the_tiers_the_route_names_the_driver_kinds(self) -> None:
         self.started()
@@ -2077,9 +2096,15 @@ class LeadStateTests(unittest.TestCase):
         self.started()
         self.ok("task", "flag", "a", "claudeAgent_3", "claude-opus-5-5")
         self.ok("task", "add", "b", "Task b")
-        reason = f"{WORKER.format(1)} is a flagged worker of a; never reuse a flagged thread"
-        self.refused("task", "start", "b", WORKER.format(1), reason=reason)
-        self.refused("task", "worker", "a", WORKER.format(1), reason=reason)
+        reason = "is a flagged worker of a; never reuse a flagged thread"
+        # Each form of the link names the flagged thread: another environment, another case, a percent-encoded
+        # character, or the Markdown link around it.
+        forms = (WORKER.format(1), "t3-thread://v2/env-2/thread-1", "t3-thread://v2/env/THREAD-1",
+                 "t3-thread://v2/env/thread%2D1", f"[worker]({WORKER.format(1)})")
+        for form in forms:
+            with self.subTest(form=form):
+                self.refused("task", "start", "b", form, reason=reason)
+                self.refused("task", "worker", "a", form, reason=reason)
         self.ok("task", "worker", "a", WORKER.format(2))
         self.refused("task", "worker", "a", WORKER.format(1), reason=reason)
 
@@ -2093,24 +2118,6 @@ class LeadStateTests(unittest.TestCase):
         for instance, model in (("", "m"), ("codex x", "m"), ("codex", " "), ("codex", "a b")):
             with self.subTest(instance=instance, model=model):
                 self.refused("task", "flag", "a", instance, model, reason="one word")
-
-
-# The user's tiers when a worker asked "keep Opus 5.5 or switch to Opus 5" after a flag (#756): Codex is tier 3.
-USER_TIERS = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}],
-              [{"providerInstanceId": "claudeAgent_2", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}},
-               {"providerInstanceId": "claudeAgent", "model": "claude-opus-5-5",
-                "options": {"effort": "high", "fastMode": False}}],
-              [{"providerInstanceId": "codex", "model": "gpt-6.2-astra", "options": {"reasoningEffort": "xhigh"}}]]
-CODEX_STEP = ('Codex: {"providerInstanceId": "codex", "model": "gpt-6.2-astra", "options": {"reasoningEffort": '
-              '"xhigh"}}, with line 1 in the Codex form, $dev-skills:<skill>.')
-SONNET_STEP = ('Sonnet: {"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5", "options": {"effort": '
-               '"xhigh"}}; {"providerInstanceId": "claudeAgent_2", "model": "claude-sonnet-5-5", "options": '
-               '{"effort": "xhigh"}}; {"providerInstanceId": "claudeAgent", "model": "claude-sonnet-5-5", '
-               '"options": {"effort": "high"}}, with line 1 in the Claude Code form, /dev-skills:<skill>.')
-ROUTE_END = ("Start the next worker on the first target of step 1. When that target has hit its usage limit, take "
-             "the next target of the step that has not; when none is free, wait for the reset that its message "
-             "names. Take the next step only when orchestrator_capabilities lists no target of a step. Then run "
-             "task worker {name} <new link> --worktree <path>.")
 
 
 if __name__ == "__main__":
