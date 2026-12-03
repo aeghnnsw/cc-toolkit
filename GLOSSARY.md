@@ -229,13 +229,13 @@ _Avoid_: Discussion with Codex, critic review
 **Critic**:
 The read-only model that attacks the position in a pressure test. It comes
 from a model family other than the main agent's.
-_Avoid_: Reviewer, skeptic
+_Avoid_: Skeptic
 
 **Flag**:
 A safeguard action by a model provider on one critic call, one worker, or the
 thread of a project lead, such as a policy error or a refusal. A flagged lead
 is a project lead whose thread got a flag.
-_Avoid_: Safety stop, block
+_Avoid_: Safety stop, safety block
 
 **Starting model**:
 The model of the first critic call of a pressure test: the primary model, or
@@ -279,7 +279,7 @@ _Avoid_: Critic, eval critic
 **Verifier**:
 An agent in a project evaluation that checks findings against the current
 project and gives each one a verdict before the report includes it.
-_Avoid_: Reviewer, judge
+_Avoid_: Judge
 
 **Dimension**:
 One of the eight areas that an evaluator covers, such as Security or User
