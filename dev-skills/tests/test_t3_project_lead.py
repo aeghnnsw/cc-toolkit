@@ -859,8 +859,9 @@ class StepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "dev-skills" / "0.9.1"
             (root / "scripts").mkdir(parents=True)
-            # The script imports its sibling planning_folder.py (#599), as an installed copy has it.
-            for script in (SCRIPT, SCRIPT.with_name("planning_folder.py")):
+            # The script imports its siblings planning_folder.py (#599) and codex_usage.py (#694), as an
+            # installed copy has them.
+            for script in (SCRIPT, SCRIPT.with_name("planning_folder.py"), SCRIPT.with_name("codex_usage.py")):
                 (root / "scripts" / script.name).write_bytes(script.read_bytes())
             for index, folder in enumerate((".claude-plugin", ".codex-plugin", ".antigravity-plugin")):
                 (root / folder).mkdir()

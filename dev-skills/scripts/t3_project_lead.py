@@ -125,7 +125,11 @@ at a usage limit, get the first instance in tier order that has not hit its
 limit, and the lead checks that its own instance is outside tier 1. Without a
 tiers file, `dispatch` keeps the lead's own provider instance and model. A
 task whose provider instance the user names starts on that instance (issue
-#714).
+#714). Inside a tier, `dispatch` and `flag` list the Codex instances in order
+of weekly headroom, which codex_usage.py, next to this script, reads with
+`account/rateLimits/read` of each instance's login, and they mark an instance
+at its usage limit (issue #694). A Claude instance, and a Codex instance that
+the script cannot read, keep their places, and one line names each failed read.
 
 `task flag` records a flag of a task's worker and prints the flag route of its
 next worker (issue #756): the Codex targets of the tiers, then
@@ -186,7 +190,8 @@ import sys
 import tempfile
 import urllib.parse
 
-# Python puts the folder of this script on sys.path, so the sibling module loads.
+# Python puts the folder of this script on sys.path, so the sibling modules load.
+import codex_usage
 import planning_folder
 
 STEPS = {
@@ -690,7 +695,8 @@ NO_WAKE = ("Each running or pr-open task waits on the user, and no task is plann
            "remains, report.")
 KINDS = ("work", "check", "closeout")
 # The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
-# delegate_task targets in a fixed order.
+# delegate_task targets in the user's order; dispatch and flag put its Codex targets in order of weekly headroom
+# (#694).
 TIERS_FILE = os.path.join(".config", "cc-toolkit", "t3-project-lead", "tiers.json")
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
@@ -701,8 +707,9 @@ NO_TIERS = ("dispatch starts each worker on your own provider instance and model
 # tier 1. The script cannot read the lead's instance; the lead reads it. A flagged worker restarts as the flag
 # step says, not by this order.
 TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage limit, on the first instance in "
-              "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. Your "
-              "own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
+              "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. In "
+              "dispatch and flag, the Codex instances of a tier come in order of weekly headroom, and an instance "
+              "at its usage limit says until when: skip it. Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
               "modelSelection. When tier 1 lists it, warn the user that one usage limit can then stop you and "
               "your workers. When the user names a provider instance for a task, its worker starts on that "
               "instance, as dispatch says.")
@@ -2644,22 +2651,35 @@ def load_tiers() -> list | None:
         raise Refused(f"the tiers file {path} is not valid: {error}") from None
 
 
-def tiers_lines(tiers: list | None) -> list[str]:
-    """Return the tiers lines that tiers, dispatch, and flag print."""
+def tiers_lines(tiers: list | None, usage: dict | None = None) -> list[str]:
+    """Return the tiers lines that tiers, dispatch, and flag print. `usage` gives the Codex usage of each instance
+    that dispatch and flag read, which follows its target."""
     if tiers is None:
         return [f"No tiers file at {tiers_file()}: {NO_TIERS}."]
+
+    def entry(target: dict) -> str:
+        found = (usage or {}).get(target["providerInstanceId"])
+        note = codex_usage.describe(found) if found is not None else ""
+        return json.dumps(target) + (f" ({note})" if note else "")
     return ([f"Tiers file: {tiers_file()}"]
-            + [f"Tier {number}: {'; '.join(json.dumps(target) for target in tier)}"
+            + [f"Tier {number}: {'; '.join(entry(target) for target in tier)}"
                for number, tier in enumerate(tiers, 1)]
             + [TIERS_RULE])
 
 
 def step_tiers_lines() -> list[str]:
-    """Return the tiers lines after the dispatch or flag text. A file that cannot be read does not stop the step."""
+    """Return the tiers lines after the dispatch or flag text, with the Codex targets of each tier in order of
+    weekly headroom (#694). The lines of failed usage reads come first, so a step whose reads all fail prints the
+    tiers as `tiers` does. A file that cannot be read does not stop the step."""
     try:
-        return tiers_lines(load_tiers())
+        tiers = load_tiers()
     except Refused as error:
         return [f"Tiers: {error}. Until the user fixes it, work as without a tiers file: {NO_TIERS}."]
+    if tiers is None:
+        return tiers_lines(None)
+    usage, failed = codex_usage.read_tiers(tiers)
+    ordered = [codex_usage.order(tier, usage) for tier in tiers]
+    return failed + ([""] if failed else []) + tiers_lines(ordered, usage)
 
 
 def cmd_tiers(args) -> str:
