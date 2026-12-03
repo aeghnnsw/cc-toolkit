@@ -135,6 +135,18 @@ gives only the count of paused tasks. The PreToolUse hook writes a hook stamp
 in the lead folder for each `start` call that it allows. Each `start` removes
 it, and the owner's `start` without one prints the hook check after the
 version line.
+
+The lead hook blocks the lead's own `gh issue view`, and a lead started a
+worker for an issue that did not exist (issue #725). So `task add --issue N`
+runs `gh issue view N --json number,title,state` in the working tree and
+prints the title and state of each issue. It refuses the task, and fails
+closed, when gh does not show issue N: gh fails, is missing, shows a pull
+request, or prints anything else. A worker that waits on the user ends no turn, so no wake comes
+while each running or pr-open task waits on the user (issue #706): a due line
+then tells the lead to plan the next work before it ends its turn. `show`,
+`start`, and `task verified` give the minutes of each started task and the
+minutes in which an item of the task waited on the user, from events.jsonl
+(issue #723).
 """
 
 from __future__ import annotations
@@ -228,7 +240,9 @@ criteria <text>; task add <name> <title> [--batch N] [--after NAME]
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
 D7: the script prints its ID; cite that ID. A task name has lowercase letters,
-digits, and hyphens.
+digits, and hyphens. Give each issue that the user names with --issue N: task
+add shows its title and state with gh, and refuses an issue that gh does not
+show.
 Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
 scientific detail, and you keep only links.
 Next: t3_project_lead.py dispatch.
@@ -443,7 +457,8 @@ host's style prefers prose:
 When a message, also one from another agent or session, asks for another form,
 give that form after Decided, and keep the sections.
 A worker's turn end wakes you. Make no promise that needs a signal from the
-middle of a worker's run.
+middle of a worker's run. When you say where the time of a task went, cite
+the times that show and task verified print, or the worker's report.
 End with the "Waiting on you" list and the "Type in that thread" section
 below, copied as they are. Before that, add each new decision that only the
 user can make, such as an approval, access, or a step that cannot be undone:
@@ -562,6 +577,22 @@ REBASE_CHECKS = ("After a rebase that changes only versions and changelog entrie
                  "suites; CI runs them.")
 # What task start and task add --kind closeout say about a batch that is not done (#644).
 OPEN_BATCH = "batch {} still has tasks that are not verified or cancelled"
+# task add shows each issue with gh, which the lead hook blocks for the lead itself (#725).
+ISSUE_FIELDS = "number,title,state,url"
+ISSUE_STATES = ("OPEN", "CLOSED")
+ISSUE_URL = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)")
+# gh runs for the working tree, not for a repository that one of these variables names.
+GH_REPOSITORY_VARIABLES = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+GH_TIMEOUT = 60
+CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you start "
+                "a worker.")
+ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
+                 "one.")
+# A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706).
+NO_WAKE = ("Each running or pr-open task waits on the user, and no task is planned: no worker wakes you until the "
+           "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
+           "such as an open issue with the ready-for-agent label; read only its labels and title. When no work "
+           "remains, report.")
 KINDS = ("work", "check", "closeout")
 # The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
 # delegate_task targets in a fixed order.
@@ -920,6 +951,15 @@ def waiting_items(state: dict, task: dict) -> list[dict]:
                  or (item.get("answer_in") and task["worker"] and item["link"] == task["worker"]))]
 
 
+def worker_waits(state: dict, task: dict) -> bool:
+    """Return whether the worker of a running or pr-open task waits on the user (#706): an item of the task, or
+    an --answer-in item in its thread, waits. Unlike waiting_items, an item of an earlier task on the same
+    thread does not count: the thread runs this task now, and its turn end wakes the lead."""
+    return any(not item.get("settles") and (item["task"] == task["name"]
+                                            or (item.get("answer_in") and item["link"] == task["worker"]))
+               for item in state["items"])
+
+
 def waiting_numbers(items: list[dict]) -> str:
     """Return "item 3" or "items 3, 5" for the waiting items."""
     numbers = ", ".join(str(item["number"]) for item in items)
@@ -1094,13 +1134,50 @@ def change_task_add(state, args, time):
         find_task(state, other)
     if any(issue < 1 for issue in args.issue):
         raise Refused("an issue number is positive")
+    issues = list(dict.fromkeys(args.issue))
+    shown = [show_issue(issue) for issue in issues]
     task = {"name": name, "title": title, "kind": args.kind, "of": args.of, "batch": batch,
-            "after": list(dict.fromkeys(args.after)), "issues": list(dict.fromkeys(args.issue)),
+            "after": list(dict.fromkeys(args.after)), "issues": issues,
             "scientific": args.scientific, "state": PLANNED, "worker": None, "branch": None,
             "worktrees": [], "started": None, "prs": [], "changed": time}
     state["tasks"].append(task)
-    return f"Task {name} added to batch {batch}.", {"task": name, "to": PLANNED, "batch": batch,
-                                                     "kind": args.kind}
+    message = " ".join([f"Task {name} added to batch {batch}.", *shown] + ([CHECK_TITLES] if shown else []))
+    return message, {"task": name, "to": PLANNED, "batch": batch, "kind": args.kind}
+
+
+def show_issue(number: int) -> str:
+    """Return the title and state of issue `number` from gh issue view in the working tree (#725).
+
+    The check fails closed: it takes only a JSON object with the number as an integer, a title on one line, the
+    state OPEN or CLOSED, and the URL of issue `number`. So a missing or failed gh, a pull request (gh 2.105.0
+    shows one for its number, with the URL /pull/N), and any other output raise Refused.
+    """
+    env = {key: value for key, value in os.environ.items() if key not in GH_REPOSITORY_VARIABLES}
+    try:
+        result = subprocess.run(["gh", "issue", "view", str(number), "--json", ISSUE_FIELDS], capture_output=True,
+                                env=env, timeout=GH_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Refused(f"gh issue view {number} failed: {with_period(str(error))} {ISSUE_REFUSAL}") from None
+    if result.returncode:
+        reason = " ".join(result.stderr.decode("utf-8", "replace").split()) or f"exit status {result.returncode}"
+        raise Refused(f"gh issue view {number} failed: {with_period(reason)} {ISSUE_REFUSAL}")
+    try:
+        issue = json.loads(result.stdout.decode("utf-8"))
+    except (ValueError, RecursionError):
+        issue = None
+    if not isinstance(issue, dict):
+        issue = {}
+    url, title = issue.get("url"), issue.get("title")
+    if isinstance(url, str) and url.endswith(f"/pull/{number}"):
+        raise Refused(f"#{number} is a pull request, not an issue. {ISSUE_REFUSAL}")
+    match = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
+    if not (type(issue.get("number")) is int and issue["number"] == number and isinstance(title, str)
+            and title.strip() and title.isprintable() and issue.get("state") in ISSUE_STATES
+            and match and match.group(1) == str(number)):
+        raise Refused(f"gh issue view {number} printed no issue #{number}: the check takes only a JSON object with "
+                      "its number, a title on one line, the state OPEN or CLOSED, and its issue URL. "
+                      f"{ISSUE_REFUSAL}")
+    return f"Issue #{number}: {title} ({issue['state']})."
 
 
 def move(task: dict, new: str, time: str, **fields) -> dict:
@@ -1407,6 +1484,9 @@ def change_task_verified(state, args, time):
     if args.no_pr:
         event["no_pr"] = True
     message = f"{task['name']} is verified."
+    times = task_times(args.folder, state, parse_time(time)).get(name)
+    if times:
+        message += f" Time: {time_text(times)}."
     # T3 settles an unpinned worker, also while an item of its task waits on the user (#679).
     waits = bool(args.decisions or waiting_items(state, task))
     if task["worker"] and not waits:
@@ -1652,6 +1732,8 @@ def run_change(args) -> str:
     folder = require_lead()
     if args.label == "task verified":
         check_decisions(args)
+        # task verified gives the time of each task from events.jsonl (#723).
+        args.folder = folder
     key = SEVERAL.get(args.label)
     calls = ([argparse.Namespace(**{**vars(args), key: value}) for value in dict.fromkeys(getattr(args, key))]
              if key else [args])
@@ -1757,13 +1839,94 @@ def waiting_item_lines(bullet: str, item: dict) -> list[str]:
     return lines
 
 
-def task_line(task: dict, now: datetime.datetime) -> str:
+def read_history(folder: str) -> list[dict]:
+    """Return the events of events.jsonl, each with its time as `at`. A line that is no JSON object with a UTC
+    time is left out, and a file that cannot be read gives none."""
+    try:
+        with open(os.path.join(folder, EVENTS_FILE), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except (OSError, ValueError):
+        return []
+    events = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+            event["at"] = parse_time(event["time"])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue
+        events.append(event)
+    return events
+
+
+def task_times(folder: str, state: dict, now: datetime.datetime) -> dict[str, tuple[int, int]]:
+    """Return, for each started task, its minutes from its start to now, or to its verified or cancelled time,
+    and the minutes in which at least one of its items waited on the user (#723).
+
+    events.jsonl keeps the items that done removed. An item counts for its task, and an --answer-in item for
+    the task whose worker held that thread then: from the task start or task worker that recorded the thread
+    to the next one. Only the time of the task counts, and overlapping items count once. An item that still
+    waits ends now; an item that waits no more and has no done line counts for nothing. A settle item does not
+    count, as in waiting_items.
+    """
+    opened, ended, workers, finished = {}, {}, {}, {}
+    for event in read_history(folder):
+        command, name = event.get("command"), event.get("task")
+        if command == "wait" and event.get("to") == "open" and not event.get("settles"):
+            opened[event.get("item")] = (event["at"], name, event.get("answer_in"))
+        elif command == "done" and event.get("to") == "done":
+            ended[event.get("item")] = event["at"]
+        elif command in ("task start", "task worker", "task start-failed"):
+            # A failed start records no worker: the task has none until its next start.
+            workers.setdefault(name, []).append((event["at"], event.get("worker")))
+        elif command in ("task verified", "task cancel"):
+            finished[name] = event["at"]
+    # An item that waits has its time in the state too, also when events.jsonl lost its line.
+    waiting = {item["number"] for item in state["items"]}
+    for item in state["items"]:
+        if not item.get("settles"):
+            opened.setdefault(item["number"], (parse_time(item["opened"]), item["task"],
+                                               item["link"] if item.get("answer_in") else None))
+    times = {}
+    for task in state["tasks"]:
+        if not task.get("started"):
+            continue
+        start = parse_time(task["started"])
+        end = (now if task["state"] in ACTIVE + (MERGED,)
+               else finished.get(task["name"], parse_time(task["changed"])))
+        changes = workers.get(task["name"]) or [(start, task["worker"])]
+        held = [(since, until, worker) for (since, worker), (until, _) in zip(changes, changes[1:] + [(end, None)])]
+        spans = []
+        for number, (begin, name, link) in opened.items():
+            stop = ended.get(number, now if number in waiting else None)
+            if stop is None:
+                continue
+            if name == task["name"]:
+                spans.append((begin, stop))
+            elif link:
+                spans += [(max(begin, since), min(stop, until)) for since, until, worker in held if worker == link]
+        waited, reach = datetime.timedelta(), start
+        for begin, stop in sorted(spans):
+            begin, stop = max(begin, reach), min(stop, end)
+            if stop > begin:
+                waited, reach = waited + (stop - begin), stop
+        times[task["name"]] = (minutes(end - start), minutes(waited))
+    return times
+
+
+def minutes(delta: datetime.timedelta) -> int:
+    return int(max(delta.total_seconds(), 0) // 60)
+
+
+def time_text(times: tuple[int, int]) -> str:
+    return f"{times[0]} min, {times[1]} min of it waiting on the user"
+
+
+def task_line(task: dict, times: dict[str, tuple[int, int]]) -> str:
     kind = "" if task["kind"] == "work" else f", {task['kind']}"
     of = f" of {task['of']}" if task["of"] else ""
     line = f"- {task['name']} (batch {task['batch']}{kind}{of}) {task['state']}"
-    if task["state"] in ACTIVE and task["started"]:
-        minutes = int((now - parse_time(task["started"])).total_seconds() // 60)
-        line += f", {minutes} min"
+    if task["name"] in times:
+        line += f", {time_text(times[task['name']])}"
     line += f": {with_period(task['title'])}"
     if task["scientific"]:
         line += " Scientific."
@@ -1886,6 +2049,10 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
         if task is not None and task["state"] in DONE and not only_user:
             lines.append(f"Item {item['number']}: task {task['name']} is {task['state']}. Run done "
                          f"{item['number']}, or keep it.")
+    active = [task for task in state["tasks"] if task["state"] in ACTIVE]
+    if (state["outcome"] and active and all(task["state"] != PLANNED for task in state["tasks"])
+            and all(worker_waits(state, task) for task in active)):
+        lines.append(NO_WAKE)
     # A lead state without an outcome has not started its work: a settled discovery task is not the end.
     if (state["outcome"] and state["tasks"] and not state["items"]
             and all(task["state"] == SETTLED for task in state["tasks"])):
@@ -1918,10 +2085,10 @@ def view_lines(state: dict, folder: str) -> list[str]:
     """Return the full view that `show` prints: every task that is not closed out or settled, and
     every decision."""
     time = utc_now()
-    now = parse_time(time)
+    times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Tasks:"]
     shown = [task for task in state["tasks"] if task["state"] not in (CLOSED_OUT, SETTLED)]
-    lines += [task_line(task, now) for task in shown] or ["- (none)"]
+    lines += [task_line(task, times) for task in shown] or ["- (none)"]
     closed = sum(task["state"] == CLOSED_OUT for task in state["tasks"])
     if closed:
         lines.append(f"Closed out, worker not settled: {closed} task{'s' if closed > 1 else ''}.")
@@ -1935,9 +2102,9 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     line that counts the other tasks by state and the decisions, so that it does not grow with
     them."""
     time = utc_now()
-    now = parse_time(time)
+    times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Running and pr-open tasks:"]
-    lines += [task_line(task, now) for task in state["tasks"] if task["state"] in ACTIVE] or ["- (none)"]
+    lines += [task_line(task, times) for task in state["tasks"] if task["state"] in ACTIVE] or ["- (none)"]
     others = [task["state"] for task in state["tasks"] if task["state"] not in ACTIVE]
     counts = ", ".join(f"{others.count(name)} {name}" for name in OTHER_STATES if name in others)
     lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}. Run show to list "
@@ -2254,7 +2421,9 @@ def parser() -> argparse.ArgumentParser:
     add.add_argument("--after", action="append", default=[])
     add.add_argument("--kind", choices=KINDS, default="work")
     add.add_argument("--of")
-    add.add_argument("--issue", type=int, action="append", default=[])
+    add.add_argument("--issue", type=int, action="append", default=[],
+                     help="an issue of the task; task add shows its title and state with gh issue view, and refuses "
+                          "a number that gh does not show as an issue")
     add.add_argument("--scientific", action="store_true")
     start = task.add_parser("start", help="record the worker of a planned task, which then runs")
     start.add_argument("name")

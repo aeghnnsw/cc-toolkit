@@ -262,6 +262,9 @@ REQUIRED = {
              # init runs on the first start, before the discovery task; outcome waits for the user (#545).
              "init <slug>, once, on the first start;",
              "outcome <text>, after the user names the work;",
+             # task add checks each issue with gh, but only when the lead gives it (#725).
+             "Give each issue that the user names with --issue N: task add shows its title and state with gh, "
+             "and refuses an issue that gh does not show.",
              # The lead has no tool that sets labels (#604).
              "A triage that needs issue text is a read-only task: its worker recommends labels; another "
              "worker sets them.",
@@ -448,6 +451,9 @@ REQUIRED = {
                "is no decision for the user: after it is reported or filed there, name its link in one line, "
                "and add no wait item for it.",
                "The discovery list is not a waiting item. Write no other list of decisions for the user.",
+               # A lead named a wrong cause for the time of a task (#723).
+               "When you say where the time of a task went, cite the times that show and task verified print, "
+               "or the worker's report.",
                "Name no detail of a worker's decisions.",
                "Run done <number> when the user decides an item.",
                "When your instructions ask for agent captures, keep one for each waiting item.",
