@@ -531,10 +531,9 @@ The `dev-skills` command runs pytest in pytest-xdist workers, one for each
 CPU. On a 12-core Mac, the suite takes about 1 minute, and longer when
 other test runs share the machine. The tests are `unittest` test cases, so
 `python -m unittest discover -s dev-skills/tests -p 'test_*.py'` also runs
-them, one at a time, in about 5 minutes. Of this time,
-`dev-skills/tests/test_codex_critic.py` takes about 1.5 minutes. To run one
-test file, give its path to pytest, and leave out `-n auto`: a run with
-workers first starts one process for each CPU.
+them, one at a time. With the `uv run` options of the `dev-skills` command,
+such a run takes about 5 minutes, and
+`dev-skills/tests/test_codex_critic.py` takes about 1.5 minutes of it.
 
 To run a full suite, put `python3 dev-skills/scripts/run_suite.py --` before
 its command. A suite is one command in one folder. The script takes one

@@ -16,8 +16,8 @@ import sys
 
 # (name, the paths that start the suite, command). None means every pull request. An entry that ends with a slash is a
 # folder. The commands match the Verification table in CONTRIBUTING.md, except that the validator and the root tests
-# run on Python 3.11, their declared minimum (#601). Dev Skills runs longest. It is first, so that GitHub creates its
-# job first on each OS. GitHub does not guarantee the order in which the jobs start.
+# run on Python 3.11, their declared minimum (#601). Dev Skills has the most tests. It is first, so that GitHub creates
+# its job first on each OS. GitHub does not guarantee the order in which the jobs start.
 SUITES = (
     # The Dev Skills tests also read the allowed models, the glossary, .gitignore, and the gtd-setup copies and
     # manifests of Productivity Skills. pytest runs the tests in pytest-xdist workers, one for each CPU, with its cache
