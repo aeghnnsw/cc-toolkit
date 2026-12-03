@@ -142,6 +142,7 @@ RULES_FILE = os.path.join(os.path.dirname(HERE), "references", "matt-automode-ru
 PLUGIN_ROOT_MARK = "<plugin-root>"
 PARTS = {
     "plan": "Plan and decide",
+    "checks": "Phases and completion checks",
     "hook": "The automode hook",
     "grilling": "Phase 1: Grilling",
     "spec": "Phase 2: Spec",
@@ -156,14 +157,15 @@ PARTS = {
     "finish": "Finish",
 }
 PHASE_PARTS = ("grilling", "spec", "tickets", "implement", "review", "pr", "cleanup", "retro")
-# The parts that each position prints, in this order.
+# The parts that each position prints, in this order. Each position prints the phases and completion checks, which
+# hold the rules for each phase of a run.
 POSITION_PARTS = {
-    "grilling": ("plan", "grilling"),
-    "spec": ("plan", "spec"),
-    "tickets": ("plan", "tickets"),
-    "start": ("implement", "briefs"),
-    "work": ("implement", "review", "pr", "hook", "changes", "briefs"),
-    "close": ("cleanup", "retro", "finish"),
+    "grilling": ("plan", "checks", "grilling"),
+    "spec": ("plan", "checks", "spec"),
+    "tickets": ("plan", "checks", "tickets"),
+    "start": ("checks", "implement", "briefs"),
+    "work": ("checks", "implement", "review", "pr", "hook", "changes", "briefs"),
+    "close": ("checks", "cleanup", "retro", "finish"),
 }
 
 # The fixed steps of each position of a run (#766). The view prints the steps of the current position, so that an

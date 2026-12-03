@@ -1,5 +1,10 @@
 # Use entry files and a version script for parallel pull requests
 
+> **Superseded in part (2026-12-03, issue #773).** The phase rules of
+> matt-automode, not its host copies, state the rule of decision 4 for
+> matt-automode. Read
+> [ADR 0015](0015-keep-the-automode-run-state-in-a-step-script.md#rules-of-each-phase).
+
 Parallel pull requests conflicted in `CHANGELOG.md` and in plugin versions
 ([#298](https://github.com/aeghnnsw/cc-toolkit/issues/298)). The navigation
 retrospectives of the project-lead batches recorded the cost:
@@ -66,6 +71,10 @@ Decisions:
    validator runs locally, and CI runs the suites on the new head. A suite
    runs locally again only when the resolution changes another file.
    CONTRIBUTING and each host copy of matt-automode state this rule.
+   (Superseded in part on 2026-12-03 by #773: the phase rules of
+   matt-automode, one file for the three hosts, state it in place of the
+   host copies. Read
+   [ADR 0015](0015-keep-the-automode-run-state-in-a-step-script.md#rules-of-each-phase).)
 
 Rejected alternatives:
 

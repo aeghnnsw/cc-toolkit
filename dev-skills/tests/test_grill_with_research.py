@@ -190,7 +190,7 @@ class MattAutomodeUsesTheWrapperTest(unittest.TestCase):
 
 
 class AntigravityCopiesTest(unittest.TestCase):
-    """Issue #432: Antigravity uses Antigravity terms and sessions; since #773, in the one phase rules file."""
+    """Issue #432: Antigravity uses Antigravity terms and sessions, in the one phase rules file of matt-automode."""
 
     def test_antigravity_automode_keeps_its_task_list_in_a_task_artifact(self) -> None:
         text = " ".join(rules().split())

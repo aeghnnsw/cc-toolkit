@@ -53,11 +53,12 @@ HOSTS = ("skills", "codex-skills", "antigravity-skills")
 PLUGIN_ROOT_PATHS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin-root>",
                      "antigravity-skills": "<plugin-root>"}
 ROOT = "<plugin-root>"
-# Decision 5 of #773: a test fails when the body of a copy exceeds 500 words. The run set the limit of one part.
+# Decision 5 of #773: a test fails when the body of a copy exceeds 500 words. A part of the phase rules stays
+# within 800 words, so that the parts of one view stay within the limit of a view.
 SKILL_WORD_LIMIT = 500
 PART_WORD_LIMIT = 800
 SKILL_HEADINGS = ["# Matt Automode", "## Load skills as needed", "## Run the step script"]
-PART_HEADINGS = ["## Plan and decide", "## The automode hook", "## Phase 1: Grilling", "## Phase 2: Spec",
+PART_HEADINGS = ["## Plan and decide", "## Phases and completion checks", "## The automode hook", "## Phase 1: Grilling", "## Phase 2: Spec",
                  "## Phase 3: Tickets", "## Phase 4: Implement", "## Phase 5: Review", "## Phase 6: PR",
                  "## Phase 7: Cleanup", "## Phase 8: Retro", "## When work changes or waits",
                  "## Sub-agent briefs", "## Finish"]
@@ -149,7 +150,7 @@ TICKET_STEPS = (
     "`#N`, or `None (can start immediately)`; native blocking links can replace it.",
     "Verify that the tickets cover the spec.",
 )
-# Decision 4 of #773: matt-automode serves a GitHub tracker only, so the text for other trackers left.
+# Decision 4 of #773: matt-automode serves a GitHub tracker only, so the text holds no rule for other trackers.
 OTHER_TRACKER_TEXT = ("tracker of local files", "another tracker", "When the tracker is GitHub")
 GITHUB_ONLY = "matt-automode serves a GitHub tracker only. With another tracker, report a blocker, and start no phase."
 # A worker edited code before its spec and ticket existed; the gate now fails on such edits. The refusal of
@@ -175,9 +176,11 @@ ENTRY_COMMANDS = (
     '`python3 "{root}/scripts/matt_automode.py" rules <part>`, such as `rules retro`.',
 )
 STEP_SCRIPT_RULES = (
-    "Phases 1–3 pass only through the `pass` command of the step script, which records your statement that the "
-    "phase is complete and checks the structure of the evidence.",
+    'The step script `python3 "<plugin-root>/scripts/matt_automode.py"` keeps the run state in the planning folder.',
+    "Phases 1–3 pass only through its `pass` command, which records your statement that the phase is complete and "
+    "checks the structure of the evidence.",
     "Record the completion evidence and next action of the other phases in the planning files.",
+    "Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.",
 )
 STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktree. On exit status 1, do not "
                     "start. It refuses while phases 1–3 have no record, and it runs the checks of "

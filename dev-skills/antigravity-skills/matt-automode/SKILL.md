@@ -16,9 +16,9 @@ phase 1.
 
 ## Load skills as needed
 
-This invocation covers the skills needed for the active phases. Load them
-when reached, including their referenced instructions. Skip skills for completed
-phases.
+This invocation covers the skills needed for the active phases that the step
+script prints. Load them when reached, including their referenced
+instructions. Skip skills for completed phases.
 
 In Antigravity, resolve the paths of the needed skills, then read each
 `SKILL.md`:

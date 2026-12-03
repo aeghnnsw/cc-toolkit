@@ -156,8 +156,9 @@ words, so its end, with the retrospective and the finish rules, was lost.
 - The phase rules are one Markdown file of the plugin,
   `references/matt-automode-rules.md`, for the three hosts. Each level 2
   heading starts a part: a phase, or a part that serves several phases (plan
-  and decide, the automode hook, when work changes or waits, sub-agent
-  briefs, and finish). The script replaces `<plugin-root>` in the text with
+  and decide, phases and completion checks, the automode hook, when work
+  changes or waits, sub-agent briefs, and finish). Each view prints the
+  phases and completion checks, which hold the rules for each phase. The script replaces `<plugin-root>` in the text with
   the root of the installed plugin. One file keeps one text; the three skill
   copies had kept three.
 - The three sentences that differed by host stay in the one text: the
@@ -167,7 +168,7 @@ words, so its end, with the retrospective and the finish rules, was lost.
   line, at each call, not a pointer to them. The move is for the case of a
   context summary, and the hook reminds the agent to run `status` after a
   compaction; a pointer to a second command adds a step that the agent can
-  skip. The rules of phases 4 to 6, the largest position, have about 1,400
+  skip. The rules of phases 4 to 6, the largest position, have about 1,460
   words.
 - `rules <part>` prints any part by its key or phase number, without a run
   and outside a Git working tree. The close-out step of the project lead

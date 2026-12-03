@@ -17,9 +17,9 @@ phase 1.
 
 ## Load skills as needed
 
-This invocation covers the skills needed for the active phases. Load them
-when reached, including their referenced instructions. Skip skills for completed
-phases.
+This invocation covers the skills needed for the active phases that the step
+script prints. Load them when reached, including their referenced
+instructions. Skip skills for completed phases.
 
 In Claude Code, invoke listed skills with the Skill tool. If the Skill tool
 lacks or refuses one, resolve its path and read its `SKILL.md`:

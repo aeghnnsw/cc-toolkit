@@ -31,13 +31,18 @@ choose the answer easiest to reverse and record the gap and risk. Resolve
 routine checkpoints yourself, including test seams, ticket breakdown, the
 comparison commit, and which retro findings justify a proposal issue.
 
-Phases 1–3 pass only through the `pass` command of the step script, which
-records your statement that the phase is complete and checks the structure
-of the evidence. Record the completion evidence and next action of the other
-phases in the planning files.
+The step script `python3 "<plugin-root>/scripts/matt_automode.py"` keeps the
+run state in the planning folder. Phases 1–3 pass only through its `pass`
+command, which records your statement that the phase is complete and checks
+the structure of the evidence.
 Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
-Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
+
+## Phases and completion checks
+
+Record the completion evidence and next action of the other phases in the
+planning files. Run phases 4–6 per ticket in dependency order, then phases 7
+and 8 once.
 
 ## The automode hook
 

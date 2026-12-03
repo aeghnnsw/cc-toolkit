@@ -36,7 +36,7 @@ TICKET_BODY = ("## Parent\n\n#10\n\n## What to build\n\nA thing.\n\n## Acceptanc
 RESEARCH = ("# Research\n\nOne section for each question.\n\n"
             "## Q1\n\n- Finding: yes.\n- Status: verified.\n\n## Q2\n\n**Status:** assumed\n")
 # The phase rules (#773): one file for the three hosts, one part for each level 2 heading. The rules that one view
-# prints stay within this word limit, which the run of #773 set.
+# prints stay within this word limit, so that each call costs a bounded part of the context.
 RULES_FILE = SCRIPTS.parent / "references" / "matt-automode-rules.md"
 VIEW_WORD_LIMIT = 1500
 
@@ -277,25 +277,26 @@ class MattAutomodeStateTests(unittest.TestCase):
             self.assertLessEqual(len(" ".join(block).split()), VIEW_WORD_LIMIT)
             printed.update(titles)
 
-        check(self.run_script("init", "demo"), "Plan and decide", "Phase 1: Grilling")
-        check(self.run_script("status"), "Plan and decide", "Phase 1: Grilling")
-        check(self.run_script("pass", "grilling", "--evidence", str(self.research())), "Plan and decide",
-              "Phase 2: Spec")
+        planning = ("Plan and decide", "Phases and completion checks")
+        check(self.run_script("init", "demo"), *planning, "Phase 1: Grilling")
+        check(self.run_script("status"), *planning, "Phase 1: Grilling")
+        check(self.run_script("pass", "grilling", "--evidence", str(self.research())), *planning, "Phase 2: Spec")
         self.issues[10] = issue(10, subs=(issue(11, TICKET_BODY),))
         self.issues[11] = issue(11, TICKET_BODY)
         self.github()
-        check(self.run_script("pass", "spec", "--issue", "10"), "Plan and decide", "Phase 3: Tickets")
-        check(self.run_script("pass", "tickets"), "Phase 4: Implement", "Sub-agent briefs")
+        check(self.run_script("pass", "spec", "--issue", "10"), *planning, "Phase 3: Tickets")
+        check(self.run_script("pass", "tickets"), "Phases and completion checks", "Phase 4: Implement",
+              "Sub-agent briefs")
         result = self.run_script("ticket", "start", "11")
-        check(result, "Phase 4: Implement", "Phase 5: Review", "Phase 6: PR", "The automode hook",
-              "When work changes or waits", "Sub-agent briefs")
+        check(result, "Phases and completion checks", "Phase 4: Implement", "Phase 5: Review", "Phase 6: PR",
+              "The automode hook", "When work changes or waits", "Sub-agent briefs")
         self.assertIn(f'`python3 "{SCRIPTS / "avoid_terms.py"}" --base <comparison commit>`', result.stdout)
         self.assertNotIn("<plugin-root>", result.stdout)
         self.assertIn("The rules of phase 5 above say which findings block", "\n".join(self.steps(result)))
         self.issues[11] = issue(11, TICKET_BODY, state="CLOSED", prs=((20, "MERGED"),))
         self.github()
         result = self.run_script("status")
-        check(result, "Phase 7: Cleanup", "Phase 8: Retro", "Finish")
+        check(result, "Phases and completion checks", "Phase 7: Cleanup", "Phase 8: Retro", "Finish")
         self.assertIn("navigation retrospective of the phase 8 rules above", "\n".join(self.steps(result)))
         self.assertEqual(self.rules(self.run_script("finish")), [])
         self.assertEqual(printed, set(rule_parts()))

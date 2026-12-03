@@ -16,9 +16,9 @@ phase 1.
 
 ## Load skills as needed
 
-This invocation covers the skills needed for the active phases. Load them
-when reached, including their referenced instructions. Skip skills for completed
-phases.
+This invocation covers the skills needed for the active phases that the step
+script prints. Load them when reached, including their referenced
+instructions. Skip skills for completed phases.
 
 In Codex, open listed skills' `SKILL.md` files. If the skill list omits one,
 resolve its path and read its `SKILL.md`:
