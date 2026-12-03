@@ -937,18 +937,27 @@ class StepTests(unittest.TestCase):
                       'matt-automode skill of dev-skills."', brief)
         self.assertIn("Run only the Navigation retrospective of matt-automode", words(step("closeout")))
         self.assertNotIn("focused check", brief)
-        for host in HOSTS:
-            with self.subTest(host=host):
-                text = (PLUGIN_ROOT / host / "matt-automode" / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("When the task says that a leader runs the retrospective for this run",
-                              words(text))
-                # Line 2 of the brief skips repo-cleanup; phase 7 still closes the issues.
-                self.assertIn('When the task says "Do not run repo-cleanup", skip only its Git cleanup',
-                              words(text))
-                self.assertRegex(text, r"(?m)^## Navigation retrospective$")
-                # The worker brief and matt-automode ask for the approvals of a task at once (#635), and an
-                # approval covers only the actions and runs that it names.
-                self.assertIn(f"{WORKER_APPROVALS} {APPROVAL_SCOPE}", words(text))
+        # The phase rules of matt-automode are one file for the three hosts (#773).
+        text = (PLUGIN_ROOT / "references" / "matt-automode-rules.md").read_text(encoding="utf-8")
+        self.assertIn("When the task says that a leader runs the retrospective for this run", words(text))
+        # Line 2 of the brief skips repo-cleanup; phase 7 still closes the issues.
+        self.assertIn('When the task says "Do not run repo-cleanup", skip only its Git cleanup', words(text))
+        self.assertRegex(text, r"(?m)^### Navigation retrospective$")
+        # The worker brief and matt-automode ask for the approvals of a task at once (#635), and an
+        # approval covers only the actions and runs that it names.
+        self.assertIn(f"{WORKER_APPROVALS} {APPROVAL_SCOPE}", words(text))
+
+    def test_the_closeout_names_the_rules_command_of_the_retrospective(self) -> None:
+        # The close-out worker runs only the retrospective, without an automode run, so the step names the
+        # command that prints its phase rules by its absolute path (#773).
+        match = re.search(r'"Its rules print with: python3 (\S+) rules retro\."', words(step("closeout")))
+        self.assertIsNotNone(match)
+        (path,) = shlex.split(match.group(1))
+        self.assertEqual(Path(path), PLUGIN_ROOT / "scripts" / "matt_automode.py")
+        result = subprocess.run([sys.executable, path, "rules", "retro"], capture_output=True, text=True,
+                                check=False, cwd=tempfile.gettempdir())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("### Navigation retrospective", result.stdout)
 
     def test_the_relay_script_that_the_brief_names_runs(self) -> None:
         # The brief and the close-out rule name the approval relay script by its absolute path, and its --help

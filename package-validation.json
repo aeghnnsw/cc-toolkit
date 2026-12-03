@@ -58,6 +58,7 @@
         {"path": "hooks/hooks.json", "hosts": ["claude"]},
         {"path": "hooks.json", "hosts": ["antigravity"]},
         {"path": "scripts/t3_project_lead_hook.py", "hosts": ["claude", "codex", "antigravity"]},
+        {"path": "references/matt-automode-rules.md", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/matt_automode_hook.py", "hosts": ["claude"]},
         {"path": "claude-agents/finding-verifier.md", "hosts": ["claude"]},
         {"path": "claude-agents/project-evaluator.md", "hosts": ["claude"]},

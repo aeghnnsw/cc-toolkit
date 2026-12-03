@@ -630,6 +630,12 @@ ticket. Step names a step of the project lead, or a numbered action in a
 phase.
 _Avoid_: Automode step
 
+**Phase rules**:
+The rules of each phase of an automode run, and of the parts that serve
+several phases, as one text for the three hosts. The step script prints the
+phase rules of the current phase, and any part on request. The steps of a
+phase are its numbered actions with the facts of the run.
+
 **Gate**:
 A check that must pass before a phase starts or before a guarded command
 runs. A script or a hook decides a gate; a sentence in a skill is not a gate.

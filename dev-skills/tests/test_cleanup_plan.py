@@ -1096,15 +1096,13 @@ class HostCopyTests(unittest.TestCase):
                               "parent.", text)
                 self.assertIn("It exits 1 when a closing issue or a parent is still open,", text)
 
-    def test_every_matt_automode_copy_runs_the_closure_check_in_phase_7(self):
-        for folder, root in HOSTS.items():
-            text = (PLUGIN_ROOT / folder / "matt-automode" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("7. **Cleanup", text)
-            phase = text.partition("7. **Cleanup")[2].partition("8. **Retro")[0]
-            command = f'python3 "{root}/scripts/open_closing_issues.py"'
-            with self.subTest(folder=folder):
-                self.assertTrue(command in phase,
-                                f"phase 7 of {folder}/matt-automode does not run {command}")
+    def test_the_matt_automode_rules_run_the_closure_check_in_phase_7(self):
+        # The phase rules of matt-automode are one file for the three hosts (#773).
+        text = (PLUGIN_ROOT / "references" / "matt-automode-rules.md").read_text(encoding="utf-8")
+        self.assertIn("7. **Cleanup", text)
+        phase = text.partition("7. **Cleanup")[2].partition("8. **Retro")[0]
+        command = 'python3 "<plugin-root>/scripts/open_closing_issues.py"'
+        self.assertTrue(command in phase, f"phase 7 of the matt-automode rules does not run {command}")
 
 
 if __name__ == "__main__":
