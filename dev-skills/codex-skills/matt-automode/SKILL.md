@@ -113,7 +113,16 @@ Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
    first run
    `python3 "<plugin-root>/scripts/phase_gate.py" --ticket <N>`. On exit status 1,
    do not start. Each `FAIL` line names the missing issue, the blocker
-   without a merged PR, or the reason that the script cannot decide. Use
+   without a merged PR, the tracked files that differ from `HEAD`, the
+   commits that the default branch of `origin` lacks, or the reason that the
+   script cannot decide. When the `worktree` or `commits` line fails, run
+   `git fetch origin` and `git merge-base HEAD <ref>`, where `<ref>` is the
+   ref that the `commits` line names. Save `git diff --binary <merge-base>`
+   as a patch in the planning folder. Then run `git reset --hard <ref>`, run
+   the gate again, and after it passes, run `git apply --3way <patch>`. Name
+   the ordering failure in the report, unless the patch adds only the
+   glossary and ADR records of phases 1 and 2, or changes that `<ref>`
+   already holds. Use
    `mattpocock-skills:tdd` at the test seams of the spec. When the repository
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run
@@ -174,8 +183,10 @@ Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
    before step 3. State in the new review record what changed since the last
    reviewed head.
 7. **Cleanup — `dev-skills:repo-cleanup`.** After all ticket PRs merge, pass
-   the tracked tickets, parent spec, and PRs to cleanup. Verify ticket closure
-   and close the parent only when fully satisfied. Close tickets by hand only
+   the tracked tickets, parent spec, and PRs to cleanup. When the task says
+   "Do not run repo-cleanup", skip only its Git cleanup, and do the issue
+   steps of this phase yourself. Verify ticket closure and close the parent
+   only when fully satisfied. Close tickets by hand only
    after merge if the tracker did not close them. Then run
    `python3 "<plugin-root>/scripts/open_closing_issues.py" <pr>...` with the
    merged PRs and report its output. Report each `OPEN` issue with the reason

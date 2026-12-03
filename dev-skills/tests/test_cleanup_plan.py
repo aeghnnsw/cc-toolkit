@@ -1087,6 +1087,15 @@ class HostCopyTests(unittest.TestCase):
                     self.assertTrue(command in text,
                                     f"{folder}/repo-cleanup does not run {command}")
 
+    def test_every_repo_cleanup_copy_states_the_parent_lines(self):
+        for folder in HOSTS:
+            text = " ".join((PLUGIN_ROOT / folder / "repo-cleanup" / "SKILL.md").read_text(
+                encoding="utf-8").split())
+            with self.subTest(folder=folder):
+                self.assertIn("After a closing issue, it prints the state of its parent issue, once for each "
+                              "parent.", text)
+                self.assertIn("It exits 1 when a closing issue or a parent is still open,", text)
+
     def test_every_matt_automode_copy_runs_the_closure_check_in_phase_7(self):
         for folder, root in HOSTS.items():
             text = (PLUGIN_ROOT / folder / "matt-automode" / "SKILL.md").read_text(encoding="utf-8")

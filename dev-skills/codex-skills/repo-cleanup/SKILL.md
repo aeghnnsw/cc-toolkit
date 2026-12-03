@@ -110,8 +110,9 @@ python3 "<plugin-root>/scripts/open_closing_issues.py" <pr>...
 ```
 
 It prints each closing issue of each PR as `OPEN` or `CLOSED`, and each PR
-with no closing issue as `NONE`. It exits 1 when a closing issue is still
-open, and 2 when it cannot check. Report its output. For each `OPEN` line,
+with no closing issue as `NONE`. After a closing issue, it prints the state of
+its parent issue, once for each parent. It exits 1 when a closing issue or a
+parent is still open, and 2 when it cannot check. Report its output. For each `OPEN` line,
 close the issue when it is complete, or report the remaining work.
 
 If tracker access or closure fails, report the unresolved issue and reason.

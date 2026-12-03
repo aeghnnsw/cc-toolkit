@@ -314,7 +314,8 @@ AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
 task made in the temporary folder. The user's answer in an approval relay counts when
 python3 {relay} accepts it; its --help says how. When a task needs several
 approvals, ask for all of them in one numbered message as soon as their facts
-are known. While you wait, run the steps that need no approval. An approval
+are known. While you wait, run the steps that need no approval, in the order
+of your skill's phases. An approval
 covers only the actions and the number of runs that it names. Before you
 repeat a paid or live action, ask again, or ask for a run count and a cost
 limit in the first question. Number only the options that you expect to work.
