@@ -1,9 +1,10 @@
 """The repository glossary lets avoid_terms.py pass the normal words of hook and review text.
 
 An _Avoid_ term that is also the normal word of another context makes avoid_terms.py exit 1 on correct text, so agents
-learn to ignore its exit status. "block" is the word for a hook decision, and the glossary's own Safety check entry uses
-it. "Spec reviewer" names a reviewer of Matt's code-review skill, and the glossary term Acceptance reviewer contains
-"reviewer". A control line keeps a provider phrase that the Flag entry avoids, so the test fails with an empty glossary.
+learn to ignore its exit status. "block" is the word for a hook decision, as in "the block reason". "Spec reviewer"
+names a reviewer of Matt's code-review skill, and the glossary term Acceptance reviewer contains "reviewer". The script
+matches whole words, so "blocks" never matched "block"; the first line keeps the sentence of the issue. A control line
+keeps a provider phrase that the Flag entry avoids, so the test fails with an empty glossary.
 """
 import subprocess
 import sys
