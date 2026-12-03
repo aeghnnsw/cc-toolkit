@@ -505,8 +505,9 @@ class RecordTests(HookCase):
         """Issue #672: a Codex hook has no T3CODE_THREAD_ID. Its payload's session_id is the CODEX_SESSION_ID of
         the thread's shell commands, which the step script lists for the owner."""
         start = f'python3 "{STEP_SCRIPT}" start'
-        listed, other = {"thread": OWNER_THREAD, "ids": ["codex-0", SESSION]}, {"thread": OWNER_THREAD, "ids": ["codex-0"]}
-        for sessions, recorded in ((listed, True), (other, False), ({"thread": OWNER_THREAD, "ids": []}, False)):
+        listed = {"thread": OWNER_THREAD, "ids": ["codex-0", SESSION]}
+        other = {"thread": OWNER_THREAD, "ids": ["codex-0"]}
+        for sessions, recorded in ((listed, True), (other, False)):
             write_lead_state(self.main, OWNER_THREAD, sessions=sessions)
             with self.subTest(sessions=sessions):
                 self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""},
@@ -520,14 +521,18 @@ class RecordTests(HookCase):
             with self.subTest(host=host):
                 self.assert_records(host, shell_payload(host, start, self.main), {"T3CODE_THREAD_ID": ""})
         # The check fails closed: a list that the hook cannot use records the session. An older script's takeover
-        # keeps the list of the earlier owner.
+        # keeps the list of the earlier owner, and an empty list does not tell Claude Code from a Codex shell without
+        # CODEX_SESSION_ID.
         for sessions in ({"thread": WORKER_THREAD, "ids": ["codex-0"]}, {"thread": OWNER_THREAD, "ids": "codex-0"},
+                         {"thread": OWNER_THREAD, "ids": []},
                          {"thread": OWNER_THREAD}, {"thread": OWNER_THREAD, "ids": ["codex-0", 1]},
                          {"thread": OWNER_THREAD, "ids": [""]}, ["codex-0"], "codex-0", False):
             write_lead_state(self.main, OWNER_THREAD, sessions=sessions)
             with self.subTest(sessions=sessions):
                 self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""})
         write_lead_state(self.main, None, sessions=other)
+        self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""})
+        write_lead_state(self.main, f" {OWNER_THREAD} ", sessions={"thread": f" {OWNER_THREAD} ", "ids": ["codex-0"]})
         self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""})
         write_lead_state(self.main, OWNER_THREAD, sessions=other).write_text("{not json", encoding="utf-8")
         self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""})
@@ -1465,7 +1470,8 @@ class UnmarkTests(HookCase):
         write_lead_state(self.main, OWNER_THREAD, sessions={"thread": OWNER_THREAD, "ids": ["codex-0", SESSION]})
         unmark("codex", "lists this Codex session as its owner's")
         # The check fails closed: each lead state of the repository must list its owner's sessions.
-        for sessions in (None, {"thread": WORKER_THREAD, "ids": ["codex-0"]}, {"thread": OWNER_THREAD, "ids": "x"}):
+        for sessions in (None, {"thread": WORKER_THREAD, "ids": ["codex-0"]}, {"thread": OWNER_THREAD, "ids": "x"},
+                         {"thread": OWNER_THREAD, "ids": []}):
             write_lead_state(self.main, OWNER_THREAD, sessions=sessions)
             with self.subTest(sessions=sessions):
                 unmark("codex", "lists no Codex session of its owner")
@@ -1475,7 +1481,7 @@ class UnmarkTests(HookCase):
         second = write_lead_state(self.dev, LEAD_THREAD, "20261203-lead-two")
         self.addCleanup(shutil.rmtree, second.parents[1], True)
         unmark("codex", f"the lead state {second.parent} lists no Codex session of its owner")
-        write_lead_state(self.dev, LEAD_THREAD, "20261203-lead-two", {"thread": LEAD_THREAD, "ids": []})
+        write_lead_state(self.dev, LEAD_THREAD, "20261203-lead-two", {"thread": LEAD_THREAD, "ids": ["codex-9"]})
         unmark("codex")
 
     def test_an_unmark_in_another_folder_keeps_the_record(self):

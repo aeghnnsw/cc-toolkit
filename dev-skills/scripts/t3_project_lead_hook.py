@@ -32,10 +32,11 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   `CODEX_SESSION_ID`, whose value is the hook payload's `session_id`. So the
   step script lists the owner's Codex sessions in the lead state
   (`owner_sessions`), and without `T3CODE_THREAD_ID`, a Codex hook records
-  a `start` only of a listed session. A lead state without such a list of
-  its current owner, as from an older script, records any session, as
-  before. The owner's first `start` in a new Codex session adds the session
-  and asks for one more `start`, which records it.
+  a `start` only of a listed session. The hook uses only a list of at least
+  one session of the current owner. A lead state without one, as from an
+  older script or a lead that ran no step in Codex, records any session, as
+  before. The owner's `start` in Codex adds its session, and asks for one
+  more `start` when the hook has no record of the session (`has_record`).
 - Unmark (issue #612): in a recorded session, `python3 <script> unmark`
   removes the record before the script runs, only when the hook can tell
   that the thread is not the lead: `unmark_refusal` of the step script finds
@@ -363,6 +364,13 @@ def session_id(payload, host):
     return value
 
 
+def has_record(session):
+    """Return whether the state folder holds a record of `session`; t3_project_lead.py calls it for the session
+    check of the owner's start in Codex (#672)."""
+    session = session_id({"session_id": session}, CODEX)
+    return session is not None and os.path.isfile(os.path.join(state_dir(), session))
+
+
 def state_dir():
     folder = os.environ.get("T3_PROJECT_LEAD_STATE_DIR")
     if folder:
@@ -473,7 +481,7 @@ def start_run(payload, host, folder, session):
     for words, cwd in start_commands(arguments, SHELL_TOOLS[name], payload_cwd(payload)):
         if (len(words) >= 3 and None not in words and words[0] in ("python3", "python")
                 and is_record_step(words[2:]) and step_script(words, cwd)
-                and (words[2] != "start" or owns_lead(cwd, host, session))):
+                and (words[2] != "start" or owns_lead(cwd, session, host))):
             write_record(folder, session)
             return
 
@@ -511,15 +519,16 @@ def is_record_step(words):
     return step in ("start", "takeover") and not rest
 
 
-def owns_lead(cwd, host, session):
+def owns_lead(cwd, session, host):
     """Return whether a `start` in `cwd` records the session (#612): T3CODE_THREAD_ID of the hook owns the
     lead state in the Git working tree of `cwd`. A Codex hook has no T3CODE_THREAD_ID (#672); there the lead
     state's list of owner sessions must hold the payload's session ID.
 
     A working tree without a lead state gives False, so a worker in its own worktree is no lead. The
     check fails closed: when a lead state may be there and the hook cannot tell its owner, as without an
-    absolute cwd, or without T3CODE_THREAD_ID and a list of owner sessions that a Codex hook can use, or with a
-    lead state that it cannot read or that has no owner, the result is True.
+    absolute cwd, or without T3CODE_THREAD_ID and a list of owner sessions that a Codex hook can use
+    (owner_session_ids of the step script), or with a lead state that it cannot read or that has no owner, the
+    result is True.
     """
     if cwd is None:
         return True
@@ -529,7 +538,7 @@ def owns_lead(cwd, host, session):
         if folder is None:
             return False
         state = lead.load(folder)
-        owner, thread, sessions = state.get("owner"), lead.current_thread(), lead.owner_sessions(state)
+        owner, thread, sessions = state.get("owner"), lead.current_thread(), lead.owner_session_ids(state)
     except Exception:
         return True
     if not isinstance(owner, str) or not owner.strip():

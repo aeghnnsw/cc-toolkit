@@ -23,9 +23,10 @@ takeover due line once, and appends that to events.jsonl. A Codex hook has no
 `T3CODE_THREAD_ID`, but a Codex shell command has `CODEX_SESSION_ID`, the
 `session_id` of the hook payload (issue #672). So `init`, `takeover`, and the
 owner's `start` list the owner's Codex sessions in `owner_sessions`, the
-newest 10, for the t3-project-lead hook. When the owner's `start` adds a
-session to a list that did not hold it, it prints the session check line,
-which asks for one more `start`. When `start` finds no lead state in its own
+newest 10, for the t3-project-lead hook; without `CODEX_SESSION_ID` they
+write no list. When the hook has no record of the owner's Codex session,
+`start` prints the session check line, which asks for one more `start`.
+When `start` finds no lead state in its own
 working tree, it lists the lead states of the other worktrees, read-only.
 
 With no lead state in any worktree, `start` tells a new lead to run `init` at
@@ -613,14 +614,17 @@ HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start 
               "each turn: unless an item waits for it, add one with wait. In Codex, the user trusts the changed "
               "dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin update, the user "
               "restarts this session.")
-# What the owner's start prints when the lead state did not list its Codex session (#672).
-SESSION_CHECK = ("Session check: the lead state did not list this Codex session, so the t3-project-lead hook may not "
-                 "have recorded it as the lead. The lead state lists it now: run start again as one simple command.")
+# What the owner's start in Codex prints when the t3-project-lead hook has no record of its session (#672).
+SESSION_CHECK = ("Session check: the t3-project-lead hook has no record of this Codex session, so it does not hold this "
+                 "session to lead actions. The lead state lists the session now. Run start again as one simple "
+                 "command. When this line comes again, the hook cannot record this session: unless an item waits for "
+                 "it, add one with wait.")
 DISCOVERY_TASK = "discover"
 STATE_FILE = "state.json"
 EVENTS_FILE = "events.jsonl"
 LOCK_FILE = ".lock"
-# Schema 1 gained the optional fields "owner" and "takeover_due" in #544, so older code still reads it.
+# Schema 1 gained the optional fields "owner" and "takeover_due" in #544, and "owner_sessions" in #672, so older
+# code still reads it.
 SCHEMA = 1
 THREAD_VARIABLE = "T3CODE_THREAD_ID"
 # Codex sets it for shell commands; its hook payload's session_id has the same value (#672).
@@ -926,23 +930,29 @@ def current_session() -> str:
     return os.environ.get(SESSION_VARIABLE, "").strip()
 
 
-def owner_sessions(state: dict) -> list[str] | None:
-    """Return the Codex session IDs that the lead state lists for its owner thread (#672), or None when it lists
-    none that a hook can use: no field, as from an older script; the list of another thread, as after a takeover
-    of an older script; or another form."""
+def owner_session_ids(state: dict) -> list[str] | None:
+    """Return the Codex session IDs that the lead state lists for its owner thread (#672), or None when the hook
+    cannot use the list. Only one form counts: an owner without white space around it, and the field
+    owner_sessions {"thread": <the owner>, "ids": [<ID>, ...]} with at least one ID, each a non-empty string. No
+    field, as from an older script or a lead that ran no step in Codex, the list of another thread, as after a
+    takeover of an older script, and each other form give None."""
     field, owner = state.get("owner_sessions"), state.get("owner")
-    if not isinstance(field, dict) or not isinstance(owner, str) or not owner or field.get("thread") != owner:
+    if (not isinstance(field, dict) or not isinstance(owner, str) or not owner or owner != owner.strip()
+            or field.get("thread") != owner):
         return None
     ids = field.get("ids")
-    if not isinstance(ids, list) or not all(isinstance(value, str) and value for value in ids):
+    if not isinstance(ids, list) or not ids or not all(isinstance(value, str) and value for value in ids):
         return None
     return ids
 
 
-def first_owner_sessions(owner: str) -> dict:
-    """Return the owner sessions of a new owner: the session of this shell command, if any (#672)."""
-    session = current_session()
-    return {"thread": owner, "ids": [session] if session else []}
+def set_owner_sessions(state: dict, owner: str, ids: list[str]) -> None:
+    """Set the owner sessions of the lead state to the newest of `ids` (#672). Without an ID, remove the field: an
+    empty list would not tell a lead outside Codex from a Codex shell without CODEX_SESSION_ID."""
+    if ids:
+        state["owner_sessions"] = {"thread": owner, "ids": ids[-OWNER_SESSION_LIMIT:]}
+    else:
+        state.pop("owner_sessions", None)
 
 
 def require_thread(command: str) -> str:
@@ -1164,9 +1174,10 @@ def cmd_init(args) -> str:
         with open(os.path.join(folder, ".gitignore"), "w", encoding="utf-8") as handle:
             handle.write("*\n")
     time = utc_now()
-    state = {"schema": SCHEMA, "slug": slug, "created": time, "owner": owner,
-             "owner_sessions": first_owner_sessions(owner), "outcome": None, "criteria": None, "tasks": [],
-             "items": [], "next_item": 1, "decisions": [], "next_decision": 1}
+    state = {"schema": SCHEMA, "slug": slug, "created": time, "owner": owner, "outcome": None,
+             "criteria": None, "tasks": [], "items": [], "next_item": 1, "decisions": [], "next_decision": 1}
+    session = current_session()
+    set_owner_sessions(state, owner, [session] if session else [])
     save(folder, state)
     append_event(folder, {"time": time, "command": "init", "slug": slug, "owner": owner})
     return "\n".join(([ignore_line] if ignore_line else []) + [f"Lead state created: {folder}"])
@@ -1181,7 +1192,8 @@ def cmd_takeover(args) -> str:
         if old == thread:
             return "This thread already owns the lead state; nothing changed."
         state["owner"] = thread
-        state["owner_sessions"] = first_owner_sessions(thread)
+        session = current_session()
+        set_owner_sessions(state, thread, [session] if session else [])
         # The takeover mark: the first start of the new owner prints the takeover due line.
         state["takeover_due"] = True
         time = utc_now()
@@ -1207,12 +1219,12 @@ def unmark_refusal(top: str, thread: str, session: str | None = None) -> str | N
     try:
         trees = [top] if outside_work_trees(top) else worktree_tops(top)
         states = {folder: load(folder) for tree in trees for folder in lead_folders(tree)}
-        owners = {folder: (state.get("owner"), owner_sessions(state)) for folder, state in states.items()}
+        leads = {folder: (state.get("owner"), owner_session_ids(state)) for folder, state in states.items()}
     except (OSError, ValueError, AttributeError, Refused, planning_folder.Failed) as error:
         return f"cannot read the lead states: {error}"
-    if not owners:
+    if not leads:
         return "no worktree of this repository holds a lead state, as after finish"
-    for folder, (owner, sessions) in owners.items():
+    for folder, (owner, sessions) in leads.items():
         if not isinstance(owner, str) or not owner.strip():
             return f"the lead state {folder} has no owner"
         if thread and owner.strip() == thread:
@@ -2492,12 +2504,16 @@ def print_step(name: str, steps: bool = False) -> None:
     if name == "start":
         print()
         print(version_line())
+        owner = state is not None and current_thread() == state.get("owner")
         # Each thread takes the stamp of its own call, so that no stamp is left for a later start; only the owner
         # prints the line.
-        if state is not None and not take_hook_stamp(folder) and current_thread() == state.get("owner"):
+        if state is not None and not take_hook_stamp(folder) and owner:
             print(HOOK_CHECK)
-        if state is not None and current_thread() == state.get("owner") and add_owner_session(folder, state):
-            print(SESSION_CHECK)
+        session = current_session()
+        if owner and session:
+            add_owner_session(folder, state, session)
+            if not hook_recorded(session):
+                print(SESSION_CHECK)
     if state is None:
         if name == "start":
             print("\n".join(lookup_lines(top)))
@@ -2506,30 +2522,36 @@ def print_step(name: str, steps: bool = False) -> None:
     if name != "start":
         print()
     print("\n".join(lines[name](state, folder)))
-    if name == "start" and current_thread() == state.get("owner"):
+    if name == "start" and owner:
         record_start(folder, state, full)
 
 
-def add_owner_session(folder: str, state: dict) -> bool:
-    """Add the Codex session of the owner's start to the owner sessions of the lead state (#672), and give the
-    lead state a list that a hook can use when it has none. Return whether the lead state had such a list without
-    this session: then the hook may not have recorded the session at this start. A failed write returns False;
-    the next start tries again."""
-    session, owner = current_session(), state.get("owner")
-    ids = owner_sessions(state)
-    if not isinstance(owner, str) or not owner or (ids is not None and (not session or session in ids)):
-        return False
+def add_owner_session(folder: str, state: dict, session: str) -> None:
+    """Add Codex session `session` of the owner's start to the owner sessions of the lead state (#672). A list
+    that the hook cannot use becomes a list of this session. A failed write changes nothing; the next start tries
+    again."""
+    owner = state.get("owner")
+    if session in (owner_session_ids(state) or []):
+        return
     with contextlib.suppress(OSError, ValueError, Refused), locked(folder):
         state = load(folder)
-        ids = owner_sessions(state)
-        if state.get("owner") != owner or (ids is not None and (not session or session in ids)):
-            return False
-        new = (ids or []) + ([session] if session else [])
-        state["owner_sessions"] = {"thread": owner, "ids": new[-OWNER_SESSION_LIMIT:]}
+        ids = owner_session_ids(state) or []
+        if state.get("owner") != owner or session in ids:
+            return
+        set_owner_sessions(state, owner, [*ids, session])
         save(folder, state)
-        append_event(folder, {"time": utc_now(), "command": "start", "owner_session": session or None})
-        return ids is not None
-    return False
+        append_event(folder, {"time": utc_now(), "command": "start", "owner_session": session})
+
+
+def hook_recorded(session: str) -> bool:
+    """Return whether the t3-project-lead hook, this script's sibling, holds a record of Codex session `session`
+    (#672). A check that fails gives True: the hook check line covers a hook that does not run."""
+    try:
+        import t3_project_lead_hook
+
+        return t3_project_lead_hook.has_record(session)
+    except Exception:
+        return True
 
 
 def record_start(folder: str, state: dict, full: bool) -> None:
