@@ -89,6 +89,11 @@ HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start 
               "each turn: unless an item waits for it, add one with wait. In Codex, the user trusts the changed "
               "dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin update, the user "
               "restarts this session.")
+# What the owner's start in Codex prints when the t3-project-lead hook has no record of its session (#672).
+SESSION_CHECK = ("Session check: the t3-project-lead hook has no record of this Codex session, so it does not hold "
+                 "this session to lead actions. The lead state lists the session now. Run start again as one simple "
+                 "command. When this line comes again, the hook cannot record this session: unless an item waits for "
+                 "it, add one with wait.")
 # The due line of a finished lead names the report rule for decisions first (#567).
 FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that only the user can make "
                "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
@@ -189,17 +194,22 @@ class LeadStateTests(unittest.TestCase):
         (self.repo / "sub").mkdir(parents=True)
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CEILING_DIRECTORIES=str(self.tmp),
-                        T3CODE_THREAD_ID=OWNER)
+                        T3CODE_THREAD_ID=OWNER, T3_PROJECT_LEAD_STATE_DIR=str(self.tmp / "sessions"))
         subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
 
     def run_lead(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER,
-                 path: str | None = None, process: bool = False) -> subprocess.CompletedProcess[str]:
-        """Run the script in the T3 thread `thread`; None runs it without T3CODE_THREAD_ID. `path`
+                 path: str | None = None, process: bool = False,
+                 session: str | None = None) -> subprocess.CompletedProcess[str]:
+        """Run the script in the T3 thread `thread`; None runs it without T3CODE_THREAD_ID. `session` sets
+        CODEX_SESSION_ID, as in a Codex shell command (#672); None runs it without, as in Claude Code. `path`
         replaces PATH. The script's `main()` runs in this process, with the environment and the folder
         of a process (#568); `process` runs the script as a process instead."""
-        env = {key: value for key, value in self.env.items() if key != "T3CODE_THREAD_ID"}
+        env = {key: value for key, value in self.env.items()
+               if key not in ("T3CODE_THREAD_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID")}
         if thread is not None:
             env["T3CODE_THREAD_ID"] = thread
+        if session is not None:
+            env["CODEX_SESSION_ID"] = session
         if path is not None:
             env["PATH"] = path
         if process:
@@ -225,8 +235,8 @@ class LeadStateTests(unittest.TestCase):
             os.chdir(folder)
         return subprocess.CompletedProcess([str(SCRIPT), *args], code, stdout.getvalue(), stderr.getvalue())
 
-    def ok(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER) -> str:
-        result = self.run_lead(*args, cwd=cwd, thread=thread)
+    def ok(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER, session: str | None = None) -> str:
+        result = self.run_lead(*args, cwd=cwd, thread=thread, session=session)
         self.assertEqual(result.returncode, 0, f"{args}: {result.stderr}")
         return result.stdout
 
@@ -462,6 +472,71 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn(f"Lead state taken over: owner {OWNER}, was none.", self.ok("takeover"))
         self.assertIsNone(self.events()[-1]["old_owner"])
         self.ok("outcome", "Ship it.")
+
+    def test_init_and_takeover_list_the_codex_session_of_the_owner(self) -> None:
+        # Issue #672: a Codex hook has no T3CODE_THREAD_ID, but its payload's session_id is the CODEX_SESSION_ID of
+        # the thread's shell commands. So the lead state lists the owner's Codex sessions for the hook.
+        self.ok("init", "demo", session="codex-1")
+        self.assertEqual(json.loads(self.state_text())["owner_sessions"], {"thread": OWNER, "ids": ["codex-1"]})
+        self.ok("takeover", thread=OTHER, session="codex-2")
+        self.assertEqual(json.loads(self.state_text())["owner_sessions"], {"thread": OTHER, "ids": ["codex-2"]})
+        # Without CODEX_SESSION_ID, as in Claude Code, the new owner has no list: an empty one would not tell a lead
+        # outside Codex from a Codex shell without the variable.
+        self.ok("takeover")
+        self.assertNotIn("owner_sessions", json.loads(self.state_text()))
+        other = self.worktree("b")
+        self.ok("init", "second", "--also", cwd=other)
+        state = json.loads((next((other / ".scratch").glob("*-lead-*")) / "state.json").read_text(encoding="utf-8"))
+        self.assertNotIn("owner_sessions", state)
+
+    def test_the_owners_start_in_codex_lists_its_session_and_checks_the_hook_record(self) -> None:
+        # Issue #672: a thread gets a new Codex session after a change of Codex instance or a fresh-context send. The
+        # hook did not record it, so the owner's start lists it and asks for one more start.
+        records = Path(self.env["T3_PROJECT_LEAD_STATE_DIR"])
+        records.mkdir()
+
+        def sessions() -> dict | None:
+            return json.loads(self.state_text()).get("owner_sessions")
+
+        self.ok("init", "demo", session="codex-1")
+        (records / "codex-1").touch()
+        self.ok("start", session="codex-1")  # The owner's first start records that it saw the lead steps.
+        for thread, session in ((OWNER, "codex-1"), (OWNER, None), (OTHER, "codex-9"), (OTHER, None)):
+            with self.subTest(thread=thread, session=session):
+                before = (self.state_text(), self.events())
+                self.assertNotIn(SESSION_CHECK, self.ok("start", thread=thread, session=session))
+                self.assertEqual((self.state_text(), self.events()), before)
+        output = self.ok("start", session="codex-2")
+        self.assertIn(SESSION_CHECK, output.splitlines())
+        self.assertLess(output.index(SESSION_CHECK), output.index("\nLead state: demo, "))
+        self.assertEqual(sessions(), {"thread": OWNER, "ids": ["codex-1", "codex-2"]})
+        self.assertEqual({key: self.events()[-1][key] for key in ("command", "owner_session")},
+                         {"command": "start", "owner_session": "codex-2"})
+        # Without a hook record, as when the hook's session ID is another one, the line comes again; with one, not.
+        before = (self.state_text(), self.events())
+        self.assertIn(SESSION_CHECK, self.ok("start", session="codex-2"))
+        self.assertEqual((self.state_text(), self.events()), before)
+        (records / "codex-2").touch()
+        self.assertNotIn(SESSION_CHECK, self.ok("start", session="codex-2"))
+        # The list keeps the newest 10 sessions.
+        for number in range(3, 13):
+            self.ok("start", session=f"codex-{number}")
+        self.assertEqual(sessions()["ids"], [f"codex-{number}" for number in range(3, 13)])
+        # A list that the hook cannot use, as from an older script, becomes a list of the session. Without
+        # CODEX_SESSION_ID, start changes no list.
+        state = json.loads(self.state_text())
+        unusable = ({"thread": OTHER, "ids": ["codex-1"]}, {"thread": OWNER, "ids": []},
+                    {"thread": OWNER, "ids": "codex-1"})
+        for field in (None, *unusable):
+            for session in (None, "codex-20"):
+                with self.subTest(field=field, session=session):
+                    if field is None:
+                        state.pop("owner_sessions", None)
+                    else:
+                        state["owner_sessions"] = field
+                    (self.folder() / "state.json").write_text(json.dumps(state), encoding="utf-8")
+                    self.ok("start", session=session)
+                    self.assertEqual(sessions(), field if session is None else {"thread": OWNER, "ids": [session]})
 
     def git_status(self) -> str:
         return subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=self.repo,
