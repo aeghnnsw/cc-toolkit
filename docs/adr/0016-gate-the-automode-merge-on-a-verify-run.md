@@ -53,8 +53,10 @@ Decisions:
    folder outside every repository. The hook writes it when the session runs
    a command of the step script that ships beside the hook; a copy of the
    script elsewhere does not count. A run with an owner (a T3 thread) counts
-   only for a session of that thread. The hook deletes session records that
-   are older than 30 days.
+   only for a session of that thread. When a session has open runs in
+   several work trees, the hook uses the run of the work tree of the call,
+   and a merge that it cannot place blocks. The hook deletes session records
+   that are older than 30 days.
 2. **A reminder after a compaction or a resume.** For a recorded session
    with an open run, the hook adds one line of context: run `status` before
    the next step. The reminder blocks nothing.
@@ -65,40 +67,56 @@ Decisions:
    same object ID at the head as in one verify run. A file that did not
    differ from HEAD at the verify run counts with its object ID at that
    HEAD. So the gate also sees a change by the shell or by a rebase, and it
-   parses no transcript. It shows that the verify skill started on the
-   content, not that it passed.
+   parses no transcript. A symbolic link counts with its link text and a
+   submodule with its commit, as Git stores them. It shows that the verify
+   skill started on the content, not that it passed.
 4. **The project's verify skill.** It is a tracked
    `.claude/skills/verify/SKILL.md` at any folder depth, read at the default
-   branch. A personal skill does not count. Without one, the gate passes
-   with "no verify skill".
+   branch. A personal skill does not count: a typed `/verify` counts only
+   when Claude Code gives the project as its source, and a Skill tool call
+   counts only when no personal skill or command has the name `verify`. A
+   nested project skill, such as `apps/web:verify`, counts when its folder
+   has the skill. Without a project verify skill, the gate passes with "no
+   verify skill".
 5. **Gate modes in one tracked file.** `.dev-skills/automode-gates.json`
    sets the mode of each gate: `off`, `observe`, or `enforce`. The hook reads
    it at the default branch of origin, so a PR cannot change the gate of its
-   own merge. A missing file or key means observe, so each gate starts in
-   observe, also the gates of later slices. In observe mode, the hook allows
-   the merge, stores an observation, and tells the agent what enforce mode
-   would block.
+   own merge. Before it reads the file, the hook compares the local default
+   branch with origin; a local branch that differs blocks the merge until
+   `git fetch origin`. A missing file or key means observe, so each gate
+   starts in observe, also the gates of later slices. In observe mode, the
+   hook allows the merge, stores an observation, and tells the agent what
+   enforce mode would block.
 6. **The user merges a change of the gate settings file.** In a recorded
    session, the hook blocks a merge of a PR that changes the file, in every
    mode.
 7. **The hook reads a merge with an accept rule of exact forms, and fails
    closed.** It accepts `gh pr merge [<PR>] --match-head-commit <40-hex SHA>`
-   in plain words: the known options of `gh pr merge`, each as a word of its
-   own, the SHA as a literal after its option, no `GH_REPO` or `GH_HOST`, a
-   known folder (no `cd` before it), and origin as the repository. It accepts
-   the T3 merge tool with a 40-hex `expectedHeadSha`, an integer number or
-   none, origin or no repository, and no `stack`, `auto`, `environmentId`,
-   or other key. It allows the `gh` calls that cannot merge: `gh pr` with a
-   known subcommand other than `merge`, `gh api` reads, `gh api` writes that
-   name no merge and read no file, and the other known `gh` commands. Each
-   other call that may merge blocks in every mode: an unknown `gh` command
-   (an alias or an extension), a `gh` call through another command, a
-   command that the hook cannot read as plain words and that names `gh` in a
-   form that may merge, and a `gh` word that the hook finds in no command,
-   such as after `exec`. A head that the local repository lacks, a default
-   branch, a gate settings file, or a session record that the hook cannot
-   read, and an error of the hook, also block. The block names the reason
-   and the next step. The agent has no override for a blocked merge.
+   in plain words: the known options of `gh pr merge` other than `--auto`,
+   each as a word of its own, the SHA as a literal after its option, no
+   `GH_REPO` or `GH_HOST`, a known folder (no `cd` before it), and origin as
+   the repository. It accepts the T3 merge tool with a 40-hex
+   `expectedHeadSha`, an integer number or none, origin or no repository,
+   and no `stack`, `auto`, `environmentId`, or other key. It allows the `gh`
+   calls that cannot merge: `gh pr` with a known subcommand other than
+   `merge`, `gh api` reads, `gh api` writes that name no merge or merge
+   queue entry (also in percent-encoding) and read no file, and the other
+   known `gh` commands. The words of a data command, such as `echo`, `grep`,
+   or `git commit -m`, and the body of a here-document with a quoted
+   delimiter that such a command or a safe `gh` call gets, are data when no
+   pipe, shell, or interpreter of the call can run them. Each other call
+   that may merge blocks in every mode: an unknown `gh` command (an alias or
+   an extension), `gh extension exec`, a `gh` call through another command
+   that is not a complete safe call, a `gh` call that takes words from its
+   input (as through `xargs`), a shell or an interpreter that runs code from
+   its input in a call that names `gh`, a word of another command that names
+   `gh` in a form that may merge, a command that the hook cannot read as
+   plain words and that names `gh` in a form that may merge, and a `gh` word
+   that the hook finds in no command, such as after `exec` or in a comment.
+   A head that the local repository lacks, a default branch, a gate settings
+   file, a session record, or a state folder that the hook cannot read, and
+   an error of the hook, also block. The block names the reason and the next
+   step. The agent has no override for a blocked merge.
 8. **Claude Code only.** Codex and Antigravity get no automode hook. Their
    `status` says "Verify: not checked", because no session of the run has a
    session record. Antigravity stays off until
@@ -140,12 +158,22 @@ Decisions:
   hook checks nothing, as with the lead hook.
 - In a recorded session, a merge that the hook cannot read blocks also when
   the verify gate is off, because the settings file rule needs the head.
-- The accept rule also blocks some calls that do not merge, such as a commit
-  message that names `gh` and a merge in a recorded session. The agent then
-  writes the text to a file.
+- The accept rule also blocks some calls that do not merge in a recorded
+  session: text that names `gh` and a merge in a command that the hook
+  cannot read as plain words, and a `gh` word in a shell comment, such as
+  `ls # check gh later`. The block of a comment is intended: the hook does
+  not tell a comment from a word that bash runs. The block says that the
+  call may merge, and the agent then writes the text to a file and gives
+  the file, as in `git commit -F <file>`.
 - The gates stop a mistaken agent, not a hostile one (ADR 0015). A command
   that the hook cannot read as plain words and that builds the word `gh`
-  inside a substitution passes.
+  inside a substitution passes, and so does a file that a command runs.
+- The hook reads no GitHub state. The settings file rule and the verify
+  gate compare the PR head with the default branch, not with the base of
+  the PR, so a PR to another branch can pass or block in error; the modes
+  still come from the default branch. On a base branch with a merge queue,
+  `gh pr merge` turns on auto-merge while checks are pending, and a later
+  push can merge content that the hook did not check.
 - A rebase that changes a file other than docs and tests needs a new verify
   run before the merge.
 - The later slices (the merge-permit gate, and the gates for `git commit`,

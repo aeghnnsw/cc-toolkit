@@ -393,7 +393,7 @@ def view_lines(folder: str, state: dict) -> list[str]:
         lines.append(line + "; GitHub: " + (ticket_text(facts[ticket["number"]]) if facts
                                             else f"cannot read ({error})"))
     current, following = position(state, facts, error)
-    return lines + gate_lines(state) + [f"Current: {current}", f"Next: {following}"]
+    return lines + gate_lines(state, facts) + [f"Current: {current}", f"Next: {following}"]
 
 
 # Gates (#754). The automode hook, a Claude Code hook, records each session that runs
@@ -417,11 +417,11 @@ def short(paths: list[str], count: int = 5) -> str:
     return text + (f", and {len(paths) - count} more" if len(paths) > count else "")
 
 
-def gate_git(top: str, *args: str) -> str:
+def gate_git(top: str, *args: str, stdin: str | None = None) -> str:
     """Return the output of a git command in top, with literal paths; raise phase_gate.CannotDecide when git fails."""
     try:
         result = subprocess.run(["git", "--no-optional-locks", "--literal-pathspecs", *args], cwd=top,
-                                capture_output=True, text=True, timeout=60)
+                                input=stdin, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise phase_gate.CannotDecide(f"git {args[0]} failed: {error}") from None
     if result.returncode:
@@ -526,7 +526,8 @@ def object_ids(top: str, commit: str, paths: list[str]) -> dict[str, str]:
 def worktree_changes(top: str) -> dict[str, str]:
     """Return each file of the work tree that differs from HEAD, with the object ID of its content.
 
-    The value is "deleted" for a deleted file, and "folder" for a folder, such as a changed submodule.
+    The value is "deleted" for a deleted file, the text of a symbolic link as Git stores it, the HEAD
+    commit of a submodule with no change of its own, and "folder" for another folder.
     """
     entries = gate_git(top, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames",
                        "--ignore-submodules=none").split("\0")
@@ -537,8 +538,10 @@ def worktree_changes(top: str) -> dict[str, str]:
         if not path:
             continue
         full = os.path.join(top, path)
-        if os.path.isdir(full) and not os.path.islink(full):
-            changes[path] = "folder"
+        if os.path.islink(full):
+            changes[path] = gate_git(top, "hash-object", "--stdin", stdin=os.readlink(full)).strip()
+        elif os.path.isdir(full):
+            changes[path] = submodule_head(full)
         elif os.path.lexists(full):
             files.append(path)
         else:
@@ -546,6 +549,17 @@ def worktree_changes(top: str) -> dict[str, str]:
     if files:
         changes.update(zip(files, gate_git(top, "hash-object", "--", *files).split()))
     return changes
+
+
+def submodule_head(folder: str) -> str:
+    """Return the HEAD commit of a submodule with no change of its own, as its tree entry stores it, or "folder"."""
+    try:
+        if not os.path.exists(os.path.join(folder, ".git")) or gate_git(
+                folder, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none").strip():
+            return "folder"
+        return gate_git(folder, "rev-parse", "HEAD").strip()
+    except phase_gate.CannotDecide:
+        return "folder"
 
 
 def verify_run(top: str, session: str) -> dict:
@@ -592,37 +606,46 @@ def verify_check(top: str, default: str, head: str, state: dict) -> tuple[bool, 
                    + short([path for path in code if last[path] != want[path]]))
 
 
-def gate_tree(state: dict) -> str:
-    """Return the work tree that status checks: the work tree of the ticket in progress, or the current one."""
+def gate_tree(state: dict, facts: dict[int, dict] | None) -> str:
+    """Return the work tree that status checks: the work tree of the ticket in progress, or the current one.
+
+    As in position, a ticket that GitHub reports as done is not in progress.
+    """
     for ticket in state["tickets"]:
+        if facts is not None and ticket["number"] in facts and done(facts[ticket["number"]]):
+            continue
         if ticket.get("state") == IMPLEMENTING and os.path.isdir(ticket.get("worktree") or ""):
             return ticket["worktree"]
     return os.getcwd()
 
 
 def merge_check_line(check: dict) -> str:
+    if check.get("gate") == "read":
+        return f"Blocked call at {check.get('time')}: {check.get('text')}"
     pr = check.get("pr")
     return (f"Merge check at {check.get('time')}: PR {('#' + str(pr)) if pr else '(of the branch)'} at "
             f"{check.get('head') or '(unknown head)'}: {check.get('decision')} ({check.get('gate')}): "
             f"{check.get('text')}")
 
 
-def gate_lines(state: dict) -> list[str]:
+def gate_lines(state: dict, facts: dict[int, dict] | None) -> list[str]:
     """Return the gates part of the view: the modes, the hook sessions, the Verify: line, and the checks."""
     sessions, runs = records(state, "sessions"), records(state, "verify_runs")
     checks = [merge_check_line(check) for check in records(state, "merge_checks")]
     hook = (f"Hook: {len(sessions)} session record(s) of the Claude Code hook, the last at "
             f"{sessions[-1].get('time')}" if sessions else "Hook: no session record of the Claude Code hook")
+    not_checked = ("Verify: not checked (no session of this run has a session record of the Claude Code hook; "
+                   "the gate runs only in Claude Code)")
     try:
-        top = working_tree(gate_tree(state))
+        top = working_tree(gate_tree(state, facts))
         default = phase_gate.default_ref(top)
         modes, source = gate_modes(top, default)
     except (Refused, phase_gate.CannotDecide) as error:
-        return [f"Gates: cannot decide: {error}", hook, f"Verify: cannot decide: {error}"] + checks
+        return [f"Gates: cannot decide: {error}", hook,
+                not_checked if not sessions else f"Verify: cannot decide: {error}"] + checks
     lines = [f"Gates: verify {modes['verify']} ({source})", hook]
     if not sessions:
-        lines.append("Verify: not checked (no session of this run has a session record of the Claude Code "
-                     "hook; the gate runs only in Claude Code)")
+        lines.append(not_checked)
     elif modes["verify"] == "off":
         lines.append("Verify: off")
     else:

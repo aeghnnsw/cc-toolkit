@@ -10,45 +10,56 @@ session.
 - Session record: when a shell call (Bash or Monitor) runs
   `python3 <script> init|status|pass|ticket|finish ...`, and the script is this
   hook's sibling matt_automode.py, the hook records the session ID with the Git
-  working tree of the call. The record is a file named by the session ID in the
+  working tree of the call, and adds the session to the run state of each
+  open run of the record. The record is a file named by the session ID in the
   state folder: MATT_AUTOMODE_STATE_DIR, or
   ${XDG_STATE_HOME:-~/.local/state}/dev-skills/matt-automode/sessions. Claude
   Code keeps the session ID after a compaction and a resume, so the record
-  holds. The run state lists each session that the hook acted for. A run with
-  an owner (a T3 thread) counts only when T3CODE_THREAD_ID is that owner.
+  holds. A run with an owner (a T3 thread) counts only when T3CODE_THREAD_ID
+  is that owner. When the session has open runs in several work trees, the
+  hook uses the run of the work tree of the call.
 - Reminder: SessionStart with the source compact or resume adds one line of
   context: the run is open, and the agent runs `status` before the next step.
-- Verify run: when the verify skill starts, as a Skill tool call (PostToolUse)
-  or a typed /verify (UserPromptExpansion), the hook stores a verify run in
-  the run state: the time, HEAD, and the content of each file that differs
-  from HEAD.
+- Verify run: when the project's verify skill starts, the hook stores a verify
+  run in the run state: the time, HEAD, and the content of each file that
+  differs from HEAD. The skill starts as a typed /verify (UserPromptExpansion
+  with the source projectSettings) or as a Skill tool call (PostToolUse) when
+  no personal skill has the same name. A nested project skill, such as
+  `apps/web:verify`, counts when its folder has .claude/skills/verify/SKILL.md.
 - Merge check: the guarded command is a merge, as `gh pr merge` in a shell
-  call or the T3 merge tool. The hook reads the gate settings file
-  .dev-skills/automode-gates.json at the default branch of origin, in the work
-  tree of the merge. It blocks a merge of a PR that changes that file in every
-  mode: the user merges such a PR. In observe mode, a failed verify check
-  stores an observation and allows the merge; in enforce mode, it blocks the
-  merge. matt_automode.verify_check decides the verify gate. The hook stores
-  each merge check in the run state.
+  call or the T3 merge tool. The hook compares the default branch of origin
+  with origin, then reads the gate settings file
+  .dev-skills/automode-gates.json at that branch, in the work tree of the
+  merge. It blocks a merge of a PR that changes that file in every mode: the
+  user merges such a PR. In observe mode, a failed verify check stores an
+  observation and allows the merge; in enforce mode, it blocks the merge.
+  matt_automode.verify_check decides the verify gate. The hook stores each
+  merge check in the run state.
 - Accept rule: the hook reads a shell call that names gh with exact forms.
   It accepts `gh pr merge [<PR>] --match-head-commit <40-hex SHA>` with the
   known options of gh pr merge, each as a word of its own, the SHA as a
-  literal after the option, no GH_REPO or GH_HOST, a known folder (no cd
-  before it), and origin as the repository. It allows the gh calls that
-  cannot merge: `gh pr <subcommand>` with a known subcommand other than
+  literal after the option, no --auto, no GH_REPO or GH_HOST, a known folder
+  (no cd before it), and origin as the repository. It allows the gh calls
+  that cannot merge: `gh pr <subcommand>` with a known subcommand other than
   merge, `gh api` reads, `gh api` writes that name no merge and read no file,
   and the other gh commands, which must name no merge when they can run a
-  merge. It accepts the T3 merge tool with a 40-hex expectedHeadSha, an
-  integer number or none, origin or no repository, and no stack, auto,
-  environmentId, or other key.
+  merge. Text that a data command gets, such as `echo`, `grep`, or `git
+  commit -m`, and the body of a here-document with a quoted delimiter that a
+  data command or a safe gh call gets, is data. It accepts the T3 merge tool
+  with a 40-hex expectedHeadSha, an integer number or none, origin or no
+  repository, and no stack, auto, environmentId, or other key.
 - Fail closed: in a recorded session, the hook blocks each other call that
-  may merge, in every mode: an unknown gh command (an alias or an extension),
-  a gh call through another command, a command that the hook cannot read as
-  plain words and that names gh in a form that may merge, a gh word that the
-  hook finds in no command (after exec, in a comment, or in a redirect), a
-  head commit that the local repository lacks, a default branch, a gate
-  settings file, or a session record that it cannot read, and an error of
-  the hook. The agent cannot override a blocked merge.
+  may merge, in every mode: an unknown gh command (an alias or an
+  extension), `gh extension exec`, a gh call through another command that is
+  not a complete safe form, a gh call that takes words from its input (as
+  through xargs), a command that runs code from its input or from a word
+  that names gh, a command that the hook cannot read as plain words and that
+  names gh in a form that may merge, and a gh word that the hook finds in no
+  command (after exec, in a comment, or in a redirect). A head commit that
+  the local repository lacks, a default branch that differs from origin, a
+  default branch, a gate settings file, a session record, or a state folder
+  that it cannot read, and an error of the hook, also block. The agent cannot
+  override a block.
 
 A block exits 2 with the reason and the next step on stderr. An observation
 prints PreToolUse JSON with additionalContext and no permission decision.
@@ -68,14 +79,36 @@ RECORD_DAYS = 30
 SHELL_TOOLS = ("Bash", "Monitor")
 MERGE_TOOL = "mcp__t3-code__pull_request_merge"
 VERIFY = "verify"
+PROJECT_SOURCE = "projectSettings"
+SKILL_FILE = os.path.join(".claude", "skills", VERIFY, "SKILL.md")
+PERSONAL_SKILLS = (os.path.join("skills", VERIFY, "SKILL.md"), os.path.join("commands", VERIFY + ".md"))
 STEPS = frozenset({"init", "status", "pass", "ticket", "finish"})
 SHA = re.compile(r"[0-9a-f]{40}")
 QUOTES = str.maketrans("", "", "'\"\\")
 GH_NAME = re.compile(r"(?<![\w.-])gh(?![\w.-])")
 GH_CALL = re.compile(r"(?<![\w.-])gh[ \t]+([^\s;&|()`]+)(?:[ \t]+([^\s;&|()`]+))?")
-COMMAND_START = re.compile(r"(?:^|[;&|(`\n]|\$\()[ \t]*$")
-MERGE_WORD = re.compile(r"merge", re.IGNORECASE)
+TOKEN = re.compile(r"[\w.-]+")
+SEPARATORS = ";&|\n()`"
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# gh api documents these placeholders; the shell reads a brace with no comma as a plain word.
+PLACEHOLDER = re.compile(r"\{(owner|repo|branch)\}")
+HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\")")
+MERGE_WORD = re.compile(r"merge|enqueue", re.IGNORECASE)
+SHELLS = frozenset({"bash", "dash", "ksh", "sh", "zsh"})
 WRAPPER_SHELLS = frozenset({"bash", "sh", "zsh"})
+INTERPRETER = re.compile(r"python[\d.]*|node|perl|ruby|php")
+CODE_OPTIONS = frozenset({"-c", "-e", "-E", "-m", "-p", "-r", "--eval", "--print"})
+# Commands that add words from their input to the command that they run.
+APPENDERS = frozenset({"xargs", "parallel"})
+APPENDER_VALUES = frozenset({"-a", "-d", "-E", "-I", "-j", "-L", "-n", "-P", "-s"})
+CODE_RUNNERS = frozenset({".", "eval", "source"}) | APPENDERS
+CONTROL_WORDS = frozenset({"!", "{", "}", "if", "then", "elif", "else", "do", "while", "until", "time"})
+# Commands that read their words as data and run no other command, and Git subcommands that do so.
+DATA_COMMANDS = frozenset({":", "[", "cat", "cut", "echo", "egrep", "false", "fgrep", "grep", "head", "jq", "ls",
+                           "mkdir", "printf", "rg", "tail", "tee", "test", "touch", "true", "uniq", "wc"})
+GIT_DATA = frozenset({"add", "branch", "commit", "diff", "log", "ls-files", "notes", "rev-parse", "show", "status",
+                      "tag"})
+LOOKUPS = frozenset({"type", "whereis", "which"})
 # gh pr subcommands that cannot merge a PR.
 PR_SAFE = frozenset({"checkout", "checks", "close", "comment", "create", "diff", "edit", "list", "lock", "ready",
                      "reopen", "revert", "review", "status", "unlock", "update-branch", "view"})
@@ -84,11 +117,17 @@ NO_MERGE_TOPS = frozenset({"--help", "--version", "-h", "attestation", "auth", "
                            "completion", "config", "gist", "gpg-key", "help", "issue", "label", "org", "project",
                            "release", "ruleset", "search", "secret", "ssh-key", "status", "variable", "version"})
 RUN_TOPS = frozenset({"agent-task", "alias", "copilot", "extension", "preview", "repo", "run", "workflow"})
-KNOWN_TOPS = NO_MERGE_TOPS | RUN_TOPS | {"api", "pr"}
 MERGE_VALUES = frozenset({"--match-head-commit", "-R", "--repo", "-b", "--body", "-F", "--body-file", "-t",
                           "--subject", "-A", "--author-email"})
-MERGE_FLAGS = frozenset({"--admin", "--auto", "-d", "--delete-branch", "--disable-auto", "-m", "--merge", "-r",
-                         "--rebase", "-s", "--squash"})
+MERGE_FLAGS = frozenset({"--admin", "-d", "--delete-branch", "--disable-auto", "-m", "--merge", "-r", "--rebase",
+                         "-s", "--squash"})
+# The options of gh api: the short options that take a value, with their long names, and the others.
+API_SHORT = {"-F": "--field", "-H": "--header", "-q": "--jq", "-X": "--method", "-p": "--preview",
+             "-f": "--raw-field", "-t": "--template"}
+API_SHORT_FLAGS = frozenset({"-i", "-h"})
+API_VALUES = frozenset({"--cache", "--field", "--header", "--hostname", "--input", "--jq", "--method",
+                        "--preview", "--raw-field", "--template"})
+API_FLAGS = frozenset({"--help", "--include", "--paginate", "--silent", "--slurp", "--verbose"})
 GH_VARIABLES = ("GH_REPO", "GH_HOST")
 T3_KEYS = frozenset({"expectedHeadSha", "method", "number", "repository", "stack", "auto", "environmentId"})
 REPO_FORM = re.compile(r"(?:(?:https?://)?(?:www\.)?github\.com/)?([\w.-]+)/([\w.-]+?)(?:\.git)?/?", re.IGNORECASE)
@@ -99,6 +138,9 @@ ACCEPTED = ("The hook accepts `gh pr merge [<PR>] --match-head-commit <40-hex he
             "with the known options of gh pr merge, each as a word of its own, in the folder of the work tree, "
             "and the T3 merge tool with a 40-hex expectedHeadSha and no stack, auto, environmentId, or other "
             "repository.")
+WAY_OUT = ("if this call does not merge, write the text that names gh to a file and give the file, as in "
+           "`git commit -F <file>` or `gh pr create --body-file <file>`, or split the call into plain commands. "
+           "If it merges, use the form that the hook reads. " + ACCEPTED)
 
 
 class Unreadable(Exception):
@@ -152,6 +194,17 @@ def read_record(folder: str, session: str) -> dict | None:
     return record
 
 
+def record_exists(path: str) -> bool:
+    """Return whether a session record file exists; True when the hook cannot tell."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def write_record(folder: str, session: str, top: str) -> None:
     """Add top to the session record, and delete records older than RECORD_DAYS."""
     import json
@@ -182,13 +235,16 @@ def write_record(folder: str, session: str, top: str) -> None:
             pass
 
 
-def record_session(payload: dict, folder: str, session: str) -> None:
-    """Write the session record when the shell call runs a step of this hook's sibling step script."""
+def record_session(payload: dict, folder: str, session: str) -> bool:
+    """Write the session record when the shell call runs a step of this hook's sibling step script.
+
+    Return whether the call runs a step.
+    """
     import t3_project_lead_hook as lead
 
     command = shell_command(payload)
     if command is None:
-        return
+        return False
     script = os.path.realpath(sibling())
     for words, cwd in lead.command_list(command, payload_cwd(payload)) or []:
         if (len(words) >= 3 and None not in words[:3] and words[0] in ("python3", "python")
@@ -196,15 +252,17 @@ def record_session(payload: dict, folder: str, session: str) -> None:
             top = lead.git(cwd, "rev-parse", "--show-toplevel")
             if top:
                 write_record(folder, session, os.path.realpath(top))
-            return
+            return True
+    return False
 
 
-def owned_run(automode, record: dict, session: str) -> tuple[str, dict] | None:
-    """Return the planning folder and state of an open run of the record that the session owns.
+def owned_runs(automode, record: dict, session: str) -> list[tuple[str, dict, str]]:
+    """Return the planning folder, state, and work tree of each open run of the record that the session owns.
 
-    The hook adds the session to the run state when the run does not list it yet.
+    The hook adds the session to each run state that does not list it yet.
     """
     thread = os.environ.get(THREAD_VARIABLE, "").strip() or None
+    runs = []
     for top in record["tops"]:
         if not os.path.isdir(top):
             continue
@@ -217,8 +275,27 @@ def owned_run(automode, record: dict, session: str) -> tuple[str, dict] | None:
         if session not in [entry.get("session") for entry in automode.records(state, "sessions")]:
             state = automode.add_record(folder, "sessions", {"time": automode.utc_now(), "session": session,
                                                              "host": "claude", "tree": top})
-        return folder, state
-    return None
+        runs.append((folder, state, top))
+    return runs
+
+
+def runs_of(runs: list, top: str) -> list:
+    """Return the runs of the work tree top: the one run, or the runs whose tree or ticket work tree is top."""
+    if len(runs) == 1:
+        return runs
+    real = os.path.realpath(top)
+    return [run for run in runs
+            if real == os.path.realpath(run[2])
+            or real in {os.path.realpath(ticket["worktree"]) for ticket in run[1]["tickets"]
+                        if ticket.get("worktree")}]
+
+
+def call_runs(automode, runs: list, cwd: str | None) -> list:
+    """Return the runs of the work tree of cwd, or each run when the hook cannot tell."""
+    try:
+        return (runs_of(runs, automode.working_tree(cwd)) if cwd else []) or runs
+    except Exception:
+        return runs
 
 
 # Merge calls. A merge is (PR selector or None, pinned head SHA, folder of the merge).
@@ -228,11 +305,29 @@ def may_name_gh(command: str) -> bool:
     return bool(GH_NAME.search(command.translate(QUOTES))) or "$" in command or "`" in command
 
 
+def names_merge(text: str) -> bool:
+    """Return whether text names a merge, also with percent-encoded letters."""
+    from urllib.parse import unquote
+
+    for _ in range(3):
+        if MERGE_WORD.search(text):
+            return True
+        decoded = unquote(text)
+        if decoded == text:
+            return False
+        text = decoded
+    return bool(MERGE_WORD.search(text))
+
+
 def origin_slug(cwd: str) -> str | None:
+    """Return owner/name of the GitHub repository of origin, from its configured URL or its URL after rewrites."""
     import t3_project_lead_hook as lead
 
-    match = ORIGIN_FORM.fullmatch(lead.git(cwd, "remote", "get-url", "origin"))
-    return f"{match.group(1)}/{match.group(2)}".lower() if match else None
+    for url in (lead.git(cwd, "config", "--get", "remote.origin.url"), lead.git(cwd, "remote", "get-url", "origin")):
+        match = ORIGIN_FORM.fullmatch(url)
+        if match:
+            return f"{match.group(1)}/{match.group(2)}".lower()
+    return None
 
 
 def same_repository(value: str, cwd: str) -> bool:
@@ -242,33 +337,229 @@ def same_repository(value: str, cwd: str) -> bool:
     return bool(match) and slug is not None and f"{match.group(1)}/{match.group(2)}".lower() == slug
 
 
-def text_check(text: str) -> None:
-    """Raise Unreadable when text, which the hook reads as data or cannot parse, may hold a merge.
+def command_words(text: str) -> list[str]:
+    """Return the words of a piece of a command without quotes, after its control words and assignments."""
+    words = text.split()
+    while words and (words[0] in CONTROL_WORDS or ASSIGNMENT.match(words[0])):
+        words.pop(0)
+    return words
 
-    The text may hold a merge when it names gh and a merge, a `gh pr` call with
-    a subcommand that is not in PR_SAFE, a `gh api` call that reads a file, or,
-    at the start of a command, an unknown gh command.
+
+def data_command(words: list) -> bool:
+    """Return whether a command reads its words as data and runs no other command."""
+    name = os.path.basename(words[0]) if words and words[0] else None
+    if name == "rg":
+        return not any(word is None or word.startswith("--pre") for word in words)
+    if name == "git":
+        rest = list(words[1:])
+        while rest[:1] == ["--no-pager"] or rest[:1] == ["-C"] and len(rest) > 1:
+            rest = rest[1:] if rest[0] == "--no-pager" else rest[2:]
+        return bool(rest) and rest[0] in GIT_DATA
+    return name in DATA_COMMANDS or name in LOOKUPS
+
+
+def safe_gh(words: list) -> bool:
+    """Return whether gh words are a complete call that cannot merge, also when more words follow."""
+    top = words[1] if len(words) > 1 else None
+    return top in NO_MERGE_TOPS or top == "pr" and len(words) > 2 and words[2] in PR_SAFE
+
+
+def safe_command(words: list) -> bool:
+    """Return whether a command uses its input and its words as data: a data command or a safe gh call."""
+    if not words:
+        return False
+    return os.path.basename(words[0]) == "gh" and safe_gh(words) or data_command(words)
+
+
+def code_option(name: str, word: str | None) -> bool:
+    """Return whether a word is an option that gives a shell or an interpreter its code, such as -c."""
+    if word is None:
+        return False
+    if name in SHELLS:
+        return word[:1] == "-" and word[1:2] != "-" and "c" in word[1:]
+    return word in CODE_OPTIONS
+
+
+def stdin_runner(words: list) -> bool:
+    """Return whether a command is a shell or an interpreter that runs code from its input."""
+    name, args = os.path.basename(words[0]), words[1:]
+    if name not in SHELLS and not INTERPRETER.fullmatch(name):
+        return False
+    if "-" in args or name in SHELLS and "-s" in args:
+        return True
+    return not any(code_option(name, arg) for arg in args) and all(
+        arg is not None and arg.startswith("-") for arg in args)
+
+
+def code_runner(words: list) -> bool:
+    """Return whether a command is a shell, an interpreter, or a command that runs code, with any words."""
+    name = os.path.basename(words[0]) if words and words[0] else ""
+    return name in SHELLS or name in CODE_RUNNERS or bool(INTERPRETER.fullmatch(name))
+
+
+def data_reaches_code(commands: list, piped: bool) -> bool:
+    """Return whether the words of a data command can reach code: a pipe into a command that is not safe, or a
+    shell or an interpreter in the same call, which can run a file that a data command writes."""
+    return any(map(code_runner, commands)) or piped and not all(map(safe_command, commands))
+
+
+def runs_code(words: list) -> bool:
+    """Return whether a command of a text that the hook cannot read runs code that the hook cannot read.
+
+    It runs code from its input, or code that an expansion gives, as in `sh -c "$(...)"`.
+    """
+    name = os.path.basename(words[0])
+    if name in CODE_RUNNERS or stdin_runner(words):
+        return True
+    return (name in SHELLS or bool(INTERPRETER.fullmatch(name))) and any(
+        code_option(name, word) and "$" in following for word, following in zip(words[1:], words[2:]))
+
+
+def strip_heredocs(command: str) -> str:
+    """Return command without the body of each here-document that is data.
+
+    A body is data when its delimiter is quoted, so the shell expands nothing
+    in it, and a safe command gets it: a data command or a safe gh call, which
+    is not in a pipe. When the here-document is in a command substitution,
+    the command that gets the substitution must be safe too.
+    """
+    pieces, index = [], 0
+    while True:
+        match = HEREDOC.search(command, index)
+        if match is None:
+            break
+        line_end = command.find("\n", match.end())
+        if line_end < 0:
+            break
+        delimiter, tabs = match.group(2) or match.group(3), match.group(1) == "-"
+        end, position = None, line_end + 1
+        while True:
+            next_line = command.find("\n", position)
+            line = command[position:next_line if next_line >= 0 else len(command)]
+            if (line.lstrip("\t") if tabs else line) == delimiter:
+                end = next_line if next_line >= 0 else len(command)
+                break
+            if next_line < 0:
+                break
+            position = next_line + 1
+        if end is None:
+            break
+        rest_of_line = command[match.end():line_end]
+        keep = HEREDOC.search(rest_of_line) is None and data_heredoc(command[:match.start()], rest_of_line)
+        pieces.append(command[index:line_end + 1] if keep else command[index:end])
+        index = end
+    stripped = "".join(pieces) + command[index:]
+    pieces_words = [command_words(piece) for piece in re.split(r"[;&|\n()`]", stripped.translate(QUOTES))]
+    return command if any(map(code_runner, pieces_words)) else stripped
+
+
+def data_heredoc(before: str, after: str) -> bool:
+    """Return whether the command of a here-document, with the text before and after its operator, is safe."""
+    if "|" in after:
+        return False
+    cut = max(before.rfind(char) for char in SEPARATORS)
+    if not safe_command(command_words(before[cut + 1:].translate(QUOTES))):
+        return False
+    if cut < 0 or before[cut] != "(":
+        return cut < 0 or before[cut] in ";&\n"
+    if before[cut - 1:cut] != "$":
+        return False
+    outer = before[:cut - 1]
+    return safe_command(command_words(outer[max(outer.rfind(char) for char in SEPARATORS) + 1:].translate(QUOTES)))
+
+
+def mention_check(top: str | None, sub: str | None, text: str) -> None:
+    """Raise Unreadable when `gh <top> <sub>`, in a word that another command gets as code, may merge."""
+    if top is None or top in NO_MERGE_TOPS or top == "pr" and (sub is None or sub in PR_SAFE):
+        return
+    if top == "api" and "@" not in text and "--input" not in text:
+        return
+    if top in RUN_TOPS and not (top == "extension" and sub == "exec"):
+        return
+    raise Unreadable(f"the command holds `gh {top}{' ' + sub if sub else ''}`, a form that the hook cannot read")
+
+
+def word_check(word: str) -> None:
+    """Raise Unreadable when a word that a command other than gh gets names gh in a form that may merge."""
+    if not GH_NAME.search(word):
+        return
+    if names_merge(word):
+        raise Unreadable("the command names gh and a merge in a form that the hook cannot read")
+    for match in GH_NAME.finditer(word):
+        tokens = TOKEN.findall(word[match.end():].split("\n", 1)[0])
+        mention_check(tokens[0] if tokens else None, tokens[1] if len(tokens) > 1 else None, word)
+
+
+def call_span(text: str, start: int) -> list[int]:
+    """Return the indexes of the gh call at start up to the end of its command, without its nested groups."""
+    indexes, depth = [], 0
+    for index in range(start, len(text)):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and char in ";&|\n`":
+            break
+        elif depth == 0:
+            indexes.append(index)
+    return indexes
+
+
+def text_check(text: str) -> None:
+    """Raise Unreadable when text, a command that the hook cannot read as plain words, may merge.
+
+    text has no quotes. For each gh word, the hook reads the command that
+    holds it. A gh call that cannot merge passes, also when its words name a
+    merge. gh in the words of a data command is data. Each other gh word must
+    not be an unknown gh command or a `gh pr` call other than a safe one.
+    The rest of the text must name no merge, and no command may run code from
+    its input or from a word that the hook cannot know. The words of a data
+    command are data only when they cannot reach code (data_reaches_code).
     """
     if not GH_NAME.search(text):
         return
-    if MERGE_WORD.search(text):
+    commands = [words for words in map(command_words, re.split(r"[;&|\n()`]", text)) if words]
+    risky = data_reaches_code(commands, "|" in text)
+    blank = set()
+    for match in GH_NAME.finditer(text):
+        start = max(text.rfind(char, 0, match.start()) for char in SEPARATORS) + 1
+        words = command_words(text[start:match.start()])
+        end = min([index for index in (text.find(char, match.end()) for char in SEPARATORS) if index >= 0]
+                  or [len(text)])
+        if words:
+            if not (os.path.basename(words[0]) == "gh" and safe_gh(words) or not risky and data_command(words)):
+                tokens = TOKEN.findall(text[match.end():end])
+                mention_check(tokens[0] if tokens else None, tokens[1] if len(tokens) > 1 else None,
+                              text[match.end():end])
+            continue
+        call = GH_CALL.match(text, match.start())
+        top, sub = (call.group(1), call.group(2)) if call else (None, None)
+        if top in NO_MERGE_TOPS or top == "pr" and sub in PR_SAFE:
+            blank.update(call_span(text, match.start()))
+        elif top == "api":
+            if "@" in text[match.end():end] or "--input" in text[match.end():end]:
+                raise Unreadable("the command holds a `gh api` call that reads its request from a file")
+        elif top == "extension" and sub == "exec":
+            raise Unreadable("`gh extension exec` runs an extension, which can merge")
+        elif top is not None and top not in RUN_TOPS and not (top == "pr" and sub is None):
+            raise Unreadable(f"the command holds `gh {top}{' ' + sub if sub else ''}`, a form that the hook "
+                             "cannot read")
+    if names_merge("".join(" " if index in blank else char for index, char in enumerate(text))):
         raise Unreadable("the command names gh and a merge in a form that the hook cannot read")
-    for match in GH_CALL.finditer(text):
-        top, sub = match.group(1), match.group(2)
-        segment = re.split(r"[;&|\n]", text[match.start():], maxsplit=1)[0]
-        if top == "pr" and sub is not None and sub not in PR_SAFE:
-            raise Unreadable(f"the command holds `gh pr {sub}`, a form that the hook cannot read")
-        if top == "api" and ("@" in segment or "--input" in segment):
-            raise Unreadable("the command holds a `gh api` call that reads its request from a file")
-        if top not in KNOWN_TOPS and COMMAND_START.search(text[:match.start()]):
-            raise Unreadable(f"`gh {top}` is not a known gh command, so it can be an alias or an extension "
-                             "that merges")
+    for words in commands:
+        if runs_code(words):
+            raise Unreadable(f"`{words[0]}` runs code that the hook cannot read, and the command names gh")
 
 
-def pr_merge(words: list[str], cwd: str | None, command: str) -> tuple[str | None, str, str] | None:
+def pr_merge(words: list, cwd: str | None, command: str) -> tuple[str | None, str, str] | None:
     """Return the merge of `gh pr merge` words, or None for --disable-auto and --help; raise Unreadable."""
     import t3_project_lead_hook as lead
 
+    if None in words:
+        raise Unreadable("a word of the merge has a value that the hook cannot know, such as an unset variable")
     shas, selector, repository, disable = [], None, None, False
     rest, index = words[3:], 0
     while index < len(rest):
@@ -283,6 +574,8 @@ def pr_merge(words: list[str], cwd: str | None, command: str) -> tuple[str | Non
         if word in ("-h", "--help"):
             return None
         name, equals, value = word.partition("=") if word.startswith("--") else (word, "", "")
+        if name == "--auto":
+            raise Unreadable("--auto turns on auto-merge, which merges later pushes that the hook cannot check")
         if name in MERGE_VALUES:
             if not equals:
                 if index >= len(rest):
@@ -330,60 +623,178 @@ def pr_merge(words: list[str], cwd: str | None, command: str) -> tuple[str | Non
     return selector, shas[0], cwd
 
 
-def api_call(words: list[str]) -> None:
-    """Raise Unreadable for a `gh api` write that names a merge or reads its request from a file."""
-    method, write, files = None, False, False
-    rest, index = words[2:], 0
+def api_options(words: list) -> list[tuple[str, str]]:
+    """Return the options of a `gh api` call as (long name, value), and each argument as ("", word).
+
+    Short options group as gh reads them: `-iXPUT` is --include and --method
+    PUT. Raise Unreadable for an unknown option or a word that the hook
+    cannot know.
+    """
+    found, rest, index = [], words[2:], 0
     while index < len(rest):
         word = rest[index]
         index += 1
-        name, equals, value = word.partition("=") if word.startswith("--") else (word, "", "")
-        if name in ("-X", "--method", "-f", "--raw-field", "-F", "--field") and not equals:
-            value = rest[index] if index < len(rest) else ""
-            index += 1
-        elif word.startswith(("-X", "-f", "-F")) and len(word) > 2 and not word.startswith("--"):
-            name, value = word[:2], word[2:]
-        if name in ("-X", "--method"):
+        if word is None:
+            raise Unreadable("a word of the `gh api` call has a value that the hook cannot know")
+        if word == "--":
+            found += [("", value) for value in rest[index:]]
+            if None in rest[index:]:
+                raise Unreadable("a word of the `gh api` call has a value that the hook cannot know")
+            break
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if name in API_VALUES:
+                if not equals:
+                    if index >= len(rest) or rest[index] is None:
+                        raise Unreadable(f"the option {name} of gh api has no value that the hook can read")
+                    value = rest[index]
+                    index += 1
+                found.append((name, value))
+            elif name in API_FLAGS and not equals:
+                found.append((name, ""))
+            else:
+                raise Unreadable(f"`{word}` is not an option of gh api that the hook reads")
+        elif word.startswith("-") and len(word) > 1:
+            letters = word[1:]
+            while letters:
+                option, letters = "-" + letters[0], letters[1:]
+                if option in API_SHORT_FLAGS:
+                    found.append((option, ""))
+                    continue
+                if option not in API_SHORT:
+                    raise Unreadable(f"`{word}` is not an option of gh api that the hook reads")
+                if len(letters) > 1 and letters[0] == "=":
+                    letters = letters[1:]
+                if letters:
+                    value, letters = letters, ""
+                elif index < len(rest) and rest[index] is not None:
+                    value = rest[index]
+                    index += 1
+                else:
+                    raise Unreadable(f"the option {option} of gh api has no value that the hook can read")
+                found.append((API_SHORT[option], value))
+        else:
+            found.append(("", word))
+    return found
+
+
+def api_call(words: list) -> None:
+    """Raise Unreadable for a `gh api` write that names a merge or reads its request from a file."""
+    method, write, files, values = None, False, False, []
+    for name, value in api_options(words):
+        values.append(value)
+        if name == "--method":
             method = value.upper()
-        elif name in ("-f", "--raw-field", "-F", "--field"):
+        elif name in ("--field", "--raw-field"):
             write = True
-            files = files or (name in ("-F", "--field") and "=@" in value)
+            files = files or name == "--field" and value.partition("=")[2].startswith("@")
         elif name == "--input":
             write = files = True
     if method == "GET" or method is None and not write:
         return
     if files:
         raise Unreadable("the `gh api` write reads its request from a file, which the hook cannot read")
-    if any(MERGE_WORD.search(word) for word in words[2:]):
+    if any(names_merge(value) for value in values):
         raise Unreadable("the `gh api` write names a merge; merge with gh pr merge")
 
 
-def gh_call(words: list[str], cwd: str | None, command: str, wrapper: str | None = None):
-    """Check the words of one gh call; return its merge or None; raise Unreadable."""
-    top = words[1] if len(words) > 1 else None
-    if top is None:
+def gh_call(words: list, cwd: str | None, command: str, wrapper: str | None = None):
+    """Check the words of one gh call; return its merge or None; raise Unreadable.
+
+    Through a wrapper, such as env or timeout, only a complete call that
+    cannot merge passes.
+    """
+    if len(words) < 2:
         return None
+    top = words[1]
     if top == "pr":
-        sub = words[2] if len(words) > 2 else None
+        sub = words[2] if len(words) > 2 else ""
         if sub == "merge":
             merge = pr_merge(words, cwd, command)
             if merge is not None and wrapper is not None:
                 raise Unreadable(f"the merge runs through `{wrapper}`, which the hook cannot check")
             return merge
-        if sub is None or sub in PR_SAFE:
+        if sub == "" or sub in PR_SAFE:
             return None
-        raise Unreadable(f"`gh pr {sub}` is not a form that the hook reads; it reads `gh pr <subcommand>` with "
-                         "the subcommand as the third word")
-    if top == "api":
-        api_call(words)
-        return None
+        raise Unreadable(f"`gh pr {sub or '<unknown word>'}` is not a form that the hook reads; it reads `gh pr "
+                         "<subcommand>` with the subcommand as the third word")
     if top in NO_MERGE_TOPS:
         return None
-    if top in RUN_TOPS:
-        if any(MERGE_WORD.search(word) for word in words[2:]):
+    if top == "api" or top in RUN_TOPS:
+        if wrapper is not None:
+            raise Unreadable(f"`gh {top}` runs through `{wrapper}`, which the hook cannot check")
+        if top == "api":
+            api_call(words)
+            return None
+        if top == "extension" and len(words) > 2 and words[2] == "exec":
+            raise Unreadable("`gh extension exec` runs an extension, which can merge")
+        if None in words or any(names_merge(word) for word in words[2:]):
             raise Unreadable(f"`gh {top}` names a merge in a form that the hook cannot check")
         return None
+    if top is None:
+        raise Unreadable("the gh command is a word that the hook cannot know, such as an unset variable")
     raise Unreadable(f"`gh {top}` is not a known gh command, so it can be an alias or an extension that merges")
+
+
+def appender_call(words: list, text: str) -> None:
+    """Raise Unreadable for xargs or parallel when the command that it runs can take a merge from its input."""
+    name = os.path.basename(words[0])
+    for index, word in enumerate(words[1:], 1):
+        if word is not None and os.path.basename(word) == "gh":
+            if not safe_gh(words[index:]):
+                raise Unreadable(f"`{name}` adds words from its input to `{' '.join(map(str, words[index:index + 3]))}`, "
+                                 "so the hook cannot check the gh call")
+            return
+    index = 1
+    while index < len(words) and words[index] is not None and words[index].startswith("-"):
+        index += 2 if words[index] in APPENDER_VALUES else 1
+    if (index >= len(words) or words[index] is None or not data_command(words[index:])) and GH_NAME.search(text):
+        raise Unreadable(f"`{name}` runs a command with words from its input, and the command names gh")
+
+
+def command_merge(words: list, cwd: str | None, command: str, text: str, wrapper: str | None, risky: bool):
+    """Check one simple command of a shell call; return its merge or None; raise Unreadable.
+
+    risky is whether the words of a data command can reach code.
+    """
+    known = [word for word in words if word is not None]
+    joined = " ".join(known)
+    if words[0] is None:
+        if (GH_NAME.search(joined) or names_merge(joined)
+                or len(words) > 1 and words[1] in RUN_TOPS | {"api", "pr"}):
+            raise Unreadable("the command word has a value that the hook cannot know, such as an unset variable, "
+                             "and the command may be a gh call")
+        return None
+    name = os.path.basename(words[0])
+    if name == "gh":
+        return gh_call(words, cwd, command, wrapper)
+    if data_command(words):
+        for word in words[1:] if risky else []:
+            if word is not None:
+                word_check(word)
+        return None
+    if None in words:
+        if GH_NAME.search(joined) or names_merge(joined) and GH_NAME.search(text):
+            raise Unreadable("a word of the command has a value that the hook cannot know, such as an unset "
+                             "variable, a glob, or ANSI-C quoting")
+        return None
+    if name in WRAPPER_SHELLS and len(words) == 3 and words[1] in ("-c", "-lc"):
+        if shell_merges(words[2], cwd, wrapper=name):
+            raise Unreadable(f"the merge runs through `{name}`, which the hook cannot check")
+        return None
+    if name in APPENDERS:
+        appender_call(words, text)
+        return None
+    if stdin_runner(words):
+        if GH_NAME.search(text):
+            raise Unreadable(f"`{name}` runs code from its input, and the command names gh")
+        return None
+    for index, word in enumerate(words[1:], 1):
+        if os.path.basename(word) == "gh":
+            gh_call(words[index:], cwd, command, wrapper=name)
+            return None
+        word_check(word)
+    return None
 
 
 def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> list[tuple[str | None, str, str]]:
@@ -392,36 +803,20 @@ def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> l
 
     if not may_name_gh(command):
         return []
-    text = command.translate(QUOTES)
+    command = PLACEHOLDER.sub(r"\1", command)
     commands = lead.command_list(command, cwd)
     if commands is None:
-        text_check(text)
+        text_check(strip_heredocs(command).translate(QUOTES))
         return []
+    text = command.translate(QUOTES)
+    piped = any(kind == "op" and value in ("|", "|&") for kind, value in lead.command_tokens(command) or [])
+    risky = data_reaches_code([words for words, _ in commands], piped)
     merges, seen = [], 0
     for words, word_cwd in commands:
-        known = [word for word in words if word is not None]
-        seen += sum(len(GH_NAME.findall(word)) for word in known)
-        if None in words:
-            joined = " ".join(known)
-            if (words[0] is None or os.path.basename(words[0]) == "gh" or GH_NAME.search(joined)
-                    or MERGE_WORD.search(joined) and GH_NAME.search(text)):
-                raise Unreadable("a word of the command has a value that the hook cannot know, such as an unset "
-                                 "variable, a glob, or ANSI-C quoting")
-            continue
-        if os.path.basename(words[0]) == "gh":
-            merge = gh_call(words, word_cwd, command, wrapper)
-            if merge is not None:
-                merges.append(merge)
-            continue
-        if words[0] in WRAPPER_SHELLS and len(words) == 3 and words[1] in ("-c", "-lc"):
-            if shell_merges(words[2], word_cwd, wrapper=words[0]):
-                raise Unreadable(f"the merge runs through `{words[0]}`, which the hook cannot check")
-            continue
-        for index, word in enumerate(words[1:], 1):
-            if os.path.basename(word) == "gh":
-                gh_call(words[index:], word_cwd, command, wrapper=words[0])
-                break
-            text_check(word)
+        seen += sum(len(GH_NAME.findall(word)) for word in words if word is not None)
+        merge = command_merge(words, word_cwd, command, text, wrapper, risky)
+        if merge is not None:
+            merges.append(merge)
     if seen < len(GH_NAME.findall(text)):
         raise Unreadable("the hook finds a gh word in no command of this call, such as after exec or exit, in a "
                          "comment, or in a redirect")
@@ -472,6 +867,14 @@ def block(reason: str, next_step: str) -> int:
     return 2
 
 
+def block_call(reason: str) -> int:
+    """Block a call that may merge and that the hook cannot read."""
+    print(f"matt-automode hook: blocked this call, because it may merge: {reason}.", file=sys.stderr)
+    print(f"Next: {WAY_OUT}", file=sys.stderr)
+    print("The agent cannot override this block, and a merge in another form gets the same check.", file=sys.stderr)
+    return 2
+
+
 def store_check(automode, folder: str, session: str, pr: str | None, head: str | None, decision: str,
                 gate: str, mode: str | None, text: str) -> None:
     automode.add_record(folder, "merge_checks", {"time": automode.utc_now(), "session": session, "pr": pr,
@@ -479,15 +882,48 @@ def store_check(automode, folder: str, session: str, pr: str | None, head: str |
                                                  "mode": mode, "text": text})
 
 
-def check_merges(automode, folder: str, state: dict, session: str, merges) -> int:
-    """Check each merge of the call, in the work tree of its folder; return the exit status of the hook."""
+def origin_difference(automode, top: str, default: str) -> str | None:
+    """Return why the local default branch differs from the branch on origin, or None when it is the same."""
+    phase_gate = automode.phase_gate
+    if not default.startswith("origin/"):
+        raise phase_gate.CannotDecide(f"the default branch {default} is not a branch of origin")
+    branch = default[len("origin/"):]
+    local = automode.gate_git(top, "rev-parse", "--verify", f"refs/remotes/{default}^{{commit}}").strip()
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
+    remote = None
+    for line in automode.gate_git(top, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").splitlines():
+        oid, _, ref = line.partition("\t")
+        if ref == f"refs/heads/{branch}":
+            remote = oid
+    if remote is None:
+        raise phase_gate.CannotDecide(f"origin has no branch {branch}")
+    if remote != local:
+        return (f"{default} is {local} here, but {branch} on origin is {remote}, so the hook would read old gate "
+                "settings")
+    return None
+
+
+def check_merges(automode, runs: list, session: str, merges) -> int:
+    """Check each merge of the call, in the work tree of its folder and in its run; return the exit status."""
     import json
 
     phase_gate = automode.phase_gate
     notes = []
     for pr, head, cwd in merges:
         top = automode.working_tree(cwd)
+        matched = runs_of(runs, top)
+        if len(matched) != 1:
+            text = (f"this session has open automode runs in {len(runs)} work trees, and the hook cannot tell "
+                    f"the run of a merge in {top}")
+            for folder, _, _ in runs:
+                store_check(automode, folder, session, pr, head, "blocked", "run", None, text)
+            return block(text, "run the merge in the work tree of its run, or in the work tree of its ticket")
+        folder, state, _ = matched[0]
         default = phase_gate.default_ref(top)
+        stale = origin_difference(automode, top, default)
+        if stale:
+            store_check(automode, folder, session, pr, head, "blocked", "origin", None, stale)
+            return block(stale, "run `git fetch origin`, then merge again")
         modes, _ = automode.gate_modes(top, default)
         try:
             automode.gate_git(top, "cat-file", "-e", f"{head}^{{commit}}")
@@ -520,45 +956,80 @@ def check_merges(automode, folder: str, state: dict, session: str, merges) -> in
     return 0
 
 
-def handle(automode, payload: dict, event: str, session: str, run: tuple[str, dict], merges) -> int:
-    folder, state = run
-    if event == "SessionStart":
-        import json
-
-        text = (f"An automode run is open: {state.get('slug')}, in {folder}. Before the next step, run: "
-                f'python3 "{sibling()}" status, and follow its Next: line.')
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
-        return 0
-    if event in ("PostToolUse", "UserPromptExpansion"):
-        cwd = payload_cwd(payload)
-        if cwd:
-            top = automode.working_tree(cwd)
-            automode.add_record(folder, "verify_runs", automode.verify_run(top, session))
-        return 0
-    if merges:
-        return check_merges(automode, folder, state, session, merges)
-    return 0
-
-
-def verify_started(payload: dict, event: object, tool: object) -> bool:
+def verify_skill_name(payload: dict, event: object, tool: object) -> str | None:
+    """Return the name of the verify skill that started, such as verify or apps/web:verify, or None."""
     if event == "PostToolUse" and tool == "Skill":
         arguments, response = payload.get("tool_input"), payload.get("tool_response")
-        failed = isinstance(response, dict) and response.get("success") is False
-        return isinstance(arguments, dict) and arguments.get("skill") == VERIFY and not failed
-    return event == "UserPromptExpansion" and payload.get("command_name") == VERIFY
+        if isinstance(response, dict) and response.get("success") is False:
+            return None
+        name = arguments.get("skill") if isinstance(arguments, dict) else None
+    elif event == "UserPromptExpansion" and payload.get("command_source") == PROJECT_SOURCE:
+        name = payload.get("command_name")
+    else:
+        return None
+    return name if isinstance(name, str) and (name == VERIFY or name.endswith(":" + VERIFY)) else None
+
+
+def verify_problem(name: str, event: object, top: str) -> str | None:
+    """Return why a start of the verify skill is not a run of the project's verify skill, or None."""
+    if name != VERIFY:
+        prefix = name[:-len(":" + VERIFY)]
+        parts = prefix.split("/")
+        if not prefix or os.path.isabs(prefix) or ".." in parts or not os.path.isfile(
+                os.path.join(top, *parts, SKILL_FILE)):
+            return f"{os.path.join(prefix, SKILL_FILE)} is not a file of the work tree {top}"
+        return None
+    if event == "PostToolUse":
+        home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+        for path in (os.path.join(home, personal) for personal in PERSONAL_SKILLS):
+            if os.path.exists(path):
+                return (f"the personal skill {path} has the name {VERIFY} too, so the hook cannot tell which "
+                        "skill ran; type /verify, which names its source")
+    return None
+
+
+def handle(automode, payload: dict, event: str, session: str, runs: list, merges, skill: str | None) -> int:
+    import json
+
+    if event == "SessionStart":
+        opened = " ".join(f"An automode run is open: {state.get('slug')}, in {folder}." for folder, state, _ in runs)
+        text = f'{opened} Before the next step, run: python3 "{sibling()}" status, and follow its Next: line.'
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
+        return 0
+    if skill is not None:
+        cwd = payload_cwd(payload)
+        if cwd is None:
+            return 0
+        top = automode.working_tree(cwd)
+        problem = verify_problem(skill, event, top)
+        if problem is not None:
+            if event == "PostToolUse":
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
+                                  f"The automode hook stores no verify run for this skill: {problem}."}}))
+            return 0
+        run = automode.verify_run(top, session)
+        for folder, _, _ in call_runs(automode, runs, cwd):
+            automode.add_record(folder, "verify_runs", run)
+        return 0
+    if merges:
+        return check_merges(automode, runs, session, merges)
+    return 0
 
 
 def main() -> int:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    merge_call = False
     try:
         raw = sys.stdin.read()
         folder = state_dir()
         try:
-            names = os.listdir(folder)
-        except OSError:
+            names = [name for name in os.listdir(folder) if not name.startswith(".")]
+        except (FileNotFoundError, NotADirectoryError):
             names = []
+        except OSError:
+            names = None  # The folder cannot be listed; the hook looks for the record of the session.
         # Fast path, with no JSON import: a session with a record has its ID in the payload.
-        if SCRIPT_NAME not in raw and not any(name in raw for name in names if not name.startswith(".")):
+        if names is not None and SCRIPT_NAME not in raw and not any(name in raw for name in names):
             return 0
         import json
 
@@ -569,9 +1040,10 @@ def main() -> int:
         if session is None:
             return 0
         event, tool = payload.get("hook_event_name"), payload.get("tool_name")
+        stepped = False
         if event == "PreToolUse" and tool in SHELL_TOOLS and SCRIPT_NAME in raw:
             try:
-                record_session(payload, folder, session)
+                stepped = record_session(payload, folder, session)
             except Exception:
                 pass
         record = read_record(folder, session)
@@ -580,7 +1052,7 @@ def main() -> int:
                                                                       and may_name_gh(command)))
         if record is None:
             path = os.path.join(folder, session)
-            if not (merge_call and os.path.lexists(path)):
+            if not (merge_call and record_exists(path)):
                 return 0
             try:
                 if not call_merges(payload, tool, command):
@@ -589,9 +1061,9 @@ def main() -> int:
                 pass
             return block(f"the session record {path} cannot be read",
                          "report the file to the user; the user checks it or removes it")
-        relevant = (merge_call or event == "SessionStart" and payload.get("source") in ("compact", "resume")
-                    or verify_started(payload, event, tool))
-        if not relevant:
+        skill = verify_skill_name(payload, event, tool)
+        resumed = event == "SessionStart" and payload.get("source") in ("compact", "resume")
+        if not (merge_call or stepped or resumed or skill):
             return 0
     except Exception:
         return 0
@@ -602,28 +1074,30 @@ def main() -> int:
                 merges = call_merges(payload, tool, command)
             except Unreadable as error:
                 unreadable = str(error)
-            if not merges and unreadable is None:
+            if not merges and unreadable is None and not stepped:
                 return 0
         import matt_automode as automode
 
-        run = owned_run(automode, record, session)
-        if run is None:
+        runs = owned_runs(automode, record, session)
+        if not runs:
             return 0
         if unreadable is not None:
-            store_check(automode, run[0], session, None, None, "blocked", "read", None, unreadable)
-            return block(unreadable, ACCEPTED + " Run the merge in that form")
+            for run_folder, _, _ in call_runs(automode, runs, payload_cwd(payload)):
+                store_check(automode, run_folder, session, None, None, "blocked", "read", None, unreadable)
+            return block_call(unreadable)
         try:
-            return handle(automode, payload, event, session, run, merges)
+            return handle(automode, payload, event, session, runs, merges, skill)
         except Exception as error:
-            if merge_call:
+            if merge_call and merges:
                 text = f"the hook cannot check this merge: {type(error).__name__}: {error}"
                 try:
-                    store_check(automode, run[0], session, None, None, "blocked", "error", None, text)
+                    for run_folder, _, _ in runs:
+                        store_check(automode, run_folder, session, None, None, "blocked", "error", None, text)
                 except Exception:
                     pass
             raise
     except Exception as error:
-        if merge_call:
+        if merge_call and (merges is None or merges or unreadable is not None):
             return block(f"the hook cannot check this merge: {type(error).__name__}: {error}",
                          "fix the cause, then merge again; when the cause is outside the run, report it to the user")
         return 0

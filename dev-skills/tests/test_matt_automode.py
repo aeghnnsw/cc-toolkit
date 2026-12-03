@@ -166,6 +166,8 @@ HOOK_RULES = (
     "default branch.",
     "When the hook blocks a merge, do not try the merge again in another form: do what its `Next:` line "
     "says.",
+    "When it blocks a call that does not merge, write the text that names `gh` to a file and give the file, "
+    "as in `git commit -F <file>`.",
     "A PR that changes `.dev-skills/automode-gates.json` waits for the user's merge: report it as waiting.",
     "On the other hosts, `status` shows `Verify: not checked`.",
 )

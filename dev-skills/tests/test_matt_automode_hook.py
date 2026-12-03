@@ -2,8 +2,10 @@
 
 Each check runs the hook as a process with a Claude Code payload on stdin, in a
 temporary Git repository with an origin remote and refs/remotes/origin/HEAD,
-and a run state that matt_automode.py made. A gh stub fails, so no check reads
-GitHub. The checks follow the user stories and the block rules of #754:
+and a run state that matt_automode.py made. The origin URL names GitHub, and a
+Git URL rewrite sends it to a local bare repository. A gh stub fails, so no
+check reads GitHub. The checks follow the user stories and the block rules of
+#754, and the fixes of the panel review of PR #755:
 
 - the session record and the reminder after a compaction or a resume;
 - the verify gate at the merge: no verify skill, docs and tests only, a verify
@@ -11,7 +13,8 @@ GitHub. The checks follow the user stories and the block rules of #754:
   observe and enforce modes;
 - the gate settings file: read at the default branch, a change of it blocked in
   every mode, an unknown mode blocked;
-- the merges that the hook cannot decide, which it blocks in every mode;
+- the merges that the hook cannot decide, which it blocks in every mode, and
+  the calls that it reads as data, which pass;
 - `status` shows the gates part, and "not checked" without a session record.
 """
 
@@ -46,15 +49,19 @@ class AutomodeHookTests(unittest.TestCase):
         gh = bin_dir / "gh"
         gh.write_text("#!/bin/sh\necho 'gh is not available in this test' >&2\nexit 1\n")
         gh.chmod(0o755)
-        (self.tmp / "gitconfig").write_text("")
+        self.origin = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(self.origin)], check=True,
+                       capture_output=True)
+        (self.tmp / "gitconfig").write_text(f'[url "{self.origin}"]\n\tinsteadOf = https://github.com/o/r.git\n')
         self.state_dir = self.tmp / "state"
         self.env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-                        MATT_AUTOMODE_STATE_DIR=str(self.state_dir),
+                        MATT_AUTOMODE_STATE_DIR=str(self.state_dir), CLAUDE_CONFIG_DIR=str(self.tmp / "claude"),
                         GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                         GIT_CEILING_DIRECTORIES=str(self.tmp),
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-        for name in ("T3CODE_THREAD_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GH_REPO", "GH_HOST"):
+        for name in ("T3CODE_THREAD_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GH_REPO", "GH_HOST",
+                     "PYTHON"):
             self.env.pop(name, None)
         self.repo = self.tmp / "repo"
         self.git("init", "-q", "-b", "master", str(self.repo), cwd=self.tmp)
@@ -84,7 +91,8 @@ class AutomodeHookTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def publish(self) -> None:
-        """Make HEAD the default branch of origin."""
+        """Make HEAD the default branch of origin, and fetch it."""
+        self.git("push", "-q", "-f", "origin", "HEAD:refs/heads/master")
         self.git("update-ref", "refs/remotes/origin/master", "HEAD")
 
     def on_master(self, path: str, text: str) -> None:
@@ -103,16 +111,18 @@ class AutomodeHookTests(unittest.TestCase):
     def verify_skill(self) -> None:
         self.on_master(SKILL, "---\nname: verify\ndescription: Run the app.\n---\nRun it.\n")
 
-    def run_script(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess[str]:
-        result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.repo, env=env or self.env,
+    def run_script(self, *args: str, env: dict | None = None,
+                   cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd or self.repo, env=env or self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def hook(self, payload: dict, env: dict | None = None, code: int = 0) -> subprocess.CompletedProcess[str]:
-        payload = {"session_id": SESSION, "cwd": str(self.repo), "transcript_path": str(self.tmp / "t.jsonl"),
+    def hook(self, payload: dict, env: dict | None = None, code: int = 0,
+             cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        payload = {"session_id": SESSION, "cwd": str(cwd or self.repo), "transcript_path": str(self.tmp / "t.jsonl"),
                    **payload}
-        result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), cwd=self.repo,
+        result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), cwd=cwd or self.repo,
                                 env=env or self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
@@ -129,8 +139,8 @@ class AutomodeHookTests(unittest.TestCase):
     def merge(self, head: str, **kwargs) -> subprocess.CompletedProcess[str]:
         return self.shell(f"gh pr merge 5 --squash --match-head-commit {head}", **kwargs)
 
-    def state(self) -> dict:
-        (path,) = self.repo.glob(".scratch/*/automode.json")
+    def state(self, tree: Path | None = None) -> dict:
+        (path,) = (tree or self.repo).glob(".scratch/*/automode.json")
         return json.loads(path.read_text())
 
     def checks(self) -> list[dict]:
@@ -139,14 +149,19 @@ class AutomodeHookTests(unittest.TestCase):
     def status(self) -> str:
         return self.run_script("status").stdout
 
-    def verify_started(self) -> None:
-        self.hook({"hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_input": {"skill": "verify"},
-                   "tool_response": {"success": True, "commandName": "verify"}})
+    def verify_started(self, skill: str = "verify") -> subprocess.CompletedProcess[str]:
+        return self.hook({"hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_input": {"skill": skill},
+                          "tool_response": {"success": True, "commandName": skill}})
+
+    def typed_verify(self, source: str) -> None:
+        self.hook({"hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command",
+                   "command_name": "verify", "command_args": "", "command_source": source, "prompt": "/verify"})
 
     # Session record and reminder.
 
     def test_status_records_the_session_and_a_compaction_gets_a_reminder(self):
         self.start()
+        first = self.status()
 
         result = self.hook({"hook_event_name": "SessionStart", "source": "compact"})
 
@@ -155,7 +170,8 @@ class AutomodeHookTests(unittest.TestCase):
         context = json.loads(result.stdout)["hookSpecificOutput"]
         self.assertEqual(context["hookEventName"], "SessionStart")
         self.assertIn(f'python3 "{SCRIPT}" status', context["additionalContext"])
-        self.assertIn("Hook: 1 session record(s) of the Claude Code hook", self.status())
+        self.assertIn("Hook: 1 session record(s) of the Claude Code hook", first)
+        self.assertNotIn("Verify: not checked", first)
 
     def test_a_session_without_a_record_gets_no_reminder_and_no_check(self):
         self.run_script("init", "demo")
@@ -228,8 +244,7 @@ class AutomodeHookTests(unittest.TestCase):
         self.write("a.py", "a = 2\n")
         head = self.commit("change", "a.py")
 
-        self.hook({"hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command",
-                   "command_name": "verify", "command_args": "", "prompt": "/verify"})
+        self.typed_verify("projectSettings")
         self.merge(head)
 
         self.assertEqual(self.state()["verify_runs"][0]["head"], head)
@@ -256,6 +271,52 @@ class AutomodeHookTests(unittest.TestCase):
             self.assertTrue(result.stderr.splitlines()[1].startswith("Next: run the project's verify skill"))
         self.assertEqual([check["decision"] for check in self.checks()], ["blocked", "blocked"])
         self.assertIn(f"Verify: blocks the merge of HEAD {head}", self.status())
+
+    def test_a_personal_verify_skill_gives_no_verify_run(self):
+        self.start()
+        personal = self.tmp / "claude" / "skills" / "verify"
+        personal.mkdir(parents=True)
+        (personal / "SKILL.md").write_text("---\nname: verify\ndescription: Mine.\n---\nRun it.\n")
+
+        result = self.verify_started()
+        self.typed_verify("userSettings")
+
+        self.assertEqual(self.state().get("verify_runs", []), [])
+        self.assertIn("personal skill", json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.typed_verify("projectSettings")
+        self.assertEqual(len(self.state()["verify_runs"]), 1)
+
+    def test_a_nested_project_verify_skill_counts(self):
+        self.start()
+        self.mode("enforce")
+        self.on_master("apps/web/" + SKILL, "---\nname: verify\ndescription: Run the app.\n---\nRun it.\n")
+        self.write("apps/web/a.py", "a = 1\n")
+
+        self.verify_started("apps/other:verify")
+        self.assertEqual(self.state().get("verify_runs", []), [])
+        self.verify_started("apps/web:verify")
+        head = self.commit("change", "apps/web/a.py")
+        self.merge(head)
+
+        self.assertEqual(self.checks()[-1]["decision"], "passed")
+
+    def test_a_symbolic_link_or_a_submodule_after_the_verify_run_passes(self):
+        sub = self.tmp / "sub"
+        self.git("init", "-q", "-b", "master", str(sub), cwd=self.tmp)
+        (sub / "s.py").write_text("s = 1\n")
+        self.git("add", "s.py", cwd=sub)
+        self.git("commit", "-q", "-m", "s", cwd=sub)
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        (self.repo / "link.py").symlink_to("a.py")
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+
+        self.verify_started()
+        head = self.commit("add a link and a submodule", "link.py", ".gitmodules", "sub")
+        self.merge(head)
+
+        self.assertEqual(self.checks()[-1]["decision"], "passed")
 
     def test_observe_mode_allows_the_merge_and_records_an_observation(self):
         self.start()
@@ -286,6 +347,23 @@ class AutomodeHookTests(unittest.TestCase):
         self.merge(head)
 
         self.assertEqual(self.checks()[-1]["text"], "the changes are docs and tests only")
+
+    def test_a_default_branch_behind_origin_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        old = self.git("rev-parse", "refs/remotes/origin/master")
+        self.git("checkout", "-q", "-b", "elsewhere", "master")
+        self.write(SETTINGS, json.dumps({"verify": "enforce"}) + "\n")
+        self.commit("enforce", SETTINGS)
+        self.git("push", "-q", "origin", "elsewhere:refs/heads/master")
+        self.git("update-ref", "refs/remotes/origin/master", old)
+        self.git("checkout", "-q", "feature")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("git fetch origin", result.stderr)
+        self.assertEqual(self.checks()[-1]["gate"], "origin")
 
     def test_the_mode_comes_from_the_default_branch_not_the_pr(self):
         self.start()
@@ -345,7 +423,7 @@ class AutomodeHookTests(unittest.TestCase):
             "two heads": f"gh pr merge 5 --match-head-commit {head} --match-head-commit {head}",
             "api": "gh api -X PUT repos/o/r/pulls/5/merge",
             "graphql": "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
-            "alias": "gh alias set pm 'pr merge'",
+            "alias set": "gh alias set pm 'pr merge'",
             "wrapped": f"env gh pr merge 5 --match-head-commit {head}",
             "shell string": f'sh -c "gh pr merge 5 --match-head-commit {head}"',
             "eval": f'eval "gh pr merge 5 --match-head-commit {head}"',
@@ -379,14 +457,38 @@ class AutomodeHookTests(unittest.TestCase):
             "query file": "gh api graphql -F query=@q.graphql",
             "input file": "gh api -X PUT repos/o/r/pulls/5/x --input body.json",
             "alias": "gh pm 5",
+            # The routes past the gate of the panel review of PR #755.
+            "grouped api options": "gh api -iXPUT repos/o/r/pulls/5/merge",
+            "percent-encoded merge": "gh api -X PUT repos/o/r/pulls/5/m%65rge",
+            "merge queue": "gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'",
+            "extension exec": "gh extension exec land 5",
+            "xargs gh": "echo pr merge 5 --squash | xargs gh",
+            "xargs gh pr": "echo merge 5 --squash | xargs gh pr",
+            "xargs gh api": "echo -X PUT | xargs gh api repos/o/r/pulls/5/merge",
+            "python list": "python3 -c \"import subprocess; subprocess.run(['gh','pm','5'])\"",
+            "stdin shell": "echo 'gh pm 5' | sh",
+            "auto": f"gh pr merge 5 --auto --match-head-commit {head}",
+            "time": f"time gh pr merge 5 --match-head-commit {head}",
+            "eval alias": "eval 'gh pm 5'",
+            "code from a here-document": "sh -c \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"",
+            "assigned here-document": "X=\"$(cat <<'EOF'\ngh pm 5\nEOF\n)\"; sh -c \"$X\"",
+            "unquoted delimiter": "git commit -m \"$(cat <<EOF\n$(gh pr merge 5)\nEOF\n)\"",
+            "variable command": "$G pr merge 5",
+            "data into code": "echo 'gh pm 5' | python3 -c \"import os, sys; os.system(sys.stdin.read())\"",
+            "data into a script": "echo 'gh pm 5' > m.sh && bash m.sh",
+            "here-document into a script": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\nbash m.sh",
+            "git grep pager": "git grep --open-files-in-pager='gh pm 5' x",
+            "git fetch upload-pack": "git fetch --upload-pack='gh pm 5' origin",
+            # Intended (ADR 0016): a gh word in a comment blocks.
+            "gh in a comment": "ls # check gh later",
             "alias in sh": "sh -c 'gh pm 5'",
             "wrapped alias": "env gh pm 5",
         }
         for name, command in commands.items():
             with self.subTest(name=name):
                 result = self.shell(command, code=2)
-                self.assertIn("matt-automode hook: blocked the merge", result.stderr)
-                self.assertIn("The agent cannot override a blocked merge", result.stderr)
+                self.assertIn("matt-automode hook: blocked", result.stderr)
+                self.assertIn("The agent cannot override", result.stderr)
 
     def test_a_monitor_call_gets_the_same_check(self):
         self.start()
@@ -439,9 +541,44 @@ class AutomodeHookTests(unittest.TestCase):
                         "gh api repos/o/r/pulls/5", "gh api -X GET repos/o/r/pulls/5/merge",
                         "gh api graphql -f query='query { viewer { login } }'",
                         "cat ~/.config/gh/hosts.yml", "ls *.py", "gh --version", "which gh",
-                        "env gh pr view 5"):
+                        "env gh pr view 5",
+                        # The false blocks of the panel review of PR #755.
+                        "echo 'gh is installed'", "grep -rn 'gh pr merge' CONTRIBUTING.md",
+                        'gh pr view "$(git branch --show-current)" --json mergeStateStatus',
+                        "gh api repos/{owner}/{repo}/pulls/5", '"$PYTHON" -m pytest',
+                        "gh pr create --title T --body \"$(cat <<'EOF'\nRun gh pr merge 5 after the review.\nEOF\n)\"",
+                        "git commit -m \"$(cat <<'EOF'\nMerge with gh pr merge.\nEOF\n)\" && git push",
+                        "gh pr list --json number -q '.[].number' | xargs -n 1 gh pr view"):
             with self.subTest(command=command):
                 self.shell(command)
+
+    def test_a_call_that_may_merge_is_blocked_with_the_way_out(self):
+        self.start()
+
+        result = self.shell("node -e \"console.log('run gh pr merge later')\"", code=2)
+
+        self.assertIn("matt-automode hook: blocked this call", result.stderr)
+        self.assertIn("`git commit -F <file>`", result.stderr)
+        status = self.status()
+        self.assertIn("Blocked call at", status)
+        self.assertNotIn("Merge check at", status)
+
+    def test_two_runs_in_one_session_keep_their_own_checks(self):
+        self.start()
+        other = self.tmp / "other"
+        self.git("worktree", "add", "-q", "-b", "other", str(other))
+        other = other.resolve()
+        self.run_script("init", "second", cwd=other)
+        self.shell(f'python3 "{SCRIPT}" status', cwd=other)
+        (other / "b.py").write_text("b = 1\n")
+        self.git("add", "b.py", cwd=other)
+        self.git("commit", "-q", "-m", "b", cwd=other)
+        head = self.git("rev-parse", "HEAD", cwd=other)
+
+        self.merge(head, cwd=other)
+
+        self.assertEqual(self.state().get("merge_checks", []), [])
+        self.assertEqual(self.state(other)["merge_checks"][-1]["head"], head)
 
     def test_a_second_remote_needs_the_repository_of_origin(self):
         self.start()
@@ -487,6 +624,28 @@ class AutomodeHookTests(unittest.TestCase):
 
         self.assertIn("cannot be read", result.stderr)
 
+    def test_a_state_folder_that_cannot_be_listed_still_gets_the_check(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.addCleanup(self.state_dir.chmod, 0o700)
+
+        self.state_dir.chmod(0o300)
+        self.merge(head)
+        self.state_dir.chmod(0o000)
+        blocked = self.merge(head, code=os.geteuid() and 2)
+
+        self.state_dir.chmod(0o700)
+        self.assertEqual(self.checks()[-1]["head"], head)
+        if os.geteuid():
+            self.assertIn("cannot be read", blocked.stderr)
+
+    def test_status_without_a_session_record_says_not_checked_also_without_a_default_branch(self):
+        self.run_script("init", "demo")
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+
+        self.assertIn("Verify: not checked", self.status())
+
     def test_a_default_branch_that_the_hook_cannot_read_blocks_the_merge(self):
         self.start()
         self.write("a.py", "a = 2\n")
@@ -508,6 +667,19 @@ class AutomodeHookTests(unittest.TestCase):
         result = self.merge(head, code=2)
 
         self.assertIn("the hook cannot check this merge", result.stderr)
+
+
+class GateTreeTests(unittest.TestCase):
+    def test_a_ticket_that_github_reports_as_done_is_not_checked(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import matt_automode
+
+        with tempfile.TemporaryDirectory() as tree:
+            state = {"tickets": [{"number": 5, "state": matt_automode.IMPLEMENTING, "worktree": tree}]}
+
+            self.assertEqual(matt_automode.gate_tree(state, None), tree)
+            self.assertEqual(matt_automode.gate_tree(state, {5: {"state": "closed", "merged": False}}),
+                             os.getcwd())
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
