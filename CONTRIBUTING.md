@@ -376,7 +376,7 @@ a person or an agent wrote it.
 | Accepted architecture decisions | Commit concise records under `docs/adr/`. |
 | Agreed domain terminology | Commit a root `GLOSSARY.md` when a glossary is needed. |
 | Durable designs and review conclusions | Commit under a relevant `docs/` directory and link them from the issue or relevant documentation. |
-| Disposable notes, trial output, and intermediate reports | Use `.scratch/`, which is ignored. Name a planning folder `.scratch/<issue>-<slug>/`, and keep it in the main checkout, because worktree cleanup removes the ignored files of a worktree. Promote useful conclusions into shared documentation. |
+| Disposable notes, trial output, and intermediate reports | Use `.scratch/`, which is ignored. Name a planning folder `.scratch/<issue>-<slug>/`, and keep it in the checkout where the session started, where [`planning_folder.py`](dev-skills/scripts/planning_folder.py) makes it ([#421](https://github.com/aeghnnsw/cc-toolkit/issues/421)). When that checkout is a linked worktree, removing the worktree deletes the folder. Promote useful conclusions into shared documentation. |
 | Logs, caches, local worktrees, and generated binaries | Keep out of Git using the shared `.gitignore`. |
 | Personal tool settings and local-only notes | Keep outside the repository, or list exact paths in the file that `git rev-parse --path-format=absolute --git-path info/exclude` prints; linked worktrees share it. Prefer putting machine-specific agent preferences in the host's user configuration so shared repository instructions remain portable. |
 | Private GTD account bindings and migration records | Keep outside this repository. |
