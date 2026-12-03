@@ -99,24 +99,33 @@ Decisions:
    `expectedHeadSha`, an integer number or none, origin or no repository,
    and no `stack`, `auto`, `environmentId`, or other key. It allows the `gh`
    calls that cannot merge: `gh pr` with a known subcommand other than
-   `merge`, `gh api` reads, `gh api` writes that name no merge or merge
-   queue entry (also in percent-encoding) and read no file, and the other
+   `merge`, `gh api` reads, `gh api` writes that name no merge and no
+   `enqueue` (also in percent-encoding) and read no file, and the other
    known `gh` commands. The words of a data command, such as `echo`, `grep`,
-   or `git commit -m`, and the body of a here-document with a quoted
-   delimiter that such a command or a safe `gh` call gets, are data when no
-   pipe, shell, or interpreter of the call can run them. Each other call
-   that may merge blocks in every mode: an unknown `gh` command (an alias or
-   an extension), `gh extension exec`, a `gh` call through another command
-   that is not a complete safe call, a `gh` call that takes words from its
-   input (as through `xargs`), a shell or an interpreter that runs code from
-   its input in a call that names `gh`, a word of another command that names
-   `gh` in a form that may merge, a command that the hook cannot read as
-   plain words and that names `gh` in a form that may merge, and a `gh` word
-   that the hook finds in no command, such as after `exec` or in a comment.
-   A head that the local repository lacks, a default branch, a gate settings
-   file, a session record, or a state folder that the hook cannot read, and
-   an error of the hook, also block. The block names the reason and the next
-   step. The agent has no override for a blocked merge.
+   or `git commit -m`, are data when no pipe, shell, or interpreter of the
+   call can run them. A commit message or a PR body in a here-document is
+   data in one exact form: a quoted delimiter, as in
+   `git commit -m "$(cat <<'EOF' … EOF)"` or
+   `gh pr create --body "$(cat <<'EOF' … EOF)"`, with only plain commands
+   after `&&` on the last line. Each other call that may merge blocks in
+   every mode. These calls are:
+   - an unknown `gh` command (an alias or an extension), and
+     `gh extension exec`;
+   - a `gh` call through another command that is not a complete safe call,
+     and a `gh` call that takes words from its input, as through `xargs`;
+   - a shell or an interpreter that runs code from its input in a call that
+     names `gh`, and a word of another command that names `gh` in a form
+     that may merge;
+   - a command that the hook cannot read as plain words and that names `gh`
+     in a form that may merge;
+   - a `gh` word that the hook finds in no command, such as after `exec` or
+     in a comment.
+
+   A merge also blocks when the local repository lacks its head, and when
+   the hook cannot read the default branch, the gate settings file, the
+   session record, or the state folder. An error of the hook also blocks.
+   The block names the reason and the next step. The agent has no override
+   for a block.
 8. **Claude Code only.** Codex and Antigravity get no automode hook. Their
    `status` says "Verify: not checked", because no session of the run has a
    session record. Antigravity stays off until
@@ -171,9 +180,10 @@ Decisions:
 - The hook reads no GitHub state. The settings file rule and the verify
   gate compare the PR head with the default branch, not with the base of
   the PR, so a PR to another branch can pass or block in error; the modes
-  still come from the default branch. On a base branch with a merge queue,
-  `gh pr merge` turns on auto-merge while checks are pending, and a later
-  push can merge content that the hook did not check.
+  still come from the default branch. When the base branch requires the
+  GitHub queue of merges, `gh pr merge` turns on auto-merge while checks
+  are pending, and a later push can merge content that the hook did not
+  check.
 - A rebase that changes a file other than docs and tests needs a new verify
   run before the merge.
 - The later slices (the merge-permit gate, and the gates for `git commit`,

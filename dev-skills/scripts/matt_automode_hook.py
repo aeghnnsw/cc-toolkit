@@ -27,8 +27,9 @@ session.
   no personal skill has the same name. A nested project skill, such as
   `apps/web:verify`, counts when its folder has .claude/skills/verify/SKILL.md.
 - Merge check: the guarded command is a merge, as `gh pr merge` in a shell
-  call or the T3 merge tool. The hook compares the default branch of origin
-  with origin, then reads the gate settings file
+  call or the T3 merge tool. The hook compares the local default branch,
+  such as origin/master, with the branch on origin, then reads the gate
+  settings file
   .dev-skills/automode-gates.json at that branch, in the work tree of the
   merge. It blocks a merge of a PR that changes that file in every mode: the
   user merges such a PR. In observe mode, a failed verify check stores an
@@ -43,23 +44,27 @@ session.
   that cannot merge: `gh pr <subcommand>` with a known subcommand other than
   merge, `gh api` reads, `gh api` writes that name no merge and read no file,
   and the other gh commands, which must name no merge when they can run a
-  merge. Text that a data command gets, such as `echo`, `grep`, or `git
-  commit -m`, and the body of a here-document with a quoted delimiter that a
-  data command or a safe gh call gets, is data. It accepts the T3 merge tool
-  with a 40-hex expectedHeadSha, an integer number or none, origin or no
-  repository, and no stack, auto, environmentId, or other key.
+  merge. The words of a data command, such as `echo`, `grep`, or `git commit
+  -m`, are data when no pipe, shell, or interpreter of the call can run them.
+  The body of a commit message or a PR body in a here-document with a quoted
+  delimiter, in the exact form of TEXT_HEREDOC, is data too. It accepts the
+  T3 merge tool with a 40-hex expectedHeadSha, an integer number or none,
+  origin or no repository, and no stack, auto, environmentId, or other key.
 - Fail closed: in a recorded session, the hook blocks each other call that
-  may merge, in every mode: an unknown gh command (an alias or an
-  extension), `gh extension exec`, a gh call through another command that is
-  not a complete safe form, a gh call that takes words from its input (as
-  through xargs), a command that runs code from its input or from a word
-  that names gh, a command that the hook cannot read as plain words and that
-  names gh in a form that may merge, and a gh word that the hook finds in no
-  command (after exec, in a comment, or in a redirect). A head commit that
-  the local repository lacks, a default branch that differs from origin, a
-  default branch, a gate settings file, a session record, or a state folder
-  that it cannot read, and an error of the hook, also block. The agent cannot
-  override a block.
+  may merge, in every mode. These calls are:
+  - an unknown gh command (an alias or an extension), and `gh extension exec`;
+  - a gh call through another command that is not a complete safe form, and
+    a gh call that takes words from its input, as through xargs;
+  - a command that runs code from its input or from a word that names gh;
+  - a command that the hook cannot read as plain words and that names gh in
+    a form that may merge;
+  - a gh word that the hook finds in no command: after exec, in a comment,
+    or in a redirect.
+  The hook also blocks a merge when the local repository lacks the head
+  commit, or the local default branch differs from origin. It blocks when it
+  cannot read the default branch, the gate settings file, the session
+  record, or the state folder, and when the hook has an error. The agent
+  cannot override a block.
 
 A block exits 2 with the reason and the next step on stderr. An observation
 prints PreToolUse JSON with additionalContext and no permission decision.
@@ -92,7 +97,16 @@ SEPARATORS = ";&|\n()`"
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 # gh api documents these placeholders; the shell reads a brace with no comma as a plain word.
 PLACEHOLDER = re.compile(r"\{(owner|repo|branch)\}")
-HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\")")
+# The form of a commit message or a PR body in a here-document: a head line, then
+# "$(cat <<'EOF'", the body, the line EOF, and `)"` with a tail on the same line.
+TEXT_HEREDOC = re.compile(r"(?P<head>[^\n]*?)\"\$\(cat <<(?P<quote>['\"])(?P<tag>[A-Za-z_]\w*)(?P=quote)\n"
+                          r"(?P<body>(?:[^\n]*\n)*?)(?P=tag)\n\)\"(?P<tail>[^\n]*)")
+QUOTED = re.compile(r"'[^']*'|\"[^\"$`\\]*\"")
+PLAIN = re.compile(r"[^;&|()<>`$#\\{}'\"\n]*")
+TAIL = re.compile(r"(?:[ \t]*&&[^;&|()<>`$#\\{}'\"\n]+)*[ \t]*")
+# A default value or another expansion in ${...} that runs a command, which the reader of the lead hook misses.
+EXPANSION_CODE = re.compile(r"\$\{[^}]*(?:\$\(|`)")
+GH_EXPANSION = re.compile(r"\$\{?[^\s}]*gh", re.IGNORECASE)
 MERGE_WORD = re.compile(r"merge|enqueue", re.IGNORECASE)
 SHELLS = frozenset({"bash", "dash", "ksh", "sh", "zsh"})
 WRAPPER_SHELLS = frozenset({"bash", "sh", "zsh"})
@@ -345,7 +359,7 @@ def command_words(text: str) -> list[str]:
     return words
 
 
-def data_command(words: list) -> bool:
+def data_command(words: list[str | None]) -> bool:
     """Return whether a command reads its words as data and runs no other command."""
     name = os.path.basename(words[0]) if words and words[0] else None
     if name == "rg":
@@ -358,13 +372,13 @@ def data_command(words: list) -> bool:
     return name in DATA_COMMANDS or name in LOOKUPS
 
 
-def safe_gh(words: list) -> bool:
+def safe_gh(words: list[str | None]) -> bool:
     """Return whether gh words are a complete call that cannot merge, also when more words follow."""
     top = words[1] if len(words) > 1 else None
     return top in NO_MERGE_TOPS or top == "pr" and len(words) > 2 and words[2] in PR_SAFE
 
 
-def safe_command(words: list) -> bool:
+def safe_command(words: list[str | None]) -> bool:
     """Return whether a command uses its input and its words as data: a data command or a safe gh call."""
     if not words:
         return False
@@ -380,7 +394,7 @@ def code_option(name: str, word: str | None) -> bool:
     return word in CODE_OPTIONS
 
 
-def stdin_runner(words: list) -> bool:
+def stdin_runner(words: list[str | None]) -> bool:
     """Return whether a command is a shell or an interpreter that runs code from its input."""
     name, args = os.path.basename(words[0]), words[1:]
     if name not in SHELLS and not INTERPRETER.fullmatch(name):
@@ -391,19 +405,41 @@ def stdin_runner(words: list) -> bool:
         arg is not None and arg.startswith("-") for arg in args)
 
 
-def code_runner(words: list) -> bool:
+def code_runner(words: list[str | None]) -> bool:
     """Return whether a command is a shell, an interpreter, or a command that runs code, with any words."""
     name = os.path.basename(words[0]) if words and words[0] else ""
     return name in SHELLS or name in CODE_RUNNERS or bool(INTERPRETER.fullmatch(name))
 
 
 def data_reaches_code(commands: list, piped: bool) -> bool:
-    """Return whether the words of a data command can reach code: a pipe into a command that is not safe, or a
-    shell or an interpreter in the same call, which can run a file that a data command writes."""
-    return any(map(code_runner, commands)) or piped and not all(map(safe_command, commands))
+    """Return whether the words of a data command can reach code.
+
+    They can reach code through a pipe into a command that is not safe, or
+    through a shell or an interpreter of the same call, also as a word of
+    another command, such as `env sh`, which can run a file that a data
+    command writes.
+    """
+    return (any(code_runner([word]) for words in commands for word in words)
+            or piped and not all(map(safe_command, commands)))
 
 
-def runs_code(words: list) -> bool:
+def call_commands(command: str) -> tuple[list[list[str]], bool]:
+    """Return the words of each command of a shell call, also after exec, without quotes, and whether it has a pipe."""
+    import t3_project_lead_hook as lead
+
+    commands, words, piped = [], [], False
+    for kind, value in (lead.command_tokens(command) or []) + [("op", None)]:
+        if kind == "word":
+            words.append(value.translate(QUOTES))
+            continue
+        piped = piped or value in ("|", "|&")
+        if words:
+            commands.append(command_words(" ".join(words)) or words)
+        words = []
+    return commands, piped
+
+
+def runs_code(words: list[str | None]) -> bool:
     """Return whether a command of a text that the hook cannot read runs code that the hook cannot read.
 
     It runs code from its input, or code that an expansion gives, as in `sh -c "$(...)"`.
@@ -415,57 +451,27 @@ def runs_code(words: list) -> bool:
         code_option(name, word) and "$" in following for word, following in zip(words[1:], words[2:]))
 
 
-def strip_heredocs(command: str) -> str:
-    """Return command without the body of each here-document that is data.
+def strip_heredoc(command: str) -> str:
+    """Return command without the body of its commit message or PR body in a here-document, when that body is data.
 
-    A body is data when its delimiter is quoted, so the shell expands nothing
-    in it, and a safe command gets it: a data command or a safe gh call, which
-    is not in a pipe. When the here-document is in a command substitution,
-    the command that gets the substitution must be safe too.
+    The call must have the exact form of TEXT_HEREDOC, with a quoted
+    delimiter, so the shell expands nothing in the body. The head must be a
+    safe command, such as `git commit -m` or `gh pr create --body`, with plain
+    words and quoted strings that expand nothing. The tail may only add
+    plain commands after `&&`, with no shell or interpreter. In each other
+    case, the result is command.
     """
-    pieces, index = [], 0
-    while True:
-        match = HEREDOC.search(command, index)
-        if match is None:
-            break
-        line_end = command.find("\n", match.end())
-        if line_end < 0:
-            break
-        delimiter, tabs = match.group(2) or match.group(3), match.group(1) == "-"
-        end, position = None, line_end + 1
-        while True:
-            next_line = command.find("\n", position)
-            line = command[position:next_line if next_line >= 0 else len(command)]
-            if (line.lstrip("\t") if tabs else line) == delimiter:
-                end = next_line if next_line >= 0 else len(command)
-                break
-            if next_line < 0:
-                break
-            position = next_line + 1
-        if end is None:
-            break
-        rest_of_line = command[match.end():line_end]
-        keep = HEREDOC.search(rest_of_line) is None and data_heredoc(command[:match.start()], rest_of_line)
-        pieces.append(command[index:line_end + 1] if keep else command[index:end])
-        index = end
-    stripped = "".join(pieces) + command[index:]
-    pieces_words = [command_words(piece) for piece in re.split(r"[;&|\n()`]", stripped.translate(QUOTES))]
-    return command if any(map(code_runner, pieces_words)) else stripped
-
-
-def data_heredoc(before: str, after: str) -> bool:
-    """Return whether the command of a here-document, with the text before and after its operator, is safe."""
-    if "|" in after:
-        return False
-    cut = max(before.rfind(char) for char in SEPARATORS)
-    if not safe_command(command_words(before[cut + 1:].translate(QUOTES))):
-        return False
-    if cut < 0 or before[cut] != "(":
-        return cut < 0 or before[cut] in ";&\n"
-    if before[cut - 1:cut] != "$":
-        return False
-    outer = before[:cut - 1]
-    return safe_command(command_words(outer[max(outer.rfind(char) for char in SEPARATORS) + 1:].translate(QUOTES)))
+    match = TEXT_HEREDOC.fullmatch(command.rstrip("\n"))
+    if match is None or match["tag"] in match["body"].split("\n"):
+        return command
+    head, tail = match["head"], match["tail"]
+    if not PLAIN.fullmatch(QUOTED.sub("_", head)) or not TAIL.fullmatch(tail):
+        return command
+    tail_words = tail.replace("&&", " ").split()
+    if not safe_command(head.translate(QUOTES).split()) or any(code_runner([word]) for word in tail_words):
+        return command
+    quote, tag = match["quote"], match["tag"]
+    return f'{head}"$(cat <<{quote}{tag}{quote}\n{tag}\n)"{tail}'
 
 
 def mention_check(top: str | None, sub: str | None, text: str) -> None:
@@ -554,7 +560,7 @@ def text_check(text: str) -> None:
             raise Unreadable(f"`{words[0]}` runs code that the hook cannot read, and the command names gh")
 
 
-def pr_merge(words: list, cwd: str | None, command: str) -> tuple[str | None, str, str] | None:
+def pr_merge(words: list[str | None], cwd: str | None, command: str) -> tuple[str | None, str, str] | None:
     """Return the merge of `gh pr merge` words, or None for --disable-auto and --help; raise Unreadable."""
     import t3_project_lead_hook as lead
 
@@ -623,7 +629,7 @@ def pr_merge(words: list, cwd: str | None, command: str) -> tuple[str | None, st
     return selector, shas[0], cwd
 
 
-def api_options(words: list) -> list[tuple[str, str]]:
+def api_options(words: list[str | None]) -> list[tuple[str, str]]:
     """Return the options of a `gh api` call as (long name, value), and each argument as ("", word).
 
     Short options group as gh reads them: `-iXPUT` is --include and --method
@@ -678,7 +684,7 @@ def api_options(words: list) -> list[tuple[str, str]]:
     return found
 
 
-def api_call(words: list) -> None:
+def api_call(words: list[str | None]) -> None:
     """Raise Unreadable for a `gh api` write that names a merge or reads its request from a file."""
     method, write, files, values = None, False, False, []
     for name, value in api_options(words):
@@ -698,7 +704,7 @@ def api_call(words: list) -> None:
         raise Unreadable("the `gh api` write names a merge; merge with gh pr merge")
 
 
-def gh_call(words: list, cwd: str | None, command: str, wrapper: str | None = None):
+def gh_call(words: list[str | None], cwd: str | None, command: str, wrapper: str | None = None):
     """Check the words of one gh call; return its merge or None; raise Unreadable.
 
     Through a wrapper, such as env or timeout, only a complete call that
@@ -736,23 +742,23 @@ def gh_call(words: list, cwd: str | None, command: str, wrapper: str | None = No
     raise Unreadable(f"`gh {top}` is not a known gh command, so it can be an alias or an extension that merges")
 
 
-def appender_call(words: list, text: str) -> None:
+def appender_call(words: list[str | None], text: str) -> None:
     """Raise Unreadable for xargs or parallel when the command that it runs can take a merge from its input."""
     name = os.path.basename(words[0])
-    for index, word in enumerate(words[1:], 1):
-        if word is not None and os.path.basename(word) == "gh":
-            if not safe_gh(words[index:]):
-                raise Unreadable(f"`{name}` adds words from its input to `{' '.join(map(str, words[index:index + 3]))}`, "
-                                 "so the hook cannot check the gh call")
-            return
     index = 1
     while index < len(words) and words[index] is not None and words[index].startswith("-"):
         index += 2 if words[index] in APPENDER_VALUES else 1
-    if (index >= len(words) or words[index] is None or not data_command(words[index:])) and GH_NAME.search(text):
+    program = words[index:]
+    if program and program[0] is not None and os.path.basename(program[0]) == "gh":
+        if not safe_gh(program):
+            call = " ".join(map(str, program[:3]))
+            raise Unreadable(f"`{name}` adds words from its input to `{call}`, so the hook cannot check the gh call")
+    elif not (program and program[0] is not None and data_command(program)) and GH_NAME.search(text):
         raise Unreadable(f"`{name}` runs a command with words from its input, and the command names gh")
 
 
-def command_merge(words: list, cwd: str | None, command: str, text: str, wrapper: str | None, risky: bool):
+def command_merge(words: list[str | None], cwd: str | None, command: str, text: str, wrapper: str | None,
+                  risky: bool):
     """Check one simple command of a shell call; return its merge or None; raise Unreadable.
 
     risky is whether the words of a data command can reach code.
@@ -760,7 +766,7 @@ def command_merge(words: list, cwd: str | None, command: str, text: str, wrapper
     known = [word for word in words if word is not None]
     joined = " ".join(known)
     if words[0] is None:
-        if (GH_NAME.search(joined) or names_merge(joined)
+        if (GH_NAME.search(joined) or names_merge(joined) or GH_EXPANSION.search(command)
                 or len(words) > 1 and words[1] in RUN_TOPS | {"api", "pr"}):
             raise Unreadable("the command word has a value that the hook cannot know, such as an unset variable, "
                              "and the command may be a gh call")
@@ -804,13 +810,12 @@ def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> l
     if not may_name_gh(command):
         return []
     command = PLACEHOLDER.sub(r"\1", command)
-    commands = lead.command_list(command, cwd)
+    commands = None if EXPANSION_CODE.search(command) else lead.command_list(command, cwd)
     if commands is None:
-        text_check(strip_heredocs(command).translate(QUOTES))
+        text_check(strip_heredoc(command).translate(QUOTES))
         return []
     text = command.translate(QUOTES)
-    piped = any(kind == "op" and value in ("|", "|&") for kind, value in lead.command_tokens(command) or [])
-    risky = data_reaches_code([words for words, _ in commands], piped)
+    risky = data_reaches_code(*call_commands(command))
     merges, seen = [], 0
     for words, word_cwd in commands:
         seen += sum(len(GH_NAME.findall(word)) for word in words if word is not None)
@@ -974,10 +979,13 @@ def verify_problem(name: str, event: object, top: str) -> str | None:
     """Return why a start of the verify skill is not a run of the project's verify skill, or None."""
     if name != VERIFY:
         prefix = name[:-len(":" + VERIFY)]
+        import t3_project_lead_hook as lead
+
         parts = prefix.split("/")
-        if not prefix or os.path.isabs(prefix) or ".." in parts or not os.path.isfile(
-                os.path.join(top, *parts, SKILL_FILE)):
-            return f"{os.path.join(prefix, SKILL_FILE)} is not a file of the work tree {top}"
+        path = os.path.join(prefix, SKILL_FILE)
+        if (not prefix or os.path.isabs(prefix) or ".." in parts or not os.path.isfile(os.path.join(top, path))
+                or not lead.git(top, "ls-files", "--", path)):
+            return f"{path} is not a tracked file of the work tree {top}"
         return None
     if event == "PostToolUse":
         home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")

@@ -149,9 +149,9 @@ class AutomodeHookTests(unittest.TestCase):
     def status(self) -> str:
         return self.run_script("status").stdout
 
-    def verify_started(self, skill: str = "verify") -> subprocess.CompletedProcess[str]:
+    def verify_started(self, skill: str = "verify", **kwargs) -> subprocess.CompletedProcess[str]:
         return self.hook({"hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_input": {"skill": skill},
-                          "tool_response": {"success": True, "commandName": skill}})
+                          "tool_response": {"success": True, "commandName": skill}}, **kwargs)
 
     def typed_verify(self, source: str) -> None:
         self.hook({"hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command",
@@ -460,7 +460,8 @@ class AutomodeHookTests(unittest.TestCase):
             # The routes past the gate of the panel review of PR #755.
             "grouped api options": "gh api -iXPUT repos/o/r/pulls/5/merge",
             "percent-encoded merge": "gh api -X PUT repos/o/r/pulls/5/m%65rge",
-            "merge queue": "gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'",
+            "enqueue mutation": ("gh api graphql -f "
+                                 "query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'"),
             "extension exec": "gh extension exec land 5",
             "xargs gh": "echo pr merge 5 --squash | xargs gh",
             "xargs gh pr": "echo merge 5 --squash | xargs gh pr",
@@ -479,6 +480,17 @@ class AutomodeHookTests(unittest.TestCase):
             "here-document into a script": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\nbash m.sh",
             "git grep pager": "git grep --open-files-in-pager='gh pm 5' x",
             "git fetch upload-pack": "git fetch --upload-pack='gh pm 5' origin",
+            # The ways past the gate that the review of the panel fix found.
+            "pipe into exec": "echo 'gh pr merge 5 --squash' | exec sh",
+            "piped here-document": "echo $(cat <<'EOF'\ngh pr merge 5 --squash\nEOF\n) | env bash",
+            "here-document in a group": "{ cat <<'EOF'\ngh pr merge 5 --squash\nEOF\n} | env sh",
+            "continued here-document": "cat <<'EOF' \\\n| sh\ngh pr merge 5 --squash\nEOF",
+            "operator in a quoted word": "grep -c \"<<'EOF'\" docs.md\ngh pr merge 5 --squash\ncat <<'EOF'\nnote\nEOF",
+            "unquoted here-document first": "cat <<B <<'A'\n$(gh pr merge 5 --squash)\nB\nA",
+            "command after the delimiter": "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\ngh pm 5\nEOF\n)\"",
+            "default with a substitution": "V=gh; echo $V $V ${Y:-$(gh pr merge 5 --squash)}",
+            "variable that names gh": '"$GH" pm 5',
+            "wrapped shell runs a file": "echo 'gh pr merge 5 --squash' > m.sh; env sh m.sh",
             # Intended (ADR 0016): a gh word in a comment blocks.
             "gh in a comment": "ls # check gh later",
             "alias in sh": "sh -c 'gh pm 5'",
@@ -548,7 +560,8 @@ class AutomodeHookTests(unittest.TestCase):
                         "gh api repos/{owner}/{repo}/pulls/5", '"$PYTHON" -m pytest',
                         "gh pr create --title T --body \"$(cat <<'EOF'\nRun gh pr merge 5 after the review.\nEOF\n)\"",
                         "git commit -m \"$(cat <<'EOF'\nMerge with gh pr merge.\nEOF\n)\" && git push",
-                        "gh pr list --json number -q '.[].number' | xargs -n 1 gh pr view"):
+                        "gh pr list --json number -q '.[].number' | xargs -n 1 gh pr view",
+                        "git ls-files | xargs grep -l gh"):
             with self.subTest(command=command):
                 self.shell(command)
 
@@ -575,10 +588,12 @@ class AutomodeHookTests(unittest.TestCase):
         self.git("commit", "-q", "-m", "b", cwd=other)
         head = self.git("rev-parse", "HEAD", cwd=other)
 
+        self.verify_started(cwd=other)
         self.merge(head, cwd=other)
 
-        self.assertEqual(self.state().get("merge_checks", []), [])
+        self.assertEqual((self.state().get("merge_checks", []), self.state().get("verify_runs", [])), ([], []))
         self.assertEqual(self.state(other)["merge_checks"][-1]["head"], head)
+        self.assertEqual(len(self.state(other)["verify_runs"]), 1)
 
     def test_a_second_remote_needs_the_repository_of_origin(self):
         self.start()
