@@ -150,7 +150,9 @@ A write takes two calls: the `prepare` command, then the connected SQL tool
 call with the arguments that it prints. Give `prepare` the path of a new
 private request file and the `operations` array, with 1 to 20 entries, as
 one JSON argument in single quotes. Write an apostrophe of the text as
-`'\''`. For example, this command captures one inbox item:
+`'\''`. The file name ends in `.json`, and the file is outside every Git
+work tree and outside the folder of the GTD binding; `prepare` refuses
+another path. For example, this command captures one inbox item:
 
 ```bash
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> prepare <private-request-file.json> '[{"op":"create","id":"new:1","data":{"kind":"inbox","title":"Review the travel options"}}]'
@@ -198,8 +200,8 @@ them before completing a processed capture; save a pending outcome before
 completing startup; create the review action before clearing its resolved
 wait. Keep a dependent group inside one batch. Split a larger independent
 selection into explicit batches, each with its own request file, retain
-completed batch receipts, and report partial progress. A clear/delete request covers
-the selected UUIDs, not records captured later.
+completed batch receipts, and report partial progress. A clear/delete
+request covers the selected UUIDs, not records captured later.
 
 The write function enforces owner scope, revisions, exact replay, endpoint
 checks and atomic rollback in one transaction. The renderer validates the
@@ -225,8 +227,8 @@ same file and operations, prints the same call. `prepare` with the same file
 and other operations prints no SQL. A different payload under that ID fails. A
 missing receipt is not permission to allocate replacement identities. A
 revision conflict needs a fresh read and reconciliation of the user's intent,
-then a new request file for the revised change. Preserve the original request for
-audit. Report unresolved errors and any verified earlier batches.
+then a new request file for the revised change. Preserve the original
+request for audit. Report unresolved errors and any verified earlier batches.
 
 ## Dates and stored metadata
 

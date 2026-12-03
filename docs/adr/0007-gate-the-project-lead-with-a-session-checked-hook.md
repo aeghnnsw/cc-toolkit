@@ -24,6 +24,11 @@
 > session, and `unmark` removes a wrong record. In a recorded session, the
 > lead may also read the tool outputs that Claude Code saved for the session,
 > and its gtd-inbox files. Read [Lead threads only](#lead-threads-only).
+>
+> **Superseded in part (2026-12-02, issue #703).** The renderer's `prepare`
+> command writes one new request file. The renderer refuses the paths where
+> the write rule blocks a lead's write. Read
+> [Prepared request files](#prepared-request-files).
 
 A project lead must give every task except its own lead actions to a worker
 ([#520](https://github.com/aeghnnsw/cc-toolkit/issues/520)). Text alone did
@@ -150,7 +155,8 @@ So in a recorded session, the hook also passes exactly these calls:
   stays blocked.
 
 The renderer reads files only to validate them and writes none, so it gives
-the lead no other read or write. The lead follows gtd-inbox as written, and
+the lead no other read or write. (Superseded by #703: `prepare` writes one
+new request file; read [Prepared request files](#prepared-request-files).) The lead follows gtd-inbox as written, and
 GTD, gtd-inbox, and the renderer do not change. The lead state stays
 independent of GTD. Where the hook cannot decide, such as for a path that it
 cannot resolve or a Git check that fails, it blocks the call.
@@ -161,6 +167,8 @@ Rejected alternatives:
   heredoc, or `python3 -c`, which the hook cannot check as one simple command.
 - **The renderer writes the private files.** The hook would need no write
   exemption, but the GTD procedure would change for every user and host.
+  (Superseded in part by #703 for the request file; read
+  [Prepared request files](#prepared-request-files).)
 - **No private files.** The renderer could take the request inline and read the
   binding directly, but the GTD contract keeps a binding copy and a saved
   request for an exact replay.
@@ -281,3 +289,42 @@ missing reminder.
 The hook cannot follow a `cd` before the step, so such a call gets no stamp.
 So the hook check line first asks for one more `start` as one simple
 command, and only a second line means that no hook ran.
+
+## Prepared request files
+
+Added on 2026-12-02 for
+[#703](https://github.com/aeghnnsw/cc-toolkit/issues/703).
+
+One GTD write took a lead four or five calls: `uuid`, a whole-file write of
+the request file, `apply`, and the SQL tool call. Leads also typed request
+UUIDs by hand, which the cloud contract forbids. Now the renderer's
+`prepare` command makes the UUIDs, writes the request file, and prints the
+call, so a write takes two calls. The request is one single-quoted
+argument, because the hook passes the renderer only as one simple command
+with no redirect.
+
+So the renderer now writes one file, within the limits of the write rule
+above:
+
+- It creates a new file and never replaces one.
+- The file holds a GTD request that the renderer checked.
+- The file name ends in `.json`.
+- It refuses a path in the folder of the GTD binding, under any spelling of
+  the folder's name, and a path in a Git work tree: a folder that holds a
+  `.git` entry, or a folder below one. A folder that it cannot check counts
+  as refused.
+
+The hook does not change. The renderer checks the path that it opens, so a
+relative path or `~` cannot resolve in another way, and every user and host
+gets the same limits.
+
+Rejected alternatives:
+
+- **A path check in the hook for `prepare`.** The hook would check a path
+  that the renderer resolves again, and users without the hook would get no
+  limit.
+- **No path limit.** A lead could write a file in its worktree, which the
+  write rule blocks.
+
+Consequence: a work tree that Git finds only through `GIT_DIR` or
+`core.worktree`, with no `.git` entry, passes the renderer's check.
