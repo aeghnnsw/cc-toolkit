@@ -25,6 +25,10 @@ Issue #615: phases 2, 3, and 8 name no user-invoked skill and state their
 steps, and a user-invoked skill is a blocker when skills load.
 Issue #752: the step script matt_automode.py keeps the run state; phases 1-3
 pass through it, and its ticket start replaces the direct call of phase_gate.py.
+Issue #754: in Claude Code, the automode hook records the session, reminds it
+to run status, and checks each merge; the agent follows a block without a
+retry in another form, leaves a change of the gate settings file to the user,
+copies the Verify: line into the review record, and reports each merge check.
 Agent behavior is checked by the scenario review in
 matt-automode-scenarios.md.
 """
@@ -153,6 +157,23 @@ STEP_SCRIPT_RULES = (
 STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktree. On exit status 1, do not "
                     "start. It refuses while phases 1–3 have no record, and it runs the checks of "
                     "`phase_gate.py`.")
+# Issue #754: the automode hook of dev-skills, in Claude Code only.
+HOOK_RULES = (
+    "The automode hook of dev-skills runs only in Claude Code. It records the session when the session runs "
+    "a command of the step script.",
+    "After a compaction or a resume, the hook reminds you to run `status`.",
+    "It also checks each merge, with the gate modes that `.dev-skills/automode-gates.json` sets at the "
+    "default branch.",
+    "When the hook blocks a merge, do not try the merge again in another form: do what its `Next:` line "
+    "says.",
+    "When it blocks a call that does not merge, write the text that names `gh` to a file and give the file, "
+    "as in `git commit -F <file>`.",
+    "A PR that changes `.dev-skills/automode-gates.json` waits for the user's merge: report it as waiting.",
+    "On the other hosts, `status` shows `Verify: not checked`.",
+)
+VERIFY_LINE_RULE = ("When the step script keeps the run state, also copy the `Verify:` line of `status` "
+                    "into the record.")
+CHECK_REPORT = "Report each merge check and observation that `status` lists."
 # Under a lead, the parent spec of a merged ticket stayed open until the close-out of the batch.
 CLOSURE_UNDER_LEAD = ('When the task says "Do not run repo-cleanup", skip only its Git cleanup, and do the '
                       "issue steps of this phase yourself. Verify ticket closure and close the parent only "
@@ -313,6 +334,19 @@ class ScriptsReplaceProseRulesTest(unittest.TestCase):
                 self.assertIn(f'`python3 "{root}/scripts/matt_automode.py"` keeps the run state', checks)
                 for rule in STEP_SCRIPT_RULES:
                     self.assertIn(rule, checks)
+
+    def test_the_automode_hook_guards_the_merge(self) -> None:
+        """Issue #754: the agent follows a block of the hook and reports each merge check."""
+        for host in HOSTS:
+            checks = between(host, "## Phases and completion checks", "1. **Grilling")
+            record = flat(phase_six(host))
+            record = record[record.index(POST_REVIEW_COMMAND):record.index(MERGE_COMMAND)]
+            finish = flat(automode(host)).partition("## Finish")[2]
+            with self.subTest(host=host):
+                for rule in HOOK_RULES:
+                    self.assertIn(rule, checks)
+                self.assertIn(VERIFY_LINE_RULE, record)
+                self.assertIn(CHECK_REPORT, finish)
 
     def test_phase_four_sets_aside_changes_from_before_the_gate(self) -> None:
         for host in HOSTS:

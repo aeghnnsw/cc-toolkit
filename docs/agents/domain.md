@@ -34,6 +34,7 @@ Current decisions:
 - [Accept a relayed yes only from a checked user message](../adr/0013-accept-a-relayed-yes-only-from-a-checked-user-message.md)
 - [Relay the user's answer to any decision](../adr/0014-relay-the-users-answer-to-any-decision.md)
 - [Keep the state of an automode run in a step script](../adr/0015-keep-the-automode-run-state-in-a-step-script.md)
+- [Gate the automode merge on a verify run, with gate modes](../adr/0016-gate-the-automode-merge-on-a-verify-run.md)
 
 ## Host compatibility
 

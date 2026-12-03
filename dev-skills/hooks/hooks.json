@@ -9,6 +9,15 @@
             "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py\" --host claude"
           }
         ]
+      },
+      {
+        "matcher": "Bash|Monitor|mcp__t3-code__pull_request_merge",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\""
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -18,6 +27,39 @@
           {
             "type": "command",
             "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py\" --host claude"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\""
+          }
+        ]
+      }
+    ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "verify",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\""
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\""
           }
         ]
       }

@@ -1,5 +1,10 @@
 # Keep the state of an automode run in a step script
 
+> **Superseded in part (2026-12-03, issue #754).** The first hook slice
+> guards the merge with a verify gate, which decision 6 did not plan. Each
+> gate of the hook has a mode in a tracked file, and starts in observe mode.
+> Read [ADR 0016](0016-gate-the-automode-merge-on-a-verify-run.md).
+
 matt-automode held its phase order, its gates, and its position only as text
 in three skill copies. In 35 recorded failures, runs started coding before
 the spec existed, passed a phase that they did not run, merged a head with no
@@ -49,7 +54,10 @@ Decisions:
    the commit, and the close of a ticket) against the run state, with an
    accept rule of exact command forms, and with the override rule of the
    user's decision 2. The core-hooks merge hook keeps its own rules, and a
-   merge passes both.
+   merge passes both. (Superseded in part on 2026-12-03 by #754: the first
+   hook slice guards the merge with a verify gate, and each gate has a mode
+   that starts in observe. Read
+   [ADR 0016](0016-gate-the-automode-merge-on-a-verify-run.md).)
 
 ## Considered options
 

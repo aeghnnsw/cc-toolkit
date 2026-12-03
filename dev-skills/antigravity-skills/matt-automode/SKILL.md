@@ -71,6 +71,17 @@ Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
 Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
 
+The automode hook of dev-skills runs only in Claude Code. It records the
+session when the session runs a command of the step script. After a
+compaction or a resume, the hook reminds you to run `status`. It also checks
+each merge, with the gate modes that `.dev-skills/automode-gates.json` sets
+at the default branch. When the hook blocks a merge, do not try the merge
+again in another form: do what its `Next:` line says. When it blocks a call
+that does not merge, write the text that names `gh` to a file and give the
+file, as in `git commit -F <file>`. A PR that changes
+`.dev-skills/automode-gates.json` waits for the user's merge: report it as
+waiting. On the other hosts, `status` shows `Verify: not checked`.
+
 1. **Grilling — `dev-skills:grill-with-research`.** Skip if complete.
    Otherwise continue until no meaningful unresolved decision remains and no
    pending research could change one. Record domain terms, decisions, and safe
@@ -182,8 +193,10 @@ Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
    2. Post the phase 5 review record for that head with
       `gh pr review <PR> --comment --body-file <file>`. Name the comparison
       commit, the head SHA, the Standards and Spec results, the fixes, and
-      the test results. When the head is not the commit that phase 5
-      reviewed, name that commit and state what changed since it.
+      the test results. When the step script keeps the run state, also copy
+      the `Verify:` line of `status` into the record. When the head is not
+      the commit that phase 5 reviewed, name that commit and state what
+      changed since it.
    3. Merge with `gh pr merge <PR> --match-head-commit <head SHA>` and the
       merge method that the repository requires, such as `--squash`.
    4. Record the merged PR link.
@@ -332,7 +345,8 @@ Require measured evidence for claims about external tool behavior.
 ## Finish
 
 Report completed and blocked phases accurately, with evidence, review results,
-retro history limits, issue and PR links, and remaining work. When the run
+retro history limits, issue and PR links, and remaining work. Report each
+merge check and observation that `status` lists. When the run
 pinned requirement sources or received a pin record, run `pin --check` on each
 pin record, and report its path and the SHA-256 value of each source.
 Distinguish instruction checks and

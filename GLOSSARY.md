@@ -644,3 +644,33 @@ with a pointer to its evidence. A script checks only the structure of the
 evidence; no script and no separate grader decides whether the statement is
 true. An attested fact passes a judgment phase (phases 1 to 3).
 _Avoid_: Self-approval, claimed fact
+
+**Guarded command**:
+A command of an automode run that a gate of the automode hook checks before
+it runs. The first hook slice guards one command: the merge, as
+`gh pr merge` in a shell call or the T3 merge tool.
+_Avoid_: Protected command
+
+**Session record**:
+A file of the automode hook, named by a Claude Code session ID, that ties the
+session to the working trees of its automode runs. The hook writes it when
+the session runs a command of the step script, and acts only in a session
+with a session record. Claude Code keeps the session ID after a compaction
+and a resume, so the record holds. The session record of pressure-test, the
+saved record of a debate, is a separate term.
+
+**Gate mode**:
+The setting of one gate of the automode hook: off, observe, or enforce. The
+gate settings file of the project, read at the default branch, sets it. A
+missing file or key means observe.
+_Avoid_: Gate level
+
+**Observation**:
+The record of a guarded command that a gate in observe mode allowed and that
+enforce mode would block. The final report lists each observation.
+
+**Verify run**:
+The record of a start of the project's verify skill in a session with a
+session record: the time, the HEAD commit, and the content of each file that
+differs from HEAD. It shows that the verify skill started on that content,
+not that it passed.

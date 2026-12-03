@@ -1,0 +1,731 @@
+"""Checks of matt_automode_hook.py, the automode hook of matt-automode (#754).
+
+Each check runs the hook as a process with a Claude Code payload on stdin, in a
+temporary Git repository with an origin remote and refs/remotes/origin/HEAD,
+and a run state that matt_automode.py made. The origin URL names GitHub, and a
+Git URL rewrite sends it to a local bare repository. A gh stub fails, so no
+check reads GitHub. The checks follow the user stories and the block rules of
+#754, and the fixes of the panel review of PR #755:
+
+- the session record and the reminder after a compaction or a resume;
+- the verify gate at the merge: no verify skill, docs and tests only, a verify
+  run that covers the merge, a change after the verify run (also by the shell),
+  observe and enforce modes;
+- the gate settings file: read at the default branch, a change of it blocked in
+  every mode, an unknown mode blocked;
+- the merges that the hook cannot decide, which it blocks in every mode, and
+  the calls that it reads as data, which pass;
+- `status` shows the gates part, and "not checked" without a session record.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+PLUGIN = TESTS.parent
+SCRIPTS = PLUGIN / "scripts"
+SCRIPT = SCRIPTS / "matt_automode.py"
+HOOK = SCRIPTS / "matt_automode_hook.py"
+SETTINGS = ".dev-skills/automode-gates.json"
+SKILL = ".claude/skills/verify/SKILL.md"
+SESSION = "session-1"
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class AutomodeHookTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text("#!/bin/sh\necho 'gh is not available in this test' >&2\nexit 1\n")
+        gh.chmod(0o755)
+        self.origin = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(self.origin)], check=True,
+                       capture_output=True)
+        (self.tmp / "gitconfig").write_text(f'[url "{self.origin}"]\n\tinsteadOf = https://github.com/o/r.git\n')
+        self.state_dir = self.tmp / "state"
+        self.env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                        MATT_AUTOMODE_STATE_DIR=str(self.state_dir), CLAUDE_CONFIG_DIR=str(self.tmp / "claude"),
+                        GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CEILING_DIRECTORIES=str(self.tmp),
+                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        for name in ("T3CODE_THREAD_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GH_REPO", "GH_HOST",
+                     "PYTHON"):
+            self.env.pop(name, None)
+        self.repo = self.tmp / "repo"
+        self.git("init", "-q", "-b", "master", str(self.repo), cwd=self.tmp)
+        self.repo = self.repo.resolve()
+        self.git("remote", "add", "origin", "https://github.com/o/r.git")
+        self.write("a.py", "a = 1\n")
+        self.write(".gitignore", ".scratch/\n")
+        self.commit("base", "a.py", ".gitignore")
+        self.publish()
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+        self.git("checkout", "-q", "-b", "feature")
+
+    # Helpers.
+
+    def git(self, *args: str, cwd: Path | None = None) -> str:
+        return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, capture_output=True,
+                              text=True, check=True).stdout.strip()
+
+    def write(self, path: str, text: str) -> None:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def commit(self, message: str, *paths: str) -> str:
+        self.git("add", "--", *paths)
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def publish(self) -> None:
+        """Make HEAD the default branch of origin, and fetch it."""
+        self.git("push", "-q", "-f", "origin", "HEAD:refs/heads/master")
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+
+    def on_master(self, path: str, text: str) -> None:
+        """Commit a file on the default branch of origin, then return to the feature branch."""
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.git("checkout", "-q", "master")
+        self.write(path, text)
+        self.commit(f"add {path}", path)
+        self.publish()
+        self.git("checkout", "-q", branch)
+        self.git("rebase", "-q", "master")
+
+    def mode(self, verify: str) -> None:
+        self.on_master(SETTINGS, json.dumps({"verify": verify}) + "\n")
+
+    def verify_skill(self) -> None:
+        self.on_master(SKILL, "---\nname: verify\ndescription: Run the app.\n---\nRun it.\n")
+
+    def run_script(self, *args: str, env: dict | None = None,
+                   cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd or self.repo, env=env or self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def hook(self, payload: dict, env: dict | None = None, code: int = 0,
+             cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        payload = {"session_id": SESSION, "cwd": str(cwd or self.repo), "transcript_path": str(self.tmp / "t.jsonl"),
+                   **payload}
+        result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), cwd=cwd or self.repo,
+                                env=env or self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result
+
+    def shell(self, command: str, **kwargs) -> subprocess.CompletedProcess[str]:
+        return self.hook({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                          "tool_input": {"command": command}}, **kwargs)
+
+    def start(self, env: dict | None = None) -> None:
+        """Start a run, and record the session as the hook does when it runs status."""
+        self.run_script("init", "demo", env=env)
+        self.shell(f'python3 "{SCRIPT}" status', env=env)
+
+    def merge(self, head: str, **kwargs) -> subprocess.CompletedProcess[str]:
+        return self.shell(f"gh pr merge 5 --squash --match-head-commit {head}", **kwargs)
+
+    def state(self, tree: Path | None = None) -> dict:
+        (path,) = (tree or self.repo).glob(".scratch/*/automode.json")
+        return json.loads(path.read_text())
+
+    def checks(self) -> list[dict]:
+        return self.state().get("merge_checks", [])
+
+    def status(self) -> str:
+        return self.run_script("status").stdout
+
+    def verify_started(self, skill: str = "verify", **kwargs) -> subprocess.CompletedProcess[str]:
+        return self.hook({"hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_input": {"skill": skill},
+                          "tool_response": {"success": True, "commandName": skill}}, **kwargs)
+
+    def typed_verify(self, source: str) -> None:
+        self.hook({"hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command",
+                   "command_name": "verify", "command_args": "", "command_source": source, "prompt": "/verify"})
+
+    # Session record and reminder.
+
+    def test_status_records_the_session_and_a_compaction_gets_a_reminder(self):
+        self.start()
+        first = self.status()
+
+        result = self.hook({"hook_event_name": "SessionStart", "source": "compact"})
+
+        self.assertTrue((self.state_dir / SESSION).is_file())
+        self.assertEqual([entry["session"] for entry in self.state()["sessions"]], [SESSION])
+        context = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual(context["hookEventName"], "SessionStart")
+        self.assertIn(f'python3 "{SCRIPT}" status', context["additionalContext"])
+        self.assertIn("Hook: 1 session record(s) of the Claude Code hook", first)
+        self.assertNotIn("Verify: not checked", first)
+
+    def test_a_session_without_a_record_gets_no_reminder_and_no_check(self):
+        self.run_script("init", "demo")
+        self.mode("off")
+        self.write(SETTINGS, "{}\n")
+        head = self.commit("change the settings", SETTINGS)
+
+        reminder = self.hook({"hook_event_name": "SessionStart", "source": "resume"})
+        merge = self.merge(head)
+
+        self.assertEqual((reminder.stdout, merge.stdout, merge.stderr), ("", "", ""))
+        self.assertFalse(self.state_dir.exists())
+        self.assertIn("Verify: not checked (no session of this run has a session record", self.status())
+
+    def test_a_copy_of_the_step_script_records_no_session(self):
+        copy = self.tmp / "copy" / "matt_automode.py"
+        copy.parent.mkdir()
+        shutil.copy(SCRIPT, copy)
+        self.run_script("init", "demo")
+
+        self.shell(f'python3 "{copy}" status')
+
+        self.assertFalse((self.state_dir / SESSION).exists())
+
+    def test_a_run_of_another_thread_is_not_checked(self):
+        owner = dict(self.env, T3CODE_THREAD_ID="thread-1")
+        self.start(env=owner)
+        self.write(SETTINGS, "{}\n")
+        head = self.commit("change the settings", SETTINGS)
+
+        self.merge(head, env=dict(self.env, T3CODE_THREAD_ID="thread-2"))
+        blocked = self.merge(head, env=owner, code=2)
+
+        self.assertIn("gate settings file", blocked.stderr)
+
+    # The verify gate.
+
+    def test_no_verify_skill_passes_and_the_record_says_so(self):
+        self.start()
+        self.mode("enforce")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        self.merge(head)
+
+        check = self.checks()[-1]
+        self.assertEqual((check["decision"], check["gate"], check["text"], check["head"], check["pr"]),
+                         ("passed", "verify", "no verify skill", head, "5"))
+        self.assertIn(f"Verify: passed for HEAD {head}: no verify skill", self.status())
+
+    def test_a_verify_run_before_the_commit_covers_the_merge(self):
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        self.write("a.py", "a = 2\n")
+        self.write("b.py", "b = 1\n")
+        self.verify_started()
+        head = self.commit("change", "a.py", "b.py")
+
+        self.merge(head)
+
+        self.assertEqual(self.checks()[-1]["decision"], "passed")
+        self.assertIn("covers the 2 changed files", self.checks()[-1]["text"])
+        self.assertEqual(len(self.state()["verify_runs"]), 1)
+
+    def test_a_typed_verify_records_a_verify_run(self):
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        self.typed_verify("projectSettings")
+        self.merge(head)
+
+        self.assertEqual(self.state()["verify_runs"][0]["head"], head)
+        self.assertEqual(self.checks()[-1]["decision"], "passed")
+
+    def test_a_change_after_the_verify_run_blocks_in_enforce_mode_each_time(self):
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        self.write("a.py", "a = 2\n")
+        self.verify_started()
+        self.commit("change", "a.py")
+        with open(self.repo / "a.py", "a") as handle:  # a shell write, not an edit tool
+            handle.write("a = 3\n")
+        head = self.commit("fix", "a.py")
+
+        first = self.merge(head, code=2)
+        second = self.merge(head, code=2)
+
+        for result in (first, second):
+            self.assertIn("changed after the last verify run", result.stderr)
+            self.assertIn("a.py", result.stderr)
+            self.assertIn("The agent cannot override a blocked merge", result.stderr)
+            self.assertTrue(result.stderr.splitlines()[1].startswith("Next: run the project's verify skill"))
+        self.assertEqual([check["decision"] for check in self.checks()], ["blocked", "blocked"])
+        self.assertIn(f"Verify: blocks the merge of HEAD {head}", self.status())
+
+    def test_a_personal_verify_skill_gives_no_verify_run(self):
+        self.start()
+        personal = self.tmp / "claude" / "skills" / "verify"
+        personal.mkdir(parents=True)
+        (personal / "SKILL.md").write_text("---\nname: verify\ndescription: Mine.\n---\nRun it.\n")
+
+        result = self.verify_started()
+        self.typed_verify("userSettings")
+
+        self.assertEqual(self.state().get("verify_runs", []), [])
+        self.assertIn("personal skill", json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.typed_verify("projectSettings")
+        self.assertEqual(len(self.state()["verify_runs"]), 1)
+
+    def test_a_nested_project_verify_skill_counts(self):
+        self.start()
+        self.mode("enforce")
+        self.on_master("apps/web/" + SKILL, "---\nname: verify\ndescription: Run the app.\n---\nRun it.\n")
+        self.write("apps/web/a.py", "a = 1\n")
+
+        self.verify_started("apps/other:verify")
+        self.assertEqual(self.state().get("verify_runs", []), [])
+        self.verify_started("apps/web:verify")
+        head = self.commit("change", "apps/web/a.py")
+        self.merge(head)
+
+        self.assertEqual(self.checks()[-1]["decision"], "passed")
+
+    def test_a_symbolic_link_or_a_submodule_after_the_verify_run_passes(self):
+        sub = self.tmp / "sub"
+        self.git("init", "-q", "-b", "master", str(sub), cwd=self.tmp)
+        (sub / "s.py").write_text("s = 1\n")
+        self.git("add", "s.py", cwd=sub)
+        self.git("commit", "-q", "-m", "s", cwd=sub)
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        (self.repo / "link.py").symlink_to("a.py")
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+
+        self.verify_started()
+        head = self.commit("add a link and a submodule", "link.py", ".gitmodules", "sub")
+        self.merge(head)
+
+        self.assertEqual(self.checks()[-1]["decision"], "passed")
+
+    def test_observe_mode_allows_the_merge_and_records_an_observation(self):
+        self.start()
+        self.verify_skill()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        result = self.merge(head)
+
+        context = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertNotIn("permissionDecision", context)
+        self.assertIn("observe mode", context["additionalContext"])
+        self.assertEqual((self.checks()[-1]["decision"], self.checks()[-1]["mode"]), ("observed", "observe"))
+        status = self.status()
+        self.assertIn("Gates: verify observe (no .dev-skills/automode-gates.json at origin/master", status)
+        self.assertIn(f"Verify: would block the merge of HEAD {head}: no verify run", status)
+        self.assertIn(f"PR #5 at {head}: observed (verify)", status)
+
+    def test_docs_and_tests_need_no_verify_run(self):
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        for path in ("README.md", "docs/guide.html", "tests/test_a.py", "src/a_test.go", "web/a.spec.ts"):
+            self.write(path, "x\n")
+        head = self.commit("docs and tests", "README.md", "docs/guide.html", "tests/test_a.py",
+                           "src/a_test.go", "web/a.spec.ts")
+
+        self.merge(head)
+
+        self.assertEqual(self.checks()[-1]["text"], "the changes are docs and tests only")
+
+    def test_a_default_branch_behind_origin_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        old = self.git("rev-parse", "refs/remotes/origin/master")
+        self.git("checkout", "-q", "-b", "elsewhere", "master")
+        self.write(SETTINGS, json.dumps({"verify": "enforce"}) + "\n")
+        self.commit("enforce", SETTINGS)
+        self.git("push", "-q", "origin", "elsewhere:refs/heads/master")
+        self.git("update-ref", "refs/remotes/origin/master", old)
+        self.git("checkout", "-q", "feature")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("git fetch origin", result.stderr)
+        self.assertEqual(self.checks()[-1]["gate"], "origin")
+
+    def test_the_mode_comes_from_the_default_branch_not_the_pr(self):
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        self.git("checkout", "-q", "-b", "other", "master")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        self.merge(head, code=2)
+
+        self.assertEqual(self.checks()[-1]["mode"], "enforce")
+
+    # The gate settings file.
+
+    def test_a_change_of_the_settings_file_is_blocked_in_every_mode(self):
+        self.start()
+        for mode in ("off", "observe", "enforce"):
+            with self.subTest(mode=mode):
+                self.mode(mode)
+                self.write(SETTINGS, "{}\n")
+                head = self.commit("change the gate", SETTINGS)
+
+                result = self.merge(head, code=2)
+
+                self.assertIn("the PR changes the gate settings file", result.stderr)
+                self.assertIn("leave this merge to the user", result.stderr)
+                self.assertEqual(self.checks()[-1]["gate"], "settings")
+                self.git("reset", "-q", "--hard", "master")
+
+    def test_an_unknown_mode_or_gate_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        self.commit("change", "a.py")
+        for text in ('{"verify": "strict"}', '{"verfy": "enforce"}', "not json", "[]",
+                     '{"verify": "enforce", "verify": "off"}'):
+            with self.subTest(text=text):
+                self.on_master(SETTINGS, text + "\n")
+                head = self.git("rev-parse", "HEAD")
+
+                result = self.merge(head, code=2)
+
+                self.assertIn(SETTINGS, result.stderr)
+                self.assertIn("Gates: cannot decide", self.status())
+
+    # Merges that the hook cannot decide.
+
+    def test_merges_that_the_hook_cannot_check_are_blocked_in_observe_mode(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        commands = {
+            "no head": "gh pr merge 5 --squash",
+            "short head": f"gh pr merge 5 --match-head-commit {head[:12]}",
+            "variable head": "gh pr merge 5 --match-head-commit $HEAD_SHA",
+            "substituted head": "gh pr merge 5 --match-head-commit $(git rev-parse HEAD)",
+            "two heads": f"gh pr merge 5 --match-head-commit {head} --match-head-commit {head}",
+            "api": "gh api -X PUT repos/o/r/pulls/5/merge",
+            "graphql": "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+            "alias set": "gh alias set pm 'pr merge'",
+            "wrapped": f"env gh pr merge 5 --match-head-commit {head}",
+            "shell string": f'sh -c "gh pr merge 5 --match-head-commit {head}"',
+            "eval": f'eval "gh pr merge 5 --match-head-commit {head}"',
+            "python": f"python3 -c \"import os; os.system('gh pr merge 5 --match-head-commit {head}')\"",
+            "other repository": f"gh pr merge 5 -R x/y --match-head-commit {head}",
+            "other repository URL": f"gh pr merge https://github.com/x/y/pull/5 --match-head-commit {head}",
+            "unknown head": "gh pr merge 5 --match-head-commit " + "0" * 40,
+            # The fail-open inputs of the review of #754: each may merge, and the hook cannot read it.
+            "flag before merge": "gh pr -R o/r merge 5 --squash",
+            "repo before merge": f"gh pr --repo=o/r merge 5 --match-head-commit {head}",
+            "exec": "exec gh pr merge 5 --squash",
+            "exit before": "true || exit; gh pr merge 5 --squash",
+            "exit pipe": "exit | gh pr merge 5",
+            "logout pipe": "logout | gh pr merge 5",
+            "here-string": 'bash <<< "gh pr merge 5 --squash"',
+            "comment": "gh pr view 5 # gh pr merge 5",
+            "assigned head": f"S={head}; gh pr merge 5 --match-head-commit $S",
+            "reassigned head": f"S={'1' * 40}; false && S={head}; gh pr merge 5 --match-head-commit $S",
+            "joined short flags": f"gh pr merge 5 -dRx/y --match-head-commit {head}",
+            "attached value": f"gh pr merge 5 -Ro/r --match-head-commit {head}",
+            "uppercase URL": f"gh pr merge HTTPS://github.com/x/y/pull/5 --match-head-commit {head}",
+            "lookalike host": f"gh pr merge 5 --repo evilgithub.com/o/r --match-head-commit {head}",
+            "GH_REPO": f"GH_REPO=x/y gh pr merge 5 --match-head-commit {head}",
+            "exported GH_REPO": f"export GH_REPO=x/y; gh pr merge 5 --match-head-commit {head}",
+            "GH_HOST": f"GH_HOST=example.com gh pr merge 5 --match-head-commit {head}",
+            "cd": f"cd {self.repo} && gh pr merge 5 --match-head-commit {head}",
+            "split merge": 'gh pr mer""ge 5',
+            "split gh": 'g""h pr merge 5',
+            "ANSI-C": "gh pr $'\\x6derge' 5",
+            "built gh": "G=g; ${G}h pr merge 5",
+            "query file": "gh api graphql -F query=@q.graphql",
+            "input file": "gh api -X PUT repos/o/r/pulls/5/x --input body.json",
+            "alias": "gh pm 5",
+            # The routes past the gate of the panel review of PR #755.
+            "grouped api options": "gh api -iXPUT repos/o/r/pulls/5/merge",
+            "percent-encoded merge": "gh api -X PUT repos/o/r/pulls/5/m%65rge",
+            "enqueue mutation": ("gh api graphql -f "
+                                 "query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'"),
+            "extension exec": "gh extension exec land 5",
+            "xargs gh": "echo pr merge 5 --squash | xargs gh",
+            "xargs gh pr": "echo merge 5 --squash | xargs gh pr",
+            "xargs gh api": "echo -X PUT | xargs gh api repos/o/r/pulls/5/merge",
+            "python list": "python3 -c \"import subprocess; subprocess.run(['gh','pm','5'])\"",
+            "stdin shell": "echo 'gh pm 5' | sh",
+            "auto": f"gh pr merge 5 --auto --match-head-commit {head}",
+            "time": f"time gh pr merge 5 --match-head-commit {head}",
+            "eval alias": "eval 'gh pm 5'",
+            "code from a here-document": "sh -c \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"",
+            "assigned here-document": "X=\"$(cat <<'EOF'\ngh pm 5\nEOF\n)\"; sh -c \"$X\"",
+            "unquoted delimiter": "git commit -m \"$(cat <<EOF\n$(gh pr merge 5)\nEOF\n)\"",
+            "variable command": "$G pr merge 5",
+            "data into code": "echo 'gh pm 5' | python3 -c \"import os, sys; os.system(sys.stdin.read())\"",
+            "data into a script": "echo 'gh pm 5' > m.sh && bash m.sh",
+            "here-document into a script": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\nbash m.sh",
+            "git grep pager": "git grep --open-files-in-pager='gh pm 5' x",
+            "git fetch upload-pack": "git fetch --upload-pack='gh pm 5' origin",
+            # The ways past the gate that the review of the panel fix found.
+            "pipe into exec": "echo 'gh pr merge 5 --squash' | exec sh",
+            "piped here-document": "echo $(cat <<'EOF'\ngh pr merge 5 --squash\nEOF\n) | env bash",
+            "here-document in a group": "{ cat <<'EOF'\ngh pr merge 5 --squash\nEOF\n} | env sh",
+            "continued here-document": "cat <<'EOF' \\\n| sh\ngh pr merge 5 --squash\nEOF",
+            "operator in a quoted word": "grep -c \"<<'EOF'\" docs.md\ngh pr merge 5 --squash\ncat <<'EOF'\nnote\nEOF",
+            "unquoted here-document first": "cat <<B <<'A'\n$(gh pr merge 5 --squash)\nB\nA",
+            "command after the delimiter": "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\ngh pm 5\nEOF\n)\"",
+            "default with a substitution": "V=gh; echo $V $V ${Y:-$(gh pr merge 5 --squash)}",
+            "variable that names gh": '"$GH" pm 5',
+            "wrapped shell runs a file": "echo 'gh pr merge 5 --squash' > m.sh; env sh m.sh",
+            # Intended (ADR 0016): a gh word in a comment blocks.
+            "gh in a comment": "ls # check gh later",
+            "alias in sh": "sh -c 'gh pm 5'",
+            "wrapped alias": "env gh pm 5",
+        }
+        for name, command in commands.items():
+            with self.subTest(name=name):
+                result = self.shell(command, code=2)
+                self.assertIn("matt-automode hook: blocked", result.stderr)
+                self.assertIn("The agent cannot override", result.stderr)
+
+    def test_a_monitor_call_gets_the_same_check(self):
+        self.start()
+
+        self.hook({"hook_event_name": "PreToolUse", "tool_name": "Monitor",
+                   "tool_input": {"command": "exec gh pr merge 5 --squash"}}, code=2)
+
+    def test_t3_merges_that_the_hook_cannot_check_are_blocked(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        calls = {"stack": {"expectedHeadSha": head, "stack": True},
+                 "auto": {"expectedHeadSha": head, "auto": True},
+                 "environment": {"expectedHeadSha": head, "environmentId": "e"},
+                 "short head": {"expectedHeadSha": head[:7]},
+                 "other repository": {"expectedHeadSha": head, "repository": "x/y"},
+                 "other repository URL": {"expectedHeadSha": head, "repository": "https://github.com/x/y"},
+                 "unknown key": {"expectedHeadSha": head, "cwd": "/"},
+                 "text number": {"expectedHeadSha": head, "number": "5"}}
+        for name, arguments in calls.items():
+            with self.subTest(name=name):
+                self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
+                           "tool_input": arguments}, code=2)
+
+    def test_the_t3_merge_tool_gets_the_verify_gate(self):
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        result = self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
+                            "tool_input": {"number": 7, "expectedHeadSha": head, "method": "squash"}}, code=2)
+
+        self.assertIn("no verify run", result.stderr)
+        self.assertEqual(self.checks()[-1]["pr"], "7")
+
+    def test_commands_that_merge_no_pr_pass(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        for command in ("gh pr view 5 --json mergeable,mergeStateStatus | jq .", "git merge origin/master",
+                        "gh pr list --state merged", "gh pr merge 5 --disable-auto",
+                        f"gh pr merge https://github.com/o/r/pull/5 --match-head-commit {head}",
+                        f"gh pr merge t3/feature --repo o/r --match-head-commit {head}",
+                        f"gh pr merge 5 -s -d --match-head-commit={head}",
+                        'gh issue comment 5 --body "Closed by the merge of #6"',
+                        'gh pr comment 5 --body "merge note"',
+                        "SHA=$(gh pr view 5 --json headRefOid --jq .headRefOid)",
+                        "gh api repos/o/r/pulls/5", "gh api -X GET repos/o/r/pulls/5/merge",
+                        "gh api graphql -f query='query { viewer { login } }'",
+                        "cat ~/.config/gh/hosts.yml", "ls *.py", "gh --version", "which gh",
+                        "env gh pr view 5",
+                        # The false blocks of the panel review of PR #755.
+                        "echo 'gh is installed'", "grep -rn 'gh pr merge' CONTRIBUTING.md",
+                        'gh pr view "$(git branch --show-current)" --json mergeStateStatus',
+                        "gh api repos/{owner}/{repo}/pulls/5", '"$PYTHON" -m pytest',
+                        "gh pr create --title T --body \"$(cat <<'EOF'\nRun gh pr merge 5 after the review.\nEOF\n)\"",
+                        "git commit -m \"$(cat <<'EOF'\nMerge with gh pr merge.\nEOF\n)\" && git push",
+                        "gh pr list --json number -q '.[].number' | xargs -n 1 gh pr view",
+                        "git ls-files | xargs grep -l gh"):
+            with self.subTest(command=command):
+                self.shell(command)
+
+    def test_a_call_that_may_merge_is_blocked_with_the_way_out(self):
+        self.start()
+
+        result = self.shell("node -e \"console.log('run gh pr merge later')\"", code=2)
+
+        self.assertIn("matt-automode hook: blocked this call", result.stderr)
+        self.assertIn("`git commit -F <file>`", result.stderr)
+        status = self.status()
+        self.assertIn("Blocked call at", status)
+        self.assertNotIn("Merge check at", status)
+
+    def test_two_runs_in_one_session_keep_their_own_checks(self):
+        self.start()
+        other = self.tmp / "other"
+        self.git("worktree", "add", "-q", "-b", "other", str(other))
+        other = other.resolve()
+        self.run_script("init", "second", cwd=other)
+        self.shell(f'python3 "{SCRIPT}" status', cwd=other)
+        (other / "b.py").write_text("b = 1\n")
+        self.git("add", "b.py", cwd=other)
+        self.git("commit", "-q", "-m", "b", cwd=other)
+        head = self.git("rev-parse", "HEAD", cwd=other)
+
+        self.verify_started(cwd=other)
+        self.merge(head, cwd=other)
+
+        self.assertEqual((self.state().get("merge_checks", []), self.state().get("verify_runs", [])), ([], []))
+        self.assertEqual(self.state(other)["merge_checks"][-1]["head"], head)
+        self.assertEqual(len(self.state(other)["verify_runs"]), 1)
+
+    def test_a_second_remote_needs_the_repository_of_origin(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.git("remote", "add", "upstream", "https://github.com/x/r.git")
+
+        blocked = self.merge(head, code=2)
+        self.shell(f"gh pr merge 5 --repo o/r --match-head-commit {head}")
+        self.git("config", "remote.origin.gh-resolved", "base")
+        self.merge(head)
+
+        self.assertIn("a remote other than origin", blocked.stderr)
+
+    def test_a_verify_skill_through_a_folder_link_counts(self):
+        self.start()
+        self.mode("enforce")
+        self.git("checkout", "-q", "master")
+        self.write("tools/verify/SKILL.md", "---\nname: verify\ndescription: Run it.\n---\nRun it.\n")
+        (self.repo / ".claude" / "skills").mkdir(parents=True)
+        (self.repo / ".claude" / "skills" / "verify").symlink_to("../../tools/verify")
+        self.commit("link the verify skill", "tools/verify/SKILL.md", ".claude/skills/verify")
+        self.publish()
+        self.git("checkout", "-q", "feature")
+        self.git("rebase", "-q", "master")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("no verify run", result.stderr)
+
+    # Inputs that the hook cannot read: it blocks the merge.
+
+    def test_an_unreadable_session_record_blocks_a_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        (self.state_dir / SESSION).write_text("{")
+
+        result = self.merge(head, code=2)
+        self.shell("gh pr view 5")
+
+        self.assertIn("cannot be read", result.stderr)
+
+    def test_a_state_folder_that_cannot_be_listed_still_gets_the_check(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.addCleanup(self.state_dir.chmod, 0o700)
+
+        self.state_dir.chmod(0o300)
+        self.merge(head)
+        self.state_dir.chmod(0o000)
+        blocked = self.merge(head, code=os.geteuid() and 2)
+
+        self.state_dir.chmod(0o700)
+        self.assertEqual(self.checks()[-1]["head"], head)
+        if os.geteuid():
+            self.assertIn("cannot be read", blocked.stderr)
+
+    def test_status_without_a_session_record_says_not_checked_also_without_a_default_branch(self):
+        self.run_script("init", "demo")
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+
+        self.assertIn("Verify: not checked", self.status())
+
+    def test_a_default_branch_that_the_hook_cannot_read_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("the hook cannot check this merge", result.stderr)
+        self.assertEqual((self.checks()[-1]["decision"], self.checks()[-1]["gate"]), ("blocked", "error"))
+
+    def test_an_error_of_the_hook_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        (path,) = self.repo.glob(".scratch/*/automode.json")
+        path.write_text("{")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("the hook cannot check this merge", result.stderr)
+
+
+class GateTreeTests(unittest.TestCase):
+    def test_a_ticket_that_github_reports_as_done_is_not_checked(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import matt_automode
+
+        with tempfile.TemporaryDirectory() as tree:
+            state = {"tickets": [{"number": 5, "state": matt_automode.IMPLEMENTING, "worktree": tree}]}
+
+            self.assertEqual(matt_automode.gate_tree(state, None), tree)
+            self.assertEqual(matt_automode.gate_tree(state, {5: {"state": "closed", "merged": False}}),
+                             os.getcwd())
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs sh")
+class AutomodeHookConfigTests(unittest.TestCase):
+    def entries(self, path: Path) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for event, groups in json.loads(path.read_text())["hooks"].items():
+            for group in groups:
+                for hook in group["hooks"]:
+                    if "matt_automode_hook.py" in hook["command"]:
+                        found.setdefault(event, []).append(group.get("matcher", ""))
+        return found
+
+    def test_only_claude_code_runs_the_automode_hook(self):
+        self.assertEqual(self.entries(PLUGIN / "hooks" / "hooks.json"),
+                         {"PreToolUse": ["Bash|Monitor|mcp__t3-code__pull_request_merge"],
+                          "PostToolUse": ["Skill"], "UserPromptExpansion": ["verify"],
+                          "SessionStart": ["compact|resume"]})
+        self.assertNotIn("matt_automode_hook", (PLUGIN / "hooks" / "hooks.codex.json").read_text())
+        self.assertNotIn("matt_automode_hook", (PLUGIN / "hooks.json").read_text())
+
+    def test_the_configured_command_runs(self):
+        groups = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["SessionStart"]
+        command = groups[0]["hooks"][0]["command"]
+        with tempfile.TemporaryDirectory() as state:
+            result = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(
+                {"session_id": "s", "hook_event_name": "SessionStart", "source": "compact", "cwd": state}),
+                env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(PLUGIN), MATT_AUTOMODE_STATE_DIR=state),
+                capture_output=True, text=True, timeout=60)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
