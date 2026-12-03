@@ -126,6 +126,12 @@
 > **Superseded in part (2026-12-03, issue #732).** The hook blocks a lead's
 > `create_issue` whose body has no T3 thread link. Read
 > [A lead's issue names its source thread](#a-leads-issue-names-its-source-thread).
+>
+> **Superseded in part (2026-12-03, issue #756).** A flagged worker restarts
+> on the flag route: the Codex targets of the tiers, then claude-sonnet-5-5
+> on the Claude Code targets, then the user. `task flag` records each flag,
+> and the hook blocks a send to a flagged thread. Read
+> [The flag route](#the-flag-route).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -906,7 +912,9 @@ not check `t3_thread_send`, `t3_thread_search`, or `create_issue`, because a
 report and an issue are the allowed actions, and the lead finds the thread
 of another project's lead with `t3_thread_search`. (Superseded in part by
 #732: the hook checks the body of `create_issue`, not its project; read
-[A lead's issue names its source thread](#a-leads-issue-names-its-source-thread).)
+[A lead's issue names its source thread](#a-leads-issue-names-its-source-thread).
+Superseded in part by #756: the hook checks the thread of `t3_thread_send`,
+not its project; read [The flag route](#the-flag-route).)
 The Claude Code and Codex hook
 matchers select the five checked tools. The check is only a backstop: the
 hook gates the lead, not its workers. In Antigravity, only the step text
@@ -1024,7 +1032,9 @@ the first instance in tier order that has not hit its limit. A move in the
 same driverKind still uses `t3_thread_configure`. A move to another
 driverKind starts a new worker, as after a flag, because no one tested
 whether T3 moves a thread to another driverKind. A flagged worker still
-restarts on the Claude fallback model. Without a tiers file, `dispatch` keeps
+restarts on the Claude fallback model. (Superseded by #756: a flagged worker
+restarts on the flag route; read [The flag route](#the-flag-route).) Without
+a tiers file, `dispatch` keeps
 the lead's own provider instance and model. A tiers file that cannot be read
 does not stop a step: one line names the error.
 
@@ -1077,4 +1087,46 @@ only a backstop: the hook gates the lead, not a worker that files the issue.
 In Antigravity, only the step text holds the rule.
 
 `dev-skills/tests/test_t3_project_lead_hook.py` and
+`dev-skills/tests/test_t3_project_lead.py` check these rules.
+
+## The flag route
+
+A Claude Code worker on claude-opus-5-5 was flagged. T3 Code showed the
+refusal as a pending question of the running worker, with the source
+`refusal_fallback_preference`: "keep Opus 5.5 or switch to Opus 5". The
+`flag` step covered only a failed worker, so the lead gave the question to
+the user as a worker question. The lead then sent a rephrased request to the
+flagged thread, which is the same flagged session, and counted the next
+refusal as a second flag. No script or hook stopped the send.
+
+The user chose the flag route: the Codex targets of the tiers first, then
+claude-sonnet-5-5 on the Claude Code targets, then the user. The `flag` step
+now says that the model-switch question is a flag, and the lead stops that
+worker with `task_cancel`. `task flag <name> <providerInstanceId> <model>`
+records the flag on the task and in the events, and prints the rest of the
+route. A step is used when a flag of the task ran on it: a Codex instance,
+by the instance ID that starts with "codex", or claude-sonnet-5-5. So a
+worker that started on Codex or Sonnet skips that step. Without a tiers file,
+or without a target of a kind, the step names the driverKind to find in
+`orchestrator_capabilities`. A Sonnet target keeps only the `effort` option
+of its tier target. When no step is left, `task flag` adds a waiting item for
+the user. A worker is flagged once, and a flagged thread is never a worker
+again: the script compares two links by their thread key, the thread ID
+percent-decoded and in lower case, or by their text when a link has no key.
+
+In a recorded session, the hook checks `t3_thread_send` and
+`t3_thread_send_attachments`. It accepts only one form of `threadId`: a bare
+thread ID of letters, digits, ":", "-", and percent-encodings, as T3 Code gave
+on 2026-12-03. A call blocks when its thread key is the key of a flagged
+worker in a lead state of the Git working tree of its `cwd`. The hook reads
+each lead state there, also when there is more than one. A working tree
+without a lead state, as after `finish`, records no flag, so its sends pass.
+The check fails closed: any other `threadId` form, a call without an absolute
+`cwd`, and a working tree, a lead state, or a flag that it cannot read block.
+The Claude Code and Codex hook matchers select both tools. In
+Antigravity, only the step text holds the rule. A worker on a linked machine
+still restarts as the route says, on this machine.
+
+`dev-skills/tests/test_t3_project_lead_state.py`,
+`dev-skills/tests/test_t3_project_lead_hook.py`, and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.

@@ -121,6 +121,13 @@ tiers file, `dispatch` keeps the lead's own provider instance and model. A
 task whose provider instance the user names starts on that instance (issue
 #714).
 
+`task flag` records a flag of a task's worker and prints the flag route of its
+next worker (issue #756): the Codex targets of the tiers, then
+claude-sonnet-5-5 on the Claude Code targets, then the user. A step that a
+flag of the task ran on drops out, and a used-up route adds a waiting item.
+A worker is flagged once, a flagged thread is never a worker again, and the
+hook blocks `t3_thread_send` to it.
+
 The user's answer to any decision, given in another thread, counts for a
 worker as an approval relay that approval_relay.py, next to this script,
 accepts (issue #693): the brief and the close-out rule name it by its absolute
@@ -171,6 +178,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 # Python puts the folder of this script on sys.path, so the sibling module loads.
 import planning_folder
@@ -353,7 +361,8 @@ Next: t3_project_lead.py dispatch.
 """,
     "answer": """
 A worker that asks questions, reports BLOCKED, or fails with no flag or usage
-limit (see flag) waits on the user. Before the user answers, you can start a
+limit (see flag) waits on the user. A Claude Code question to switch the model
+is a flag: run flag. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says. Only when the
 user cancels its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
@@ -397,16 +406,26 @@ Next: t3_project_lead.py report.
     "flag": """
 A flag is a failed worker whose message says its safeguards flagged the
 session (Claude Code), that content was flagged for a risk (Codex), or that
-the Antigravity quota is reached (how T3 shows a refusal).
-If it ran on another model and claude-sonnet-5-5 is available, start a new
-worker with delegate_task, isolation "worktree", no role, and a Claude Code
-provider on claude-sonnet-5-5. Give it the same brief, any line 1 in the Claude
-Code form, the branch, PR, and issue from start and pull_request_list, and
-"Continue from this state." Do not read the flagged thread or give its link.
+the Antigravity quota is reached (how T3 shows a refusal). A Claude Code
+worker that waits on a question to switch the model, such as "keep Opus 5.5
+or switch to Opus 5", is flagged too: t3_pending_request list shows its source
+refusal_fallback_preference. Do not answer that question or give it to the
+user. Send nothing more to a flagged thread: a rephrased request is the same
+flagged session, and the hook blocks it.
+For each flag, run task flag <name> <providerInstanceId> <model> with the
+instance and model of the flagged worker. It prints the flag route: the Codex
+targets of the tiers, then claude-sonnet-5-5 on the Claude Code targets, then
+the user. The route leaves out each step that a flag of the task ran on.
+When the flagged worker still runs, stop it with task_cancel and the taskId
+of its delegate_task run. Start a new worker on the target that the route
+names, with delegate_task, isolation "worktree", and no role. Give it the
+same brief, line 1 in the form that the route names, the branch, PR, and
+issue from start and pull_request_list, and "Continue from this state." Do
+not read the flagged thread or give its link.
 Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
-that it names.
-Otherwise, or after a second flag, the task waits on the user.
+that it names. When the route is used up, task flag adds the item for the
+user.
 A usage limit is no flag: a failed worker whose message says "You've hit your
 ... limit" (Claude Code). Move the worker to the first instance of the tiers
 lines below that has not hit its limit; without a tiers file, to another
@@ -620,6 +639,14 @@ COMMIT = re.compile(r"[0-9a-f]{7,40}")
 # The link of a T3 thread, which delegate_task and t3_thread_read return, and the Markdown link around it
 # (#669): T3 opens [title](t3-thread://v2/<environmentId>/<threadId>).
 T3_LINK = re.compile(r"t3-thread://v2/[^/\s()\[\]]+/([^/\s()\[\]]+)")
+# The exact forms of a thread that thread_key reads (#756): a T3 link or a bare thread ID, and the ID after
+# percent-decoding. On 2026-12-03, a T3 Code thread ID was a UUID or held UUIDs, as
+# thread:delegated-task:command%3Amcp%3A<UUID>%3Adelegate-task%3A<UUID> does: letters, digits, ":", and "-", with
+# each ":" of a delegated task's link written as %3A. No other character is in a key.
+THREAD_ID = re.compile(r"[A-Za-z0-9:%-]+")
+DECODED_THREAD_ID = re.compile(r"[A-Za-z0-9:-]+")
+EXACT_LINK = re.compile(r"t3-thread://v2/[A-Za-z0-9._~:%-]+/([A-Za-z0-9:%-]+)")
+DECODE_LIMIT = 4
 MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\((.*)\)")
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
 # A decision label of the lead at the start of a decision's text, such as "D189: " (#614).
@@ -664,6 +691,22 @@ TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage l
               "modelSelection. When tier 1 lists it, warn the user that one usage limit can then stop you and "
               "your workers. When the user names a provider instance for a task, its worker starts on that "
               "instance, as dispatch says.")
+# The flag route (#756): a flagged worker restarts on the Codex targets of the tiers, then on SONNET on the Claude
+# Code targets, then the task waits on the user. A step that a flag of the task ran on is used. The script reads
+# the kind of a target from its providerInstanceId, as T3 Code names an instance after its driverKind.
+SONNET = "claude-sonnet-5-5"
+CODEX_KIND, CLAUDE_KIND = "codex", "claudeAgent"
+# The label of each step of the flag route, in route order.
+ROUTE_LABELS = {CODEX_KIND: "Codex", CLAUDE_KIND: "Sonnet"}
+LINE_ONE = {CODEX_KIND: "the Codex form, $dev-skills:<skill>", CLAUDE_KIND: "the Claude Code form, /dev-skills:<skill>"}
+# A Sonnet target keeps only these options of its tier target: another option, such as fastMode, may not apply.
+SONNET_OPTIONS = ("effort",)
+ROUTE_END = ("Start the next worker on the first target of step 1. When that target has hit its usage limit, take "
+             "the next target of the step that has not; when none is free, wait for the reset that its message "
+             "names. Take the next step only when orchestrator_capabilities lists no target of a step. Then run "
+             "task worker {name} <new link> --worktree <path>.")
+ROUTE_USED_UP = ("Each step of the flag route flagged a worker: name a provider instance and model for this task, "
+                 "or cancel it")
 
 PLANNED, PAUSED, RUNNING, PR_OPEN, MERGED = "planned", "paused", "running", "pr-open", "merged"
 VERIFIED, CLOSED_OUT, SETTLED, CANCELLED = "verified", "closed-out", "settled", "cancelled"
@@ -1333,8 +1376,65 @@ def settle_items(state: dict) -> dict[str, dict]:
             if item.get("settles") and item["task"] in tasks}
 
 
+def thread_key(value: str, links: bool = True) -> str | None:
+    """Return the thread ID of a T3 link, or of a bare thread ID, percent-decoded and in lower case; None for any
+    other form (#756). With links=False, only a bare thread ID has a key. Two forms with one key name one thread."""
+    match = EXACT_LINK.fullmatch(value) if links else None
+    key = match.group(1) if match else value
+    if not THREAD_ID.fullmatch(key):
+        return None
+    for _ in range(DECODE_LIMIT):
+        decoded = urllib.parse.unquote(key)
+        if decoded == key:
+            break
+        key = decoded
+    else:
+        return None
+    return key.casefold() if DECODED_THREAD_ID.fullmatch(key) else None
+
+
+def same_thread(first: str, second: str) -> bool:
+    """Return whether two worker links name one thread: the same text, or the same thread_key."""
+    key = thread_key(first)
+    return first == second or (key is not None and key == thread_key(second))
+
+
+def flagged_keys(state: dict) -> set[str]:
+    """Return the thread_key of each flagged worker of the lead state, for the hook's send check (#756). Raise
+    ValueError when a task or a flag is in another form, or a flagged worker has no key: the hook then fails
+    closed."""
+    tasks = state.get("tasks")
+    if not isinstance(tasks, list):
+        raise ValueError("the lead state has no task list")
+    keys = set()
+    for task in tasks:
+        flags = task.get("flags", []) if isinstance(task, dict) else None
+        if not isinstance(flags, list):
+            raise ValueError("a task or its flags are in another form")
+        for flag in flags:
+            worker = flag.get("worker") if isinstance(flag, dict) else None
+            key = thread_key(worker) if isinstance(worker, str) else None
+            if key is None:
+                raise ValueError(f"the flagged worker {worker!r} has no thread ID")
+            keys.add(key)
+    return keys
+
+
+def worker_flag(state: dict, worker: str) -> tuple[dict, int] | None:
+    """Return the task that recorded a flag of the thread `worker` and the number of that flag, or None (#756)."""
+    for task in state["tasks"]:
+        for number, flag in enumerate(task.get("flags") or [], 1):
+            if same_thread(flag["worker"], worker):
+                return task, number
+    return None
+
+
 def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
-    """Return why `task` cannot take `worker`, a thread that other tasks may record, or None (#602)."""
+    """Return why `task` cannot take `worker`, a thread that other tasks may record, or None (#602). A flagged
+    thread is never a worker again (#756)."""
+    flagged = worker_flag(state, worker)
+    if flagged is not None:
+        return f"{worker} is a flagged worker of {flagged[0]['name']}; never reuse a flagged thread"
     others = worker_tasks(state, worker, task)
     busy = busy_task(state, worker, task)
     if busy is not None:
@@ -1434,6 +1534,76 @@ def change_task_worker(state, args, time):
     trial = note_new_thread(state, task["worker"], task, time, event)
     return (f"{task['name']} has a new worker: pin it with t3_thread_organize. Unpin and settle the replaced "
             f"worker now: {old}{taken_text}{trial}"), event
+
+
+def one_word(value: str, what: str) -> str:
+    if not value or any(char.isspace() for char in value):
+        raise Refused(f"the {what} must be one word; got {value!r}")
+    return value
+
+
+def route_step(kind: str, tiers: list | None) -> str:
+    """Return a step of the flag route: its tier targets in tier order, or without one, the driverKind to find in
+    orchestrator_capabilities (#756)."""
+    targets = []
+    for target in (target for tier in tiers or [] for target in tier):
+        if not target["providerInstanceId"].startswith(kind):
+            continue
+        if kind == CLAUDE_KIND:
+            options = {key: value for key, value in target.get("options", {}).items() if key in SONNET_OPTIONS}
+            target = {"providerInstanceId": target["providerInstanceId"], "model": SONNET,
+                      **({"options": options} if options else {})}
+        targets.append(json.dumps(target))
+    if targets:
+        where = "; ".join(targets)
+    elif kind == CODEX_KIND:
+        where = f"a provider instance of driverKind {kind} in orchestrator_capabilities, with its first model"
+    else:
+        where = f"{SONNET} on a provider instance of driverKind {kind} in orchestrator_capabilities"
+    return f"{ROUTE_LABELS[kind]}: {where}, with line 1 in {LINE_ONE[kind]}."
+
+
+def change_task_flag(state, args, time):
+    """Record a flag of the worker of a task, and print the rest of the flag route (#756).
+
+    A worker is flagged once: a rephrased request in its thread is the same flagged session. A step of the route
+    is used when a flag of the task ran on it, so a worker that started on Codex or Sonnet skips that step. When
+    no step is left, the task waits on the user.
+    """
+    task = find_task(state, args.name)
+    require(task, ACTIVE, "task flag")
+    name, worker = task["name"], task["worker"]
+    instance, model = one_word(args.instance, "providerInstanceId"), one_word(args.model, "model")
+    flags = task.get("flags") or []
+    flagged = worker_flag(state, worker)
+    if flagged is not None:
+        raise Refused(f"{worker} is flagged already (flag {flagged[1]} of {flagged[0]['name']}): send nothing more "
+                      f"to it. Start the next worker as the flag route says, and run task worker {name} <new link> "
+                      "--worktree <path>")
+    try:
+        tiers, note = load_tiers(), None
+    except Refused as error:
+        tiers, note = None, f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
+    task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
+    used = {CODEX_KIND for flag in task["flags"] if flag["instance"].casefold().startswith(CODEX_KIND)}
+    used |= {CLAUDE_KIND for flag in task["flags"] if flag["model"].casefold().startswith(SONNET)}
+    steps = [kind for kind in ROUTE_LABELS if kind not in used]
+    event = {"task": name, "from": task["state"], "to": task["state"], "flag": len(task["flags"]),
+             "worker": worker, "instance": instance, "model": model, "next": steps[0] if steps else "user"}
+    lines = [f"{name}: flag {len(task['flags'])} recorded: {model} on {instance}, worker {worker}. Send nothing "
+             "more to that thread."]
+    if steps:
+        lines.append(f"Flag route of {name}, from its next step:")
+        lines += [f"{number}. {route_step(kind, tiers)}" for number, kind in enumerate(steps, 1)]
+        lines += [f"{len(steps) + 1}. The user: run wait --task {name}.", ROUTE_END.format(name=name)]
+        if note:
+            lines.append(note)
+    else:
+        item = add_item(state, time, body=ROUTE_USED_UP, task=task)
+        event["item"] = item["number"]
+        lines.append(f"Flag route of {name}: used up, so {name} waits on the user. Item {item['number']} added: "
+                     f"{item_text(item)}")
+    return "\n".join(lines), event
 
 
 def next_place(state: dict) -> int:
@@ -2423,7 +2593,8 @@ CHANGES = {
 }
 TASK_CHANGES = {
     "add": change_task_add, "start": change_task_start, "worker": change_task_worker,
-    "start-failed": change_task_start_failed, "pr": change_task_pr, "later": change_task_later,
+    "start-failed": change_task_start_failed, "flag": change_task_flag, "pr": change_task_pr,
+    "later": change_task_later,
     "merged": change_task_merged,
     "verified": change_task_verified,
     "settled": change_task_settled, "cancel": change_task_cancel, "pause": change_task_pause,
@@ -2489,6 +2660,11 @@ def parser() -> argparse.ArgumentParser:
     worker.add_argument("name")
     worker.add_argument("worker")
     worker.add_argument("--worktree")
+    flag = task.add_parser("flag", help="record a flag of the worker of a running or pr-open task, and print the "
+                                        "flag route of its next worker")
+    flag.add_argument("name")
+    flag.add_argument("instance", help="the providerInstanceId of the flagged worker")
+    flag.add_argument("model", help="the model of the flagged worker")
     failed = task.add_parser("start-failed", help="record a worker thread that did not start")
     failed.add_argument("name")
     failed.add_argument("thread", nargs="?")

@@ -44,9 +44,10 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   edit, and native subagents, so only the script reads or writes the lead
   state. Other tools pass, and so do MCP tools, except the reads of issue
   and PR text, the questions, the thread reads, the settles and archives of
-  a lead thread, the calls of another project, and the issues without a T3
-  thread link below. A blocked call exits 2 with the reason on stderr. A
-  call that the hook cannot check also exits 2.
+  a lead thread, the calls of another project, the issues without a T3
+  thread link, and the sends to a flagged worker below. A blocked call
+  exits 2 with the reason on stderr. A call that the hook cannot check also
+  exits 2.
 - Issue and PR text (issue #545): a lead that read open issues itself was
   flagged by the model provider's safeguards, and a flag stops the whole lead
   thread. So in a recorded session, the hook blocks two T3 Code MCP tools:
@@ -122,7 +123,8 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   does not check `t3_thread_send` or `t3_thread_search`, or the project of
   `create_issue`: a report to another project's lead and an issue in its
   tracker are allowed, and the lead finds the thread of that lead with
-  `t3_thread_search`. The Claude Code and Codex matchers select the five
+  `t3_thread_search`. Issue #756 checks the thread of `t3_thread_send`, not
+  its project. The Claude Code and Codex matchers select the five
   checked tools. The block's first line says that a lead works only in its
   own project. In Antigravity, only the step text holds the rule.
 - Issues (issue #732): a lead of another project filed an issue that named
@@ -141,6 +143,24 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   rule that the user did not ask for. The block's first line says that a
   lead's issue names its source thread. In Antigravity, only the step text
   holds the rule.
+- Flagged workers (issue #756): a Claude Code worker asked the user to
+  switch the model after a flag, and the lead sent a rephrased request to
+  the flagged thread, which is the same flagged session. So in a recorded
+  session, the hook checks `t3_thread_send` and
+  `t3_thread_send_attachments`. It accepts only one form of `threadId`: a
+  bare thread ID with the ID characters of T3 Code, the end of a worker
+  link. It compares the ID percent-decoded, because a delegated task's link
+  writes each ":" as %3A, and without regard to case. A call blocks when the
+  ID is the thread of a flagged worker that `task flag` recorded in the lead
+  state of the Git working tree of the call's `cwd`. It reads each lead
+  state there, also when there is more than one. A working tree without a
+  lead state, as after `finish`, records no flag, so its sends pass. The
+  check fails closed: an input that is not an object, a `threadId` in any
+  other form, such as a T3 link or an ID with spaces or punctuation, a call
+  without an absolute `cwd`, and a working tree, a lead state, or a flag
+  that it cannot read block. The block's first line
+  says to send nothing more to a flagged worker. In Antigravity, only the
+  step text holds the rule.
 - GTD (issue #531): the gate also allows the calls of a gtd-inbox capture:
   reads of the GTD binding and of an installed Productivity Skills plugin
   outside every Git work tree; one simple command `uv run --no-project
@@ -188,13 +208,14 @@ RECORD_DAYS = 30
 BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a worker with "
               "`t3_project_lead.py dispatch`.")
 # The first line of a block that is not BLOCK_LINE: no worker may settle or archive a lead thread (#645,
-# #659) or do the work of another project (#666) either, and an issue without its source thread needs the
-# link, not a worker (#732).
+# #659) or do the work of another project (#666) either, an issue without its source thread needs the
+# link, not a worker (#732), and a flagged worker's thread takes no message from anyone (#756).
 FIRST_LINES = {"settle": "BLOCKED: t3-project-lead: Only the user settles a lead thread.",
                "archive": "BLOCKED: t3-project-lead: Only the user archives a lead thread.",
                "unmark": "BLOCKED: t3-project-lead: The hook keeps the lead record of this session.",
                "project": "BLOCKED: t3-project-lead: A lead works only in its own project.",
-               "issue": "BLOCKED: t3-project-lead: A lead's issue names its source thread."}
+               "issue": "BLOCKED: t3-project-lead: A lead's issue names its source thread.",
+               "send": "BLOCKED: t3-project-lead: Send nothing more to a flagged worker."}
 ALLOWED = {
     "project": ("Leave out projectId, allProjects, and scratch: the call then uses this project. For work of "
                 "another project, report it to that project's lead with t3_thread_send, or have a worker file "
@@ -220,7 +241,12 @@ ALLOWED = {
                  "the user to choose which task to do. For a worker's question, run t3_project_lead.py "
                  "answer."),
     "respond": ("Do not answer a worker's question: run t3_project_lead.py answer, and give the user the "
-                "worker's thread link. t3_pending_request may only list or read."),
+                "worker's thread link. For a question to switch the model, run t3_project_lead.py flag. "
+                "t3_pending_request may only list or read."),
+    "send": ("A rephrased request in a flagged thread is the same flagged session: run t3_project_lead.py flag, "
+             "and start the next worker as task flag says. The hook allows a send only when threadId is a bare "
+             "thread ID, the end of a worker link, and it can read each lead state in the Git working tree of "
+             "the call's absolute cwd."),
     "text": ("Read no issue or PR text: a lead that read issues was flagged. Allowed: list_issues, "
              'pull_request_list, and pull_request_read with sections or include, as your tool names it, '
              'set to ["checks"]. Give a triage that needs issue text to a read-only worker.'),
@@ -249,10 +275,13 @@ AGENT_TOOLS = frozenset({"Agent", "Task", "spawn_agent", "invoke_subagent"})
 # that leave the project (#666). A call without these keys uses the project of the calling thread.
 PROJECT_TOOLS = frozenset({"delegate_task", "create_threads", "t3_thread_launch", "t3_thread_list",
                            "list_issues"})
-# The T3 Code tools that the hook checks (#545, #554, #632, #645, #666, #732). t3_tool reads no other T3 Code
-# tool, so a check of a T3 Code tool runs only when this table names the tool (#692).
+# The T3 Code tools that send a message to a thread, which the send check reads (#756). The name does not end in
+# _TOOLS: the hook-file tests read such a table as native tool names.
+SENDS = frozenset({"t3_thread_send", "t3_thread_send_attachments"})
+# The T3 Code tools that the hook checks (#545, #554, #632, #645, #666, #732, #756). t3_tool reads no other T3
+# Code tool, so a check of a T3 Code tool runs only when this table names the tool (#692).
 T3_TOOLS = frozenset({"read_issue", "pull_request_read", "t3_pending_request", "t3_thread_read",
-                      "t3_thread_organize", "create_issue"}) | PROJECT_TOOLS
+                      "t3_thread_organize", "create_issue"}) | PROJECT_TOOLS | SENDS
 PROJECT_KEY = "projectId"
 LEAVE_PROJECT_KEYS = ("allProjects", "scratch")
 # The T3 thread link of a source thread (#732), in the form that delegate_task and t3_thread_read return:
@@ -555,6 +584,7 @@ def gate(payload, host, folder, session):
     check_settle(tool, arguments, cwd)
     check_project(tool, arguments)
     check_issue(tool, arguments)
+    check_send(tool, arguments, cwd)
     if name in EDIT_TOOLS:
         # Only t3_project_lead.py writes the lead state; the lead writes only gtd-inbox files.
         check_gtd_write(name, arguments, cwd)
@@ -735,6 +765,45 @@ def check_issue(tool, arguments):
         if all(re.search(UUID, part) for part in link.groups()):
             return
     raise Blocked("issue")
+
+
+def check_send(tool, arguments, cwd):
+    """Raise Blocked when a send can reach a thread that the lead state records as flagged (#756).
+
+    A lead sent a rephrased request to a flagged worker: it is the same flagged session. The check reads
+    `t3_thread_send` and `t3_thread_send_attachments`. It accepts only one form of `threadId`: a bare thread ID
+    with the ID characters of T3 Code, as `thread_key` of the step script reads it, percent-decoded and without
+    regard to case. The call blocks when that key is the key of a flagged worker of a lead state in the Git
+    working tree of `cwd`; the check reads each lead state there. A working tree without a lead state, as after
+    `finish`, records no flag, so its sends pass. The check fails closed: an input that is not an object, a
+    `threadId` in any other form, a call without an absolute cwd, and a working tree, a lead state, or a flag
+    that it cannot read block.
+    """
+    if tool not in SENDS:
+        return
+    thread = arguments.get("threadId") if isinstance(arguments, dict) else None
+    key = step_module().thread_key(thread, links=False) if isinstance(thread, str) else None
+    if key is None:
+        raise Blocked("send")
+    try:
+        flagged = flagged_threads(cwd)
+    except Exception:
+        raise Blocked("send") from None
+    if key in flagged:
+        raise Blocked("send")
+
+
+def flagged_threads(cwd):
+    """Return the thread keys of the flagged workers of each lead state in the Git working tree of `cwd`, or of
+    `cwd` outside a work tree (#756). No lead state gives no key. Raise an error when the call has no absolute
+    cwd, Git fails in it, or a lead folder, a lead state, or a flag cannot be read."""
+    if cwd is None:
+        raise ValueError("the call has no absolute cwd")
+    module = step_module()
+    keys = set()
+    for folder in module.lead_folders(tree_top(cwd)):
+        keys |= module.flagged_keys(module.load(folder))
+    return keys
 
 
 def lead_threads(cwd):

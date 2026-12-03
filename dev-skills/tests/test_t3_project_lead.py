@@ -383,7 +383,7 @@ REQUIRED = {
     # T3 settles a waiting worker unless it is pinned (#668).
     # A usage limit is no flag, and the flag step handles it (#680).
     "answer": ["A worker that asks questions, reports BLOCKED, or fails with no flag or usage limit (see flag) "
-               "waits on the user.",
+               "waits on the user. A Claude Code question to switch the model is a flag: run flag.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
                "says.",
@@ -437,7 +437,20 @@ REQUIRED = {
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
-             "Otherwise, or after a second flag, the task waits on the user."],
+             # A Claude Code worker asked "keep Opus 5.5 or switch to Opus 5" while it ran, and the lead gave the
+             # question to the user; then it sent a rephrased request to the flagged thread (#756).
+             'A Claude Code worker that waits on a question to switch the model, such as "keep Opus 5.5 or switch '
+             'to Opus 5", is flagged too: t3_pending_request list shows its source refusal_fallback_preference. Do '
+             "not answer that question or give it to the user. Send nothing more to a flagged thread: a rephrased "
+             "request is the same flagged session, and the hook blocks it.",
+             # The user's flag route (#756): Codex, then claude-sonnet-5-5, then the user; task flag records each
+             # flag and names the next target.
+             "For each flag, run task flag <name> <providerInstanceId> <model> with the instance and model of the "
+             "flagged worker. It prints the flag route: the Codex targets of the tiers, then claude-sonnet-5-5 on "
+             "the Claude Code targets, then the user. The route leaves out each step that a flag of the task ran "
+             "on.",
+             "When the flagged worker still runs, stop it with task_cancel and the taskId of its delegate_task run.",
+             "When the route is used up, task flag adds the item for the user."],
     "verify": ["Use this step when a worker or a read-only worker reports PASS or ISSUES, and to start a panel "
                "check of a plan or a decision that a worker waits on.",
                "Only the user, or the agent that started this thread, carries the user's "
@@ -907,7 +920,9 @@ class StepTests(unittest.TestCase):
 
     def test_flag_retries_on_the_claude_fallback_model(self) -> None:
         fallback = ALLOWED_MODELS["claude"]["fallback"]
-        self.assertIn(f"a Claude Code provider on {fallback}", words(step("flag")))
+        self.assertIn(f"then {fallback} on the Claude Code targets", words(step("flag")))
+        # task flag names the same model, a constant of the script, in the Sonnet step of the flag route (#756).
+        self.assertIn(fallback, string_constants(SCRIPT))
         for name in STEPS:
             with self.subTest(step=name):
                 self.assertLessEqual(set(MODEL_ID.findall(step(name))), {fallback})
