@@ -159,8 +159,7 @@ STEP_SCRIPT_RULES = (
 )
 STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktree. On exit status 1, do not "
                     "start. It refuses while phases 1–3 have no record, and it runs the checks of "
-                    "`phase_gate.py`. Its refusal says how to fix each `FAIL` line, also how to set aside "
-                    "changes from before the gate.")
+                    "`phase_gate.py`. Its refusal says how to set aside changes from before the gate.")
 # Issue #754: the automode hook of dev-skills, in Claude Code only.
 HOOK_RULES = (
     "The automode hook of dev-skills runs only in Claude Code. It records the session when the session runs "
@@ -352,7 +351,7 @@ class ScriptsReplaceProseRulesTest(unittest.TestCase):
                 self.assertIn(VERIFY_LINE_RULE, record)
                 self.assertIn(CHECK_REPORT, finish)
 
-    def test_the_refusal_of_the_gate_holds_the_set_aside_procedure_not_the_copies(self) -> None:
+    def test_the_copies_no_longer_hold_the_set_aside_procedure(self) -> None:
         for host in HOSTS:
             phase = between(host, "4. **Implement", "5. **Review")
             with self.subTest(host=host):

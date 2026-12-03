@@ -191,8 +191,9 @@ class MattAutomodeStateTests(unittest.TestCase):
         steps = self.steps(self.run_script("pass", "spec", "--issue", "10"))
         block = "\n".join(steps)
         self.assertEqual(steps[0], "Steps of phase 3 tickets:")
-        self.assertIn("the sections ## Parent (#10), ## What to build, ## Acceptance criteria, and ## Blocked by",
-                      block)
+        self.assertIn("four sections with these headings: ## Parent, which references #10; ## What to build; "
+                      "## Acceptance criteria; and ## Blocked by", block)
+        self.assertNotIn("## Parent (#10)", block)
         self.assertIn("gh api -X POST repos/{owner}/{repo}/issues/10/sub_issues -F sub_issue_id=<id>", block)
         self.assertIn("lean_tests.py pin --record", block)
         self.assertIn("Leave the phase when the tickets cover the spec.", block)
@@ -211,8 +212,10 @@ class MattAutomodeStateTests(unittest.TestCase):
                      "Load the skill mattpocock-skills:code-review", f"comparison commit {self.head}",
                      "Load the skill mattpocock-skills:pr", "Closes #11",
                      "gh pr view <PR> --json headRefOid --jq .headRefOid",
-                     "gh pr review <PR> --comment --body-file <file>", "copy the Verify: line",
-                     "gh pr merge <PR> --match-head-commit <head SHA>"):
+                     "gh pr review <PR> --comment --body-file <file>",
+                     f"With the PR head checked out, run {COMMAND} status again, and copy the Verify: line",
+                     "gh pr merge <PR> --match-head-commit <head SHA>",
+                     "Write the 40-character head SHA as a literal", "use no --auto, no cd before the command"):
             self.assertIn(text, block)
         self.assertEqual([line[:3] for line in steps[1:]], [f"{n}. " for n in range(1, len(steps))])
 

@@ -65,8 +65,9 @@ session started: `init <slug>` once, and `status` first, after each context
 summary, and when the next action is unclear. Do the steps of the current
 phase that `status` prints, and do what its `Next:` line says. Phases 1–3
 pass only through its `pass` command, which records your statement that the
-phase is complete and checks the structure of the evidence. Record the completion evidence and next action of the other
-phases, and of each phase with another tracker, in the planning files.
+phase is complete and checks the structure of the evidence. Record the
+completion evidence and next action of the other phases, and of each phase
+with another tracker, in the planning files.
 Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
 Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
@@ -134,9 +135,9 @@ waiting. On the other hosts, `status` shows `Verify: not checked`.
    `python3 "<plugin-root>/scripts/matt_automode.py" ticket start <N>`, with
    `--worktree <path>` when the code is in another worktree. On exit status
    1, do not start. It refuses while phases 1–3 have no record, and it runs
-   the checks of `phase_gate.py`. Its refusal says how to fix each `FAIL`
-   line, also how to set aside changes from before the gate. Use
-   `mattpocock-skills:tdd` at the test seams of the spec. When the repository
+   the checks of `phase_gate.py`. Its refusal says how to set aside changes
+   from before the gate. Use `mattpocock-skills:tdd` at the test seams of the
+   spec. When the repository
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run
    `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`.

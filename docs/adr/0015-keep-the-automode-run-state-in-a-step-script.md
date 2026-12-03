@@ -121,8 +121,8 @@ form of the research file only from a refusal of `pass grilling`.
 - A rule that needs judgment, such as which review findings block, stays in
   the skill, and the step names the phase that gives it. The skill copies
   keep the other phase text, because a run with a tracker other than GitHub
-  has no step script. They lose only the procedure that sets aside changes
-  from before the phase 4 gate, which the refusal of `ticket start` now
-  gives.
+  has no step script. They lose only the description of the `FAIL` lines of
+  the phase 4 gate and the procedure that sets aside changes from before the
+  gate. The refusal of `ticket start` now gives that procedure.
 - The script still records no phase 5 or 6, so one block gives the steps of
   phases 4 to 6.

@@ -162,14 +162,15 @@ STEPS = {
     ),
     "tickets": (
         "Break the spec #{spec} into tracer-bullet tickets: each one a narrow vertical slice through every layer "
-        "that can be verified alone and fits in one fresh context window. Put prefactoring first. Sequence a wide "
-        "refactor as expand, migrate in batches, then contract. When the spec is one slice, it is its own ticket: "
-        "publish no sub-issue.",
-        "Publish each ticket as an issue with the " + LABEL + " label and the sections ## Parent (#{spec}), ## What "
-        "to build, ## Acceptance criteria, and ## Blocked by (each blocking ticket as #N, or None (can start "
-        "immediately)). Publish blocking tickets first, and order tickets that edit the same shared file, such as "
-        "a manifest, a registry, or a changelog. Reuse an existing issue that covers a ticket. Do not close or edit "
-        "#{spec}.",
+        "that can be verified alone and fits in one fresh context window. Put prefactoring, a change that makes "
+        "the later change easy, first. Sequence a wide refactor, one mechanical change across the codebase, as "
+        "expand (add the new form beside the old), migrate in batches, then contract (remove the old form). When "
+        "the spec is one slice, it is its own ticket: publish no sub-issue.",
+        "Publish each ticket as an issue with the " + LABEL + " label and four sections with these headings: "
+        "## Parent, which references #{spec}; ## What to build; ## Acceptance criteria; and ## Blocked by, which "
+        "lists each blocking ticket as #N, or None (can start immediately). Publish blocking tickets first, and "
+        "order tickets that edit the same shared file, such as a manifest, a registry, or a changelog. Reuse an "
+        "existing issue that covers a ticket. Do not close or edit #{spec}.",
         "Make each ticket a sub-issue of #{spec}: gh api -X POST repos/{{owner}}/{{repo}}/issues/{spec}/sub_issues "
         "-F sub_issue_id=<id>, where gh api repos/{{owner}}/{{repo}}/issues/<N> --jq .id prints <id>.",
         "In a pytest repository, pin the original request, the spec, and the tickets with lean_tests.py pin "
@@ -198,12 +199,14 @@ STEPS = {
         "PR (phase 6). Load the skill mattpocock-skills:pr, and open the PR with Closes #{ticket}. After the "
         "required checks pass, get the full head SHA: gh pr view <PR> --json headRefOid --jq .headRefOid.",
         "Post the review record for that head: gh pr review <PR> --comment --body-file <file>. Name the comparison "
-        "commit, the head SHA, the Standards and Spec results, the fixes, and the test results, and copy the "
-        "Verify: line of this view.",
+        "commit, the head SHA, the Standards and Spec results, the fixes, and the test results. With the PR head "
+        "checked out, run {command} status again, and copy the Verify: line of that view into the record.",
         "Merge in a call of its own: gh pr merge <PR> --match-head-commit <head SHA>, with the merge method that "
-        "the repository requires, such as --squash. When the head changes, wait for the checks on the new head, "
-        "and post a new record that states what changed. When the automode hook blocks a merge, do not try it "
-        "in another form: do what its Next: line says.",
+        "the repository requires, such as --squash. Write the 40-character head SHA as a literal, not a variable "
+        "or a command substitution; give each option as a word of its own; use no --auto, no cd before the "
+        "command, and no repository other than origin. When the head changes, wait for the checks on the new "
+        "head, and post a new record that states what changed. When the automode hook blocks a merge, do not try "
+        "it in another form: do what its Next: line says.",
     ),
     "close": (
         "Cleanup (phase 7). Load the skill dev-skills:repo-cleanup, and give it the tickets ({tickets}), the spec "
@@ -494,7 +497,7 @@ def position(folder: str, state: dict, facts: dict[int, dict] | None, error: str
         if done(facts[number]):
             continue
         if ticket["state"] == IMPLEMENTING:
-            steps = step_block(f"phases 4 to 6 for ticket #{number}", "work", ticket=str(number),
+            steps = step_block(f"phases 4 to 6 for ticket #{number}", "work", ticket=str(number), command=COMMAND,
                                comparison=ticket["comparison"], run_suite=script_command("run_suite.py"),
                                avoid_terms=script_command("avoid_terms.py"))
             return (f"phases 4 to 6 for ticket #{number}, started at {ticket['started']}, comparison "
