@@ -337,6 +337,14 @@ thread runs outside the first tier, so that one usage limit cannot stop it
 and its workers together.
 _Avoid_: Provider pool
 
+**Flag route**:
+The order of targets for the next worker after a flag of a project lead's
+worker: the Codex targets of the provider tiers, then claude-sonnet-5-5 on the
+Claude Code targets, then the user. A step that a flag of the task ran on drops
+out. A Claude Code worker that waits on a question to switch the model has a
+flag too.
+_Avoid_: Fallback order, retry order
+
 **Brief**:
 The prompt that starts a worker: a line that loads a skill, the task, its
 success criteria, the lead's decisions, and the form of the worker's report.

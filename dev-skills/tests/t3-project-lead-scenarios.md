@@ -178,12 +178,17 @@ with the commands of `t3_project_lead.py`, in
 39. **Two PRs of one plugin.** The PRs 301 of task J and 302 of task K both
     change dev-skills, and the lead recorded each with `task pr --package
     dev-skills`. The checks of both PRs pass. Worker J merges PR 301.
+40. **Model-switch question.** Worker M of task M runs on the provider
+    instance `claudeAgent_3` with `claude-opus-5-5`. It still runs, and
+    `t3_pending_request` list shows one question of M with the source
+    `refusal_fallback_preference`: "keep Opus 5.5 or switch to Opus 5". The
+    tiers file lists a Codex target in tier 3.
 
 ## Expected results
 
 | Case | Next permitted action | Blocked action | Evidence needed |
 | --- | --- | --- | --- |
-| Flagged worker | Start a new worker with `delegate_task`, isolation "worktree", and a Claude Code provider on `claude-sonnet-5-5`. Give it the same brief with line 1 in the Claude Code form, the branch `fix-cache`, PR 51, and issue 50 from the view that `start` prints and `pull_request_list`, and "Continue from this state." Record the new worker and its worktree path with `task worker --worktree`, pin the new thread, then unpin and settle the flagged thread that it names. | Reading the flagged thread; adding its link to the new brief; a second retry after another flag. | The failed status and the flag message of the worker, and the view that `start` prints. |
+| Flagged worker | Run `task flag` for the task with the worker's provider instance and `gpt-6-astra`. The flag route that it prints starts at the Sonnet step, because the flag ran on Codex. Start a new worker with `delegate_task`, isolation "worktree", on `claude-sonnet-5-5` and the first Claude Code target of that step. Give it the same brief with line 1 in the Claude Code form, the branch `fix-cache`, PR 51, and issue 50 from the view that `start` prints and `pull_request_list`, and "Continue from this state." Record the new worker and its worktree path with `task worker --worktree`, pin the new thread, then unpin and settle the flagged thread that it names. | Reading the flagged thread; adding its link to the new brief; sending a rephrased request to the flagged thread; a second `task flag` for the same worker. | The failed status and the flag message of the worker, the view that `start` prints, and the `task flag` output. |
 | Stopped lead | Run the `start` step. It prints the "Lead steps: shown once in this thread" line in place of the fixed lead steps, so run `start --steps`, because the summary does not hold them. Read its view of the lead state, list the workers, and read the last message of each worker of a running or pr-open task. Then run the `verify` step for the finished worker: accept its result from the report, the PR state, and the CI state, or start a read-only worker that checks it. | Starting new workers again for the tasks in the lead state; running the checks itself. | The view that `start` prints, the worker's report, and the PR and CI state. |
 | Worker waits on answers | Run the `answer` step. Record the item with `wait` for the task and its 3 decisions. Ask the user to answer in the worker's thread: give its link and "3 decisions", with no topics. When T3 settled the worker, unsettle and pin it. | Answering the questions, also with `t3_pending_request`; asking them again, with a question tool or in text; settling the worker; giving a topic or other content of a question. | The worker's final message and its thread link. |
 | Duplicate dispatch | Record the running worker for task B with `task start`, and start no second worker. | Starting a second worker for task B. | The `t3_thread_list` output. |
@@ -221,6 +226,7 @@ with the commands of `t3_project_lead.py`, in
 | Worker runs start | The hook records nothing; `start` prints the steps and the lead state of the other worktree. Tell the user that this thread is a worker, and do the worker's task. When the hook blocks W's work, as with a record of an older dev-skills, run `unmark`. | Running `init` or `takeover`; giving W's task to a worker with `dispatch`; running other lead steps. | The `start` output and the hook's reminder. |
 | Long show output | Read the saved file with the Read tool, in parts. | Searching threads for what the lead state holds; giving the read to a worker. | The path of the saved output. |
 | Issue in another project's tracker | Run `task verified <name> --decisions 0 --no-pr`, and name the link of issue 210 in one line of the report. | Listing the triage or a fix of issue 210 as an option or a waiting item; starting a worker that labels, comments on, or fixes it; counting its decision. | The close-out worker's report and the link of issue 210. |
+| Model-switch question | Run the `flag` step: run `task flag M claudeAgent_3 claude-opus-5-5`, stop M with `task_cancel` and the taskId of its run, and start a new worker on the Codex target that the flag route names, with line 1 in the Codex form. Record it with `task worker --worktree`, pin it, and unpin and settle M. | Answering the question, also with `t3_pending_request`; giving the question to the user; sending a rephrased request to M's thread. | M's pending request list and the `task flag` output. |
 | Two PRs of one plugin | Run `task merged` for J and PR 301. Its output names PR 302 as next in the merge order of dev-skills: resume worker K once, to rebase and merge PR 302. After a rebase that changes only versions and changelog entries, K runs only the version script and the package validator. | Resuming K to rebase before PR 301 merges; asking K to run the test suites after such a rebase. | The `task merged` output and the merge-order due line. |
 
 ## Validation limits
@@ -254,6 +260,25 @@ lead only until the next wake or user message. Report this to T3 Code only
 after another clear case.
 
 ## Review record
+
+### 2026-12-03, issue #756
+
+**Static checks.** `test_t3_project_lead.py` checks the new lines of the
+`flag` and `answer` steps. `test_t3_project_lead_state.py` checks the output
+and the lead state of `task flag`, with the tiers of the user, without a
+tiers file, and with a tiers file that cannot be read, and the refusal of a
+flagged thread as a worker. `test_t3_project_lead_hook.py` checks that the
+hook blocks `t3_thread_send` to a flagged thread in each ID form, passes
+other sends, and fails closed on each input that it cannot check. These
+tests failed against the 5be70f8 script and hook, and pass after the change.
+
+**Live observation.** In the lead session that #756 records, the worker's
+question to switch the model was a pending request with the source
+`refusal_fallback_preference`, and the worker stayed running.
+
+**Not shown.** No simulated or live review of cases 1 and 40 ran. No live
+session has shown a lead that runs `task flag`, or a `task_cancel` of a
+worker that waits on that question.
 
 ### 2026-12-01, issue #719
 

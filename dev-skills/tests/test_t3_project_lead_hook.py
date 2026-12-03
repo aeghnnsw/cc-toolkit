@@ -143,6 +143,30 @@ UNLINKED_BODIES = ("Facts.", "", "https://github.com/o/r/issues/1", f"x{SOURCE_L
                    "t3-thread://v2/env-1/thread-lead-1", f"t3-thread://v2/{ENVIRONMENT_ID}/thread-lead-1",
                    "t3-thread://v2/X/Y", "t3-thread://v2/.../...")
 
+# A flagged worker's thread takes no message (#756): a rephrased request is the same flagged session. The lead
+# state records each flagged worker by its T3 link; a delegated task's link writes each ":" of its ID as %3A.
+SEND_LINES = ["BLOCKED: t3-project-lead: Send nothing more to a flagged worker.",
+              "A rephrased request in a flagged thread is the same flagged session: run t3_project_lead.py flag, "
+              "and start the next worker as task flag says. The hook allows a send only when it can read one lead "
+              "state in the Git working tree of the call's absolute cwd, and threadId is a string."]
+FLAGGED_ID = "thread:worker-2"
+FLAGGED_TASK_ID = TASK_LINK.rsplit("/", 1)[1]
+CURRENT_WORKER = "thread:worker-3"
+
+
+def flagged_state(flags=None, tasks=None):
+    """Return a lead state whose task a has two flagged workers and runs on a third one."""
+    if flags is None:
+        flags = [{"worker": f"t3-thread://v2/env-1/{FLAGGED_ID}", "instance": "claudeAgent_3",
+                  "model": "claude-opus-5-5", "time": "2026-12-03T10:00:00Z"},
+                 {"worker": TASK_LINK, "instance": "codex", "model": "gpt-6.2-astra",
+                  "time": "2026-12-03T11:00:00Z"}]
+    if tasks is None:
+        tasks = [{"name": "a", "state": "running", "worker": f"t3-thread://v2/env-1/{CURRENT_WORKER}",
+                  "flags": flags},
+                 {"name": "b", "state": "planned", "worker": None}]
+    return {"schema": 1, "slug": "y", "owner": OWNER_THREAD, "tasks": tasks, "items": []}
+
 
 def t3_names(tool):
     """Return the Claude Code and Codex names of the T3 Code MCP tool `tool`."""
@@ -1117,9 +1141,9 @@ class ProjectScopeTests(HookCase):
         super().setUp()
         self.record()
 
-    def check_project(self, calls, *, allowed, env=None):
+    def check_project(self, calls, *, allowed, env=None, cwd=None):
         """Check each call of `calls`; a blocked call prints the project lines."""
-        jobs = [(host, tool_payload(host, name, tool_input, self.main)) for host, name, tool_input in calls]
+        jobs = [(host, tool_payload(host, name, tool_input, cwd or self.main)) for host, name, tool_input in calls]
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda job: self.run_hook(*job, env), jobs))
         for (host, payload), result in zip(jobs, results):
@@ -1140,7 +1164,14 @@ class ProjectScopeTests(HookCase):
             self.check_project(project_calls(OWN_PROJECT_CALLS), allowed=True, env=env)
 
     def test_a_report_or_an_issue_in_another_project_passes(self):
-        self.check_project(project_calls(ALLOWED_PROJECT_CALLS), allowed=True)
+        # A send needs a lead state that the hook can read for its flagged workers (#756).
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        tree = Path(temp_dir.name).resolve()
+        state = tree / ".scratch" / "20261203-lead-y" / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps(flagged_state()), encoding="utf-8")
+        self.check_project(project_calls(ALLOWED_PROJECT_CALLS), allowed=True, cwd=tree)
 
     def test_a_call_that_the_hook_cannot_check_is_blocked(self):
         # The hook fails closed: it cannot tell the lead's own project ID from another one, and it blocks
@@ -1195,6 +1226,81 @@ class IssueLinkTests(HookCase):
         self.check_issues(("not a dict", None, [], {"title": "Fix it"}, {"title": "Fix it", "body": None},
                            {"title": "Fix it", "body": [SOURCE_LINK]}, {"title": SOURCE_LINK, "body": "Facts."}),
                           allowed=False)
+
+
+class FlaggedSendTests(HookCase):
+    """A recorded session sends nothing to a thread that the lead state records as flagged (#756)."""
+
+    def setUp(self):
+        super().setUp()
+        self.record()
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        # A folder outside every Git work tree, with a lead state.
+        self.tree = Path(temp_dir.name).resolve()
+        self.lead_state = self.tree / ".scratch" / "20261203-lead-y" / "state.json"
+        self.lead_state.parent.mkdir(parents=True)
+        self.lead_state.write_text(json.dumps(flagged_state()), encoding="utf-8")
+
+    def check_sends(self, inputs, *, allowed, cwd=None):
+        """Check each t3_thread_send input in each Claude Code and Codex name; a blocked call prints the send
+        lines."""
+        jobs = [(host, tool_payload(host, name, tool_input, self.tree if cwd is None else cwd))
+                for host, name, tool_input in project_calls({"t3_thread_send": inputs})]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda job: self.run_hook(*job, {"T3CODE_THREAD_ID": LEAD_THREAD}), jobs))
+        for (host, payload), result in zip(jobs, results):
+            with self.subTest(host=host, payload=payload):
+                if allowed:
+                    self.assert_passes(result)
+                else:
+                    self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                    self.assertEqual(result.stderr.splitlines(), SEND_LINES)
+
+    def test_a_send_to_a_flagged_thread_is_blocked(self):
+        decoded = FLAGGED_TASK_ID.replace("%3A", ":")
+        thread_ids = (FLAGGED_ID, f" {FLAGGED_ID} ", FLAGGED_ID.upper(), FLAGGED_TASK_ID, decoded,
+                      FLAGGED_TASK_ID.lower().replace("%3a", "%3a"), f"t3-thread://v2/env-1/{FLAGGED_ID}",
+                      f"[worker](t3-thread://v2/env-1/{FLAGGED_ID})", TASK_LINK,
+                      f"t3-thread://v2/env-2/{decoded}")
+        inputs = [{"threadId": thread_id, "message": "Try again, rephrased."} for thread_id in thread_ids]
+        inputs += [{"threadId": FLAGGED_ID, "message": "Continue.", **extra}
+                   for extra in ({"environmentId": "env-1"}, {"mode": "restart"}, {"freshContext": True})]
+        self.check_sends(inputs, allowed=False)
+
+    def test_a_send_to_another_thread_passes(self):
+        # The task's new worker, a relay, and a report to another project's lead.
+        self.check_sends(({"threadId": CURRENT_WORKER, "message": "Approval relay"},
+                          {"threadId": CURRENT_WORKER, "message": "Continue.", "environmentId": "env-1"},
+                          {"threadId": "thread:other-lead", "message": "Report."},
+                          {"threadId": "thread:worker-22", "message": "Continue."}), allowed=True)
+
+    def test_a_state_from_before_flags_passes_its_sends(self):
+        self.lead_state.write_text(json.dumps(flagged_state(tasks=[{"name": "a", "worker": "t3-thread://v2/e/x"}])),
+                                   encoding="utf-8")
+        self.check_sends(({"threadId": "x", "message": "Continue."},), allowed=True)
+
+    def test_a_send_that_the_hook_cannot_check_is_blocked(self):
+        # The hook fails closed: an input that it cannot read, a call without an absolute cwd, a working tree
+        # without one lead state, and a lead state that it cannot read block.
+        self.check_sends(("not a dict", None, [], {}, {"message": "Hi."},
+                          *({"threadId": value, "message": "Hi."} for value in (None, "", "  ", 7, [CURRENT_WORKER]))),
+                         allowed=False)
+        current = ({"threadId": CURRENT_WORKER, "message": "Continue."},)
+        self.check_sends(current, allowed=False, cwd="relative/cwd")
+        self.check_sends(current, allowed=False, cwd=self.main)
+        for bad in ("{not json", json.dumps({**flagged_state(), "schema": 2}),
+                    json.dumps(flagged_state(tasks={"a": {}})), json.dumps(flagged_state(tasks=[None])),
+                    json.dumps(flagged_state(flags={"worker": FLAGGED_ID})),
+                    json.dumps(flagged_state(flags=[{"worker": 7}])), json.dumps(flagged_state(flags=["x"]))):
+            with self.subTest(state=bad):
+                self.lead_state.write_text(bad, encoding="utf-8")
+                self.check_sends(current, allowed=False)
+        self.lead_state.write_text(json.dumps(flagged_state()), encoding="utf-8")
+        second = self.tree / ".scratch" / "20261203-lead-z" / "state.json"
+        second.parent.mkdir()
+        second.write_text(json.dumps(flagged_state(flags=[])), encoding="utf-8")
+        self.check_sends(current, allowed=False)
 
 
 class UnmarkTests(HookCase):
@@ -1612,8 +1718,8 @@ class HookFileTests(HookCase):
                      "mcp__t3_code__t3_pending_requests", "mcp__other__t3_pending_request", "request_user_input_x",
                      "x_request_user_input", "mcp__t3_code__t3_thread_read_x", "mcp__other__t3_thread_read",
                      "mcp__t3_code__t3_thread_list_x", "mcp__t3_code__t3_thread_organize_x",
-                     "mcp__other__t3_thread_organize", "mcp__other__delegate_task", "mcp__t3_code__t3_thread_send",
-                     "mcp__t3_code__t3_thread_search", "mcp__t3_code__create_issue_x",
+                     "mcp__other__t3_thread_organize", "mcp__other__delegate_task", "mcp__t3_code__t3_thread_send_x",
+                     "mcp__other__t3_thread_send", "mcp__t3_code__t3_thread_search", "mcp__t3_code__create_issue_x",
                      "mcp__other__create_issue", "mcp__t3_code__comment_on_issue"):
             with self.subTest(name=name):
                 self.assertNotRegex(name, entry["matcher"])
