@@ -29,6 +29,9 @@ Issue #754: in Claude Code, the automode hook records the session, reminds it
 to run status, and checks each merge; the agent follows a block without a
 retry in another form, leaves a change of the gate settings file to the user,
 copies the Verify: line into the review record, and reports each merge check.
+Issue #766: the copies say to do the steps of the current phase that status
+prints, and the refusal of ticket start gives the procedure that sets aside
+changes from before the gate, which the copies no longer hold.
 Agent behavior is checked by the scenario review in
 matt-automode-scenarios.md.
 """
@@ -132,8 +135,8 @@ TICKET_STEPS = (
     "`#N`, or `None (can start immediately)`; native blocking links can replace it.",
     "Verify that the tickets cover the spec.",
 )
-# A worker edited code before its spec and ticket existed; the gate now fails on such edits, and phase 4
-# says how to set them aside.
+# A worker edited code before its spec and ticket existed; the gate now fails on such edits. The refusal of
+# ticket start says how to set them aside, so the copies do not hold these sentences.
 GATE_PATCH_STEPS = (
     "Each `FAIL` line names the missing issue, the blocker without a merged PR, the tracked files that "
     "differ from `HEAD`, the commits that the default branch of `origin` lacks, or the reason that the "
@@ -148,7 +151,7 @@ GATE_PATCH_STEPS = (
 STEP_SCRIPT_RULES = (
     "Run each of its commands from the checkout where the session started: `init <slug>` once, and "
     "`status` first, after each context summary, and when the next action is unclear.",
-    "Do what the `Next:` line of `status` says.",
+    "Do the steps of the current phase that `status` prints, and do what its `Next:` line says.",
     "Phases 1–3 pass only through its `pass` command, which records your statement that the phase is "
     "complete and checks the structure of the evidence.",
     "Record the completion evidence and next action of the other phases, and of each phase with another "
@@ -156,7 +159,8 @@ STEP_SCRIPT_RULES = (
 )
 STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktree. On exit status 1, do not "
                     "start. It refuses while phases 1–3 have no record, and it runs the checks of "
-                    "`phase_gate.py`.")
+                    "`phase_gate.py`. Its refusal says how to fix each `FAIL` line, also how to set aside "
+                    "changes from before the gate.")
 # Issue #754: the automode hook of dev-skills, in Claude Code only.
 HOOK_RULES = (
     "The automode hook of dev-skills runs only in Claude Code. It records the session when the session runs "
@@ -348,12 +352,13 @@ class ScriptsReplaceProseRulesTest(unittest.TestCase):
                 self.assertIn(VERIFY_LINE_RULE, record)
                 self.assertIn(CHECK_REPORT, finish)
 
-    def test_phase_four_sets_aside_changes_from_before_the_gate(self) -> None:
+    def test_the_refusal_of_the_gate_holds_the_set_aside_procedure_not_the_copies(self) -> None:
         for host in HOSTS:
             phase = between(host, "4. **Implement", "5. **Review")
             with self.subTest(host=host):
                 for step in GATE_PATCH_STEPS:
-                    self.assertIn(step, phase)
+                    self.assertNotIn(step, phase)
+                self.assertNotIn("git merge-base", phase)
 
     def test_phase_seven_closes_issues_also_when_the_task_skips_repo_cleanup(self) -> None:
         for host in HOSTS:

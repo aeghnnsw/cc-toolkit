@@ -24,12 +24,20 @@ T3CODE_THREAD_ID as the owner when the variable is set.
   while the working tree has an open run.
 - status changes nothing. It prints each phase record with its evidence, the
   spec and each ticket with their state, label, and merged PRs as GitHub
-  reports them at this call, the gates part, one Current: line, and one Next:
-  line with the command to run. The value that GitHub reports wins over a
-  stored value. When gh fails, the Next: line says that the script cannot
-  decide. The gates part (#754) gives the mode of each gate, the session
-  records of the Claude Code hook, a Verify: line for HEAD, the verify runs,
-  and each merge check of matt_automode_hook.py.
+  reports them at this call, the gates part, one Current: line, the steps of
+  the current position, and one Next: line with the command to run, which is
+  the last line. The value that GitHub reports wins over a stored value. When
+  gh fails, the Next: line says that the script cannot decide. The gates part
+  (#754) gives the mode of each gate, the session records of the Claude Code
+  hook, a Verify: line for HEAD, the verify runs, and each merge check of
+  matt_automode_hook.py.
+- The steps (#766) are the fixed steps of the current position: phase 1, 2,
+  or 3, phase 4 of a planned ticket, phases 4 to 6 of a ticket in
+  implementation, or phases 7 and 8. Each says what to do, the skill to load,
+  the file to write with its form, and the condition to leave the position,
+  with the facts of the run filled in. Each command that prints the view
+  prints them, so that an agent can do the current phase without the text of
+  the skill, also after a context summary. A finished run has no steps.
 - pass records an attested fact: the agent states that a judgment phase is
   complete and names its evidence. The script checks only the structure of
   the evidence, and needs the record of the earlier phase:
@@ -80,6 +88,7 @@ import planning_folder
 
 SCRIPT = os.path.abspath(__file__)
 COMMAND = f'python3 "{SCRIPT}"'
+HERE = os.path.dirname(SCRIPT)
 STATE_FILE = "automode.json"
 EVENTS_FILE = "automode-events.jsonl"
 LOCK_FILE = ".automode.lock"
@@ -112,6 +121,102 @@ STATUS_FORM = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:Status:|\*\*Status:\*
                          r"__Status__:)[ \t]+([A-Za-z]+)(.*)$", re.IGNORECASE)
 DONE_WORDS = ("verified", "assumed")
 OPEN_WORDS = re.compile(r"\b(pending|unresolved)\b", re.IGNORECASE)
+RESEARCH_NAME = re.compile(r"\d+_research\.md")
+RESEARCH_FORM = ("one section, a heading of level 2 or more, for each question, with the finding, the source, and "
+                 "one line in the form \"- Status: verified\" or \"- Status: assumed\"")
+
+# The fixed steps of each position of a run (#766). The view prints the steps of the current position, so that an
+# agent can do it without the text of the skill, also after a context summary. The text is the same for each host:
+# it names a skill as <plugin>:<skill> and no host tool. A rule that needs judgment stays in the skill, and the step
+# names its phase. The values in braces are facts of the run.
+GATE_PATCH = ("When the worktree or commits line fails, run git fetch origin and git merge-base HEAD <ref>, where "
+              "<ref> is the ref that the commits line names. Save git diff --binary <merge-base> as a patch in "
+              "{folder}. Then run git reset --hard <ref>, run the gate again, and after it passes, run git apply "
+              "--3way <patch>. Name the ordering failure in the report, unless the patch adds only the glossary and "
+              "ADR records of phases 1 and 2, or changes that <ref> already holds.")
+STEPS = {
+    "grilling": (
+        "Load the skill dev-skills:grill-with-research. Answer its questions and confirmations yourself; do not "
+        "ask the user. A decision that the task or the user already gave needs no new question: record it with "
+        "its source.",
+        "Write the research file {research}: " + RESEARCH_FORM + ". Name the word status in no other line: pass "
+        "grilling refuses such a line, also in a heading or a code block.",
+        "Record the agreed domain terms in the glossary and each hard-to-reverse decision in an ADR, as the skill "
+        "says.",
+        "Leave the phase when no meaningful unresolved decision remains and no pending research could change one.",
+    ),
+    "spec": (
+        "Check each item of the problem statement of the source issue against the decisions of phase 1. Settle "
+        "each conflict that no decision names with a reason in {research}, as phase 1 does, before you write the "
+        "spec.",
+        "Write the spec in the glossary terms, within the ADRs of the area, with these sections: the problem "
+        "statement, the solution, a numbered list of user stories, the implementation decisions, the testing "
+        "decisions with the test seams, and what is out of scope. Prefer existing test seams, the highest seam, "
+        "and the fewest seams. Put no file paths and no code in it, except a prototype snippet that states a "
+        "decision.",
+        "For a change to a safety check, such as a command hook, the spec states what the check must block. "
+        "Where the check cannot decide, it blocks: it fails closed.",
+        "Publish the spec as one open issue with the " + LABEL + " label, and read it back. Align each glossary "
+        "entry that this task adds with the spec.",
+        "Leave the phase when the spec issue is open and has the label.",
+    ),
+    "tickets": (
+        "Break the spec #{spec} into tracer-bullet tickets: each one a narrow vertical slice through every layer "
+        "that can be verified alone and fits in one fresh context window. Put prefactoring first. Sequence a wide "
+        "refactor as expand, migrate in batches, then contract. When the spec is one slice, it is its own ticket: "
+        "publish no sub-issue.",
+        "Publish each ticket as an issue with the " + LABEL + " label and the sections ## Parent (#{spec}), ## What "
+        "to build, ## Acceptance criteria, and ## Blocked by (each blocking ticket as #N, or None (can start "
+        "immediately)). Publish blocking tickets first, and order tickets that edit the same shared file, such as "
+        "a manifest, a registry, or a changelog. Reuse an existing issue that covers a ticket. Do not close or edit "
+        "#{spec}.",
+        "Make each ticket a sub-issue of #{spec}: gh api -X POST repos/{{owner}}/{{repo}}/issues/{spec}/sub_issues "
+        "-F sub_issue_id=<id>, where gh api repos/{{owner}}/{{repo}}/issues/<N> --jq .id prints <id>.",
+        "In a pytest repository, pin the original request, the spec, and the tickets with lean_tests.py pin "
+        "--record of the skill dev-skills:lean-tests, and record the path of the pin record and the SHA-256 value "
+        "of each source.",
+        "Leave the phase when the tickets cover the spec.",
+    ),
+    "start": (
+        "Start coding #{ticket} only after the PR of each blocking ticket merges.",
+        "Run the gate: {command} ticket start {ticket}, with --worktree <path> when the code is in another "
+        "worktree. On exit status 1, do not start.",
+        GATE_PATCH,
+        "For each other FAIL line, settle its cause, then run the gate again.",
+    ),
+    "work": (
+        "Implement (phase 4). Load the skill mattpocock-skills:tdd, and test at the test seams of the spec. Run a "
+        "typecheck often when the repository has one, and single test files often. Run the full test suite once at "
+        "the end through {run_suite} -- <suite command>.",
+        "Before each commit, run {avoid_terms} --base {comparison}, and use the glossary term in each listed line "
+        "that names its concept. Commit the changes.",
+        "Review (phase 5). Load the skill mattpocock-skills:code-review, and run one full review of the changes "
+        "since the comparison commit {comparison} against #{ticket} and the spec. Phase 5 of the skill says which "
+        "findings block, the added rules for a change to a safety check, and when a ticket stops without a merge.",
+        "Close all blocking findings in one fix, commit, and pass the affected checks. Run no second review. Record "
+        "the head that the review covers.",
+        "PR (phase 6). Load the skill mattpocock-skills:pr, and open the PR with Closes #{ticket}. After the "
+        "required checks pass, get the full head SHA: gh pr view <PR> --json headRefOid --jq .headRefOid.",
+        "Post the review record for that head: gh pr review <PR> --comment --body-file <file>. Name the comparison "
+        "commit, the head SHA, the Standards and Spec results, the fixes, and the test results, and copy the "
+        "Verify: line of this view.",
+        "Merge in a call of its own: gh pr merge <PR> --match-head-commit <head SHA>, with the merge method that "
+        "the repository requires, such as --squash. When the head changes, wait for the checks on the new head, "
+        "and post a new record that states what changed. When the automode hook blocks a merge, do not try it "
+        "in another form: do what its Next: line says.",
+    ),
+    "close": (
+        "Cleanup (phase 7). Load the skill dev-skills:repo-cleanup, and give it the tickets ({tickets}), the spec "
+        "#{spec}, and the merged PRs ({prs}). When the task says \"Do not run repo-cleanup\", skip only its Git "
+        "cleanup, and do its issue steps yourself.",
+        "Close a ticket by hand only after its merge, when the tracker did not close it. Close #{spec} only when "
+        "the tickets fully satisfy it. Then run {open_closing} {pr_numbers}, and report each OPEN issue with the "
+        "reason that it stays open.",
+        "Retro (phase 8). Run the navigation retrospective of the skill once for the run, and post its record on "
+        "the last merged PR. When the task says that a leader runs the retrospective, skip it and report the "
+        "merged PR links.",
+    ),
+}
 
 LABELS = "labels(first: 100) { nodes { name } }"
 ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
@@ -347,28 +452,65 @@ def missing_next(state: dict, phase: str) -> str:
             f"#{spec} is its own ticket, then run: {COMMAND} pass tickets")
 
 
-def position(state: dict, facts: dict[int, dict] | None, error: str) -> tuple[str, str]:
-    """Return the Current: and Next: text of a run."""
+def script_command(name: str) -> str:
+    """Return the command that runs a sibling script of this plugin."""
+    return f'python3 "{os.path.join(HERE, name)}"'
+
+
+def research_file(folder: str, state: dict) -> str:
+    """Return the research file of phase 1: its evidence, the last research file of the folder, or a new name."""
+    record = state["phases"].get("grilling")
+    if record:
+        return os.path.join(folder, record["evidence"])
+    try:
+        names = sorted(name for name in os.listdir(folder) if RESEARCH_NAME.fullmatch(name))
+        return os.path.join(folder, names[-1] if names else planning_folder.next_step(folder) + "research.md")
+    except OSError:
+        return os.path.join(folder, "<step>_research.md")
+
+
+def step_block(title: str, key: str, **values: str) -> list[str]:
+    """Return the step lines of one position: a title line, then one numbered line for each step."""
+    return [f"Steps of {title}:"] + [f"{number}. {step.format(**values)}"
+                                     for number, step in enumerate(STEPS[key], 1)]
+
+
+def position(folder: str, state: dict, facts: dict[int, dict] | None, error: str) -> tuple[str, list[str], str]:
+    """Return the Current: text, the step lines, and the Next: text of a run."""
     if state.get("finished"):
-        return (f"the run finished at {state['finished']}",
+        return (f"the run finished at {state['finished']}", [],
                 f"none. To start another run in this working tree, run: {COMMAND} init <slug>")
+    research = research_file(folder, state)
     missing = first_missing(state)
     if missing:
-        return f"phase {PHASE_NUMBER[missing]} {missing}", missing_next(state, missing)
+        title = f"phase {PHASE_NUMBER[missing]} {missing}"
+        spec = (state["phases"].get("spec") or {}).get("issue")
+        return title, step_block(title, missing, research=research, spec=str(spec)), missing_next(state, missing)
     if facts is None:
-        return ("phases 4 to 6", f"cannot decide, because GitHub cannot be read: {error}. Fix gh, "
+        return ("phases 4 to 6", [], f"cannot decide, because GitHub cannot be read: {error}. Fix gh, "
                 f"then run: {COMMAND} status")
     for ticket in state["tickets"]:
         number = ticket["number"]
         if done(facts[number]):
             continue
         if ticket["state"] == IMPLEMENTING:
+            steps = step_block(f"phases 4 to 6 for ticket #{number}", "work", ticket=str(number),
+                               comparison=ticket["comparison"], run_suite=script_command("run_suite.py"),
+                               avoid_terms=script_command("avoid_terms.py"))
             return (f"phases 4 to 6 for ticket #{number}, started at {ticket['started']}, comparison "
-                    f"commit {ticket['comparison']}",
-                    f"Implement, review, and merge #{number} as phases 4 to 6 of the skill say. This "
-                    f"script does not record phases 5 and 6 yet. After the merge, run: {COMMAND} status")
-        return f"phase 4 for ticket #{number}", f"run: {COMMAND} ticket start {number}"
-    return "phases 7 and 8", f"Do phases 7 and 8 as the skill says, then run: {COMMAND} finish"
+                    f"commit {ticket['comparison']}", steps,
+                    f"Do the steps above for #{number}. This script does not record phases 5 and 6 yet. After "
+                    f"the merge, run: {COMMAND} status")
+        steps = step_block(f"phase 4 for ticket #{number}", "start", ticket=str(number), command=COMMAND,
+                           folder=folder)
+        return f"phase 4 for ticket #{number}", steps, f"run: {COMMAND} ticket start {number}"
+    prs = sorted({pr for ticket in state["tickets"] for pr in facts[ticket["number"]]["merged"]})
+    steps = step_block("phases 7 and 8", "close", spec=str(state["phases"]["spec"]["issue"]),
+                       tickets=", ".join(f"#{ticket['number']}" for ticket in state["tickets"]),
+                       prs=", ".join(f"#{pr}" for pr in prs) or "none",
+                       open_closing=script_command("open_closing_issues.py"),
+                       pr_numbers=" ".join(map(str, prs)) or "<PR>...")
+    return "phases 7 and 8", steps, f"Do the steps above, then run: {COMMAND} finish"
 
 
 def view_lines(folder: str, state: dict) -> list[str]:
@@ -392,8 +534,8 @@ def view_lines(folder: str, state: dict) -> list[str]:
                      f"{ticket['comparison']}")
         lines.append(line + "; GitHub: " + (ticket_text(facts[ticket["number"]]) if facts
                                             else f"cannot read ({error})"))
-    current, following = position(state, facts, error)
-    return lines + gate_lines(state, facts) + [f"Current: {current}", f"Next: {following}"]
+    current, steps, following = position(folder, state, facts, error)
+    return lines + gate_lines(state, facts) + [f"Current: {current}"] + steps + [f"Next: {following}"]
 
 
 # Gates (#754). The automode hook, a Claude Code hook, records each session that runs
@@ -767,8 +909,8 @@ def research_check(path: str) -> str:
     """Return what the structure check of a research file found; refuse when it fails."""
     again = f"fix the file, then run: {COMMAND} pass grilling --evidence {shlex.quote(path)}"
     if not os.path.isfile(path):
-        raise Refused(f"the evidence {path} is not a file. Write the research file of phase 1 with one section "
-                      "for each question and its status, as grill-with-research says", again)
+        raise Refused(f"the evidence {path} is not a file. Write the research file of phase 1 with "
+                      + RESEARCH_FORM.replace('"', "'"), again)
     try:
         with open(path, encoding="utf-8") as handle:
             lines = handle.read().splitlines()
@@ -934,8 +1076,9 @@ def cmd_ticket_start(top: str, folder: str, args) -> list[str]:
         failed = results.count(False)
         if failed:
             raise Refused(f"do not start coding ticket #{number}; {failed} of {len(results)} checks failed",
-                          f"fix each FAIL line, as phase 4 of the skill says, then run: {COMMAND} ticket "
-                          f"start {number}" + (f" --worktree {shlex.quote(tree)}" if args.worktree else ""))
+                          GATE_PATCH.format(folder=folder) + " For each other FAIL line, settle its cause. Then "
+                          f"run: {COMMAND} ticket start {number}"
+                          + (f" --worktree {shlex.quote(tree)}" if args.worktree else ""))
         comparison, time = git(tree, "rev-parse", "HEAD"), utc_now()
         ticket = find_ticket(state, number)
         ticket.update({"state": IMPLEMENTING, "started": time, "comparison": comparison, "worktree": tree})

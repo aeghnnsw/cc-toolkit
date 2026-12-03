@@ -61,10 +61,10 @@ When the tracker is GitHub, the step script
 `python3 "<plugin-root>/scripts/matt_automode.py"` keeps the run state in the
 planning folder. Run each of its commands from the checkout where the
 session started: `init <slug>` once, and `status` first, after each context
-summary, and when the next action is unclear. Do what the `Next:` line of
-`status` says. Phases 1–3 pass only through its `pass` command, which records
-your statement that the phase is complete and checks the structure of the
-evidence. Record the completion evidence and next action of the other
+summary, and when the next action is unclear. Do the steps of the current
+phase that `status` prints, and do what its `Next:` line says. Phases 1–3
+pass only through its `pass` command, which records your statement that the
+phase is complete and checks the structure of the evidence. Record the completion evidence and next action of the other
 phases, and of each phase with another tracker, in the planning files.
 Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
@@ -133,17 +133,8 @@ waiting. On the other hosts, `status` shows `Verify: not checked`.
    `python3 "<plugin-root>/scripts/matt_automode.py" ticket start <N>`, with
    `--worktree <path>` when the code is in another worktree. On exit status
    1, do not start. It refuses while phases 1–3 have no record, and it runs
-   the checks of `phase_gate.py`. Each `FAIL` line names the missing issue, the blocker
-   without a merged PR, the tracked files that differ from `HEAD`, the
-   commits that the default branch of `origin` lacks, or the reason that the
-   script cannot decide. When the `worktree` or `commits` line fails, run
-   `git fetch origin` and `git merge-base HEAD <ref>`, where `<ref>` is the
-   ref that the `commits` line names. Save `git diff --binary <merge-base>`
-   as a patch in the planning folder. Then run `git reset --hard <ref>`, run
-   the gate again, and after it passes, run `git apply --3way <patch>`. Name
-   the ordering failure in the report, unless the patch adds only the
-   glossary and ADR records of phases 1 and 2, or changes that `<ref>`
-   already holds. Use
+   the checks of `phase_gate.py`. Its refusal says how to fix each `FAIL`
+   line, also how to set aside changes from before the gate. Use
    `mattpocock-skills:tdd` at the test seams of the spec. When the repository
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run
