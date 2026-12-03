@@ -89,8 +89,8 @@ directory two levels above the loaded skill. Each contains `scripts/` and
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> read --limit 50
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> get <item-uuid>
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> receipt <request-uuid>
+uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> prepare <private-request-file.json> '<operations-json>'
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> apply <private-request-file.json>
-uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py uuid --count 2
 ```
 
 The renderer returns one JSON object with `project_id` and `query`. Pass both
@@ -100,11 +100,6 @@ renderer error occurs before a database call; report it without claiming a
 read or save. Each SQL query returns one row containing the result envelope.
 For reads, require status `ok`; `inventory_changed` invalidates the inventory.
 For `get`, status `missing` means the item was not found for this owner.
-
-The `uuid` command makes new random UUIDs. It reads no file and returns no
-query, so it needs no `--config`. `--count` sets the number of UUIDs, from 1
-to 100. The default is 1. The command prints one JSON object:
-`{"uuids": [...]}`.
 
 ## Read the complete inventory
 
@@ -151,22 +146,26 @@ project-status policy and human readiness decisions.
 
 ## Apply an authorized change
 
-Prepare one private JSON request file before the first call. Make the request
-UUID and the UUID of each new item with the `uuid` command. Never write a UUID
-by hand. Write the UUIDs into the file, so that a retry reuses them. Keep the
-file for verification and uncertain-response retries. The file contains `request_id` and an
-`operations` array with 1 to 20 entries. For example:
+A write takes two calls: the `prepare` command, then the connected SQL tool
+call with the arguments that it prints. Give `prepare` the path of a new
+private request file and the `operations` array, with 1 to 20 entries, as
+one JSON argument in single quotes. Write an apostrophe of the text as
+`'\''`. The file name ends in `.json`, and the file is outside every Git
+work tree and outside the folder of the GTD binding; `prepare` refuses
+another path. For example, this command captures one inbox item:
 
-```json
-{
-  "request_id": "22222222-2222-4222-8222-222222222222",
-  "operations": [{
-    "op": "create",
-    "id": "33333333-3333-4333-8333-333333333333",
-    "data": {"kind": "inbox", "title": "Review the travel options"}
-  }]
-}
+```bash
+uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> prepare <private-request-file.json> '[{"op":"create","id":"new:1","data":{"kind":"inbox","title":"Review the travel options"}}]'
 ```
+
+Write the `id` of each new item as a placeholder `new:<label>`, where the
+label has 1 to 40 letters, digits, `_`, or `-`. Each `create` needs its own
+placeholder. Another operation of the same request names the new item by
+its placeholder, in `id` or `project_id`. Never write a UUID by hand. The
+command makes the request UUID and one UUID for each placeholder, writes
+the request file with `request_id` and the operations, and prints the call.
+Keep the file for verification and uncertain-response retries. The receipt
+lists the UUIDs in the order of the operations.
 
 | Operation | Required fields after `op` |
 | --- | --- |
@@ -200,9 +199,9 @@ Use one transaction for dependent changes: create a project/action and link
 them before completing a processed capture; save a pending outcome before
 completing startup; create the review action before clearing its resolved
 wait. Keep a dependent group inside one batch. Split a larger independent
-selection into explicit batches with distinct request IDs, retain completed
-batch receipts, and report partial progress. A clear/delete request covers
-the selected UUIDs, not records captured later.
+selection into explicit batches, each with its own request file, retain
+completed batch receipts, and report partial progress. A clear/delete
+request covers the selected UUIDs, not records captured later.
 
 The write function enforces owner scope, revisions, exact replay, endpoint
 checks and atomic rollback in one transaction. The renderer validates the
@@ -223,7 +222,9 @@ which can precede later edits; read current state separately.
 A write that reports that the write function does not exist saved
 nothing; name `gtd-setup`. After an uncertain response, inspect
 `receipt <same-request-uuid>`. Reuse the
-same saved file and request ID. A different payload under that ID fails. A
+same saved file and request ID: `apply <same-file>`, or `prepare` with the
+same file and operations, prints the same call. `prepare` with the same file
+and other operations prints no SQL. A different payload under that ID fails. A
 missing receipt is not permission to allocate replacement identities. A
 revision conflict needs a fresh read and reconciliation of the user's intent,
 then a new request for the revised change. Preserve the original request for

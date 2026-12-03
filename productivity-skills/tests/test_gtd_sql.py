@@ -48,10 +48,10 @@ class RendererCase(unittest.TestCase):
         self.config = self.root / "config.json"
         self.config.write_text(json.dumps({"project_id": "synthetic-project", "owner_id": OWNER}))
 
-    def cli(self, *args, ok=True, config=None, script=SCRIPT, python=sys.executable):
+    def cli(self, *args, ok=True, config=None, script=SCRIPT, python=sys.executable, env=None):
         process = subprocess.run(
             [python, str(script), "--config", str(config or self.config), *args],
-            text=True, capture_output=True, timeout=10,
+            text=True, capture_output=True, timeout=10, env=env,
         )
         if ok:
             self.assertEqual(process.returncode, 0, process.stderr)
@@ -68,6 +68,9 @@ class RendererCase(unittest.TestCase):
         path = self.root / f"{uuid.uuid4()}.json"
         path.write_text(json.dumps({"request_id": request_id or str(uuid.uuid4()), "operations": operations}))
         return path
+
+    def prepare(self, path, operations, ok=True, env=None):
+        return self.cli("prepare", str(path), json.dumps(operations), ok=ok, env=env)
 
 
 class RendererTests(RendererCase):
@@ -200,7 +203,106 @@ class RendererTests(RendererCase):
         for line in lines:
             with self.subTest(line=line):
                 self.assertRegex(line, r"gtd_sql\.py\S*\s+(?:--config\s+<private-binding-copy\.json>\s+"
-                                       r"(?:read|get|receipt|apply)|uuid)\s")
+                                       r"(?:read|get|receipt|apply|prepare))\s")
+        # A write is prepare and the SQL tool call; the contract no longer sends the agent to uuid (#703).
+        self.assertTrue(any(" prepare <private-request-file.json> '" in line for line in lines))
+        self.assertFalse(any(re.search(r"gtd_sql\.py\S*\s+uuid\b", line) for line in lines))
+
+    def test_prepare_writes_a_new_request_with_new_uuids_and_prints_its_call(self):
+        operations = [
+            {"op": "create", "id": "new:project", "data": {"kind": "project", "title": "new:project"}},
+            {"op": "create", "id": "new:action", "data": {"kind": "action", "title": "It's `done`"}},
+            {"op": "link", "id": "new:action", "expected_revision": 1, "project_id": "new:project"},
+        ]
+        path = self.root / "request.json"
+        query = self.prepare(path, operations)
+        request = json.loads(path.read_text())
+        self.assertEqual(set(request), {"request_id", "operations"})
+        project, action = request["operations"][0]["id"], request["operations"][1]["id"]
+        ids = [uuid.UUID(value) for value in (request["request_id"], project, action)]
+        self.assertEqual(len(set(ids)), 3)
+        self.assertTrue(all(value.version == 4 for value in ids))
+        self.assertEqual(request["operations"], [
+            {"op": "create", "id": project, "data": {"kind": "project", "title": "new:project"}},
+            {"op": "create", "id": action, "data": {"kind": "action", "title": "It's `done`"}},
+            {"op": "link", "id": action, "expected_revision": 1, "project_id": project},
+        ])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(query, self.cli("apply", str(path)))
+
+    def test_prepare_with_the_same_file_reuses_its_uuids_only_for_the_same_operations(self):
+        item = str(uuid.uuid4())
+        operations = [{"op": "create", "id": "new:1", "data": {"kind": "inbox", "title": "Capture"}},
+                      {"op": "delete", "id": item, "expected_revision": 2}]
+        path = self.root / "request.json"
+        query = self.prepare(path, operations)
+        saved = path.read_bytes()
+        self.assertEqual(self.prepare(path, operations), query)
+        self.assertEqual(path.read_bytes(), saved)
+        other = self.root / "other.json"
+        self.prepare(other, operations)
+        self.assertTrue(set(re.findall(r"[0-9a-f-]{36}", other.read_text())).isdisjoint(
+            set(re.findall(r"[0-9a-f-]{36}", saved.decode())) - {item}))
+        for changed in ([operations[0]], [operations[0], {**operations[1], "expected_revision": 3}],
+                        [{**operations[0], "data": {"kind": "inbox", "title": "Other"}}, operations[1]],
+                        [*operations, {"op": "create", "id": "new:2", "data": {"kind": "inbox", "title": "B"}}]):
+            with self.subTest(changed=changed):
+                error = self.prepare(path, changed, ok=False)
+                self.assertIn("holds another request or other data; use a new request file", error)
+                self.assertIn("no SQL was sent", error)
+                self.assertEqual(path.read_bytes(), saved)
+        binding = self.config.read_bytes()
+        self.assertIn("use a new request file", self.prepare(self.config, operations, ok=False))
+        self.assertEqual(self.config.read_bytes(), binding)
+
+    def test_prepare_refuses_a_path_where_the_lead_hook_allows_no_write(self):
+        # ADR 0007: a lead writes only a .json file outside every Git work tree and the GTD binding's folder.
+        operations = [{"op": "create", "id": "new:1", "data": {"kind": "inbox", "title": "Capture"}}]
+        home = self.root / "home"
+        binding_folder, repository, worktree = home / ".config" / "cc-toolkit", self.root / "repo", self.root / "tree"
+        for folder in (binding_folder, repository / ".git", repository / "sub", worktree):
+            folder.mkdir(parents=True)
+        (home / ".config" / "link").symlink_to(binding_folder)
+        (worktree / ".git").write_text("gitdir: /elsewhere/.git/worktrees/tree\n")
+        env = {**os.environ, "HOME": str(home)}
+        for path, message in (
+            (self.root / "request.txt", "must be a .json file outside the folder of the GTD binding"),
+            (binding_folder / "request.json", "must be a .json file outside the folder of the GTD binding"),
+            (home / ".config" / "link" / "request.json", "must be a .json file outside the folder of the GTD binding"),
+            (repository / "sub" / "request.json", "must be outside every Git work tree"),
+            (repository / "request.json", "must be outside every Git work tree"),
+            (worktree / "request.json", "must be outside every Git work tree"),
+        ):
+            with self.subTest(path=path):
+                self.assertIn(message, self.prepare(path, operations, ok=False, env=env))
+                self.assertFalse(path.exists())
+        self.prepare(home / "request.json", operations, env=env)
+
+    def test_prepare_of_invalid_input_writes_no_file_and_prints_no_sql(self):
+        create = {"op": "create", "id": "new:1", "data": {"kind": "inbox", "title": "Capture"}}
+        path = self.root / "request.json"
+        for operations, message in (
+            ([{**create, "id": str(uuid.uuid4())}], "each create needs its own new:<label> id"),
+            ([{**create, "id": "new:"}], "each create needs its own new:<label> id"),
+            ([{**create, "id": "new:a b"}], "each create needs its own new:<label> id"),
+            ([{**create, "id": "new:" + "a" * 41}], "each create needs its own new:<label> id"),
+            ([create, create], "each create needs its own new:<label> id"),
+            ([{"op": "delete", "id": "new:1", "expected_revision": 1}], "id new:1 names no create"),
+            ([create, {"op": "link", "id": "new:1", "expected_revision": 1, "project_id": "new:2"}],
+             "project_id new:2 names no create"),
+            ([{**create, "data": {"kind": "inbox", "title": "Capture", "priority": 3}}], "(ValueError)"),
+            ([], "(ValueError)"), ([None], "(ValueError)"), ({}, "(ValueError)"),
+        ):
+            with self.subTest(operations=operations):
+                self.assertIn(message, self.prepare(path, operations, ok=False))
+                self.assertFalse(path.exists())
+        for text in ("{", "[NaN]", "null"):
+            with self.subTest(text=text):
+                self.cli("prepare", str(path), text, ok=False)
+                self.assertFalse(path.exists())
+        self.config.write_text(json.dumps({"project_id": "synthetic-project", "owner_id": OWNER, "token": "PRIVATE"}))
+        self.assertNotIn("PRIVATE", self.prepare(path, [create], ok=False))
+        self.assertFalse(path.exists())
 
     def test_uuid_makes_new_random_ids_without_a_binding(self):
         missing = self.root / "missing.json"
@@ -686,6 +788,23 @@ class ShippedSchemaTests(ContractTests, DatabaseCase):
             VALUES ('{uuid.uuid4()}', '{OWNER}', '{{"kind":"inbox","title":"Kept"}}');""", command=command)
         self.sql(SCHEMA.read_text(), command=command)
         self.assertEqual(self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_items;", command=command), 1)
+
+    def test_prepared_create_and_link_commits_and_its_retry_returns_the_receipt(self):
+        path = self.root / "request.json"
+        operations = [
+            {"op": "create", "id": "new:project", "data": {"kind": "project", "title": "Trip"}},
+            {"op": "create", "id": "new:action", "data": {"kind": "action", "title": "Book"}},
+            {"op": "link", "id": "new:action", "expected_revision": 1, "project_id": "new:project"},
+        ]
+        receipt = self.sql(self.prepare(path, operations))
+        request = json.loads(path.read_text())
+        project, action = (operation["id"] for operation in request["operations"][:2])
+        self.assertEqual((receipt["status"], receipt["request_id"]), ("committed", request["request_id"]))
+        self.assertEqual([(result["op"], result["id"]) for result in receipt["results"]],
+                         [("create", project), ("create", action), ("link", action)])
+        self.assertEqual([link["project_id"] for link in self.get(action)["links"]], [project])
+        self.assertEqual(self.sql(self.prepare(path, operations)), receipt)
+        self.assertEqual(self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_items;"), 2)
 
     def test_apply_revokes_table_privileges_of_anon_and_authenticated(self):
         command = self.create_database(SCHEMA)
