@@ -126,6 +126,22 @@ TICKET_STEPS = (
     "`#N`, or `None (can start immediately)`; native blocking links can replace it.",
     "Verify that the tickets cover the spec.",
 )
+# A worker edited code before its spec and ticket existed; the gate now fails on such edits, and phase 4
+# says how to set them aside.
+GATE_PATCH_STEPS = (
+    "Each `FAIL` line names the missing issue, the blocker without a merged PR, the tracked files that "
+    "differ from `HEAD`, the commits that the default branch of `origin` lacks, or the reason that the "
+    "script cannot decide.",
+    "When the `worktree` or `commits` line fails, run `git merge-base HEAD <ref>`, where `<ref>` is the ref "
+    "that the `commits` line names, and save `git diff --binary <merge base>` as a patch in the planning "
+    "folder. Then run `git reset --hard <ref>`, run the gate again, and after it passes, run "
+    "`git apply --3way <patch>`. Name the order failure in the report, unless the patch holds only the "
+    "glossary and ADR records of phases 1 and 2.",
+)
+# Under a lead, the parent spec of a merged ticket stayed open until the close-out of the batch.
+CLOSURE_UNDER_LEAD = ('When the task says "Do not run repo-cleanup", skip only its Git cleanup, and do the '
+                      "issue steps of this phase yourself. Verify ticket closure and close the parent only "
+                      "when fully satisfied.")
 RETRO_STEP = '8. **Retro.** After cleanup reports, follow "Navigation retrospective" below once for the run.'
 LOAD_RULE = ("When the resolver exits with status 3 because a skill is user-invoked, also report a blocker, "
              "and use no other workflow for that skill.")
@@ -270,6 +286,19 @@ class ScriptsReplaceProseRulesTest(unittest.TestCase):
                 self.assertIn(f'`python3 "{root}/scripts/avoid_terms.py" --base <comparison commit>`',
                               phase)
                 self.assertNotIn("search new prose", phase)
+
+    def test_phase_four_sets_aside_changes_from_before_the_gate(self) -> None:
+        for host in HOSTS:
+            phase = between(host, "4. **Implement", "5. **Review")
+            with self.subTest(host=host):
+                for step in GATE_PATCH_STEPS:
+                    self.assertIn(step, phase)
+
+    def test_phase_seven_closes_issues_also_when_the_task_skips_repo_cleanup(self) -> None:
+        for host in HOSTS:
+            phase = between(host, "7. **Cleanup", "8. **Retro")
+            with self.subTest(host=host):
+                self.assertIn(CLOSURE_UNDER_LEAD, phase)
 
     def test_full_suites_run_through_the_suite_lock(self) -> None:
         for host in HOSTS:

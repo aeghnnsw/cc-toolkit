@@ -109,8 +109,9 @@ Then run this command with the merged PRs of the cleanup:
 python3 "<plugin-root>/scripts/open_closing_issues.py" <pr>...
 ```
 
-It prints each closing issue of each PR as `OPEN` or `CLOSED`, and each PR
-with no closing issue as `NONE`. It exits 1 when a closing issue is still
+It prints each closing issue of each PR as `OPEN` or `CLOSED`, then the
+parent of each closing issue, once, with its state, and each PR with no
+closing issue as `NONE`. It exits 1 when a closing issue or a parent is still
 open, and 2 when it cannot check. Report its output. For each `OPEN` line,
 close the issue when it is complete, or report the remaining work.
 

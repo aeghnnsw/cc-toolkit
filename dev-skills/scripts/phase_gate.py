@@ -5,8 +5,8 @@ Usage, from the checkout root:
 
     python3 dev-skills/scripts/phase_gate.py --ticket N
 
-The script reads the current repository with `gh api graphql` and makes these
-checks:
+The script reads the current repository with `gh api graphql`, and the Git
+work tree of the current folder with `git`, and makes these checks:
 
 1. Ticket: issue N exists in the current repository.
 2. Spec: the ticket's native GitHub parent issue, or else the issue that the
@@ -16,6 +16,14 @@ checks:
    "## Blocked by" section of the ticket body references, has at least one
    merged pull request that closes it. A line such as
    "None (can start immediately)" names no blocker.
+4. Worktree: no tracked file differs from HEAD, as
+   `git status --porcelain --untracked-files=no` lists them. Untracked and
+   ignored files, such as the planning folder, do not count.
+5. Commits: HEAD has no commit that the default branch of origin lacks. The
+   default branch is the branch that refs/remotes/origin/HEAD names.
+
+The Git checks find code that changed before the gate passed. They run also
+when gh fails.
 
 A body section references an issue as "#123", or as
 "https://github.com/OWNER/REPO/issues/123" of the current repository. A
@@ -26,7 +34,7 @@ The script prints one line for each check, "PASS ..." or "FAIL ...", and then
 a summary line.
 
 Exit status: 0 when every check passes; 1 when a check fails or cannot be
-decided, which includes any gh error; 2 for a usage error.
+decided, which includes any gh or git error; 2 for a usage error.
 """
 
 from __future__ import annotations
@@ -65,7 +73,7 @@ REFERENCE = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/(\
 
 
 class CannotDecide(Exception):
-    """gh failed, so the script cannot decide a check."""
+    """gh or git failed, so the script cannot decide a check."""
 
 
 def graphql(query: str, *fields: str) -> dict:
@@ -92,6 +100,60 @@ def graphql(query: str, *fields: str) -> dict:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
         raise CannotDecide("gh api graphql failed: " + " ".join(detail.split()))
     return repository
+
+
+def git(*args: str) -> str:
+    """Return the output of a read-only git command in the current folder."""
+    try:
+        result = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True,
+                                text=True)
+    except FileNotFoundError:
+        raise CannotDecide("git is not installed") from None
+    if result.returncode:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        raise CannotDecide(f"git {args[0]} failed: " + " ".join(detail.split()))
+    return result.stdout
+
+
+def changed_paths() -> list[str]:
+    """Return each tracked path that differs from HEAD, in the index or the work tree."""
+    entries, paths = iter(git("status", "--porcelain", "-z", "--untracked-files=no").split("\0")), set()
+    for entry in entries:
+        if entry:
+            paths.add(entry[3:])
+            if "R" in entry[:2]:
+                paths.add(next(entries, ""))
+            elif "C" in entry[:2]:
+                next(entries, "")
+    return sorted(paths - {""})
+
+
+def default_ref() -> str:
+    """Return the remote-tracking ref of the default branch of origin, such as origin/master."""
+    try:
+        head = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").strip()
+    except CannotDecide:
+        raise CannotDecide("refs/remotes/origin/HEAD is not set. "
+                           "Run `git remote set-head origin --auto`.") from None
+    return head[len("refs/remotes/"):] if head.startswith("refs/remotes/") else head
+
+
+def worktree(results: list[bool]) -> None:
+    """Add the results of the Git checks: changed tracked files, and commits ahead of origin."""
+    try:
+        paths = changed_paths()
+        check(results, not paths, "worktree: " + (
+            f"tracked files differ from HEAD: {', '.join(paths)}" if paths
+            else "no tracked file differs from HEAD"))
+    except CannotDecide as error:
+        check(results, False, f"worktree: cannot decide: {error}")
+    try:
+        ref = default_ref()
+        ahead = int(git("rev-list", "--count", f"refs/remotes/{ref}..HEAD"))
+        check(results, not ahead, f"commits: HEAD has {ahead or 'no'} "
+              f"commit{'s' if ahead > 1 else ''} that {ref} lacks")
+    except (CannotDecide, ValueError) as error:
+        check(results, False, f"commits: cannot decide: {error}")
 
 
 def section(body: str, title: str) -> list[str]:
@@ -229,6 +291,7 @@ def main() -> None:
         gate(ticket, results)
     except CannotDecide as error:
         check(results, False, f"cannot decide: {error}")
+    worktree(results)
     failed = results.count(False)
     if failed:
         print(f"FAIL: do not start coding ticket #{ticket}; "

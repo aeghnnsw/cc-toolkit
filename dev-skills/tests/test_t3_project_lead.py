@@ -76,8 +76,9 @@ NO_STATE = tempfile.TemporaryDirectory()
 STEP_WORD_LIMIT = 520
 # The lead reads `brief` only when it writes a brief, and copies its quoted lines into each brief. The rules for a
 # cleanup command, the scope of an approval, the options, a "not found" result, a file of an earlier task, a live
-# system, a settings file, and the merge after a worker's own commands took it to 679.
-BRIEF_WORD_LIMIT = 679
+# system, a settings file, and the merge after a worker's own commands took it to 679. The order of the skill's
+# phases on the wait line took it to 686.
+BRIEF_WORD_LIMIT = 686
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -184,6 +185,9 @@ CLOSEOUT_RULE_WORD_LIMIT = 186
 # waited across four one-hour sign-ins. matt-automode has the same sentence.
 WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in one numbered message as soon "
                     "as their facts are known. While you wait, run the steps that need no approval.")
+# A worker read the wait line of its brief as leave to edit code before its spec and ticket existed. The brief
+# keeps the order of the worker's skill.
+BRIEF_APPROVALS = WORKER_APPROVALS[:-1] + ", in the order of your skill's phases."
 # A worker asks the user in its own thread, where an approval counts for it (#554), in plain text, and
 # then ends its turn (#607): the user does not want question dialogs.
 # An approval relay carries the user's answer to any decision, and it counts when the script beside this one
@@ -207,7 +211,7 @@ OPTIONS_RULE = ("Number only the options that you expect to work. Name an option
 WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
                     'Then end your turn to wait for the reply. Ask also before you delete outside your '
                     f'worktree or change user or host settings, and name the exact commands. {CLEANUP_EXCEPTION} '
-                    f'{RELAY_RULE} {WORKER_APPROVALS} {APPROVAL_SCOPE} {OPTIONS_RULE}"')
+                    f'{RELAY_RULE} {BRIEF_APPROVALS} {APPROVAL_SCOPE} {OPTIONS_RULE}"')
 # A worker searched for a module only in a folder that did not exist, and the lead accepted a close on that
 # result.
 NOT_FOUND_LINE = ('"When you report that something does not exist, name each place that you searched, and show '
@@ -910,7 +914,7 @@ class StepTests(unittest.TestCase):
 
     def test_worker_lines_match_matt_automode(self) -> None:
         brief = words(step("brief"))
-        self.assertIn('Line 2: "A leader runs the retrospective for this run.', brief)
+        self.assertIn('Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."', brief)
         self.assertIn('"When the user approves the design here, continue in this thread with the '
                       'matt-automode skill of dev-skills."', brief)
         self.assertIn("Run only the Navigation retrospective of matt-automode", words(step("closeout")))
@@ -919,6 +923,9 @@ class StepTests(unittest.TestCase):
             with self.subTest(host=host):
                 text = (PLUGIN_ROOT / host / "matt-automode" / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("When the task says that a leader runs the retrospective for this run",
+                              words(text))
+                # Line 2 of the brief skips repo-cleanup; phase 7 still closes the issues.
+                self.assertIn('When the task says "Do not run repo-cleanup", skip only its Git cleanup',
                               words(text))
                 self.assertRegex(text, r"(?m)^## Navigation retrospective$")
                 # The worker brief and matt-automode ask for the approvals of a task at once (#635), and an
