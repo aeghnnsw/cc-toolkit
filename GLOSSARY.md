@@ -591,3 +591,39 @@ A check whose purpose is to stop an unsafe action, such as a hook that blocks
 a dangerous shell command. A safety check fails closed when it blocks an
 action that it cannot decide. It fails open when it allows an action that it
 cannot decide.
+
+## Automode language
+
+**Automode run**:
+One execution of the matt-automode workflow for one task, from its first
+phase to its report. Run in the research layout language is a separate term.
+_Avoid_: Automode session
+
+**Phase**:
+One of the eight numbered parts of an automode run: grilling, spec, tickets,
+implement, review, PR, cleanup, and retro. Phases 4 to 6 run once for each
+ticket. Step names a step of the project lead, or a numbered action in a
+phase.
+_Avoid_: Automode step
+
+**Gate**:
+A check that must pass before a phase starts or before a guarded command
+runs. A script or a hook decides a gate; a sentence in a skill is not a gate.
+
+**Run state**:
+The stored state of one automode run, in the planning folder of the checkout
+where its session started. It changes only through the step script of
+matt-automode.
+_Avoid_: Gate log, steps file
+
+**Checked fact**:
+A fact of an automode run that a script reads from Git, GitHub, or a file at
+the time of the check.
+_Avoid_: Verified fact
+
+**Attested fact**:
+A statement by the agent that the judgment of a phase is complete, stored
+with a pointer to its evidence. A script checks only the structure of the
+evidence; no script and no separate grader decides whether the statement is
+true. An attested fact passes a judgment phase (phases 1 to 3).
+_Avoid_: Self-approval, claimed fact

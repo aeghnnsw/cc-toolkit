@@ -33,6 +33,7 @@ Current decisions:
 - [Write GTD changes through a shipped write function](../adr/0012-write-gtd-changes-through-a-shipped-function.md)
 - [Accept a relayed yes only from a checked user message](../adr/0013-accept-a-relayed-yes-only-from-a-checked-user-message.md)
 - [Relay the user's answer to any decision](../adr/0014-relay-the-users-answer-to-any-decision.md)
+- [Keep the state of an automode run in a step script](../adr/0015-keep-the-automode-run-state-in-a-step-script.md)
 
 ## Host compatibility
 

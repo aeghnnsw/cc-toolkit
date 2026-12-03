@@ -1,0 +1,369 @@
+"""Command-line checks for matt_automode.py, the step script of matt-automode (#752).
+
+Each check runs the script as a process with a fake gh (fake_gh.py) that answers
+GraphQL queries from fixed issue data, in a temporary Git repository whose
+refs/remotes/origin/HEAD names origin/master. No check reads or changes GitHub.
+
+Three checks replay recorded failures:
+- lost position (#678, #704): after a context summary, one status call gives the
+  phase records, the evidence path, the ticket in progress, and the next command;
+- step order (#722, #409): ticket start refuses before the spec and the tickets
+  have a record, with a tracked change, and on a branch that origin/master lacks;
+- skipped gate (#480): pass grilling refuses without a research file and with a
+  pending section.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+SCRIPTS = TESTS.parent / "scripts"
+SCRIPT = SCRIPTS / "matt_automode.py"
+COMMAND = f'python3 "{SCRIPT}"'
+REPO = "o/r"
+LABEL = "ready-for-agent"
+TICKET_BODY = ("## Parent\n\n#10\n\n## What to build\n\nA thing.\n\n## Acceptance criteria\n\n"
+               "- [ ] It works.\n\n## Blocked by\n\nNone (can start immediately)\n")
+RESEARCH = ("# Research\n\nStatus words: verified, assumed, pending, unresolved.\n\n"
+            "## Q1\n\n- Finding: yes.\n- Status: verified.\n\n## Q2\n\n**Status:** assumed\n")
+
+
+def issue(number: int, body: str = "", subs: tuple[dict, ...] = (), labels: tuple[str, ...] = (LABEL,),
+          state: str = "OPEN", prs: tuple[tuple[int, str], ...] = (),
+          blocked_by: tuple[dict, ...] = ()) -> dict:
+    """Return an issue with each field that the script and phase_gate.py read."""
+    return {"number": number, "state": state, "body": body, "repository": {"nameWithOwner": REPO},
+            "labels": {"nodes": [{"name": name} for name in labels]}, "parent": None,
+            "subIssues": {"totalCount": len(subs), "nodes": list(subs)},
+            "blockedBy": {"totalCount": len(blocked_by), "nodes": list(blocked_by)},
+            "closedByPullRequestsReferences": {"totalCount": len(prs), "nodes": [
+                {"number": n, "merged": pr_state == "MERGED", "state": pr_state} for n, pr_state in prs]}}
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class MattAutomodeStateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
+        gh.chmod(0o755)
+        (self.tmp / "gitconfig").write_text("")
+        self.env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                        FAKE_GH_DATA=str(self.tmp / "gh.json"), FAKE_GH_LOG=str(self.tmp / "gh.log"),
+                        GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CEILING_DIRECTORIES=str(self.tmp),
+                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        self.env.pop("T3CODE_THREAD_ID", None)
+        self.repo = self.tmp / "repo"
+        self.git("init", "-q", "-b", "master", str(self.repo), cwd=self.tmp)
+        (self.repo / "a.py").write_text("a = 1\n")
+        (self.repo / ".gitignore").write_text(".scratch/\n")
+        self.git("add", "a.py", ".gitignore")
+        self.git("commit", "-q", "-m", "base")
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+        self.head = self.git("rev-parse", "HEAD")
+        self.issues = {10: issue(10, "## Problem\n\nA spec.\n")}
+        self.github()
+        self.folder = self.repo / ".scratch" / f"{datetime.date.today():%Y%m%d}-demo"
+
+    def git(self, *args: str, cwd: Path | None = None) -> str:
+        return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, capture_output=True,
+                              text=True, check=True).stdout.strip()
+
+    def github(self, data: dict | None = None) -> None:
+        data = data or {"graphql": {"nameWithOwner": REPO,
+                                    "issues": {str(n): i for n, i in self.issues.items()}}}
+        (self.tmp / "gh.json").write_text(json.dumps(data))
+
+    def run_script(self, *args: str, cwd: Path | None = None, env: dict | None = None,
+                   code: int = 0) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd or self.repo,
+                                env=env or self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0], f'Steps: "{SCRIPT}"')
+        return result
+
+    def refused(self, *args: str, cwd: Path | None = None) -> str:
+        """Run a command that the script refuses, and return its reason."""
+        result = self.run_script(*args, cwd=cwd, code=1)
+        self.assertTrue(result.stderr.startswith("matt_automode: "), result.stderr)
+        return result.stderr
+
+    def lines(self, result: subprocess.CompletedProcess[str], prefix: str) -> list[str]:
+        return [line for line in result.stdout.splitlines() if line.startswith(prefix)]
+
+    def state(self) -> dict:
+        return json.loads((self.folder / "automode.json").read_text())
+
+    def research(self, text: str = RESEARCH) -> Path:
+        path = self.folder / "01_research.md"
+        path.write_text(text)
+        return path
+
+    def gh_calls(self) -> int:
+        log = self.tmp / "gh.log"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def through_tickets(self, subs: tuple[dict, ...] = ()) -> None:
+        """Start a run and pass phases 1 to 3 for spec #10."""
+        self.issues[10] = issue(10, subs=subs)
+        self.issues.update({sub["number"]: sub for sub in subs})
+        self.github()
+        self.run_script("init", "demo")
+        self.run_script("pass", "grilling", "--evidence", str(self.research()))
+        self.run_script("pass", "spec", "--issue", "10")
+        self.run_script("pass", "tickets")
+
+    def test_init_starts_a_run_and_status_names_phase_one(self):
+        env = dict(self.env, T3CODE_THREAD_ID="thread-1")
+        self.run_script("init", "demo", env=env)
+
+        result = self.run_script("status")
+
+        state = self.state()
+        self.assertEqual((state["schema"], state["slug"], state["owner"], state["phases"], state["tickets"]),
+                         (1, "demo", "thread-1", {}, []))
+        self.assertIn("Phase 1 grilling: not passed", result.stdout)
+        self.assertEqual(self.lines(result, "Current:"), ["Current: phase 1 grilling"])
+        self.assertEqual(self.lines(result, "Next:"), [
+            f"Next: When no meaningful unresolved decision remains, run: {COMMAND} pass grilling "
+            "--evidence <research file>"])
+        events = (self.folder / "automode-events.jsonl").read_text().splitlines()
+        self.assertEqual(json.loads(events[0])["command"], "init")
+        self.assertIn("must finish first", self.refused("init", "other"))
+
+    def test_status_without_a_run_names_init(self):
+        result = self.run_script("status")
+
+        self.assertEqual(result.stdout.splitlines()[1:], [
+            f"No open automode run in {self.repo.resolve() / '.scratch'}.", f"Next: run: {COMMAND} init <slug>"])
+        self.assertIn("no open automode run", self.refused("pass", "spec", "--issue", "10"))
+
+    def test_replay_480_pass_grilling_needs_a_complete_research_file(self):
+        """#480: a worker marked grilling done without running it."""
+        self.run_script("init", "demo")
+        missing = self.folder / "01_research.md"
+
+        self.assertIn("is not a file", self.refused("pass", "grilling", "--evidence", str(missing)))
+        self.research("# Notes\n\nGrilling is done.\n")
+        self.assertIn("has no section status line", self.refused("pass", "grilling", "--evidence", str(missing)))
+        self.research(RESEARCH + "\n## Q3\n\n- Status: pending\n\n## Q4\n\n- Status: decided\n")
+        reason = self.refused("pass", "grilling", "--evidence", str(missing))
+        self.assertIn("line 16 has the status pending", reason)
+        self.assertIn("line 20 has the status decided, which is not verified", reason)
+        self.assertNotIn("grilling", self.state()["phases"])
+
+        self.research()
+        result = self.run_script("pass", "grilling", "--evidence", str(missing))
+
+        record = self.state()["phases"]["grilling"]
+        self.assertEqual((record["kind"], record["evidence"]), ("attested", "01_research.md"))
+        self.assertIn("Passed phase 1 grilling: 2 section statuses, each verified or assumed.", result.stdout)
+        self.assertEqual(self.lines(result, "Current:"), ["Current: phase 2 spec"])
+        self.assertIn("already passed", self.refused("pass", "grilling", "--evidence", str(missing)))
+
+    def test_pass_spec_needs_grilling_and_an_open_labeled_issue(self):
+        self.run_script("init", "demo")
+        self.assertIn("phase 2 spec needs the record of phase 1 grilling",
+                      self.refused("pass", "spec", "--issue", "10"))
+        self.assertEqual(self.gh_calls(), 0)
+        self.run_script("pass", "grilling", "--evidence", str(self.research()))
+        self.issues.update({11: issue(11, labels=()), 12: issue(12, state="CLOSED")})
+        self.github()
+
+        self.assertIn("issue #9 does not exist in o/r", self.refused("pass", "spec", "--issue", "9"))
+        self.assertIn("has no ready-for-agent label", self.refused("pass", "spec", "--issue", "11"))
+        self.assertIn("the spec #12 is closed", self.refused("pass", "spec", "--issue", "12"))
+        result = self.run_script("pass", "spec", "--issue", "10")
+
+        self.assertEqual(self.state()["phases"]["spec"]["issue"], 10)
+        self.assertEqual(self.lines(result, "Current:"), ["Current: phase 3 tickets"])
+
+    def test_pass_tickets_checks_each_sub_issue(self):
+        bad = issue(11, "## Parent\n\n#99\n\n## What to build\n\nA thing.\n", labels=())
+        self.through_tickets_until_spec(subs=(bad, issue(12, TICKET_BODY)))
+
+        reason = self.refused("pass", "tickets")
+
+        for problem in ("#11 has no ## Acceptance criteria section", "#11 has no ## Blocked by section",
+                        "#11: the ## Parent section names #99, not the spec #10",
+                        "#11 has no ready-for-agent label"):
+            self.assertIn(problem, reason)
+        self.assertNotIn("#12", reason)
+        self.assertNotIn("tickets", self.state()["phases"])
+
+        self.issues[11] = issue(11, TICKET_BODY)
+        self.issues[10] = issue(10, subs=(self.issues[11],))
+        self.github()
+        self.run_script("pass", "tickets")
+        self.assertEqual(self.state()["tickets"], [{"number": 11, "state": "planned"}])
+
+        self.issues[12] = issue(12, TICKET_BODY)
+        self.issues[10] = issue(10, subs=(self.issues[11], self.issues[12]))
+        self.github()
+        result = self.run_script("pass", "tickets")
+
+        self.assertIn("New tickets: #12.", result.stdout)
+        self.assertEqual([t["number"] for t in self.state()["tickets"]], [11, 12])
+        self.assertEqual(self.lines(result, "Next:"), [f"Next: run: {COMMAND} ticket start 11"])
+
+    def through_tickets_until_spec(self, subs: tuple[dict, ...]) -> None:
+        self.issues[10] = issue(10, subs=subs)
+        self.github()
+        self.run_script("init", "demo")
+        self.run_script("pass", "grilling", "--evidence", str(self.research()))
+        self.run_script("pass", "spec", "--issue", "10")
+
+    def test_a_spec_without_sub_issues_is_its_own_ticket(self):
+        self.through_tickets()
+
+        self.assertEqual(self.state()["tickets"], [{"number": 10, "state": "planned"}])
+        self.assertEqual(self.lines(self.run_script("status"), "Next:"),
+                         [f"Next: run: {COMMAND} ticket start 10"])
+
+    def test_replay_722_and_409_ticket_start_keeps_the_phase_order(self):
+        """#722: tracked edits before the spec and the ticket; #409: the next ticket on an unmerged branch."""
+        self.run_script("init", "demo")
+        (self.repo / "a.py").write_text("a = 2\n")
+
+        reason = self.refused("ticket", "start", "10")
+
+        self.assertIn("ticket start needs the record of phase 1 grilling", reason)
+        self.assertEqual(self.gh_calls(), 0)
+        self.run_script("pass", "grilling", "--evidence", str(self.research()))
+        self.run_script("pass", "spec", "--issue", "10")
+        self.assertIn("needs the record of phase 3 tickets", self.refused("ticket", "start", "10"))
+        self.run_script("pass", "tickets")
+
+        result = self.run_script("ticket", "start", "10", code=1)
+        self.assertIn("FAIL worktree: tracked files differ from HEAD: a.py", result.stdout)
+        self.assertIn("1 of 5 checks failed", result.stderr)
+
+        self.git("commit", "-q", "-am", "early work")
+        result = self.run_script("ticket", "start", "10", code=1)
+        self.assertIn("FAIL commits: HEAD has 1 commit that origin/master lacks", result.stdout)
+        self.assertEqual(self.state()["tickets"], [{"number": 10, "state": "planned"}])
+
+    def test_ticket_start_fails_while_a_blocker_has_no_merged_pr(self):
+        blocker = issue(13, prs=((21, "OPEN"),))
+        self.issues[13] = blocker
+        self.through_tickets(subs=(issue(11, TICKET_BODY, blocked_by=(blocker,)),))
+
+        result = self.run_script("ticket", "start", "11", code=1)
+
+        self.assertIn("FAIL blocker #13: no merged PR closes it; closing PRs: #21 (OPEN)", result.stdout)
+        self.assertIn("#12 is not a ticket of this run", self.refused("ticket", "start", "12"))
+
+    def test_replay_678_and_704_status_gives_the_position_after_a_summary(self):
+        """#678: a continuation searched 6 calls for its review record; #704: a worker lost its next step."""
+        self.through_tickets(subs=(issue(11, TICKET_BODY), issue(12, TICKET_BODY)))
+        start = self.run_script("ticket", "start", "11")
+        self.assertIn(f"PASS: ticket #11 can start coding; all 5 checks passed. Comparison commit: {self.head}.",
+                      start.stdout)
+
+        result = self.run_script("status")
+
+        out = result.stdout
+        self.assertIn(f"evidence {self.folder.resolve() / '01_research.md'})", out)
+        self.assertIn("Phase 2 spec: passed at ", out)
+        self.assertIn(f"in {self.repo.resolve()}, comparison commit {self.head}; GitHub: open, no merged PR", out)
+        self.assertIn("Ticket #12: planned; GitHub: open, no merged PR", out)
+        self.assertEqual(self.lines(result, "Current:")[0][:len("Current: phases 4 to 6 for ticket #11")],
+                         "Current: phases 4 to 6 for ticket #11")
+        self.assertEqual(self.lines(result, "Next:"), [
+            "Next: Implement, review, and merge #11 as phases 4 to 6 of the skill say. This script does not "
+            f"record phases 5 and 6 yet. After the merge, run: {COMMAND} status"])
+        self.assertIn("ticket #11 is implementing since", self.refused("ticket", "start", "11"))
+
+        self.issues[11] = issue(11, TICKET_BODY, state="CLOSED", prs=((20, "MERGED"),))
+        self.github()
+        result = self.run_script("status")
+        self.assertIn("Ticket #11: implementing", result.stdout)
+        self.assertIn("GitHub: closed, merged PR #20", result.stdout)
+        self.assertEqual(self.lines(result, "Next:"), [f"Next: run: {COMMAND} ticket start 12"])
+
+        self.issues[12] = issue(12, TICKET_BODY, prs=((22, "MERGED"),))
+        self.github()
+        self.assertEqual(self.lines(self.run_script("status"), "Next:"),
+                         [f"Next: Do phases 7 and 8 as the skill says, then run: {COMMAND} finish"])
+
+    def test_status_cannot_decide_without_github(self):
+        self.through_tickets()
+        self.github({"fail": "gh: network down"})
+
+        result = self.run_script("status")
+
+        self.assertIn("Phase 1 grilling: passed at ", result.stdout)
+        self.assertIn("Ticket #10: planned; GitHub: cannot read (gh api graphql failed: gh: network down)",
+                      result.stdout)
+        self.assertEqual(self.lines(result, "Next:"), [
+            "Next: cannot decide, because GitHub cannot be read: gh api graphql failed: gh: network down. "
+            f"Fix gh, then run: {COMMAND} status"])
+        self.assertIn("cannot decide", self.refused("pass", "tickets"))
+
+    def test_ticket_start_checks_the_named_worktree(self):
+        self.through_tickets()
+        tree = self.tmp / "work"
+        self.git("worktree", "add", "-q", "--detach", str(tree), "HEAD")
+        (tree / "a.py").write_text("a = 3\n")
+
+        result = self.run_script("ticket", "start", "10", "--worktree", str(tree), code=1)
+
+        self.assertIn("FAIL worktree: tracked files differ from HEAD: a.py", result.stdout)
+        other = self.tmp / "other"
+        self.git("init", "-q", str(other), cwd=self.tmp)
+        self.assertIn("is not a worktree of the repository",
+                      self.refused("ticket", "start", "10", "--worktree", str(other)))
+        self.git("checkout", "--", "a.py", cwd=tree)
+        self.run_script("ticket", "start", "10", "--worktree", str(tree))
+        self.assertEqual(self.state()["tickets"][0]["worktree"], str(tree.resolve()))
+
+    def test_finish_closes_the_run_after_phase_three(self):
+        self.run_script("init", "demo")
+        self.assertIn("finish needs the record of phase 1 grilling", self.refused("finish"))
+        self.through_tickets_after_init()
+
+        result = self.run_script("finish")
+
+        self.assertTrue(self.state()["finished"])
+        self.assertEqual(self.lines(result, "Next:"), [
+            f"Next: none. To start another run in this working tree, run: {COMMAND} init <slug>"])
+        self.assertIn("No open automode run", self.run_script("status").stdout)
+        self.assertIn("already holds a finished run", self.refused("init", "demo"))
+        self.run_script("init", "second")
+
+    def through_tickets_after_init(self) -> None:
+        self.run_script("pass", "grilling", "--evidence", str(self.research()))
+        self.run_script("pass", "spec", "--issue", "10")
+        self.run_script("pass", "tickets")
+
+    def test_the_run_follows_its_planning_folder_through_a_rename(self):
+        self.run_script("init", "demo")
+        self.run_script("pass", "grilling", "--evidence", str(self.research()))
+        subprocess.run([sys.executable, str(SCRIPTS / "planning_folder.py"), "demo", "--issue", "10"],
+                       cwd=self.repo, env=self.env, capture_output=True, text=True, check=True)
+
+        result = self.run_script("status")
+
+        renamed = self.repo.resolve() / ".scratch" / "10-demo"
+        self.assertIn(f"Folder: {renamed}", result.stdout)
+        self.assertIn(f"evidence {renamed / '01_research.md'})", result.stdout)
+        self.assertEqual(self.lines(result, "Current:"), ["Current: phase 2 spec"])
+
+
+if __name__ == "__main__":
+    unittest.main()

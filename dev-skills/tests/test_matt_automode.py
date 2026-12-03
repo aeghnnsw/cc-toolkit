@@ -23,6 +23,8 @@ Issue #609: phase 4 names no user-invoked skill and states the steps of
 `mattpocock-skills:implement` itself.
 Issue #615: phases 2, 3, and 8 name no user-invoked skill and state their
 steps, and a user-invoked skill is a blocker when skills load.
+Issue #752: the step script matt_automode.py keeps the run state; phases 1-3
+pass through it, and its ticket start replaces the direct call of phase_gate.py.
 Agent behavior is checked by the scenario review in
 matt-automode-scenarios.md.
 """
@@ -138,6 +140,17 @@ GATE_PATCH_STEPS = (
     "passes, run `git apply --3way <patch>`. Name the ordering failure in the report, unless the patch adds "
     "only the glossary and ADR records of phases 1 and 2, or changes that `<ref>` already holds.",
 )
+# Issue #752: the step script keeps the run state, and its ticket start runs the phase 4 gate.
+STEP_SCRIPT_RULES = (
+    "Run each of its commands from the checkout where the session started: `init <slug>` once, and "
+    "`status` first, after each context summary, and when the next action is unclear.",
+    "Do what the `Next:` line of `status` says.",
+    "Phases 1–3 pass only through its `pass` command, which records your statement that the phase is "
+    "complete and checks the structure of the evidence.",
+)
+STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktree. On exit status 1, do not "
+                    "start. It refuses while phases 1–3 have no record, and it runs the checks of "
+                    "`phase_gate.py`.")
 # Under a lead, the parent spec of a merged ticket stayed open until the close-out of the batch.
 CLOSURE_UNDER_LEAD = ('When the task says "Do not run repo-cleanup", skip only its Git cleanup, and do the '
                       "issue steps of this phase yourself. Verify ticket closure and close the parent only "
@@ -282,10 +295,22 @@ class ScriptsReplaceProseRulesTest(unittest.TestCase):
             phase = between(host, "4. **Implement", "5. **Review")
             root = PLUGIN_ROOT_PATHS[host]
             with self.subTest(host=host):
-                self.assertIn(f'`python3 "{root}/scripts/phase_gate.py" --ticket <N>`', phase)
+                self.assertIn(f'`python3 "{root}/scripts/matt_automode.py" ticket start <N>`', phase)
+                self.assertIn(STEP_SCRIPT_GATE, phase)
+                self.assertNotIn("phase_gate.py\" --ticket", phase)
                 self.assertIn(f'`python3 "{root}/scripts/avoid_terms.py" --base <comparison commit>`',
                               phase)
                 self.assertNotIn("search new prose", phase)
+
+    def test_the_step_script_keeps_the_run_state(self) -> None:
+        """Issue #752: the agent reads its position from status and passes phases 1-3 through the script."""
+        for host in HOSTS:
+            checks = between(host, "## Phases and completion checks", "1. **Grilling")
+            root = PLUGIN_ROOT_PATHS[host]
+            with self.subTest(host=host):
+                self.assertIn(f'`python3 "{root}/scripts/matt_automode.py"` keeps the run state', checks)
+                for rule in STEP_SCRIPT_RULES:
+                    self.assertIn(rule, checks)
 
     def test_phase_four_sets_aside_changes_from_before_the_gate(self) -> None:
         for host in HOSTS:

@@ -1,0 +1,86 @@
+# Keep the state of an automode run in a step script
+
+matt-automode held its phase order, its gates, and its position only as text
+in three skill copies. In 35 recorded failures, runs started coding before
+the spec existed, passed a phase that they did not run, merged a head with no
+review record, repeated the review, and lost their position after a context
+summary. One script, `phase_gate.py`, gated one transition, and only when the
+agent ran it
+([#752](https://github.com/aeghnnsw/cc-toolkit/issues/752)).
+
+The user decided on 2026-12-03, through an approval relay:
+
+1. The first slice is the run state, the `status` view, and the phase 4
+   gate, as a script with no hook (slice A).
+2. The agent cannot override a blocked merge. For each other guarded
+   command, the agent can record an override with a reason. No block lifts
+   by itself after repeated tries. This rule is for the later hook slices.
+3. In a judgment phase (phases 1 to 3), the agent states that the phase is
+   complete and points to its evidence, and a script checks only the
+   structure of the evidence. No separate grader checks it by default.
+
+Decisions:
+
+1. **The script owns the run state.** `matt_automode.py` keeps the state in
+   `automode.json` in the planning folder of the working tree, with an event
+   history and a lock, as ADR 0008 does for the lead state. The state
+   changes only through the script's commands.
+2. **A fact is read where it lives.** The script reads a fact that Git or
+   GitHub holds at each check, and the read value wins over a stored value.
+   The state stores only what nothing else holds: attested facts, the
+   comparison commit, and, in later slices, the counts of reviews and fixes
+   and the waiting items. When the script cannot read a fact, it refuses.
+3. **Checked and attested facts are different records.** A checked fact
+   comes from a script. An attested fact is the agent's statement with a
+   pointer to its evidence. An attested fact passes a judgment phase: the
+   script checks only the structure of its evidence.
+4. **`status` computes the next action.** It prints each phase record, each
+   ticket, the paths of the records, one `Current:` line, and one `Next:`
+   line with the command to run. The lead script prints fixed step text;
+   this script holds a pointer, because the order of the phases is the rule
+   that it enforces.
+5. **`ticket start` is the phase 4 gate.** It needs the records of phases 1
+   to 3, and runs the checks of `phase_gate.py` by import. It records the
+   comparison commit.
+6. **The script comes first, and the hook comes later.** Slice A has no
+   hook. Later slices add phases 5 to 8 to the script, and the script then
+   prints the merge command with the full head SHA. A session-checked
+   dev-skills hook then guards a few commands (the merge, the PR creation,
+   the commit, and the close of a ticket) against the run state, with an
+   accept rule of exact command forms, and with the override rule of the
+   user's decision 2. The core-hooks merge hook keeps its own rules, and a
+   merge passes both.
+
+## Considered options
+
+- **Text rules only.** The phase gate was text first, failed, and became
+  `phase_gate.py` (#458).
+- **A stored state only, as the lead state.** A stored "merged" can differ
+  from GitHub. The lead script does not check `task merged` against GitHub.
+- **No state, hooks only.** A merge hook can read the review from GitHub, but
+  nothing then shows the position, and phases 1 to 5 have no gate.
+- **An allowlist hook, as the lead hook.** An automode run does all of its
+  work itself, so no list of allowed commands is possible.
+- **The gate in core-hooks.** core-hooks would then read the state of a
+  dev-skills skill.
+- **A Stop hook that blocks the end of a turn.** No recorded run ended too
+  early, and ADR 0005 rejected the cost of one more turn at each stop.
+- **A block that lifts after repeated tries.** An agent that repeats a
+  blocked command would pass the gate with no reason on record.
+- **A separate grader for each judgment phase.** It costs one more agent run
+  at each of phases 1 to 3, and no script can decide whether its result is
+  true. It stays a later, separate decision.
+
+## Consequences
+
+- The run state is lost when its worktree is removed before `finish`.
+- `status` and the `pass` and `ticket start` commands need `gh`. Without it,
+  a check that reads GitHub cannot decide, and the command refuses; `status`
+  still prints the stored records.
+- The gates stop a mistaken agent, not a hostile one. With no hook, an agent
+  that does not run the script meets no gate, as with `phase_gate.py`
+  before.
+- The script is for a GitHub tracker. With another tracker, the skill keeps
+  its text rules.
+- The text tests of the skill lose the assertions for the sentences that
+  leave the skill, and gain tests that run the script.
