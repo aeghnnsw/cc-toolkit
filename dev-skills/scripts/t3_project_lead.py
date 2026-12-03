@@ -709,10 +709,10 @@ NO_TIERS = ("dispatch starts each worker on your own provider instance and model
 TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage limit, on the first instance in "
               "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. In "
               "dispatch and flag, the Codex instances of a tier come in order of weekly headroom, and an instance "
-              "at its usage limit says until when: skip it. Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
-              "modelSelection. When tier 1 lists it, warn the user that one usage limit can then stop you and "
-              "your workers. When the user names a provider instance for a task, its worker starts on that "
-              "instance, as dispatch says.")
+              "at its usage limit says until when: skip it. Your own thread runs outside tier 1: read its "
+              "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
+              "that one usage limit can then stop you and your workers. When the user names a provider instance "
+              "for a task, its worker starts on that instance, as dispatch says.")
 # The flag route (#756): a flagged worker restarts on the Codex targets of the tiers, then on SONNET on the Claude
 # Code targets, then the task waits on the user. A step that a flag of the task ran on is used. The script reads
 # the kind of a target from its providerInstanceId, as T3 Code names an instance after its driverKind.
@@ -2669,17 +2669,17 @@ def tiers_lines(tiers: list | None, usage: dict | None = None) -> list[str]:
 
 def step_tiers_lines() -> list[str]:
     """Return the tiers lines after the dispatch or flag text, with the Codex targets of each tier in order of
-    weekly headroom (#694). The lines of failed usage reads come first, so a step whose reads all fail prints the
-    tiers as `tiers` does. A file that cannot be read does not stop the step."""
+    weekly headroom (#694). The lines on Codex targets without a weekly headroom come first, so a step without a
+    headroom prints the tiers as `tiers` does. A file that cannot be read does not stop the step."""
     try:
         tiers = load_tiers()
     except Refused as error:
         return [f"Tiers: {error}. Until the user fixes it, work as without a tiers file: {NO_TIERS}."]
     if tiers is None:
         return tiers_lines(None)
-    usage, failed = codex_usage.read_tiers(tiers)
+    usage, notes = codex_usage.read_tiers(tiers)
     ordered = [codex_usage.order(tier, usage) for tier in tiers]
-    return failed + ([""] if failed else []) + tiers_lines(ordered, usage)
+    return notes + ([""] if notes else []) + tiers_lines(ordered, usage)
 
 
 def cmd_tiers(args) -> str:

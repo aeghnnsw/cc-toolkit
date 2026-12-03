@@ -1,12 +1,13 @@
-#!/usr/bin/env python3
 """Read the weekly usage of the Codex provider instances in a project lead's provider tiers (issue #694).
 
 t3_project_lead.py imports this module for its `dispatch` and `flag` steps. For each tier target whose instance
 has the Codex driver in the T3 settings file, the module reads the Codex home of the instance from that file, and
 the rate limits of its login with `account/rateLimits/read` of `codex app-server`. Inside each tier, the Codex
-targets with a weekly window then come in order of weekly headroom: the elapsed part of the 7-day window minus
-the used part of the weekly limit. Each other target keeps its place, so a Claude instance, whose weekly usage no
-supported source gives, and a Codex instance that the module cannot read stay in the user's order.
+targets with a weekly window then come in order of weekly headroom: the elapsed part of the weekly window minus
+the used part of its usage limit. Each other target keeps its place, so a Claude instance, whose weekly usage no
+supported source gives, and a Codex instance that the module cannot read stay in the user's order. A tier target
+without a record in the T3 settings file counts as a Codex instance when its ID starts with "codex", as T3 Code
+names an instance after its driver: its line names the missing record.
 
 The module never refreshes, prints, or stores a login. It reads only the expiry claim of the stored access token,
 and it skips the read when the token expires within an hour: Codex refreshes a token that expires within minutes,
@@ -50,14 +51,15 @@ class NotRead(Exception):
 @dataclasses.dataclass
 class Usage:
     """The usage of one Codex instance. `headroom` and `used` are whole percents of the weekly window, and
-    `resets` its reset in Unix seconds; all three are None without a weekly window. `limit_until` is the latest
-    reset of the windows at 100%, `at_limit` whether a window is at 100%."""
+    `resets` its reset in Unix seconds; without a headroom all three are None, and `no_headroom` says why.
+    `limit_until` is the latest reset of the windows at 100%, `at_limit` whether a window is at 100%."""
 
     headroom: int | None
     used: int | None
     resets: int | None
     at_limit: bool = False
     limit_until: int | None = None
+    no_headroom: str = "no weekly window"
 
 
 def settings_file() -> str:
@@ -66,9 +68,9 @@ def settings_file() -> str:
     return os.path.join(folder, "userdata", "settings.json")
 
 
-def codex_homes(path: str) -> dict:
-    """Return the Codex instances of the T3 settings file at `path`: instance ID to its Codex home, or to the reason
-    that it has none. Raise NotRead when the file cannot be read."""
+def settings_records(path: str) -> dict:
+    """Return the provider instance records of the T3 settings file at `path`, by instance ID. Raise NotRead when
+    the file cannot be read."""
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -76,22 +78,29 @@ def codex_homes(path: str) -> dict:
         raise NotRead(f"no T3 settings file at {path}") from None
     except (OSError, ValueError) as error:
         raise NotRead(f"cannot read the T3 settings file {path}: {error}") from None
-    instances = data.get("providerInstances") if isinstance(data, dict) else None
-    if not isinstance(instances, dict):
+    records = data.get("providerInstances") if isinstance(data, dict) else None
+    if not isinstance(records, dict):
         raise NotRead(f"the T3 settings file {path} has no providerInstances")
-    homes = {}
-    for instance, record in instances.items():
-        if not isinstance(record, dict) or record.get("driver") != CODEX_DRIVER:
-            continue
-        config = record.get("config")
-        home = config.get("homePath") if isinstance(config, dict) else None
-        if not isinstance(home, str) or not home.strip():
-            homes[instance] = NotRead(f"the T3 settings file {path} gives no homePath for {instance}")
-        elif not os.path.isabs(os.path.expanduser(home)):
-            homes[instance] = NotRead(f"the homePath {home} of {instance} in {path} is not an absolute path")
-        else:
-            homes[instance] = os.path.normpath(os.path.expanduser(home))
-    return homes
+    return records
+
+
+def codex_home(instance: str, records: dict, path: str) -> str | None:
+    """Return the Codex home of tier target `instance`, or None when it is no Codex instance. Raise NotRead when
+    it is one but has no usable home."""
+    record = records.get(instance)
+    if not isinstance(record, dict):
+        if instance.casefold().startswith(CODEX_DRIVER):
+            raise NotRead(f"the T3 settings file {path} has no record of {instance}")
+        return None
+    if record.get("driver") != CODEX_DRIVER:
+        return None
+    config = record.get("config")
+    home = config.get("homePath") if isinstance(config, dict) else None
+    if not isinstance(home, str) or not home.strip():
+        raise NotRead(f"the T3 settings file {path} gives no homePath for {instance}")
+    if not os.path.isabs(os.path.expanduser(home)):
+        raise NotRead(f"the homePath {home} of {instance} in {path} is not an absolute path")
+    return os.path.normpath(os.path.expanduser(home))
 
 
 def token_seconds_left(home: str) -> float | None:
@@ -107,21 +116,25 @@ def token_seconds_left(home: str) -> float | None:
         return None
 
 
-def follow(stream, sink: queue.Queue) -> None:
+def follow(stream, sink: queue.Queue) -> threading.Thread:
     """Start a thread that puts each line of `stream` into `sink`, then None at its end."""
     def run() -> None:
         for line in stream:
             sink.put(line)
         sink.put(None)
-    threading.Thread(target=run, daemon=True).start()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
 
 
-def keep_last(stream, last: collections.deque) -> None:
+def keep_last(stream, last: collections.deque) -> threading.Thread:
     """Start a thread that keeps the last lines of `stream` in `last`."""
     def run() -> None:
         for line in stream:
             last.append(line.strip())
-    threading.Thread(target=run, daemon=True).start()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
 
 
 def reply(lines: queue.Queue, request: int, deadline: float, time_limit: float, home: str, errors) -> dict:
@@ -161,10 +174,9 @@ def rate_limits(home: str, time_limit: float) -> dict:
                                       stderr=subprocess.PIPE, text=True, env=env)
         except OSError as error:
             raise NotRead(f"cannot start codex app-server: {error}") from None
+        lines, errors = queue.Queue(), collections.deque(maxlen=3)
+        readers = (follow(server.stdout, lines), keep_last(server.stderr, errors))
         try:
-            lines, errors = queue.Queue(), collections.deque(maxlen=3)
-            follow(server.stdout, lines)
-            keep_last(server.stderr, errors)
             deadline = time.monotonic() + time_limit
             requests = ({"id": 1, "method": "initialize",
                          "params": {"clientInfo": {"name": "cc_toolkit_t3_project_lead", "title": None,
@@ -182,9 +194,21 @@ def rate_limits(home: str, time_limit: float) -> dict:
                     result = reply(lines, message["id"], deadline, time_limit, home, errors)
             return result
         finally:
-            if server.poll() is None:
+            # A launcher, such as the one of the npm package, passes SIGTERM on to the app server; SIGKILL it
+            # cannot pass on.
+            server.terminate()
+            try:
+                server.wait(2)
+            except subprocess.TimeoutExpired:
                 server.kill()
-            server.wait()
+                server.wait()
+            for reader in readers:
+                reader.join(2)
+            for stream in (server.stdin, server.stdout, server.stderr):
+                try:
+                    stream.close()
+                except OSError:
+                    pass  # A pipe of an ended server can fail to flush on close.
     finally:
         shutil.rmtree(sqlite, ignore_errors=True)
 
@@ -200,14 +224,17 @@ def usage_of(result: dict, now: float) -> Usage:
     full = [window for window in windows if window["usedPercent"] >= 100]
     resets = [window["resetsAt"] for window in full if isinstance(window.get("resetsAt"), int)]
     usage = Usage(None, None, None, at_limit=bool(full), limit_until=max(resets) if resets else None)
-    for window in windows:
-        minutes, reset = window.get("windowDurationMins"), window.get("resetsAt")
-        if (isinstance(minutes, int) and abs(minutes - WEEK_MINUTES) <= WEEK_TOLERANCE * WEEK_MINUTES
-                and isinstance(reset, int)):
-            elapsed = min(1.0, max(0.0, 1 - (reset - now) / WEEK))
-            usage.headroom = round(100 * (elapsed - window["usedPercent"] / 100))
-            usage.used, usage.resets = round(window["usedPercent"]), reset
-            break
+    weekly = [window for window in windows if isinstance(window.get("windowDurationMins"), int)
+              and abs(window["windowDurationMins"] - WEEK_MINUTES) <= WEEK_TOLERANCE * WEEK_MINUTES]
+    if not weekly:
+        return usage
+    window, reset = weekly[0], weekly[0].get("resetsAt")
+    if not isinstance(reset, int):
+        usage.no_headroom = "the weekly window has no reset time"
+        return usage
+    elapsed = min(1.0, max(0.0, 1 - (reset - now) / WEEK))
+    usage.headroom = round(100 * (elapsed - window["usedPercent"] / 100))
+    usage.used, usage.resets = round(window["usedPercent"]), reset
     return usage
 
 
@@ -255,12 +282,23 @@ def order(tier: list, usage: dict) -> list:
 def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
     """Read the usage of each Codex target of `tiers` in parallel. Return the usage of each instance read, and the
     lines that name each failed read and each read without a weekly window."""
+    path = settings_file()
+    ids = [target["providerInstanceId"] for tier in tiers for target in tier]
     try:
-        homes = codex_homes(settings_file())
+        records = settings_records(path)
     except NotRead as error:
-        return {}, [f"Codex usage not read: {error}. The tier order stays."]
-    instances = [target["providerInstanceId"] for tier in tiers for target in tier
-                 if target["providerInstanceId"] in homes]
+        if any(instance.casefold().startswith(CODEX_DRIVER) for instance in ids):
+            return {}, [f"Codex usage not read: {error}. The tier order stays."]
+        return {}, []
+    homes: dict = {}
+    for instance in ids:
+        try:
+            home = codex_home(instance, records, path)
+        except NotRead as error:
+            home = error
+        if home is not None:
+            homes[instance] = home
+    instances = list(homes)
     results: dict = {}
 
     def run(instance: str) -> None:
@@ -287,5 +325,5 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
             continue
         usage[instance] = found
         if found.headroom is None:
-            lines.append(f"Codex usage of {instance}: no weekly window, so its place in the tier order stays.")
+            lines.append(f"Codex usage of {instance}: {found.no_headroom}, so its place in the tier order stays.")
     return usage, lines

@@ -190,8 +190,9 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_apikey", {"error": {"code": -32600,
                                                  "message": "chatgpt authentication required to read rate limits"}})
         self.instance("codex_daily", limits(window(10, 0.5, minutes=1440)))
-        names = ["codex_nohome", "codex_relative", "codex_expiring", "codex_nologin", "codex_sandboxed",
-                 "codex_apikey", "codex_daily", "codex_ok"]
+        self.instance("codex_noreset", limits(dict(window(10, 3.5), resetsAt=None)))
+        names = ["codex_norecord", "codex_nohome", "codex_relative", "codex_expiring", "codex_nologin",
+                 "codex_sandboxed", "codex_apikey", "codex_daily", "codex_noreset", "codex_ok"]
         self.set_tiers(names)
         lines = self.step_lines("dispatch")
         failed = [self.entry(name) for name in names[:-1]]
@@ -199,6 +200,8 @@ class CodexUsageTests(unittest.TestCase):
                       f"{self.entry('codex_ok', f'weekly headroom 40%: 10% used, resets {when(idle)}')}", lines)
         home = self.codex_home
         expected = [
+            f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
+            "codex_norecord. Its place in the tier order stays.",
             f"Codex usage of codex_nohome not read: the T3 settings file {self.settings} gives no homePath for "
             "codex_nohome. Its place in the tier order stays.",
             f"Codex usage of codex_relative not read: the homePath codex-homes/relative of codex_relative in "
@@ -213,6 +216,8 @@ class CodexUsageTests(unittest.TestCase):
             "Codex usage of codex_apikey not read: error -32600: chatgpt authentication required to read rate "
             "limits. Its place in the tier order stays.",
             "Codex usage of codex_daily: no weekly window, so its place in the tier order stays.",
+            "Codex usage of codex_noreset: the weekly window has no reset time, so its place in the tier order "
+            "stays.",
         ]
         self.assertEqual([line for line in lines if line.startswith("Codex usage")], expected)
         # The token guard stops the read before the app server starts.
@@ -224,6 +229,9 @@ class CodexUsageTests(unittest.TestCase):
         lines = self.step_lines("dispatch")
         self.assertIn(f"Codex usage not read: no T3 settings file at {self.settings}. The tier order stays.", lines)
         self.assertIn(f"Tier 1: {self.entry('codex_b')}; {self.entry('codex_a')}", lines)
+        # Tiers without a Codex target need no settings file, so no line names it.
+        self.set_tiers(["claudeAgent_3"], ["claudeAgent_2"])
+        self.assertFalse([line for line in self.step_lines("flag") if line.startswith("Codex usage")])
 
 
 class ReadTimeLimitTests(unittest.TestCase):

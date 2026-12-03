@@ -1159,13 +1159,15 @@ Codex home as `config.homePath`. T3 Code does not document this file; the
 user preferred it to a home path in the tiers file, because a changed format
 makes the read fail and print the missing key, while a home path in the tiers
 file that no longer matches T3 would read the wrong login without a sign.
-The reads run in parallel and end within 20 seconds. Only these two steps
-read usage: `tiers` prints the file as it is.
+A tier target without a record there counts as a Codex instance when its ID
+starts with "codex", as T3 Code names an instance after its driver, and its
+line names the missing record. The reads run in parallel and end within 20
+seconds. Only these two steps read usage: `tiers` prints the file as it is.
 
 Inside each tier, the Codex targets with a weekly window take the places that
 they hold, in order of weekly headroom, highest first; a tie in whole percent
-keeps the tier order. Weekly headroom is the elapsed part of the 7-day window
-minus the used part of the weekly limit, so the instance whose unused usage
+keeps the tier order. Weekly headroom is the elapsed part of the weekly window
+minus the used part of its usage limit, so the instance whose unused usage
 is lost soonest goes first. The weekly window is the window whose length is
 within 5% of 10080 minutes; on the user's plans on 2026-12-03 it was the
 primary window, and no 5-hour window existed. A Codex target with a window at
@@ -1190,8 +1192,12 @@ fails, the tier order stays, and the line says that the lead's commands need
 write access to the Codex home and the host chatgpt.com. The user chose this
 over two other options: a temporary Codex home with links to the login, which
 can lose a token that Codex refreshes after a 401 response, and wider sandbox
-settings, which let every sandboxed command change the Codex logins. The
-`task flag` route still lists the Codex targets in tier order.
+settings, which let every sandboxed command change the Codex logins. This
+rule covers only the `dispatch` and `flag` steps, so the `task flag` route
+still lists the Codex targets in tier order.
 
 `dev-skills/tests/test_codex_usage.py` checks these rules with a fake
 `codex` app server and a fake T3 settings file in a temporary home folder.
+Each test that runs `dispatch` or `flag` gives the script a T3 folder of its
+own: with the user's T3 folder, a test would start a real app server with the
+user's login.
