@@ -1,0 +1,137 @@
+# Gate the automode merge on a verify run, with gate modes
+
+Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
+state, show the next step, and gate phase 4
+([ADR 0015](0015-keep-the-automode-run-state-in-a-step-script.md)). It added
+no hook, so a gate works only when the agent runs the script. Two recorded
+failures remain
+([#754](https://github.com/aeghnnsw/cc-toolkit/issues/754)):
+
+- An agent lost its position after a context summary (5 records in #752).
+  The `status` view shows the position, but only when the agent runs it.
+- A merge had no check of the work. Claude Code tells Claude to run a
+  project skill named `verify` before each commit, but nothing checks that
+  it ran. Proposal 2 of the dev-skills review asked for a check, not a new
+  text rule.
+
+Facts from research (2026-12-03):
+
+- Claude Code 2.1.335 keeps the session ID after a compaction. A live test
+  compacted a session with `/compact`. Each hook event got the same
+  `session_id`, the transcript file stayed the same, and
+  `CLAUDE_CODE_SESSION_ID` in the Bash tool matched it. In 38 recorded
+  transcripts with 53 compactions, the session ID never changed.
+- A typed `/verify` fires `UserPromptExpansion` with `command_name`
+  `verify`. A model call fires `PostToolUse` for the `Skill` tool with
+  `tool_input.skill` `verify`.
+- The recorded transcripts hold about 3,300 Edit and Write calls and about
+  3,300 file writes through the shell, such as heredocs, `sed -i`, and
+  `git apply`.
+
+The user decided on 2026-12-03, in the worker thread of #754:
+
+1. The verify check is a gate at the merge of an automode run, in a hook.
+   It is not a text rule and not a commit gate.
+2. A content record proves the verify run, not a transcript search.
+3. A project with no verify skill passes, and the record says "no verify
+   skill".
+4. One tracked file in each project sets the gate modes. Each gate starts in
+   observe mode. Only the user merges a change of that file.
+5. The first hook slice is the session record, the reminder, the verify gate
+   at the merge, the gate settings file, and the gates part of `status`, for
+   Claude Code only.
+
+The user's decision 2 of ADR 0015 applies: the agent cannot override a
+blocked merge, and no block lifts by itself after repeated tries.
+
+Decisions:
+
+1. **A session-checked hook.** The automode hook of dev-skills acts only in
+   a session with a session record for an open automode run that the session
+   owns. As in [ADR 0007](0007-gate-the-project-lead-with-a-session-checked-hook.md),
+   the session record is a file named by the session ID, in a per-user state
+   folder outside every repository. The hook writes it when the session runs
+   a command of the step script that ships beside the hook; a copy of the
+   script elsewhere does not count. A run with an owner (a T3 thread) counts
+   only for a session of that thread. The hook deletes session records that
+   are older than 30 days.
+2. **A reminder after a compaction or a resume.** For a recorded session
+   with an open run, the hook adds one line of context: run `status` before
+   the next step. The reminder blocks nothing.
+3. **A content record proves the verify run.** When the verify skill
+   starts, the hook stores a verify run in the run state: the time, HEAD,
+   and the Git object ID of each file that differs from HEAD. At the merge,
+   each file that the PR changes, other than docs and tests, must have the
+   same object ID at the head as in one verify run. A file that did not
+   differ from HEAD at the verify run counts with its object ID at that
+   HEAD. So the gate also sees a change by the shell or by a rebase, and it
+   parses no transcript. It shows that the verify skill started on the
+   content, not that it passed.
+4. **The project's verify skill.** It is a tracked
+   `.claude/skills/verify/SKILL.md` at any folder depth, read at the default
+   branch. A personal skill does not count. Without one, the gate passes
+   with "no verify skill".
+5. **Gate modes in one tracked file.** `.dev-skills/automode-gates.json`
+   sets the mode of each gate: `off`, `observe`, or `enforce`. The hook reads
+   it at the default branch of origin, so a PR cannot change the gate of its
+   own merge. A missing file or key means observe, so each gate starts in
+   observe, also the gates of later slices. In observe mode, the hook allows
+   the merge, stores an observation, and tells the agent what enforce mode
+   would block.
+6. **The user merges a change of the gate settings file.** In a recorded
+   session, the hook blocks a merge of a PR that changes the file, in every
+   mode.
+7. **The hook fails closed on a merge that it cannot read.** It accepts
+   `gh pr merge [<PR>] --match-head-commit <40-hex SHA>` in plain words, and
+   the T3 merge tool with a 40-hex `expectedHeadSha` and no `stack`,
+   `auto`, or `environmentId`. Each other call that names `gh` and a merge
+   blocks in every mode, as does a head that the local repository lacks, a
+   default branch or a gate settings file that the hook cannot read, and an
+   error of the hook. The block names the reason and the next step. The
+   agent has no override for a blocked merge.
+8. **Claude Code only.** Codex and Antigravity get no automode hook. Their
+   `status` says "Verify: not checked", because no session of the run has a
+   session record. Antigravity stays off until
+   [#746](https://github.com/aeghnnsw/cc-toolkit/issues/746) is triaged and
+   a live test passes.
+9. **The hook writes through the step script.** The run state keeps schema
+   1 and gains three lists: the recorded sessions, the verify runs, and the
+   merge checks with their observations. A state without them reads as
+   empty lists. The hook changes the run state only through the functions of
+   the step script, under its lock. `status` and the hook share one check
+   function for the verify gate.
+
+## Considered options
+
+- **A text rule to run verify.** Text rules did not hold the phase order
+  before (#458), and Claude Code already asks for verify at each commit.
+- **A commit gate.** It runs at each commit, and Claude Code already asks
+  for verify there. The merge is the one command that ships the content.
+- **A transcript search for a verify run after the last Edit or Write
+  call.** It misses about half of the file writes, which go through the
+  shell, and it parses a transcript format that is not documented.
+- **Modes in a user setting or an environment variable.** No review sees a
+  change of it, and a variable does not reach the sessions that T3 Code
+  starts.
+- **Modes read at the PR head.** A PR could then turn off the gate of its
+  own merge.
+- **Each gate starts in enforce mode.** No observation then shows how often
+  a gate would block before it blocks.
+- **A grader that checks the verify result.** It costs one more agent run
+  for each merge, and no script can decide whether its result is true.
+
+## Consequences
+
+- The gate shows that the verify skill started on the content that merges,
+  not that it passed.
+- No project of the user has a verify skill today, so each merge check
+  records "no verify skill" until a project adds one.
+- An agent that never runs the step script has no session record, and the
+  hook checks nothing, as with the lead hook.
+- In a recorded session, a merge that the hook cannot read blocks also when
+  the verify gate is off, because the settings file rule needs the head.
+- A rebase that changes a file other than docs and tests needs a new verify
+  run before the merge.
+- The later slices (the merge-permit gate, and the gates for `git commit`,
+  `gh pr create`, and `gh issue close`) add their keys to the same file,
+  and each starts in observe mode.

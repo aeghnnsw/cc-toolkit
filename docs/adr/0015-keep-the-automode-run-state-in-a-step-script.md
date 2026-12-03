@@ -1,5 +1,10 @@
 # Keep the state of an automode run in a step script
 
+> **Superseded in part (2026-12-03, issue #754).** The first hook slice
+> guards the merge with a verify gate, which decision 6 did not plan. Each
+> gate of the hook has a mode in a tracked file, and starts in observe mode.
+> Read [ADR 0016](0016-gate-the-automode-merge-on-a-verify-run.md).
+
 matt-automode held its phase order, its gates, and its position only as text
 in three skill copies. In 35 recorded failures, runs started coding before
 the spec existed, passed a phase that they did not run, merged a head with no

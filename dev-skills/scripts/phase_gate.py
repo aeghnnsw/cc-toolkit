@@ -166,10 +166,13 @@ def changed_paths() -> list[str]:
 NOT_SYMBOLIC = "git symbolic-ref failed: exit 1"
 
 
-def default_ref() -> str:
-    """Return the remote-tracking ref of the default branch of origin, such as origin/master."""
+def default_ref(cwd: str | None = None) -> str:
+    """Return the remote-tracking ref of the default branch of origin, such as origin/master.
+
+    Git runs in the current folder, or in cwd.
+    """
     try:
-        head = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").strip()
+        head = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", cwd=cwd).strip()
     except CannotDecide as error:
         if str(error) != NOT_SYMBOLIC:
             raise
