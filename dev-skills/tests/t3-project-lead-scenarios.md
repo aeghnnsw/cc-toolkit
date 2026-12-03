@@ -261,6 +261,31 @@ after another clear case.
 
 ## Review record
 
+### 2026-12-03, issue #672
+
+**Static checks.** `test_t3_project_lead_hook.py` checks that a Codex hook
+without `T3CODE_THREAD_ID` records a `start` only of a session that the
+lead state lists for its owner; that `T3CODE_THREAD_ID` still decides when
+the hook has it; that the Claude Code and Antigravity hooks keep the
+fail-closed record; that a list of another thread, a list in another form,
+an unreadable lead state, and a lead state without an owner record the
+session; and that `unmark` in such a Codex hook removes the record only when
+each lead state lists its owner's sessions and none lists this session.
+`test_t3_project_lead_state.py` checks that `init` and `takeover` start the
+list, that the owner's `start` adds a new session, keeps the newest 10,
+and prints the session check line, and that it gives a lead state of an
+older script a list without the line. Each new check failed against the
+5be70f8 scripts.
+
+**Live probe.** On 2026-12-03, `codex exec` and `codex exec resume` of
+Codex 0.173.0 ran a probe hook. The hook's environment had no
+`T3CODE_THREAD_ID`, and the payload `session_id` was the shell's
+`CODEX_SESSION_ID` in both runs.
+
+**Not shown.** No live T3 lead session on Codex has shown the record rule,
+the session check line, or `unmark`. The probe ran `codex exec`, not T3
+Code's app-server.
+
 ### 2026-12-03, issue #756
 
 **Static checks.** `test_t3_project_lead.py` checks the new lines of the

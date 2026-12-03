@@ -89,6 +89,9 @@ HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start 
               "each turn: unless an item waits for it, add one with wait. In Codex, the user trusts the changed "
               "dev-skills hooks with /hooks, as the cc-toolkit README says; after a plugin update, the user "
               "restarts this session.")
+# What the owner's start prints when the lead state did not list its Codex session (#672).
+SESSION_CHECK = ("Session check: the lead state did not list this Codex session, so the t3-project-lead hook may not "
+                 "have recorded it as the lead. The lead state lists it now: run start again as one simple command.")
 # The due line of a finished lead names the report rule for decisions first (#567).
 FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that only the user can make "
                "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
@@ -193,13 +196,18 @@ class LeadStateTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
 
     def run_lead(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER,
-                 path: str | None = None, process: bool = False) -> subprocess.CompletedProcess[str]:
-        """Run the script in the T3 thread `thread`; None runs it without T3CODE_THREAD_ID. `path`
+                 path: str | None = None, process: bool = False,
+                 session: str | None = None) -> subprocess.CompletedProcess[str]:
+        """Run the script in the T3 thread `thread`; None runs it without T3CODE_THREAD_ID. `session` sets
+        CODEX_SESSION_ID, as in a Codex shell command (#672); None runs it without, as in Claude Code. `path`
         replaces PATH. The script's `main()` runs in this process, with the environment and the folder
         of a process (#568); `process` runs the script as a process instead."""
-        env = {key: value for key, value in self.env.items() if key != "T3CODE_THREAD_ID"}
+        env = {key: value for key, value in self.env.items()
+               if key not in ("T3CODE_THREAD_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID")}
         if thread is not None:
             env["T3CODE_THREAD_ID"] = thread
+        if session is not None:
+            env["CODEX_SESSION_ID"] = session
         if path is not None:
             env["PATH"] = path
         if process:
@@ -225,8 +233,8 @@ class LeadStateTests(unittest.TestCase):
             os.chdir(folder)
         return subprocess.CompletedProcess([str(SCRIPT), *args], code, stdout.getvalue(), stderr.getvalue())
 
-    def ok(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER) -> str:
-        result = self.run_lead(*args, cwd=cwd, thread=thread)
+    def ok(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER, session: str | None = None) -> str:
+        result = self.run_lead(*args, cwd=cwd, thread=thread, session=session)
         self.assertEqual(result.returncode, 0, f"{args}: {result.stderr}")
         return result.stdout
 
@@ -462,6 +470,60 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn(f"Lead state taken over: owner {OWNER}, was none.", self.ok("takeover"))
         self.assertIsNone(self.events()[-1]["old_owner"])
         self.ok("outcome", "Ship it.")
+
+    def test_init_and_takeover_list_the_codex_session_of_the_owner(self) -> None:
+        # Issue #672: a Codex hook has no T3CODE_THREAD_ID, but its payload's session_id is the CODEX_SESSION_ID of
+        # the thread's shell commands. So the lead state lists the owner's Codex sessions for the hook.
+        self.ok("init", "demo", session="codex-1")
+        self.assertEqual(json.loads(self.state_text())["owner_sessions"], {"thread": OWNER, "ids": ["codex-1"]})
+        self.ok("takeover", thread=OTHER, session="codex-2")
+        self.assertEqual(json.loads(self.state_text())["owner_sessions"], {"thread": OTHER, "ids": ["codex-2"]})
+        # Without CODEX_SESSION_ID, as in Claude Code, the list of the new owner is empty.
+        self.ok("takeover")
+        self.assertEqual(json.loads(self.state_text())["owner_sessions"], {"thread": OWNER, "ids": []})
+        other = self.worktree("b")
+        self.ok("init", "second", "--also", cwd=other)
+        state = json.loads((next((other / ".scratch").glob("*-lead-*")) / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["owner_sessions"], {"thread": OWNER, "ids": []})
+
+    def test_the_owners_start_lists_a_new_codex_session(self) -> None:
+        # Issue #672: a thread gets a new Codex session after a change of Codex instance or a fresh-context send.
+        # The hook did not record it, so its first start lists it and asks for one more start.
+        def sessions() -> dict:
+            return json.loads(self.state_text())["owner_sessions"]
+
+        self.ok("init", "demo", session="codex-1")
+        self.ok("start", session="codex-1")  # The owner's first start records that it saw the lead steps.
+        for thread, session in ((OWNER, "codex-1"), (OWNER, None), (OTHER, "codex-9"), (OTHER, None)):
+            with self.subTest(thread=thread, session=session):
+                before = (self.state_text(), self.events())
+                self.assertNotIn(SESSION_CHECK, self.ok("start", thread=thread, session=session))
+                self.assertEqual((self.state_text(), self.events()), before)
+        output = self.ok("start", session="codex-2")
+        self.assertIn(SESSION_CHECK, output.splitlines())
+        self.assertLess(output.index(SESSION_CHECK), output.index("\nLead state: demo, "))
+        self.assertEqual(sessions(), {"thread": OWNER, "ids": ["codex-1", "codex-2"]})
+        self.assertEqual({key: self.events()[-1][key] for key in ("command", "owner_session")},
+                         {"command": "start", "owner_session": "codex-2"})
+        self.assertNotIn(SESSION_CHECK, self.ok("start", session="codex-2"))
+        # The list keeps the newest 10 sessions.
+        for number in range(3, 13):
+            self.assertIn(SESSION_CHECK, self.ok("start", session=f"codex-{number}"))
+        self.assertEqual(sessions()["ids"], [f"codex-{number}" for number in range(3, 13)])
+        # A lead state without a list that the hook can use, as from an older script, gets one. The hook recorded the
+        # session then, because it could not decide, so start prints no session check.
+        state = json.loads(self.state_text())
+        for field, session, ids in ((None, "codex-20", ["codex-20"]), (None, None, []),
+                                    ({"thread": OTHER, "ids": ["codex-1"]}, "codex-21", ["codex-21"]),
+                                    ({"thread": OWNER, "ids": "codex-1"}, "codex-22", ["codex-22"])):
+            with self.subTest(field=field, session=session):
+                if field is None:
+                    state.pop("owner_sessions", None)
+                else:
+                    state["owner_sessions"] = field
+                (self.folder() / "state.json").write_text(json.dumps(state), encoding="utf-8")
+                self.assertNotIn(SESSION_CHECK, self.ok("start", session=session))
+                self.assertEqual(sessions(), {"thread": OWNER, "ids": ids})
 
     def git_status(self) -> str:
         return subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=self.repo,

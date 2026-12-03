@@ -23,14 +23,26 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   of the call's cwd; a working tree without a lead state records nothing.
   `init <slug>` with an optional `--also`, and `takeover`, record a session
   in any thread, in the same command forms as `start`. The check fails closed: when a lead state may be there and
-  the hook cannot tell its owner, as without `T3CODE_THREAD_ID` (a Codex
-  hook may lack it) or an absolute cwd, or with a lead state that it cannot
-  read or that has no owner, `start` records the session.
+  the hook cannot tell its owner, as without `T3CODE_THREAD_ID` or an
+  absolute cwd, or with a lead state that it cannot read or that has no
+  owner, `start` records the session.
+- Codex sessions (issue #672): a Codex hook has no `T3CODE_THREAD_ID`, so
+  a `start` of any Codex thread in the lead's working tree was recorded.
+  T3 Code gives the variable only to Codex shell commands, with Codex's own
+  `CODEX_SESSION_ID`, whose value is the hook payload's `session_id`. So the
+  step script lists the owner's Codex sessions in the lead state
+  (`owner_sessions`), and without `T3CODE_THREAD_ID`, a Codex hook records
+  a `start` only of a listed session. A lead state without such a list of
+  its current owner, as from an older script, records any session, as
+  before. The owner's first `start` in a new Codex session adds the session
+  and asks for one more `start`, which records it.
 - Unmark (issue #612): in a recorded session, `python3 <script> unmark`
   removes the record before the script runs, only when the hook can tell
   that the thread is not the lead: `unmark_refusal` of the step script finds
   a lead state in the worktrees of the repository of the session's cwd, and
-  another thread owns each one. Otherwise the hook blocks the call with the
+  another thread owns each one. A Codex hook without `T3CODE_THREAD_ID`
+  removes it when each lead state lists the sessions of its owner and none
+  lists this session (issue #672). Otherwise the hook blocks the call with the
   reason and keeps the record, also when no lead state is left, as after
   `finish` (only the user settles a lead thread), and when a Codex `workdir`
   or an Antigravity `Cwd` names another folder.
@@ -203,6 +215,7 @@ import sys
 
 SCRIPT_NAME = "t3_project_lead.py"
 ANTIGRAVITY = "antigravity"
+CODEX = "codex"
 SESSION_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 RECORD_DAYS = 30
 BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a worker with "
@@ -460,7 +473,7 @@ def start_run(payload, host, folder, session):
     for words, cwd in start_commands(arguments, SHELL_TOOLS[name], payload_cwd(payload)):
         if (len(words) >= 3 and None not in words and words[0] in ("python3", "python")
                 and is_record_step(words[2:]) and step_script(words, cwd)
-                and (words[2] != "start" or owns_lead(cwd))):
+                and (words[2] != "start" or owns_lead(cwd, host, session))):
             write_record(folder, session)
             return
 
@@ -498,14 +511,15 @@ def is_record_step(words):
     return step in ("start", "takeover") and not rest
 
 
-def owns_lead(cwd):
+def owns_lead(cwd, host, session):
     """Return whether a `start` in `cwd` records the session (#612): T3CODE_THREAD_ID of the hook owns the
-    lead state in the Git working tree of `cwd`.
+    lead state in the Git working tree of `cwd`. A Codex hook has no T3CODE_THREAD_ID (#672); there the lead
+    state's list of owner sessions must hold the payload's session ID.
 
     A working tree without a lead state gives False, so a worker in its own worktree is no lead. The
     check fails closed: when a lead state may be there and the hook cannot tell its owner, as without an
-    absolute cwd or T3CODE_THREAD_ID, or with a lead state that it cannot read or that has no owner, the
-    result is True.
+    absolute cwd, or without T3CODE_THREAD_ID and a list of owner sessions that a Codex hook can use, or with a
+    lead state that it cannot read or that has no owner, the result is True.
     """
     if cwd is None:
         return True
@@ -514,18 +528,22 @@ def owns_lead(cwd):
         folder = lead.find_lead(tree_top(cwd))
         if folder is None:
             return False
-        owner, thread = lead.load(folder).get("owner"), lead.current_thread()
+        state = lead.load(folder)
+        owner, thread, sessions = state.get("owner"), lead.current_thread(), lead.owner_sessions(state)
     except Exception:
         return True
-    if not isinstance(owner, str) or not owner.strip() or not thread:
+    if not isinstance(owner, str) or not owner.strip():
         return True
-    return owner.strip() == thread
+    if thread:
+        return owner.strip() == thread
+    return session in sessions if host == CODEX and sessions is not None else True
 
 
-def check_unmark(cwd, session_cwd, folder, session):
+def check_unmark(cwd, session_cwd, folder, session, host):
     """Remove the record of `session` when this thread is not the lead (#612); raise Blocked otherwise.
 
-    unmark_refusal of the step script decides, with T3CODE_THREAD_ID of the hook's environment. The record
+    unmark_refusal of the step script decides, with T3CODE_THREAD_ID of the hook's environment, and for a
+    Codex hook also with `session`, which the owner sessions of a lead state list (#672). The record
     covers the whole session, so the call must run in the session's cwd: a Codex `workdir` or an
     Antigravity `Cwd` could name a folder of another repository. The check fails closed: without an
     absolute cwd, in another folder, or when the check fails, the record stays.
@@ -536,7 +554,7 @@ def check_unmark(cwd, session_cwd, folder, session):
         raise Blocked("unmark", "the call names a folder other than the session's cwd")
     try:
         lead = step_module()
-        reason = lead.unmark_refusal(tree_top(cwd), lead.current_thread())
+        reason = lead.unmark_refusal(tree_top(cwd), lead.current_thread(), session if host == CODEX else None)
     except Exception as error:
         reason = f"the hook could not check the lead states ({type(error).__name__}: {error})"
     if reason is not None:
@@ -598,7 +616,7 @@ def gate(payload, host, folder, session):
     if not isinstance(arguments, dict):
         raise Blocked(kind)
     if kind == "shell":
-        check_shell(arguments, SHELL_TOOLS[name], cwd, folder, session, saved_outputs)
+        check_shell(arguments, SHELL_TOOLS[name], cwd, folder, session, saved_outputs, host)
         return
     if name == "Glob":
         pattern = arguments.get("pattern")
@@ -1047,7 +1065,7 @@ def write_record(folder, session):
 
 # Shell commands.
 
-def check_shell(arguments, key, cwd, folder, session, saved_outputs):
+def check_shell(arguments, key, cwd, folder, session, saved_outputs, host):
     """Return when the shell command is a lead action; raise Blocked otherwise.
 
     The command is `python3|python <script> <subcommand> [arguments...]`, the
@@ -1076,7 +1094,7 @@ def check_shell(arguments, key, cwd, folder, session, saved_outputs):
     if len(words) < 3 or not is_step(words[2]) or not step_script(words, cwd):
         raise Blocked("shell")
     if words[2:] == ["unmark"]:
-        check_unmark(cwd, session_cwd, folder, session)
+        check_unmark(cwd, session_cwd, folder, session, host)
     elif words[2:] == ["start"]:
         try:
             write_record(folder, session)

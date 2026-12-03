@@ -29,6 +29,12 @@
 > command writes one new request file. The renderer refuses the paths where
 > the write rule blocks a lead's write. Read
 > [Prepared request files](#prepared-request-files).
+>
+> **Superseded in part (2026-12-03, issue #672).** A Codex hook has no
+> `T3CODE_THREAD_ID`. Without it, a Codex hook records a `start` only of a
+> Codex session that the lead state lists for its owner, and `unmark`
+> removes the record of a session that no lead state lists. Read
+> [Codex sessions](#codex-sessions).
 
 A project lead must give every task except its own lead actions to a worker
 ([#520](https://github.com/aeghnnsw/cc-toolkit/issues/520)). Text alone did
@@ -241,7 +247,9 @@ an absolute cwd, or with a lead state that the hook cannot read or that has
 no owner. On 2026-11-26, the Claude Code process that T3 Code started had
 `T3CODE_THREAD_ID` in its environment, which its hooks inherit. The Codex
 app-server daemons had none, so a Codex hook may lack it. Then a `start` in
-the lead's working tree records the session of any thread.
+the lead's working tree records the session of any thread. (Superseded by
+#672: a Codex hook without it checks the owner's Codex sessions; read
+[Codex sessions](#codex-sessions).)
 
 `t3_project_lead.py unmark` removes a wrong record. In a recorded session,
 the hook removes the record before the script runs, only when it can tell
@@ -328,3 +336,60 @@ Rejected alternatives:
 
 Consequence: a work tree that Git finds only through `GIT_DIR` or
 `core.worktree`, with no `.git` entry, passes the renderer's check.
+
+## Codex sessions
+
+Added on 2026-12-03 for
+[#672](https://github.com/aeghnnsw/cc-toolkit/issues/672).
+
+A Codex hook has no `T3CODE_THREAD_ID`, so a `start` of any Codex thread in
+the lead's working tree recorded its session. The hook then blocked that
+thread's work, and `unmark` refused to remove the record.
+
+Measured on 2026-12-03 with Codex 0.173.0: `codex exec` and then
+`codex exec resume` ran a `PreToolUse` probe hook, with T3 Code's
+per-thread override `shell_environment_policy.set.T3CODE_THREAD_ID`. The
+hook's environment had no `T3CODE_THREAD_ID`, `CODEX_THREAD_ID`, or
+`CODEX_SESSION_ID`. A shell command had all three. The payload `session_id`
+was the shell's `CODEX_SESSION_ID` in both runs. The Codex source
+(`rust-v0.173.0`) agrees: a hook gets a snapshot of the app-server
+environment, and a resume keeps the session ID, also after an app-server
+restart. T3 Code sets `T3CODE_THREAD_ID` only through
+`shell_environment_policy.set`, and one app-server serves every Codex thread
+of a provider instance. So T3 Code cannot give a hook a per-thread
+variable.
+
+Now the step script lists the owner's Codex sessions in the lead state, in
+the field `owner_sessions`: the owner's thread ID and the newest 10
+`CODEX_SESSION_ID` values. `init` and a `takeover` by another thread start
+the list. The owner's `start` adds a missing session, and gives a lead state
+without a list one.
+
+In a Codex hook without `T3CODE_THREAD_ID`, a `start` records only a session
+that the list of the current owner holds. A list of another thread, as
+after a `takeover` of an older script, a list in another form, and no list
+record any session, as before: the check fails closed. `unmark` removes the
+record when each lead state of the repository has an owner and a list of
+that owner, and none lists the session. Claude Code and Antigravity hooks do
+not change.
+
+A T3 thread gets a new Codex session after a change to a Codex instance with
+another `CODEX_HOME`, a change from Claude to Codex, a "fresh context" send,
+and a failed resume. Then the hook does not record the owner's first `start`.
+That `start` adds the session and prints the session check line, which asks
+for one more `start`. The second `start` records the session.
+
+Rejected alternatives:
+
+- **A `PostToolUse` hook that records the session after the script runs.**
+  It closes the gap of one `start`, but each shell call of every Codex
+  session with dev-skills then starts a second hook process.
+- **Ask T3 Code to pass `T3CODE_THREAD_ID` to the hook.** One app-server
+  serves every Codex thread of an instance, so its environment cannot name
+  one thread.
+- **Keep the fail-closed record of any Codex session.** A Codex worker in
+  the lead's working tree stays blocked.
+
+Consequence: until its second `start` in a new Codex session, the hook does
+not hold the owner to lead actions. The probe ran `codex exec`, not T3
+Code's app-server; both use the same hook code.

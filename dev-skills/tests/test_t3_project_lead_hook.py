@@ -223,10 +223,11 @@ def text_calls(names, inputs):
             for tool_input in inputs]
 GIT = ("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
        "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main")
-# Git variables of a calling process would point the test repository elsewhere, and the T3 thread of a
-# calling process would be the lead thread of each settle check (#645).
+# Git variables of a calling process would point the test repository elsewhere, the T3 thread of a
+# calling process would be the lead thread of each settle check (#645), and a Codex shell has its session (#672).
 CLEAN_ENV = {key: value for key, value in os.environ.items()
-             if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "T3CODE_THREAD_ID")}
+             if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "T3CODE_THREAD_ID",
+                            "CODEX_SESSION_ID", "CODEX_THREAD_ID")}
 
 
 def tool_payload(host, name, tool_input, cwd, session=SESSION):
@@ -410,13 +411,16 @@ class SessionWithoutRecordTests(HookCase):
         self.assert_passes(self.run_hook("antigravity", payload))
 
 
-def write_lead_state(root, owner, name=LEAD_NAME):
-    """Write a lead state in `root` that `owner` owns, or with no owner when `owner` is None."""
+def write_lead_state(root, owner, name=LEAD_NAME, sessions=None):
+    """Write a lead state in `root` that `owner` owns, or with no owner when `owner` is None. `sessions` is the
+    value of its owner_sessions field (#672); None writes no field, as an older script."""
     state = Path(root) / ".scratch" / name / "state.json"
     state.parent.mkdir(parents=True, exist_ok=True)
     fields = {"schema": 1, "slug": "x"}
     if owner is not None:
         fields["owner"] = owner
+    if sessions is not None:
+        fields["owner_sessions"] = sessions
     state.write_text(json.dumps(fields), encoding="utf-8")
     return state
 
@@ -496,6 +500,37 @@ class RecordTests(HookCase):
             with self.subTest(owner=owner, text=text):
                 self.assert_records("antigravity", shell_payload("antigravity", start, self.main),
                                     {"T3CODE_THREAD_ID": WORKER_THREAD})
+
+    def test_a_codex_start_records_only_a_session_that_the_lead_state_lists(self):
+        """Issue #672: a Codex hook has no T3CODE_THREAD_ID. Its payload's session_id is the CODEX_SESSION_ID of
+        the thread's shell commands, which the step script lists for the owner."""
+        start = f'python3 "{STEP_SCRIPT}" start'
+        listed, other = {"thread": OWNER_THREAD, "ids": ["codex-0", SESSION]}, {"thread": OWNER_THREAD, "ids": ["codex-0"]}
+        for sessions, recorded in ((listed, True), (other, False), ({"thread": OWNER_THREAD, "ids": []}, False)):
+            write_lead_state(self.main, OWNER_THREAD, sessions=sessions)
+            with self.subTest(sessions=sessions):
+                self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""},
+                                    recorded=recorded)
+        # With T3CODE_THREAD_ID, the thread decides, as before.
+        self.assert_records("codex", shell_payload("codex", start, self.main))
+        self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": WORKER_THREAD},
+                            recorded=False)
+        # Only Codex gives the step script the session ID, so the Claude Code and Antigravity hooks keep the rule.
+        for host in ("claude", "antigravity"):
+            with self.subTest(host=host):
+                self.assert_records(host, shell_payload(host, start, self.main), {"T3CODE_THREAD_ID": ""})
+        # The check fails closed: a list that the hook cannot use records the session. An older script's takeover
+        # keeps the list of the earlier owner.
+        for sessions in ({"thread": WORKER_THREAD, "ids": ["codex-0"]}, {"thread": OWNER_THREAD, "ids": "codex-0"},
+                         {"thread": OWNER_THREAD}, {"thread": OWNER_THREAD, "ids": ["codex-0", 1]},
+                         {"thread": OWNER_THREAD, "ids": [""]}, ["codex-0"], "codex-0", False):
+            write_lead_state(self.main, OWNER_THREAD, sessions=sessions)
+            with self.subTest(sessions=sessions):
+                self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""})
+        write_lead_state(self.main, None, sessions=other)
+        self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""})
+        write_lead_state(self.main, OWNER_THREAD, sessions=other).write_text("{not json", encoding="utf-8")
+        self.assert_records("codex", shell_payload("codex", start, self.main), {"T3CODE_THREAD_ID": ""})
 
     def test_start_from_the_hooks_own_copy_records_the_session(self):
         for host in HOSTS:
@@ -1404,6 +1439,44 @@ class UnmarkTests(HookCase):
         self.check_unmark(self.dev, WORKER_THREAD, "cannot read the lead states")
         write_lead_state(self.main, OWNER_THREAD)
         self.check_unmark(self.dev, WORKER_THREAD, "could not check the lead states", extra={"PATH": "/nonexistent"})
+
+    def test_a_codex_unmark_without_the_thread_checks_the_owner_sessions(self):
+        """Issue #672: a Codex hook has no T3CODE_THREAD_ID, so the owner sessions of each lead state decide."""
+        def unmark(host, reason=None):
+            self.record()
+            result = self.run_hook(host, shell_payload(host, self.unmark, self.dev), {"T3CODE_THREAD_ID": ""})
+            if reason is None:
+                self.assert_passes(result)
+                self.assertFalse((self.state / SESSION).exists())
+            else:
+                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                first, second = result.stderr.splitlines()
+                self.assertEqual((first, second.startswith(UNMARK_REASON)), (UNMARK_LINE, True), second)
+                self.assertIn(reason, second)
+                self.assertTrue((self.state / SESSION).is_file())
+
+        other = {"thread": OWNER_THREAD, "ids": ["codex-0"]}
+        write_lead_state(self.main, OWNER_THREAD, sessions=other)
+        unmark("codex")
+        # Only Codex gives the step script the session ID.
+        for host in ("claude", "antigravity"):
+            with self.subTest(host=host):
+                unmark(host, "no T3CODE_THREAD_ID")
+        write_lead_state(self.main, OWNER_THREAD, sessions={"thread": OWNER_THREAD, "ids": ["codex-0", SESSION]})
+        unmark("codex", "lists this Codex session as its owner's")
+        # The check fails closed: each lead state of the repository must list its owner's sessions.
+        for sessions in (None, {"thread": WORKER_THREAD, "ids": ["codex-0"]}, {"thread": OWNER_THREAD, "ids": "x"}):
+            write_lead_state(self.main, OWNER_THREAD, sessions=sessions)
+            with self.subTest(sessions=sessions):
+                unmark("codex", "lists no Codex session of its owner")
+        write_lead_state(self.main, None, sessions=other)
+        unmark("codex", "has no owner")
+        write_lead_state(self.main, OWNER_THREAD, sessions=other)
+        second = write_lead_state(self.dev, LEAD_THREAD, "20261203-lead-two")
+        self.addCleanup(shutil.rmtree, second.parents[1], True)
+        unmark("codex", f"the lead state {second.parent} lists no Codex session of its owner")
+        write_lead_state(self.dev, LEAD_THREAD, "20261203-lead-two", {"thread": LEAD_THREAD, "ids": []})
+        unmark("codex")
 
     def test_an_unmark_in_another_folder_keeps_the_record(self):
         # The record covers the whole session, and a Codex workdir or an Antigravity Cwd can name a folder of
