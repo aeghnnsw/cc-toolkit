@@ -227,8 +227,8 @@ same file and operations, prints the same call. `prepare` with the same file
 and other operations prints no SQL. A different payload under that ID fails. A
 missing receipt is not permission to allocate replacement identities. A
 revision conflict needs a fresh read and reconciliation of the user's intent,
-then a new request file for the revised change. Preserve the original
-request for audit. Report unresolved errors and any verified earlier batches.
+then a new request for the revised change. Preserve the original request for
+audit. Report unresolved errors and any verified earlier batches.
 
 ## Dates and stored metadata
 
