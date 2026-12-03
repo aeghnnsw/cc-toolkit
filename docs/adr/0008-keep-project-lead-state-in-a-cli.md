@@ -1029,3 +1029,10 @@ because no supported source gives the weekly usage of each instance; issue
 [#694](https://github.com/aeghnnsw/cc-toolkit/issues/694) tracks a usage
 check. `dev-skills/tests/test_t3_project_lead.py` checks these rules with a
 temporary home folder.
+
+Added on 2026-12-03 for [#714](https://github.com/aeghnnsw/cc-toolkit/issues/714):
+when the user names a provider instance for a task, such as `codex-1`, the
+lead starts the worker of that task on that instance, by its
+`providerInstanceId` in `orchestrator_capabilities`. The lead reads the name
+as a login inside the task only when the user says so. A lead had read such a
+name as a login, and started the worker on another provider.

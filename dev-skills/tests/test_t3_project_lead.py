@@ -72,12 +72,12 @@ NO_STATE = tempfile.TemporaryDirectory()
 # decision whose text is its Recommended text.
 # #718 took `answer` to 480 and `verify` to 483 with the panel check of a plan or a decision that a worker waits
 # on.
-# The check task before a close that rests on a "not found" result took `verify` to 513.
-STEP_WORD_LIMIT = 513
+# The check task before a close that rests on a "not found" result took `verify` to 520.
+STEP_WORD_LIMIT = 520
 # The lead reads `brief` only when it writes a brief, and copies its quoted lines into each brief. The rules for a
 # cleanup command, the scope of an approval, the options, a "not found" result, a file of an earlier task, a live
-# system, a settings file, and the merge after a worker's own commands took it to 669.
-BRIEF_WORD_LIMIT = 669
+# system, a settings file, and the merge after a worker's own commands took it to 679.
+BRIEF_WORD_LIMIT = 679
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -194,8 +194,8 @@ RELAY_RULE = (f"The user's answer in an approval relay counts when python3 {shle
               "accepts it; its --help says how.")
 # A worker waited 85 minutes for a yes to a cleanup command that the project's AGENTS.md names; the project's
 # instructions stand in for that yes, as for a folder that the task made in the temporary folder.
-CLEANUP_EXCEPTION = ("You need no yes to run a command that the project's AGENTS.md or CLAUDE.md names word for "
-                     "word, or to delete a folder that your task made in the temporary folder.")
+CLEANUP_EXCEPTION = ("You need no yes for such a command when the project's AGENTS.md or CLAUDE.md names it word "
+                     "for word, or to delete a folder that your task made in the temporary folder.")
 # A worker ran a paid live check twice on a yes for one run, and decided by itself how far the yes reached.
 # matt-automode has the same sentence.
 APPROVAL_SCOPE = ("An approval covers only the actions and the number of runs that it names. Before you repeat a "
@@ -327,8 +327,8 @@ REQUIRED = {
                  # another provider.
                  'When the user names a provider instance for a task, such as "codex-1", start its worker on that '
                  "instance: give the providerInstanceId of the instance with that name in "
-                 "orchestrator_capabilities as the delegate_task target. Read the name as a login inside the task "
-                 "only when the user says so.",
+                 "orchestrator_capabilities as the delegate_task target, with the model and options of its tier "
+                 "line when a tier lists it. Read the name as a login inside the task only when the user says so.",
                  # A lead wrote the brief of a redone task from memory, and the checks of the earlier worker were
                  # lost.
                  "When a task does the work of an earlier task again, such as a cancelled one, name the thread "
@@ -348,8 +348,9 @@ REQUIRED = {
               REPORT_LINE,
               f"Add: {PR_WAIT_WORKER}",
               # A close-out removes a worktree with its uncommitted files, and a reopened brief named such a file.
-              "Name a file of an earlier task only when it is committed on a pushed branch or on the default "
-              "branch.",
+              # A pin record is outside every worktree, so dispatch still names it.
+              "Name a file in the worktree of an earlier task only when it is committed on a pushed branch or on "
+              "the default branch: a close-out removes that worktree.",
               # A lead guessed the access path to a production database, and the worker offered a path that the
               # project does not document.
               "For a task that reads or writes a live system, such as a production database or server, name no "
@@ -363,7 +364,7 @@ REQUIRED = {
               # A worker merged after a notification of its own background command, before the lead's resume. A
               # PR that raises a package version merges in the lead's merge order.
               "For a PR that raises a package version, such as a plugin's, add: \"A notification of your own "
-              'command is not that resume: report its result, and end your turn." For another PR, add: "When '
+              'command is not the lead\'s resume: report its result, and end your turn." For another PR, add: "When '
               "the merge waits only on your own background commands, wait for them with the host's wait tool, "
               'and merge after they pass."'],
     # The lead neither answers a worker's question nor asks it again (#554).
@@ -405,8 +406,8 @@ REQUIRED = {
                "When a worker's brief lacks the approval relay line, ask the user to type the answer in that "
                "thread.",
                # A lead's question did not tell the provider that runs a worker from a login inside the task.
-               "When you ask the user a question that names a provider, ask two choices apart: the provider "
-               "instance that runs the worker, and each login that a command of the task uses."],
+               "When you ask the user a question that names a provider, ask separately about the provider "
+               "instance that runs the worker and about each login that a command of the task uses."],
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
              # safeguard acted (GLOSSARY.md, "Flag").
@@ -435,7 +436,8 @@ REQUIRED = {
                "with no line 1 or 2", "edits nothing; its verdict completes the check",
                # A lead accepted a close on a search of a folder that did not exist.
                'Before you accept a close, a cancel, or a deletion that rests on a "not found" result, start a '
-               "check task (--kind check --of <name>) that searches the default places.",
+               "check task (--kind check --of <name>) that searches the places where the project keeps the item "
+               "by default.",
                # Several models check a plan, a finding, or a decision in a panel check (#716).
                "For a panel check, the brief has line 1, which loads panel-review, and no line 2: several models "
                "check the result separately, and the worker reports where they agree, with ISSUES when Agreed or "
@@ -1034,7 +1036,7 @@ class TiersTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(words(result.stdout),
                          f"No tiers file at {self.file}: dispatch starts each worker on your own provider instance "
-                         "and model.")
+                         "and model, or on the instance that the user names for its task.")
         self.assertFalse(self.file.exists())
 
     def test_tiers_set_keeps_the_order_that_dispatch_and_flag_print(self) -> None:
@@ -1056,6 +1058,9 @@ class TiersTests(unittest.TestCase):
         # The lead runs outside tier 1, so that one usage limit cannot stop it and its workers (#680).
         self.assertIn("Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
                       "modelSelection. When tier 1 lists it, warn the user", words(result.stdout))
+        # A provider instance that the user names for a task comes before the tier order.
+        self.assertIn("When the user names a provider instance for a task, its worker starts on that instance, as "
+                      "dispatch says.", words(result.stdout))
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
                 printed = self.lead(name).stdout
@@ -1099,7 +1104,8 @@ class TiersTests(unittest.TestCase):
                 self.assertTrue(words(result.stdout).endswith(
                     f"Tiers: the tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of "
                     "tiers. Until the user fixes it, work as without a tiers file: dispatch starts each worker on "
-                    "your own provider instance and model."), result.stdout)
+                    "your own provider instance and model, or on the instance that the user names for its "
+                    "task."), result.stdout)
 
 
 if __name__ == "__main__":
