@@ -8,6 +8,7 @@ import argparse
 import base64
 from datetime import date, datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -30,6 +31,8 @@ WRITE_CALL = ("SELECT public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'
 KINDS = ("inbox", "action", "project")
 DATA_FIELDS = {"kind", "title", "notes", "priority", "duration_label", "due", "start"}
 PRIORITIES = (0, 1, 5, 9)
+# A new item of a prepared request (issue #703): prepare replaces it with a new UUID in id and project_id.
+PLACEHOLDER = re.compile(r"new:[A-Za-z0-9_-]{1,40}")
 OP_FIELDS = {
     "create": {"op", "id", "data"},
     "patch": {"op", "id", "expected_revision", "patch"},
@@ -135,6 +138,50 @@ def validate_request(request):
     return request
 
 
+class PrepareError(ValueError):
+    """A prepare error whose text holds no private data, so main prints it."""
+
+
+def fill_placeholders(operations, ids):
+    """Return the operations with each placeholder in id or project_id replaced by its UUID in `ids`."""
+    return [{**operation, **{key: ids[operation[key]] for key in ("id", "project_id")
+                             if isinstance(operation.get(key), str) and operation[key].startswith("new:")}}
+            for operation in operations]
+
+
+def prepare(path, text):
+    """Make a request from the operations in `text`, write it to the new file `path`, and return it."""
+    operations = json.loads(text, object_pairs_hook=object_pairs, parse_constant=reject_constant)
+    if not isinstance(operations, list) or not all(isinstance(operation, dict) for operation in operations):
+        raise ValueError("operations must be a list of objects")
+    labels = [operation.get("id") for operation in operations if operation.get("op") == "create"]
+    if (not all(isinstance(label, str) and PLACEHOLDER.fullmatch(label) for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise PrepareError("each create needs its own new:<label> id, such as new:1")
+    for operation in operations:
+        for key in ("id", "project_id"):
+            value = operation.get(key)
+            if isinstance(value, str) and value.startswith("new:") and value not in labels:
+                raise PrepareError(f"{key} {value} names no create of this request")
+    ids = {label: str(uuid.uuid4()) for label in labels}
+    request = validate_request({"request_id": str(uuid.uuid4()),
+                                "operations": fill_placeholders(operations, ids)})
+    try:
+        descriptor = os.open(Path(path).expanduser(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        # A retry: the placeholders take the UUIDs of the file's creates, in order.
+        saved = validate_request(load_json(path))
+        creates = [operation["id"] for operation in saved["operations"] if operation["op"] == "create"]
+        if (len(creates) != len(labels) or validate_request({
+                "request_id": saved["request_id"],
+                "operations": fill_placeholders(operations, dict(zip(labels, creates)))}) != saved):
+            raise PrepareError(f"{path} holds another request; use a new request file") from None
+        return saved
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(request) + "\n")
+    return request
+
+
 def links_query(owner, actions):
     return f"""SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'action_id', l.action_id, 'project_id', l.project_id, 'project_title', p.data->>'title',
@@ -156,8 +203,11 @@ def render(args):
     if not isinstance(project, str) or not project or any(c.isspace() or ord(c) < 32 for c in project):
         raise ValueError("invalid project reference")
     owner = identifier(config["owner_id"])
-    if args.command == "apply":
-        request = validate_request(load_json(args.request))
+    if args.command in ("apply", "prepare"):
+        if args.command == "apply":
+            request = validate_request(load_json(args.request))
+        else:
+            request = prepare(args.request, args.operations)
         request_id = request["request_id"]
         payload = base64.b64encode(json.dumps(request["operations"]).encode()).decode("ascii")
         query = WRITE_CALL.format(owner=owner, request=request_id, payload=payload)
@@ -222,6 +272,9 @@ def main():
     parser.add_argument("--config", default="~/.config/cc-toolkit/gtd.json")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("apply").add_argument("request")
+    prepare_parser = commands.add_parser("prepare")
+    prepare_parser.add_argument("request")
+    prepare_parser.add_argument("operations")
     commands.add_parser("get").add_argument("id")
     commands.add_parser("receipt").add_argument("id")
     read = commands.add_parser("read")
@@ -239,6 +292,8 @@ def main():
         return
     try:
         print(json.dumps(render(args)))
+    except PrepareError as error:
+        parser.exit(2, f"gtd_sql: {error}; no SQL was sent.\n")
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, f"gtd_sql: invalid input ({type(error).__name__}); no SQL was sent.\n")
 
