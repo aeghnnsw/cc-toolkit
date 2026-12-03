@@ -661,10 +661,13 @@ _Avoid_: Protected command
 **Session record**:
 A file of the automode hook, named by a Claude Code session ID, that ties the
 session to the working trees of its automode runs. The hook writes it when
-the session runs a command of the step script, and acts only in a session
-with a session record. Claude Code keeps the session ID after a compaction
-and a resume, so the record holds. The session record of pressure-test, the
-saved record of a debate, is a separate term.
+the session runs a command of the step script. The gates and the reminder of
+the hook act only in a session with a session record. When a session loads
+the matt-automode skill, the hook adds one line of context, also without a
+session record: run `init`, or `status` when a run is open. Claude Code keeps
+the session ID after a compaction and a resume, so the record holds. The
+session record of pressure-test, the saved record of a debate, is a separate
+term.
 
 **Gate mode**:
 The setting of one gate of the automode hook: off, observe, or enforce. The

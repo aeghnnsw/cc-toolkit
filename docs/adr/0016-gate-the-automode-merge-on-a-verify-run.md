@@ -1,5 +1,10 @@
 # Gate the automode merge on a verify run, with gate modes
 
+> **Superseded in part (2026-12-03, issue #767).** When a session loads the
+> matt-automode skill, the hook adds one line of context, also in a session
+> without a session record. Read
+> [A line when the skill loads](#a-line-when-the-skill-loads).
+
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
 state, show the next step, and gate phase 4
 ([ADR 0015](0015-keep-the-automode-run-state-in-a-step-script.md)). It added
@@ -48,7 +53,11 @@ Decisions:
 
 1. **A session-checked hook.** The automode hook of dev-skills acts only in
    a session with a session record for an open automode run that the session
-   owns. As in [ADR 0007](0007-gate-the-project-lead-with-a-session-checked-hook.md),
+   owns. (Superseded in part on 2026-12-03 by #767: the gates and the
+   reminder act only there, and a skill load gets one line of context in
+   each session. Read
+   [A line when the skill loads](#a-line-when-the-skill-loads).) As in
+   [ADR 0007](0007-gate-the-project-lead-with-a-session-checked-hook.md),
    the session record is a file named by the session ID, in a per-user state
    folder outside every repository. The hook writes it when the session runs
    a command of the step script that ships beside the hook; a copy of the
@@ -189,3 +198,31 @@ Decisions:
 - The later slices (the merge-permit gate, and the gates for `git commit`,
   `gh pr create`, and `gh issue close`) add their keys to the same file,
   and each starts in observe mode.
+
+## A line when the skill loads
+
+The user decided on 2026-12-03 that the hook tells a session that loads
+matt-automode to run `init`
+([#767](https://github.com/aeghnnsw/cc-toolkit/issues/767)). An agent that
+loads the skill and never runs the step script has no run state and no
+session record, so no gate acts and nothing tells the agent so. The hook
+already ran on each Skill tool call, but it did nothing without a session
+record.
+
+- The hook acts on a Skill tool call that did not fail and on a typed skill
+  command, when the skill name is exactly `matt-automode` or
+  `dev-skills:matt-automode`. The hook entry for typed skill commands
+  matches `verify` and these two names exactly. The Claude Code hooks
+  reference shows a typed plugin skill with its qualified name; no live test
+  measured it.
+- With no open automode run in the Git working tree of the call, the line
+  says to run `init <slug>`, then `status`, with the command of the step
+  script beside the hook. With an open run, it names the run and says to run
+  `status`. When the hook cannot tell, it says to run `status`, which names
+  `init` when no run is open. The line does not check the owner thread;
+  `status` shows it.
+- The line reads only. It writes no session record and no run state, and it
+  blocks nothing. A skill load is never a merge call, so each block of the
+  hook stays the same, in the same sessions. The session record stays the
+  entry of each gate: only a command of the step script writes it.
+- Codex and Antigravity still get no automode hook (decision 8).
