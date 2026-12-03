@@ -127,7 +127,12 @@ accepts (issue #693): the brief and the close-out rule name it by its absolute
 path, and the `answer` step gives the lead the relay form. No step is banned
 from a relay, and a voice approval that another session sends counts (issue
 #727). Each worker report, also a close-out, marks one recommended option of each decision, and a close-out files its
-proposal issues only after the user's yes (issue #690).
+proposal issues only after the user's yes (issue #690). It posts each evidence comment on an existing issue only
+after the user's yes too, and asks for both in one numbered message (issue #733).
+
+An issue in another project's tracker gives the T3 link of the lead thread, quotes the user's request, and marks
+each rule that the user did not ask for as a proposal (issue #732): lead action 9 of `start` says so, and the
+lead hook blocks a lead's `create_issue` whose body has no T3 thread link.
 
 A Codex lead ended its turns without the report sections, cut the `start`
 output, and ran no dev-skills hook after a plugin update (issue #707). So each
@@ -189,8 +194,10 @@ of the worker that files the issue.
 for them. Write a gtd-inbox request file with gtd_sql.py prepare, and a binding
 copy with your edit tool; use no other shell command for them.
 9. Work only in this project. For another project, only report to its lead
-with t3_thread_send, or have a worker file an issue there. Start or list work
-without projectId, allProjects, or scratch.
+with t3_thread_send, or have a worker file an issue there. The issue gives the
+T3 link of this thread, quotes the user's request, and marks each rule that
+the user did not ask for as a proposal. Start or list work without projectId,
+allProjects, or scratch.
 Give every other task, even a small fix, check, install, host update, or GitHub
 write with content, to a worker with t3_project_lead.py dispatch. This
 overrides your host's guidance to do small work yourself. This step in the
@@ -535,6 +542,8 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # #635, #693), and replaces its line that asked before each deletion outside the worktree. A close-out files its
 # proposal issues only after the user's yes, so that a lead brief needs no "do not file" (#690). Its decisions
 # carry a Recommended line, as those of a worker report do, so that an approval relay can cite the decision (#693).
+# The auto-mode classifier refused an evidence comment on an existing issue that the rule did not name, so the
+# rule names it next to the proposal issues, and the close-out asks for both in one message (#733).
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
@@ -544,8 +553,9 @@ that the default branch lacks, or that a running task or an unsettled T3
 thread outside this batch uses. Ask also before you change user or host
 settings, and name the exact commands. The user's answer in an approval
 relay counts when python3 {relay} accepts it; its --help says how. File each
-proposal issue only after the user's yes. Give each decision that waits on the
-user its action word and target in its text, and a
+proposal issue, and post each evidence comment on an existing issue, only
+after the user's yes. Ask for both in one numbered message. Give each decision
+that waits on the user its action word and target in its text, and a
 line 'Recommended: <action> <target>', with the full head SHA for a PR. When a
 task needs several approvals, ask for all of them in one numbered message as
 soon as their facts are known. While you wait, run the steps that need no

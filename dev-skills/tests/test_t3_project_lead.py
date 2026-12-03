@@ -178,7 +178,8 @@ DISCOVERY_BRIEF_WORD_LIMIT = 120
 # The lead copies the close-out rule into the close-out brief (#639); it holds the brief's lines on questions
 # and approvals, and the cleanup rule.
 # #693 and #690 took it to 180 words with the approval relay, filing, decision text, and Recommended lines.
-CLOSEOUT_RULE_WORD_LIMIT = 180
+# Evidence comments on an existing issue took it to 192.
+CLOSEOUT_RULE_WORD_LIMIT = 192
 # A worker asks for all approvals of a task at once (#635): a worker that asked for each one at its step
 # waited across four one-hour sign-ins. matt-automode has the same sentence.
 WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in one numbered message as soon "
@@ -215,6 +216,8 @@ NOT_FOUND_LINE = ('"When you report that something does not exist, name each pla
 # items waited 7 hours for the user. A batch close-out removes the worktrees of its verified tasks.
 # The rule keeps the brief's lines on questions and approvals (#607, #611, #635, #693).
 # A close-out files its proposal issues only after the user's yes, so a lead brief needs no "do not file" (#690).
+# The auto-mode classifier refused an evidence comment on an existing issue that the rule did not name, so the
+# rule names it, and the close-out asks for both in one message.
 # Its decisions carry a Recommended line, as those of a worker report do: the #690 evidence came from
 # close-outs (#693).
 CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
@@ -222,7 +225,8 @@ CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in
                 "merged worktree and branch of a finished task, also of this batch's verified tasks. Ask first "
                 "only for an item with work that the default branch lacks, or that a running task or an "
                 "unsettled T3 thread outside this batch uses. Ask also before you change user or host settings, "
-                f"and name the exact commands. {RELAY_RULE} File each proposal issue only after the user's yes. "
+                f"and name the exact commands. {RELAY_RULE} File each proposal issue, and post each evidence "
+                "comment on an existing issue, only after the user's yes. Ask for both in one numbered message. "
                 "Give each decision that waits on the user its action word and target in its text, and a line "
                 "'Recommended: <action> <target>', with the full head SHA for a PR. "
                 f'{WORKER_APPROVALS}"')
@@ -251,8 +255,12 @@ REQUIRED = {
               # The IDs continue the user's numbers (#642).
               "When the user gives the first decision number, run decision start <N> once.",
               # A lead works only in its own project, and the hook blocks the keys of another project (#666).
+              # An issue there names its source thread, quotes the user, and marks what the user did not ask
+              # for: a worker followed rules of a lead that the user had not asked for.
               "9. Work only in this project. For another project, only report to its lead with t3_thread_send, "
-              "or have a worker file an issue there. Start or list work without projectId, allProjects, or scratch.",
+              "or have a worker file an issue there. The issue gives the T3 link of this thread, quotes the "
+              "user's request, and marks each rule that the user did not ask for as a proposal. Start or list "
+              "work without projectId, allProjects, or scratch.",
               READING_RULE],
     "discover": ["Until the discovery report, do not list issues yourself. Read no issue or PR text.",
                  "When the user named the work, record it with outcome <text> and criteria <text>, and start "
