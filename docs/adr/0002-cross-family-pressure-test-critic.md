@@ -107,9 +107,6 @@ critic model choice.
 
 ## Antigravity critic
 
-Added on 2026-11-21 for
-[#433](https://github.com/aeghnnsw/cc-toolkit/issues/433).
-
 Antigravity is the third host. Its main agent usually runs a Gemini model,
 and it can also run a Claude or GPT-family model. The Antigravity
 `pressure-test` copy uses the GPT critic through the same detached runner as

@@ -387,6 +387,16 @@ link the replacement. In an ADR, also mark each replaced sentence and record
 the new rule with its reason in a new section; see ADR 0002 for an example.
 A change that only adds facts needs no note.
 
+Add no history line to a test, a scenario file, or an ADR. A history line
+is a sentence that only records which issue added or changed something,
+such as `Issue #N adds case 4.`, `#N took the limit to 480 words.`, or a
+dateline `Added on <date> for #N.` under a new ADR section. The issue and
+its entry file keep that history, and parallel pull requests that add such
+lines at one place conflict on them. State the rule and its reason instead.
+A superseded note is not a history line. The package validator fails on a
+new or edited history line; see
+[History line checks](docs/design/package-validation.md#history-line-checks).
+
 ## Work branches
 
 A linked worktree is a worktree other than the main checkout. When a
@@ -434,7 +444,7 @@ change from the repository root:
 | Documentation | Check accuracy, relative links, and referenced paths. |
 | Markdown prose | `python3 dev-skills/scripts/avoid_terms.py --base origin/master`. For a file that no diff holds, such as a draft of an issue under `.scratch/`, name it: `python3 dev-skills/scripts/avoid_terms.py <file>...`. Where a listed line names a glossary concept, use the glossary term. |
 | A skill | Check its frontmatter and invocation guidance. |
-| A plugin file, an entry file, a marketplace registry, `package-validation.json`, or the validator | `uv run --no-project --python '>=3.11' python scripts/validate_packages.py --base origin/master` |
+| A plugin file, an entry file, a marketplace registry, `package-validation.json`, the validator, a test, a scenario file, or an ADR | `uv run --no-project --python '>=3.11' python scripts/validate_packages.py --base origin/master` |
 | A skill, an agent, a plugin Python file, a root Python helper or test, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, a Codex manifest, `allowed-models.json`, or `package-validation.json` | `uv run --no-project --python '>=3.11' python -m unittest discover -s tests -p 'test_*.py'` |
 | A Codex copy of a skill | `uv run --no-project --with pyyaml python "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" <plugin>/codex-skills/<name>` |
 | A plugin with an Antigravity manifest, when `agy` is installed | `agy plugin validate <plugin>` |

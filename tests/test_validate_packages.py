@@ -799,6 +799,62 @@ class PackageValidationTests(unittest.TestCase):
         self.write('.gitignore', 'demo/actual-skills/greet\n')
         self.assert_failure('not included')
 
+    def test_added_history_line_in_a_scenario_file_fails(self):
+        self.write('demo/tests/demo-scenarios.md', '# Demo scenarios\n\nThese cases check the greeting.\n'
+                   'Issue [#12](https://github.com/o/r/issues/12) adds case 4.\n')
+        result = self.assert_failure('demo/tests/demo-scenarios.md:4: ')
+        self.assertIn('history line', result.stderr)
+
+    def test_added_history_comment_in_a_python_test_fails(self):
+        self.write('tests/test_limit.py', 'LIMIT_NOTE = "#12 took the limit to 480"\n'
+                   '# A step stays short.\n# #12 took `answer` to 480 words with the panel check.\nLIMIT = 480\n')
+        self.assert_failure('tests/test_limit.py:3: a history line')
+
+    def test_added_history_sentence_in_a_test_docstring_fails(self):
+        self.write('tests/test_state.py', '"""Checks of the lead state.\n\nEach check runs the script. Issue #12 binds\n'
+                   'the lead state to its thread.\n"""\n\n\ndef test_state():\n    """The state (#12) holds one lead."""\n')
+        self.assert_failure('tests/test_state.py:3: a history line, "Issue #12 binds the lead state to its thread."')
+
+    def test_added_cases_from_an_issue_fail(self):
+        for text, line in [('These cases cover [issue #12](https://github.com/o/r/issues/12).\n', 1),
+                           ('"""Plan checks.\n\nCases 17-19 come from issue #12: a plan keeps its order.\n"""\n', 3)]:
+            with self.subTest(text=text):
+                self.write('tests/test_cases.py' if text.startswith('"') else 'tests/cases-scenarios.md', text)
+                self.assert_failure(f':{line}: a history line')
+                self.git('clean', '-fdq', 'tests')
+
+    def test_added_adr_dateline_fails(self):
+        self.write('docs/adr/0001-greet.md', '# Greet\n\nSay hello.\n\n## Wave\n\nAdded on 2026-11-21 for\n'
+                   '[#12](https://github.com/o/r/issues/12).\n\nWave as well.\n')
+        self.assert_failure('docs/adr/0001-greet.md:7: a history line, "Added on 2026-11-21 for #12."')
+
+    def test_superseded_notes_pointers_labels_and_test_data_pass(self):
+        link = '(https://github.com/o/r/issues/{0})'
+        self.write('docs/adr/0001-greet.md', (
+            '# Greet\n\n> **Superseded in part (2026-12-03, issues #13 and #14).** The greeting waves. Issue #13\n'
+            '> adds a bow. Read [Bow](#bow).\n\nSay hello. (Superseded in part by #13: the greeting bows; read\n'
+            '[Bow](#bow).) The check found three cases ([#15]' + link.format(15) + ').\nSee [issue #16]'
+            + link.format(16) + ' for the decision.\n\n## Bow\n\nBow before the greeting.\n'))
+        self.write('tests/test_lead.py', (
+            '"""Checks of the lead (#530)."""\n# The commands that keep the lead state (#530), after the steps.\n'
+            'BODY = "Issue #12 adds case 4."\n\n\ndef test_start():\n'
+            '    """Issue #612: a worker ran start in its own thread."""\n'))
+        self.write('tests/lead-scenarios.md', (
+            '# Lead scenarios\n\n| Case | Rule |\n| --- | --- |\n| 1 | Issue #12 adds case 4. |\n\n'
+            '```text\nIssue #12 adds case 4.\n```\n\n### 2026-11-26, issues #612 and #621\n\nCase 1 passed.\n'))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_history_lines_of_the_merge_base_pass_until_changed(self):
+        self.write('tests/lead-scenarios.md', '# Lead scenarios\n\nIssue #12 adds case 4. Case 4 waits.\n')
+        self.commit()
+        self.git('tag', '-f', 'baseline')
+        self.write('tests/lead-scenarios.md', '# Lead scenarios\n\nIssue #12 adds case 4. Case 4 waits.\n\nCase 5 ends.\n')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.write('tests/lead-scenarios.md', '# Lead scenarios\n\nIssue #12 adds case 4. Case 4 waits once.\n')
+        self.assert_failure('tests/lead-scenarios.md:3: a history line, "Issue #12 adds case 4."')
+
 
 if __name__ == '__main__':
     unittest.main()

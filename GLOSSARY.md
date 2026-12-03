@@ -90,6 +90,16 @@ merge, one at a time. Only the first one rebases; the others wait for their
 turn. So a merge does not make each of them rebase and start CI again.
 _Avoid_: Merge queue
 
+**Superseded note**:
+A note at the top of a design, plan, conclusion, or ADR under `docs/` that
+names the date and the issue of a change that replaces part of it, and links
+the replacement.
+
+**History line**:
+A sentence in a test, a scenario file, or an ADR that only records which
+issue added or changed something. The issue and its entry file keep that
+history. A superseded note is not a history line.
+
 **User-invoked skill**:
 A skill that a host loads only when the user invokes it by name. The agent
 cannot load it through the host's skill tool.
