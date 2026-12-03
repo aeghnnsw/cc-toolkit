@@ -97,8 +97,7 @@ the replacement.
 
 **History line**:
 A sentence in a test, a scenario file, or an ADR that only records which
-issue added or changed something. The issue and its entry file keep that
-history. A superseded note is not a history line.
+issue added or changed something. A superseded note is not a history line.
 
 **User-invoked skill**:
 A skill that a host loads only when the user invokes it by name. The agent

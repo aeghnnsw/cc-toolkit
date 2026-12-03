@@ -262,35 +262,42 @@ entry file.
 A history line is a sentence in a test, a scenario file, or an ADR that only
 records which issue added or changed something. The issue and its entry
 file keep that history, and parallel branches that add such lines at one
-place conflict on them. Release validation fails on a history line that the
-branch adds or changes in a Python or Markdown file in a `tests` folder, at
-the root or in a plugin, or in a Markdown file of `docs/adr/`.
+place conflict on them. In its comparison with the merge base, the
+validator fails on a history line that the branch adds or changes in a
+Python or Markdown file in a `tests` folder, or in a Markdown file of
+`docs/adr/`.
 
 The check reads sentences, not lines, because a wrapped sentence can put an
-issue link alone on a line. A Markdown link whose text is `#N` or
-`issue #N` counts as that text. A sentence fails when one of its lines is
-new: its exact text is not a line of the file at the merge base. So an
-unchanged history line passes, and an edited one fails. In Python, the check
-reads only comments and docstrings; strings and code are test data. In
-Markdown, it reads paragraphs, list items, and blockquotes, and skips code
+issue link alone on a line. A Markdown link whose text is `#N`, `issue #N`,
+or a list such as `issues #N and #M` counts as that text. A history line
+fails when one of its lines is new: its exact text is not a line of the
+file at the merge base, or of a file of the merge base that the branch
+deletes, such as the old path of a moved file. So an unchanged or moved
+history line passes, and an edited one fails. In Python, the check reads
+only comments and docstrings; strings and code are test data. In Markdown,
+it reads paragraphs, list items, and blockquotes, and skips fenced code
 blocks, headings, and table rows.
 
-A history sentence is one of these:
+A history line is one of these sentences:
 
 - one or more issue references as the subject of a change verb from a closed
   list, such as `Issue #520 changes cases 2 and 10.` or
   `#718 took answer to 480 words.`;
-- cases that cover an issue or come from it, such as
-  `Cases 17-19 come from issue #543.`;
+- cases that cover an issue or come from it, with the issue reference right
+  after the verb, such as `Cases 17-19 come from issue #543.`;
 - an ADR dateline, `Added on <date> for #N.`
 
 A paragraph that starts as the superseded note that
 [CONTRIBUTING](../../CONTRIBUTING.md#what-belongs-in-git) requires,
 `**Superseded in part (<date>, issue #N).**`, passes as a whole. An issue
-pointer at the end of a sentence, such as `(#530)`, an `Issue #N:` label, an
-evidence citation, and a heading pass. A history sentence with another verb,
-or with an issue number without `#`, passes the check; CONTRIBUTING states
-the rule for it. The error gives the `path:line` and the sentence.
+pointer such as `(#530)`, an `Issue #N:` label, a heading, and an issue that
+is not the subject of the sentence, as in `Case 40 covers a worker whose
+PR #12 waits.`, pass. An issue as the subject of a change verb fails even
+when the sentence states evidence, as in `#647 took 9 calls to rebase.`;
+write `The rebase of PR #647 took 9 calls.` instead. A history line with
+another verb, or with an issue number without `#`, passes the check;
+CONTRIBUTING states the rule for it. The error gives the `path:line` and the
+text of the history line from its issue reference.
 
 ## Adoption and verification
 

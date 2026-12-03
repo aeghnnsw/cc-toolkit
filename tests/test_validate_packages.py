@@ -823,6 +823,26 @@ class PackageValidationTests(unittest.TestCase):
                 self.assert_failure(f':{line}: a history line')
                 self.git('clean', '-fdq', 'tests')
 
+    def test_added_history_lines_in_list_items_bold_text_and_link_lists_fail(self):
+        for path, text in [('tests/lead-scenarios.md', '- Issue #12 adds case 4.\n'),
+                           ('tests/lead-scenarios.md', '* #12 took `answer` to 480 words.\n'),
+                           ('tests/lead-scenarios.md', '1. **Login page.** Issue #12 adds this case.\n'),
+                           ('tests/lead-scenarios.md', '[Issues #12 and #13](https://github.com/o/r/issues/12) add case 4.\n'),
+                           ('tests/test_limit.py', 'LIMIT = 480  ##12 took the limit to 480 words.\n'),
+                           ('docs/adr/0001-greet.md', '- Added on 2026-11-21 for #12.\n')]:
+            with self.subTest(text=text):
+                self.write(path, text)
+                self.assert_failure(f'{path}:1: a history line')
+                (self.root / path).unlink()
+
+    def test_moved_file_keeps_its_history_lines(self):
+        self.write('tests/lead-scenarios.md', '# Lead scenarios\n\nIssue #12 adds case 4.\n')
+        self.commit()
+        self.git('tag', '-f', 'baseline')
+        self.git('mv', 'tests/lead-scenarios.md', 'tests/worker-scenarios.md')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_added_adr_dateline_fails(self):
         self.write('docs/adr/0001-greet.md', '# Greet\n\nSay hello.\n\n## Wave\n\nAdded on 2026-11-21 for\n'
                    '[#12](https://github.com/o/r/issues/12).\n\nWave as well.\n')
@@ -841,7 +861,9 @@ class PackageValidationTests(unittest.TestCase):
             '    """Issue #612: a worker ran start in its own thread."""\n'))
         self.write('tests/lead-scenarios.md', (
             '# Lead scenarios\n\n| Case | Rule |\n| --- | --- |\n| 1 | Issue #12 adds case 4. |\n\n'
-            '```text\nIssue #12 adds case 4.\n```\n\n### 2026-11-26, issues #612 and #621\n\nCase 1 passed.\n'))
+            '```text\nIssue #12 adds case 4.\n```\n\n````markdown\n```text\n```\nIssue #12 adds case 4.\n````\n\n'
+            '### 2026-11-26, issues #612 and #621\n\nCase 1 passed. Case 40 covers a worker whose PR #12 waits on '
+            'checks.\nThis case covers a lead that works on issue #101 with two tasks.\n'))
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
 

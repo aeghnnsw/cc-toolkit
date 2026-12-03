@@ -393,8 +393,8 @@ such as `Issue #N adds case 4.`, `#N took the limit to 480 words.`, or a
 dateline `Added on <date> for #N.` under a new ADR section. The issue and
 its entry file keep that history, and parallel pull requests that add such
 lines at one place conflict on them. State the rule and its reason instead.
-A superseded note is not a history line. The package validator fails on a
-new or edited history line; see
+A superseded note is not a history line. The package validator fails on the
+common forms of a new or edited history line; see
 [History line checks](docs/design/package-validation.md#history-line-checks).
 
 ## Work branches

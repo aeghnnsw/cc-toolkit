@@ -626,45 +626,50 @@ def validate_changelog(root, packages, previous, changes):
     check_release(text, old_entries, removed, changes.changed)
 
 
-# A history line records which issue added or changed something; the issue and its entry file keep that history.
-# The check reads sentences, because a wrapped sentence can put an issue link alone on a line.
-ISSUE_LINK = re.compile(r'\[((?:[Ii]ssues?\s+)?#\d+)\]\([^)\s]*\)')
+# A history line is a sentence that only records which issue added or changed something; the issue and its entry
+# file keep that history. The check reads sentences, because a wrapped sentence can put an issue link alone on a
+# line.
 ONE_ISSUE = r'(?:[Ii]ssues?\s+)?#\d+'
 ISSUES = rf'{ONE_ISSUE}(?:(?:,\s*|,?\s+and\s+){ONE_ISSUE})*'
+ISSUE_LINK = re.compile(rf'\[({ISSUES})\]\([^)\s]*\)')
+# A clause starts a unit, follows the end of a sentence, a semicolon, or bold text that ends with one, or follows a
+# comma.
+CLAUSE_START = r'(?:^|(?<=[.;])[*_]*\s+|,\s+(?:and\s+)?)'
 CHANGE_VERBS = ('adds?|added|changes?|changed|removes?|removed|replaces?|replaced|renames?|renamed|moves?|moved|'
                 'makes?|made|sets?|fixe[sd]|raises?|raised|lets?|limits?|limited|starts?|started|binds?|bound|'
                 'tells?|told|puts?|prints?|records?|blocks?|blocked|drops?|dropped|took|takes?|narrows?|narrowed|'
                 'extends?|extended|gives?|gave')
-HISTORY_SENTENCES = (
+HISTORY_LINES = (
     # An issue as the subject of a change: "Issue #520 changes cases 2 and 10", "#718 took `answer` to 480".
-    re.compile(rf'(?:^|(?<=[.;])\s+|,\s+(?:and\s+)?)(?P<start>{ISSUES}),?\s+(?:also\s+)?(?:{CHANGE_VERBS})\b'),
+    re.compile(rf'{CLAUSE_START}(?P<start>{ISSUES}),?\s+(?:also\s+)?(?:{CHANGE_VERBS})\b'),
     # Cases that cover an issue or come from it: "These cases cover issue #448", "Cases 17-19 come from issue #543".
-    re.compile(rf'(?P<start>\b[Cc]ases?\b[^.;]{{0,40}}?\b(?:also\s+)?(?:covers?|comes?\s+from)\s+'
-               rf'(?:[^.;:]{{0,60}}?\s)?{ISSUES})'),
+    re.compile(rf'(?P<start>\b[Cc]ases?\b[^.;]{{0,40}}?\b(?:also\s+)?(?:covers?|comes?\s+from)\s+{ISSUES})'),
     # An ADR dateline: "Added on 2026-11-21 for #433."
-    re.compile(rf'(?:^|(?<=[.;])\s+)(?P<start>Added on \d{{4}}-\d{{2}}-\d{{2}} for {ISSUES}\.)'),
+    re.compile(rf'{CLAUSE_START}(?P<start>Added on \d{{4}}-\d{{2}}-\d{{2}} for {ISSUES}\.)'),
 )
 SENTENCE_END = re.compile(r'\.(?:\s|$)')
 # The superseded note that CONTRIBUTING requires names its date and issue; it passes as a whole.
 SUPERSEDED_NOTE = re.compile(r'\*\*Superseded(?: in part)? \(\d{4}-\d{2}-\d{2}, ')
-LIST_ITEM = re.compile(r'(?:\d+\.|[-*+])\s')
-HEADING_OR_TABLE = re.compile(r'#{1,6}(?:\s|$)|\|')
+LIST_ITEM = re.compile(r'(?:\d+\.|[-*+])\s+')
+CODE_FENCE = re.compile(r'`{3,}|~{3,}')
 
 
 def markdown_units(lines):
-    """Yield [(line number, text)] for each paragraph, list item, and blockquote paragraph; skip code blocks,
-    headings, and table rows."""
-    unit, fence = [], False
+    """Yield [(line number, text)] for each paragraph, list item, and blockquote paragraph; skip fenced code
+    blocks, headings, and table rows."""
+    unit, fence = [], ''
     for number, line in enumerate(lines, 1):
         text = re.sub(r'^>\s?', '', line.strip()).strip()
-        if line.strip().startswith(('```', '~~~')):
-            fence, text = not fence, ''
-        skipped = fence or not text or HEADING_OR_TABLE.match(text)
-        if (skipped or LIST_ITEM.match(text)) and unit:
+        marker = CODE_FENCE.match(text)
+        if marker and (not fence or (marker.group()[0] == fence[0] and len(marker.group()) >= len(fence))):
+            fence, text = '' if fence else marker.group(), ''
+        item = LIST_ITEM.match(text)
+        skipped = fence or not text or MARKDOWN_HEADING.match(text) or text.startswith('|')
+        if (skipped or item) and unit:
             yield unit
             unit = []
         if not skipped:
-            unit.append((number, text))
+            unit.append((number, text[item.end():] if item else text))
     if unit:
         yield unit
 
@@ -679,7 +684,7 @@ def python_units(path, text):
                 if unit and unit[-1][0] != token.start[0] - 1:
                     units.append(unit)
                     unit = []
-                unit.append((token.start[0], token.string.lstrip('#').strip()))
+                unit.append((token.start[0], token.string[1:].strip()))
         tree = ast.parse(text)
     except (tokenize.TokenError, SyntaxError) as error:
         raise InvalidPackage(f'{path}: cannot read its comments and docstrings: {error}') from error
@@ -700,8 +705,9 @@ def python_units(path, text):
     return sorted(unit for unit in units if unit)
 
 
-def history_line(units, lines, old_lines):
-    """Return (line number, clause) of the first history clause of units that has a line not in old_lines."""
+def first_new_history_line(units, lines, old_lines):
+    """Return (line number, text) of the first history line of units with a line not in old_lines, or None. The
+    text runs from the issue reference or "Cases" to the end of the sentence."""
     for unit in units:
         joined, places = '', []
         for number, text in unit:
@@ -710,7 +716,7 @@ def history_line(units, lines, old_lines):
             joined += text + ' '
         if SUPERSEDED_NOTE.match(joined):
             continue
-        for pattern in HISTORY_SENTENCES:
+        for pattern in HISTORY_LINES:
             for match in pattern.finditer(joined):
                 end = SENTENCE_END.search(joined, match.end())
                 start, stop = match.start('start'), end.start() + 1 if end else len(joined)
@@ -720,17 +726,28 @@ def history_line(units, lines, old_lines):
     return None
 
 
+def history_checked(path):
+    """A Python or Markdown file in a tests folder, or an ADR."""
+    parts = PurePosixPath(path).parts
+    return ((path.endswith(('.md', '.py')) and 'tests' in parts[:-1])
+            or (path.endswith('.md') and parts[:2] == ('docs', 'adr')))
+
+
 def validate_history_lines(root, changes):
+    # A moved file keeps the lines of its old path: --no-renames shows a move as a deletion and a new file.
+    deleted = set()
+    for path in sorted(changes.changed - changes.current):
+        if history_checked(path) and path in changes.base_files:
+            deleted.update(read_text(root, path, changes.base).splitlines())
     for path in sorted(changes.current):
-        parts = PurePosixPath(path).parts
-        if not ((path.endswith(('.md', '.py')) and 'tests' in parts[:-1])
-                or (path.endswith('.md') and parts[:2] == ('docs', 'adr'))) or not (root / path).is_file():
+        if not history_checked(path) or not (root / path).is_file():
             continue
-        old_lines = set(read_text(root, path, changes.base).splitlines()) if path in changes.base_files else set()
+        old_lines = deleted | (set(read_text(root, path, changes.base).splitlines())
+                               if path in changes.base_files else set())
         text = read_text(root, path)
         lines = text.splitlines()
         units = python_units(path, text) if path.endswith('.py') else markdown_units(lines)
-        found = history_line(units, lines, old_lines)
+        found = first_new_history_line(units, lines, old_lines)
         if found:
             raise InvalidPackage(f'{path}:{found[0]}: a history line, "{found[1]}", records which issue added or '
                                  'changed something. Keep that history in the issue and its entry file, and state '
