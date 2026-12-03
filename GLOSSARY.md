@@ -344,7 +344,8 @@ model and options. A project lead starts each worker on the first instance,
 in tier order, that has not hit its usage limit, unless the user names an
 instance for the worker's task. The lead checks that its own
 thread runs outside the first tier, so that one usage limit cannot stop it
-and its workers together.
+and its workers together. Inside a tier, the Codex instances whose weekly
+headroom is known are in order of weekly headroom.
 _Avoid_: Provider pool
 
 **Flag route**:
@@ -353,6 +354,12 @@ worker: the Codex targets of the provider tiers, then claude-sonnet-5-5 on the
 Claude Code targets, then the user. A step that a flag of the task ran on drops
 out.
 _Avoid_: Fallback order, retry order
+
+**Weekly headroom**:
+The elapsed part of a provider instance's weekly window minus the used part
+of its usage limit in that window. Positive headroom means the instance has
+used less than an even pace, and its unused part is lost at the reset.
+_Avoid_: Remaining quota, usage left
 
 **Brief**:
 The prompt that starts a worker: a line that loads a skill, the task, its

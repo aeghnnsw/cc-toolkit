@@ -609,8 +609,10 @@ def assert_word_limit(test: unittest.TestCase, name: str, text: str, limit: int)
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
+    # A T3 folder without a settings file: dispatch and flag start no codex app-server with a user's login (#694).
     return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
-                          cwd=NO_STATE.name, env=dict(os.environ, HOME=NO_STATE.name), check=False)
+                          cwd=NO_STATE.name, env=dict(os.environ, HOME=NO_STATE.name, T3CODE_HOME=NO_STATE.name),
+                          check=False)
 
 
 @functools.lru_cache(maxsize=None)
@@ -859,8 +861,9 @@ class StepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "dev-skills" / "0.9.1"
             (root / "scripts").mkdir(parents=True)
-            # The script imports its sibling planning_folder.py (#599), as an installed copy has it.
-            for script in (SCRIPT, SCRIPT.with_name("planning_folder.py")):
+            # The script imports its siblings planning_folder.py (#599) and codex_usage.py (#694), as an
+            # installed copy has them.
+            for script in (SCRIPT, SCRIPT.with_name("planning_folder.py"), SCRIPT.with_name("codex_usage.py")):
                 (root / "scripts" / script.name).write_bytes(script.read_bytes())
             for index, folder in enumerate((".claude-plugin", ".codex-plugin", ".antigravity-plugin")):
                 (root / folder).mkdir()
@@ -1055,7 +1058,8 @@ class TiersTests(unittest.TestCase):
         # A temporary home folder: no test reads or writes the user's real tiers file.
         self.home = Path(temp.name).resolve()
         self.file = self.home / ".config" / "cc-toolkit" / "t3-project-lead" / "tiers.json"
-        self.env = dict(os.environ, HOME=str(self.home))
+        # A T3 folder without a settings file: dispatch and flag start no codex app-server (#694).
+        self.env = dict(os.environ, HOME=str(self.home), T3CODE_HOME=str(self.home / "t3"))
 
     def lead(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,

@@ -132,6 +132,12 @@
 > on the Claude Code targets, then the user. `task flag` records each flag,
 > and the hook blocks a send to a flagged thread. Read
 > [The flag route](#the-flag-route).
+>
+> **Superseded in part (2026-12-03, issue #694).** Inside a tier, `dispatch`
+> and `flag` put the Codex targets in order of weekly headroom, which the
+> script reads with `account/rateLimits/read` of each login, and mark a Codex
+> instance at its usage limit. Read
+> [Codex usage in a tier](#codex-usage-in-a-tier).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -1044,7 +1050,9 @@ lead's instance: the tiers lines tell the lead to read it with
 `t3_thread_configure`, and to warn the user when tier 1 lists it. The order in a tier is fixed,
 because no supported source gives the weekly usage of each instance; issue
 [#694](https://github.com/aeghnnsw/cc-toolkit/issues/694) tracks a usage
-check. `dev-skills/tests/test_t3_project_lead.py` checks these rules with a
+check. (Superseded by #694: the Codex targets of a tier come in order of
+weekly headroom; read [Codex usage in a tier](#codex-usage-in-a-tier).)
+`dev-skills/tests/test_t3_project_lead.py` checks these rules with a
 temporary home folder.
 
 Added on 2026-12-03 for [#714](https://github.com/aeghnnsw/cc-toolkit/issues/714):
@@ -1130,3 +1138,66 @@ still restarts as the route says, on this machine.
 `dev-skills/tests/test_t3_project_lead_state.py`,
 `dev-skills/tests/test_t3_project_lead_hook.py`, and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
+
+## Codex usage in a tier
+
+A tier lists its targets in the user's order, so when a tier lists two Codex
+instances, the lead keeps starting workers on the first one while the weekly
+usage of the second one expires unused at its reset. The lead also learned
+that a Codex instance was at its usage limit only when a worker on it failed.
+
+Codex gives a source: `account/rateLimits/read` of `codex app-server` reads
+the rate limits of the login of one Codex home. The user chose to read Codex
+usage only. Claude Code has no supported source of the weekly usage of each
+instance, and its undocumented usage endpoint can change without notice, so
+the script never calls it.
+
+`dispatch` and `flag` read the usage of each tier target whose instance has
+the Codex driver in the T3 settings file, `userdata/settings.json` in the
+folder that `T3CODE_HOME` names, else `~/.t3`. The instance record gives the
+Codex home as `config.homePath`. T3 Code does not document this file; the
+user preferred it to a home path in the tiers file, because a changed format
+makes the read fail and print the missing key, while a home path in the tiers
+file that no longer matches T3 would read the wrong login without a sign.
+A tier target without a record there counts as a Codex instance when its ID
+starts with "codex", as T3 Code names an instance after its driver, and its
+line names the missing record. The reads run in parallel and end within 20
+seconds. Only these two steps read usage: `tiers` prints the file as it is.
+
+Inside each tier, the Codex targets with a weekly window take the places that
+they hold, in order of weekly headroom, highest first; a tie in whole percent
+keeps the tier order. Weekly headroom is the elapsed part of the weekly window
+minus the used part of its usage limit, so the instance whose unused usage
+is lost soonest goes first. The weekly window is the window whose length is
+within 5% of 10080 minutes; on the user's plans on 2026-12-03 it was the
+primary window, and no 5-hour window existed. A Codex target with a window at
+100% is marked as at its usage limit until the latest reset of such windows,
+and the tiers rule tells the lead to skip it. A Claude target, and a Codex
+target that the script cannot read, keep their places, and one line before
+the tiers names each failed read and its reason. So a step whose reads all
+fail prints the tiers as `tiers` does.
+
+The script never refreshes, prints, or stores a login. Codex refreshes an
+access token that expires within 5 minutes, and a refresh in a sandbox that
+cannot write the Codex home would lose the new token: T3 Code's next refresh
+of the spent token would then fail, and that instance would need a new
+login. So the script reads only the `exp` claim of the stored access token,
+and skips the read when the token expires within 1 hour or the claim cannot
+be read. The app server runs with `CODEX_SQLITE_HOME` in a temporary folder
+that the read removes.
+
+In the default Claude Code sandbox of a lead, `codex app-server` does not
+start, because the sandbox denies writes to the Codex home. The read then
+fails, the tier order stays, and the line says that the lead's commands need
+write access to the Codex home and the host chatgpt.com. The user chose this
+over two other options: a temporary Codex home with links to the login, which
+can lose a token that Codex refreshes after a 401 response, and wider sandbox
+settings, which let every sandboxed command change the Codex logins. This
+rule covers only the `dispatch` and `flag` steps, so the `task flag` route
+still lists the Codex targets in tier order.
+
+`dev-skills/tests/test_codex_usage.py` checks these rules with a fake
+`codex` app server and a fake T3 settings file in a temporary home folder.
+Each test that runs `dispatch` or `flag` gives the script a T3 folder of its
+own: with the user's T3 folder, a test would start a real app server with the
+user's login.

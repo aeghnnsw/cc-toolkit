@@ -1,0 +1,272 @@
+"""Tests of the Codex usage read in the provider tiers of t3-project-lead.
+
+`dispatch` and `flag` order the Codex targets of each tier by weekly headroom (#694). The tests run the lead script
+with a temporary home folder, a fake T3 settings file, and a fake `codex` first on PATH. The fake answers
+`account/rateLimits/read` with the reply file of its Codex home, so no test reads a real login or calls the network.
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
+MODULE = PLUGIN_ROOT / "scripts" / "codex_usage.py"
+DAY = 24 * 3600
+
+# A fake `codex`: `app-server` records how it started, then answers with the reply file of its Codex home. A reply
+# holds a JSON-RPC "result" or "error", or "exit" (a message for stderr, then exit 1), or "hang".
+FAKE_CODEX = r'''#!{python}
+import json, os, sys, time
+home = os.environ["CODEX_HOME"]
+with open(os.path.join(home, "started.json"), "w", encoding="utf-8") as handle:
+    json.dump({"args": sys.argv[1:], "sqlite": os.environ.get("CODEX_SQLITE_HOME")}, handle)
+with open(os.path.join(home, "reply.json"), encoding="utf-8") as handle:
+    reply = json.load(handle)
+if "exit" in reply:
+    print(reply["exit"], file=sys.stderr)
+    sys.exit(1)
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("method") == "initialize":
+        print(json.dumps({"method": "account/updated", "params": {}}))
+        print(json.dumps({"id": message["id"], "result": {"userAgent": "fake"}}), flush=True)
+    elif message.get("method") == "account/rateLimits/read":
+        if reply.get("hang"):
+            time.sleep(60)
+        print(json.dumps({"id": message["id"], **reply}), flush=True)
+'''
+
+
+def token(expires_in: float) -> str:
+    """Return an access token whose `exp` claim lies `expires_in` seconds ahead."""
+    def part(data: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+    return f"{part({'alg': 'none'})}.{part({'exp': int(time.time() + expires_in)})}.signature"
+
+
+def window(used: int, resets_in_days: float, minutes: int = 10080) -> dict:
+    return {"usedPercent": used, "windowDurationMins": minutes, "resetsAt": int(time.time() + resets_in_days * DAY)}
+
+
+def limits(primary: dict | None, secondary: dict | None = None) -> dict:
+    return {"result": {"rateLimits": {"limitId": "codex", "planType": "pro", "primary": primary,
+                                      "secondary": secondary}, "rateLimitsByLimitId": None}}
+
+
+def when(window: dict) -> str:
+    return datetime.datetime.fromtimestamp(window["resetsAt"], datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def target(instance: str) -> dict:
+    return {"providerInstanceId": instance, "model": "m"}
+
+
+class CodexUsageTests(unittest.TestCase):
+    """dispatch and flag read the usage of each Codex target with the fake app server."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        bin_folder = self.home / "bin"
+        bin_folder.mkdir()
+        codex = bin_folder / "codex"
+        codex.write_text(FAKE_CODEX.replace("{python}", sys.executable), encoding="utf-8")
+        codex.chmod(0o755)
+        self.settings = self.home / "t3" / "userdata" / "settings.json"
+        self.records: dict[str, dict] = {}
+        self.env = dict(os.environ, HOME=str(self.home), T3CODE_HOME=str(self.home / "t3"),
+                        PATH=f"{bin_folder}{os.pathsep}{os.environ['PATH']}")
+
+    def codex_home(self, instance: str) -> Path:
+        return self.home / "codex-homes" / instance
+
+    def instance(self, instance: str, reply: dict | None = None, *, driver: str = "codex", home: str | None = "",
+                 token_hours: float | None = 5.0) -> None:
+        """Add an instance to the T3 settings file. A Codex instance gets a home with a login and a reply file;
+        home None leaves out its homePath."""
+        config = {}
+        if driver == "codex" and home is not None:
+            folder = self.codex_home(instance)
+            folder.mkdir(parents=True)
+            config["homePath"] = home or str(folder)
+            if token_hours is not None:
+                login = {"auth_mode": "chatgpt", "tokens": {"access_token": token(token_hours * 3600)}}
+                (folder / "auth.json").write_text(json.dumps(login), encoding="utf-8")
+            if reply is not None:
+                (folder / "reply.json").write_text(json.dumps(reply), encoding="utf-8")
+        self.records[instance] = {"driver": driver, "displayName": instance, "enabled": True, "config": config}
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        self.settings.write_text(json.dumps({"providerInstances": self.records}), encoding="utf-8")
+
+    def lead(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
+                              cwd=self.home, env=self.env, check=False)
+
+    def set_tiers(self, *tiers: list[str]) -> None:
+        result = self.lead("tiers", "set", json.dumps([[target(name) for name in tier] for tier in tiers]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def step_lines(self, name: str) -> list[str]:
+        result = self.lead(name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def entry(self, instance: str, usage: str = "") -> str:
+        return json.dumps(target(instance)) + (f" ({usage})" if usage else "")
+
+    def test_the_codex_targets_of_a_tier_come_in_order_of_weekly_headroom(self) -> None:
+        # Both weekly windows are half over; codex_b has used less of its limit.
+        busy, idle = window(40, 3.5), window(20, 3.5)
+        self.instance("codex_a", limits(busy))
+        self.instance("codex_b", limits(None, idle))
+        self.set_tiers(["codex_a", "codex_b"])
+        # Only dispatch and flag read usage: tiers prints the file as it is.
+        self.assertIn(f"Tier 1: {self.entry('codex_a')}; {self.entry('codex_b')}",
+                      self.lead("tiers").stdout.splitlines())
+        self.assertFalse((self.codex_home("codex_a") / "started.json").exists())
+        expected = (f"Tier 1: {self.entry('codex_b', f'weekly headroom 30%: 20% used, resets {when(idle)}')}; "
+                    f"{self.entry('codex_a', f'weekly headroom 10%: 40% used, resets {when(busy)}')}")
+        for name in ("dispatch", "flag"):
+            with self.subTest(step=name):
+                self.assertIn(expected, self.step_lines(name))
+        for instance in ("codex_a", "codex_b"):
+            started = json.loads((self.codex_home(instance) / "started.json").read_text(encoding="utf-8"))
+            self.assertEqual(started["args"], ["app-server"])
+            # The SQLite folder of the read is a temporary folder that the read removes.
+            self.assertTrue(started["sqlite"])
+            self.assertFalse(Path(started["sqlite"]).exists(), started["sqlite"])
+
+    def test_a_tie_in_whole_percent_keeps_the_tier_order(self) -> None:
+        first, second = window(30, 3.5), window(30, 3.5)
+        self.instance("codex_a", limits(first))
+        self.instance("codex_b", limits(second))
+        self.set_tiers(["codex_a", "codex_b"])
+        self.assertIn(f"Tier 1: {self.entry('codex_a', f'weekly headroom 20%: 30% used, resets {when(first)}')}; "
+                      f"{self.entry('codex_b', f'weekly headroom 20%: 30% used, resets {when(second)}')}",
+                      self.step_lines("dispatch"))
+
+    def test_a_claude_target_keeps_its_place_while_the_codex_targets_change_places(self) -> None:
+        busy, idle = window(90, 3.5), window(10, 3.5)
+        self.instance("codex_a", limits(busy))
+        self.instance("claudeAgent_2", driver="claudeAgent")
+        self.instance("codex_b", limits(idle))
+        self.set_tiers(["claudeAgent_3"], ["codex_a", "claudeAgent_2", "codex_b"])
+        lines = self.step_lines("dispatch")
+        self.assertIn(f"Tier 1: {self.entry('claudeAgent_3')}", lines)
+        self.assertIn(f"Tier 2: {self.entry('codex_b', f'weekly headroom 40%: 10% used, resets {when(idle)}')}; "
+                      f"{self.entry('claudeAgent_2')}; "
+                      f"{self.entry('codex_a', f'weekly headroom -40%: 90% used, resets {when(busy)}')}", lines)
+        self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
+
+    def test_an_instance_with_a_window_at_100_percent_is_marked_until_its_reset(self) -> None:
+        weekly, hours = window(100, 1), window(100, 0.1, minutes=300)
+        self.instance("codex", limits(hours, weekly))
+        self.set_tiers(["codex"])
+        lines = self.step_lines("flag")
+        note = f"weekly headroom -14%: 100% used, resets {when(weekly)}; at its usage limit until {when(weekly)}"
+        self.assertIn(f"Tier 1: {self.entry('codex', note)}", lines)
+        self.assertIn("an instance at its usage limit says until when: skip it.", " ".join(lines))
+
+    def test_each_failed_read_keeps_the_place_and_names_its_reason(self) -> None:
+        idle = window(10, 3.5)
+        self.instance("codex_ok", limits(idle))
+        self.instance("codex_nohome", limits(idle), home=None)
+        self.instance("codex_relative", limits(idle), home="codex-homes/relative")
+        self.instance("codex_expiring", limits(idle), token_hours=0.5)
+        self.instance("codex_nologin", limits(idle), token_hours=None)
+        self.instance("codex_sandboxed", {"exit": "Error: Operation not permitted (os error 1)"})
+        self.instance("codex_apikey", {"error": {"code": -32600,
+                                                 "message": "chatgpt authentication required to read rate limits"}})
+        self.instance("codex_daily", limits(window(10, 0.5, minutes=1440)))
+        self.instance("codex_noreset", limits(dict(window(10, 3.5), resetsAt=None)))
+        names = ["codex_norecord", "codex_nohome", "codex_relative", "codex_expiring", "codex_nologin",
+                 "codex_sandboxed", "codex_apikey", "codex_daily", "codex_noreset", "codex_ok"]
+        self.set_tiers(names)
+        lines = self.step_lines("dispatch")
+        failed = [self.entry(name) for name in names[:-1]]
+        self.assertIn(f"Tier 1: {'; '.join(failed)}; "
+                      f"{self.entry('codex_ok', f'weekly headroom 40%: 10% used, resets {when(idle)}')}", lines)
+        home = self.codex_home
+        expected = [
+            f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
+            "codex_norecord. Its place in the tier order stays.",
+            f"Codex usage of codex_nohome not read: the T3 settings file {self.settings} gives no homePath for "
+            "codex_nohome. Its place in the tier order stays.",
+            f"Codex usage of codex_relative not read: the homePath codex-homes/relative of codex_relative in "
+            f"{self.settings} is not an absolute path. Its place in the tier order stays.",
+            "Codex usage of codex_expiring not read: the access token expires within 1 hour, and a read then could "
+            "refresh the login. Its place in the tier order stays.",
+            f"Codex usage of codex_nologin not read: cannot read the expiry of the access token in "
+            f"{home('codex_nologin') / 'auth.json'}. Its place in the tier order stays.",
+            "Codex usage of codex_sandboxed not read: codex app-server ended before it replied: Error: Operation not "
+            f"permitted (os error 1); the lead's commands need write access to {home('codex_sandboxed')} and the "
+            "host chatgpt.com. Its place in the tier order stays.",
+            "Codex usage of codex_apikey not read: error -32600: chatgpt authentication required to read rate "
+            "limits. Its place in the tier order stays.",
+            "Codex usage of codex_daily: no weekly window, so its place in the tier order stays.",
+            "Codex usage of codex_noreset: the weekly window has no reset time, so its place in the tier order "
+            "stays.",
+        ]
+        self.assertEqual([line for line in lines if line.startswith("Codex usage")], expected)
+        # The token guard stops the read before the app server starts.
+        for name in ("codex_expiring", "codex_nologin"):
+            self.assertFalse((home(name) / "started.json").exists(), name)
+
+    def test_without_a_t3_settings_file_one_line_says_so_and_the_order_stays(self) -> None:
+        self.set_tiers(["codex_b", "codex_a"])
+        lines = self.step_lines("dispatch")
+        self.assertIn(f"Codex usage not read: no T3 settings file at {self.settings}. The tier order stays.", lines)
+        self.assertIn(f"Tier 1: {self.entry('codex_b')}; {self.entry('codex_a')}", lines)
+        # Tiers without a Codex target need no settings file, so no line names it.
+        self.set_tiers(["claudeAgent_3"], ["claudeAgent_2"])
+        self.assertFalse([line for line in self.step_lines("flag") if line.startswith("Codex usage")])
+
+
+class ReadTimeLimitTests(unittest.TestCase):
+    """A read of an app server that does not reply ends at its time limit."""
+
+    def test_a_read_without_a_reply_ends_at_its_time_limit(self) -> None:
+        spec = importlib.util.spec_from_file_location("codex_usage", MODULE)
+        codex_usage = importlib.util.module_from_spec(spec)
+        # A dataclass reads its module from sys.modules while the module loads.
+        sys.modules[spec.name] = codex_usage
+        self.addCleanup(sys.modules.pop, spec.name, None)
+        spec.loader.exec_module(codex_usage)
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "bin").mkdir()
+            codex = folder / "bin" / "codex"
+            codex.write_text(FAKE_CODEX.replace("{python}", sys.executable), encoding="utf-8")
+            codex.chmod(0o755)
+            home = folder / "home"
+            home.mkdir()
+            (home / "auth.json").write_text(json.dumps({"tokens": {"access_token": token(5 * 3600)}}),
+                                            encoding="utf-8")
+            (home / "reply.json").write_text(json.dumps({"hang": True}), encoding="utf-8")
+            path = os.environ["PATH"]
+            os.environ["PATH"] = f"{folder / 'bin'}{os.pathsep}{path}"
+            try:
+                began = time.monotonic()
+                with self.assertRaises(codex_usage.NotRead) as raised:
+                    codex_usage.read_usage(str(home), time_limit=0.5)
+                spent = time.monotonic() - began
+            finally:
+                os.environ["PATH"] = path
+        self.assertEqual(str(raised.exception), "no reply within 0.5 s")
+        self.assertLess(spent, 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -194,7 +194,10 @@ class LeadStateTests(unittest.TestCase):
         (self.repo / "sub").mkdir(parents=True)
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CEILING_DIRECTORIES=str(self.tmp),
-                        T3CODE_THREAD_ID=OWNER, T3_PROJECT_LEAD_STATE_DIR=str(self.tmp / "sessions"))
+                        T3CODE_THREAD_ID=OWNER, T3_PROJECT_LEAD_STATE_DIR=str(self.tmp / "sessions"),
+                        # dispatch and flag read the Codex usage of the T3 settings file: a T3 folder of the test
+                        # has none, so no test starts codex app-server with a user's login (#694).
+                        T3CODE_HOME=str(self.tmp / "t3"))
         subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
 
     def run_lead(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER,
