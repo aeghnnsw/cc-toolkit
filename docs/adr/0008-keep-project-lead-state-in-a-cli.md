@@ -1056,21 +1056,25 @@ to find the user's request, and its first grilling round followed the added
 rules, which the user then rejected.
 
 Now lead action 9 of `start` says that an issue in another project gives the
-T3 link of the lead thread, quotes the user's request, and marks each rule
-that the user did not ask for as a proposal. In a recorded session, the hook
-blocks `create_issue` unless its `body` holds a T3 thread link,
-`t3-thread://v2/<environmentId>/<threadId>`, that stands alone, in a
-Markdown link, or in angle brackets. The hook cannot tell which thread the
-link names, because a Codex hook may lack `T3CODE_THREAD_ID`
-([#672](https://github.com/aeghnnsw/cc-toolkit/issues/672)). It cannot learn
-the project of the issue either, so the check applies in every project. It
-fails closed: an input that is not an object, a missing body, and a body
-that is not a string block, and a link only in the title does not count. No
-check can tell a quote of the user's request from the lead's own words, so
-only the step text asks for the quote and the proposal marks. The Claude Code
-and Codex hook matchers select `create_issue`. The check is only a backstop:
-the hook gates the lead, not a worker that files the issue. In Antigravity,
-only the step text holds the rule.
+T3 thread link of its source thread: the thread where the user asked for it.
+The issue quotes the user's request, and marks each rule that the user did
+not ask for as a proposal. In a recorded session, the hook blocks
+`create_issue` unless its `body` holds a T3 thread link,
+`t3-thread://v2/<environmentId>/<threadId>`, whose two IDs each hold a UUID.
+On 2026-12-03, T3 Code gave a UUID as the environment ID, and a UUID or a
+`thread:delegated-task:command%3Amcp%3A<UUID>%3Adelegate-task%3A<UUID>` ID as
+the thread ID. So a placeholder or a made-up ID does not pass. A link in code
+or with punctuation around it passes: the body still names the thread. The
+hook cannot tell which thread the link names, because a Codex hook may lack
+`T3CODE_THREAD_ID` ([#672](https://github.com/aeghnnsw/cc-toolkit/issues/672)).
+It cannot learn the project of the issue either, so the check applies in
+every project. It fails closed: an input that is not an object, a missing
+body, and a body that is not a string block. A link only in the title does
+not count. No check can tell a quote of the user's request from the lead's
+own words, so only the step text asks for the quote and the proposal marks.
+The Claude Code and Codex hook matchers select `create_issue`. The check is
+only a backstop: the hook gates the lead, not a worker that files the issue.
+In Antigravity, only the step text holds the rule.
 
 `dev-skills/tests/test_t3_project_lead_hook.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.

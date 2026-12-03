@@ -44,10 +44,9 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   edit, and native subagents, so only the script reads or writes the lead
   state. Other tools pass, and so do MCP tools, except the reads of issue
   and PR text, the questions, the thread reads, the settles and archives of
-  a lead thread, the calls of another project, and the issues without a
-  thread link below. A blocked call
-  exits 2 with the reason on stderr. A call that the hook cannot check also
-  exits 2.
+  a lead thread, the calls of another project, and the issues without a T3
+  thread link below. A blocked call exits 2 with the reason on stderr. A
+  call that the hook cannot check also exits 2.
 - Issue and PR text (issue #545): a lead that read open issues itself was
   flagged by the model provider's safeguards, and a flag stops the whole lead
   thread. So in a recorded session, the hook blocks two T3 Code MCP tools:
@@ -127,20 +126,21 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
   checked tools. The block's first line says that a lead works only in its
   own project. In Antigravity, only the step text holds the rule.
 - Issues (issue #732): a lead of another project filed an issue that named
-  no source thread and added rules that the user had not asked for, and its
-  worker spent minutes to find the user's request. So in a recorded session,
-  the hook blocks `create_issue` unless its `body` holds a T3 thread link,
-  `t3-thread://v2/<environmentId>/<threadId>`, that stands alone, in a
-  Markdown link, or in angle brackets. The hook cannot tell which thread the
-  link names, because a Codex hook may lack `T3CODE_THREAD_ID` (#672), nor
-  the project of the issue, so the check applies in every project. It fails
-  closed: an input that is not an object and a body that is not a string
-  block, and a link only in the title does not count. No check can tell a
-  quote of the user's request from the lead's own words, so lead action 9 of
-  `start` asks for the quote and for a proposal mark on each rule that the
-  user did not ask for. The block's first line says that a lead's issue
-  names its source thread. In Antigravity, only the step text holds the
-  rule.
+  no source thread, the thread where the user asked for it, and added rules
+  that the user had not asked for. Its worker spent minutes to find the
+  user's request. So in a recorded session, the hook blocks `create_issue`
+  unless its `body` holds a T3 thread link,
+  `t3-thread://v2/<environmentId>/<threadId>`, whose two IDs each hold a
+  UUID, as the IDs of T3 Code do. The hook cannot tell which thread the link
+  names, because a Codex hook may lack `T3CODE_THREAD_ID` (#672). It cannot
+  learn the project of the issue either, so the check applies in every
+  project. It fails closed: an input that is not an object and a body that
+  is not a string block. A link only in the title does not count. No check
+  can tell a quote of the user's request from the lead's own words, so lead
+  action 9 of `start` asks for the quote and for a proposal mark on each
+  rule that the user did not ask for. The block's first line says that a
+  lead's issue names its source thread. In Antigravity, only the step text
+  holds the rule.
 - GTD (issue #531): the gate also allows the calls of a gtd-inbox capture:
   reads of the GTD binding and of an installed Productivity Skills plugin
   outside every Git work tree; one simple command `uv run --no-project
@@ -199,8 +199,8 @@ ALLOWED = {
     "project": ("Leave out projectId, allProjects, and scratch: the call then uses this project. For work of "
                 "another project, report it to that project's lead with t3_thread_send, or have a worker file "
                 "an issue there. Do not list or offer that work."),
-    "issue": ("Give the issue body the T3 link of the thread where the user asked for it: "
-              "t3-thread://v2/<environmentId>/<threadId>, alone or as the URL of a Markdown link. Quote the "
+    "issue": ("Give the issue body the T3 thread link of its source thread, the thread where the user asked "
+              "for it, as t3_thread_read returns it: t3-thread://v2/<environmentId>/<threadId>. Quote the "
               "user's request, and mark each rule that the user did not ask for as a proposal."),
     "shell": ('Allowed commands: python3 "{script}" <step or command> [arguments]; uv run '
               "--no-project --python '>=3.11' python <installed Productivity Skills>/scripts/gtd_sql.py "
@@ -255,12 +255,13 @@ T3_TOOLS = frozenset({"read_issue", "pull_request_read", "t3_pending_request", "
                       "t3_thread_organize", "create_issue"}) | PROJECT_TOOLS
 PROJECT_KEY = "projectId"
 LEAVE_PROJECT_KEYS = ("allProjects", "scratch")
-# The T3 link of a thread, as delegate_task and t3_thread_read return it and as T3_LINK of the step script reads
-# it, t3-thread://v2/<environmentId>/<threadId>, with no "<", ">", or "`" in a part, so that neither the
-# placeholder nor code passes (#732). The link stands alone: before it, the start of the text, white space, "(",
-# or "<"; after it, the end, white space, ")", or ">". So the bare link, the Markdown link around it, and <link>
-# pass.
-THREAD_LINK = r"(?<![^\s(<])t3-thread://v2/[^/\s()\[\]<>`]+/[^/\s()\[\]<>`]+(?![^\s)>])"
+# The T3 thread link of a source thread (#732), in the form that delegate_task and t3_thread_read return:
+# t3-thread://v2/<environmentId>/<threadId>. In T3 Code, an environment ID is a UUID, and a thread ID is a UUID
+# or holds UUIDs, as thread:delegated-task:command%3Amcp%3A<UUID>%3Adelegate-task%3A<UUID> does. So each ID has
+# only letters, digits, and "._~:%-", and it must hold a UUID: neither a placeholder nor a made-up ID passes. No
+# scheme character comes before the link, and no ID character or third path part comes after it.
+THREAD_LINK = r"(?<![A-Za-z0-9+.-])t3-thread://v2/([A-Za-z0-9._~:%-]+)/([A-Za-z0-9._~:%-]+)(?![A-Za-z0-9._~:%/-])"
+UUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 # The question tools of Claude Code and Codex (#554), and the t3_pending_request actions that answer
 # nothing.
 QUESTION_TOOLS = frozenset({"AskUserQuestion", "request_user_input", "request_user_input_async"})
@@ -716,19 +717,24 @@ def check_project(tool, arguments):
 def check_issue(tool, arguments):
     """Raise Blocked when a `create_issue` call has no T3 thread link in its body (#732).
 
-    A lead of another project filed an issue that named no source thread, and its worker spent minutes to find
-    the user's request. The body must hold a link of THREAD_LINK. The hook cannot tell which thread the link
-    names: a Codex hook may lack T3CODE_THREAD_ID (#672). It cannot learn the project of the issue either, so
-    the check applies in every project. An input that is not an object and a body that is not a string fail
-    closed; a link only in the title does not count.
+    The body must hold a link of THREAD_LINK whose two IDs each hold a
+    UUID. The hook cannot tell which thread the link names: a Codex hook
+    may lack T3CODE_THREAD_ID (#672). It cannot learn the project of the
+    issue either, so the check applies in every project. An input that is
+    not an object and a body that is not a string fail closed. A link only
+    in the title does not count.
     """
     if tool != "create_issue":
         return
     import re
 
     body = arguments.get("body") if isinstance(arguments, dict) else None
-    if not isinstance(body, str) or re.search(THREAD_LINK, body) is None:
+    if not isinstance(body, str):
         raise Blocked("issue")
+    for link in re.finditer(THREAD_LINK, body):
+        if all(re.search(UUID, part) for part in link.groups()):
+            return
+    raise Blocked("issue")
 
 
 def lead_threads(cwd):

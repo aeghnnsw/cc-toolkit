@@ -115,23 +115,33 @@ PROJECT_LINES = ["BLOCKED: t3-project-lead: A lead works only in its own project
                  "an issue there. Do not list or offer that work."]
 OTHER_PROJECT = "project-other"
 # A lead's issue names its source thread with a T3 thread link in its body. The hook cannot tell which thread
-# the link names, because a Codex hook may lack T3CODE_THREAD_ID, so it accepts any thread link that stands
-# alone, in a Markdown link, or in angle brackets.
+# the link names, because a Codex hook may lack T3CODE_THREAD_ID. It accepts a link whose two IDs each hold a
+# UUID, as the IDs of T3 Code do, so that no placeholder or made-up ID passes.
 ISSUE_LINES = ["BLOCKED: t3-project-lead: A lead's issue names its source thread.",
-               "Give the issue body the T3 link of the thread where the user asked for it: "
-               "t3-thread://v2/<environmentId>/<threadId>, alone or as the URL of a Markdown link. Quote the "
-               "user's request, and mark each rule that the user did not ask for as a proposal."]
-SOURCE_LINK = "t3-thread://v2/env-1/thread-lead-1"
-LINKED_BODIES = (SOURCE_LINK,
+               "Give the issue body the T3 thread link of its source thread, the thread where the user asked for "
+               "it, as t3_thread_read returns it: t3-thread://v2/<environmentId>/<threadId>. Quote the user's "
+               "request, and mark each rule that the user did not ask for as a proposal."]
+ENVIRONMENT_ID = "0b7e5c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c"
+SOURCE_LINK = f"t3-thread://v2/{ENVIRONMENT_ID}/4c6f8a2e-1b3d-4f5a-8e7c-9d0b1a2c3e4f"
+# The thread ID of a delegated task holds two UUIDs, with each ":" written as %3A.
+TASK_LINK = (f"t3-thread://v2/{ENVIRONMENT_ID}/thread:delegated-task:command%3Amcp%3A"
+             "5d1e2f3a-4b5c-4d6e-8f7a-0b1c2d3e4f5a%3Adelegate-task%3A6e2f3a4b-5c6d-4e7f-9a8b-1c2d3e4f5a6b")
+LINKED_BODIES = (SOURCE_LINK, TASK_LINK,
                  f'Source thread: {SOURCE_LINK}\n\nThe user asked: "Relay any answer."',
-                 f"Source thread: {SOURCE_LINK}.",
+                 f"Source thread: {SOURCE_LINK}.", f"Source thread: {TASK_LINK}, where the user asked.",
                  f"Source: [lead thread]({SOURCE_LINK}).\nProposal of the lead: one job at most.",
-                 f"Source: <{SOURCE_LINK}>",
-                 f"Facts.\n\n> Source ({SOURCE_LINK})")
-UNLINKED_BODIES = ("Facts.", "", "https://github.com/o/r/issues/1", f"`{SOURCE_LINK}`", f"x{SOURCE_LINK}",
-                   f"Source:{SOURCE_LINK}", f"{SOURCE_LINK}/more", f"{SOURCE_LINK}`", "t3-thread://v1/env-1/thread-1",
-                   SOURCE_LINK.upper(), "t3-thread://v2/env-1", "t3-thread://v2/env-1/",
-                   "t3-thread://v2/<environmentId>/<threadId>", "[lead thread](t3-thread://v2/env-1)")
+                 f"Source: <{SOURCE_LINK}>", f"Facts.\n\n> Source ({SOURCE_LINK})", f"Source:{SOURCE_LINK}",
+                 f"Source: `{SOURCE_LINK}`", f"Source:\n\n```\n{TASK_LINK}\n```", f"Source: **{SOURCE_LINK}**",
+                 f"t3-thread://v2/<environmentId>/<threadId>, here {SOURCE_LINK}")
+UNLINKED_BODIES = ("Facts.", "", "https://github.com/o/r/issues/1", f"x{SOURCE_LINK}", f"-{SOURCE_LINK}",
+                   f"{SOURCE_LINK}/more", SOURCE_LINK.replace("v2", "v1"), SOURCE_LINK.upper(),
+                   f"t3-thread://v2/{ENVIRONMENT_ID}", f"t3-thread://v2/{ENVIRONMENT_ID}/",
+                   f"[lead thread](t3-thread://v2/{ENVIRONMENT_ID})", SOURCE_LINK.replace("-4f5a-", "-4f5a\n-"),
+                   "t3-thread://v2/<environmentId>/<threadId>", "t3-thread://v2/{environmentId}/{threadId}",
+                   "t3-thread://v2/environmentId/threadId", "t3-thread://v2/%3CenvironmentId%3E/%3CthreadId%3E",
+                   "t3-thread://v2/&lt;environmentId&gt;/&lt;threadId&gt;", "t3-thread://v2/＜id＞/＜id＞",
+                   "t3-thread://v2/env-1/thread-lead-1", f"t3-thread://v2/{ENVIRONMENT_ID}/thread-lead-1",
+                   "t3-thread://v2/X/Y", "t3-thread://v2/.../...")
 
 
 def t3_names(tool):
