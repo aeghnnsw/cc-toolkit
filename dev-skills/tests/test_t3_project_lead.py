@@ -262,6 +262,9 @@ REQUIRED = {
              # init runs on the first start, before the discovery task; outcome waits for the user (#545).
              "init <slug>, once, on the first start;",
              "outcome <text>, after the user names the work;",
+             # task add checks each issue with gh, but only when the lead gives it (#725).
+             "Give each issue that the user names with --issue N: task add shows its title and state with gh, "
+             "and refuses an issue that gh does not show.",
              # The lead has no tool that sets labels (#604).
              "A triage that needs issue text is a read-only task: its worker recommends labels; another "
              "worker sets them.",
