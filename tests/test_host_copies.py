@@ -333,19 +333,6 @@ HOST_LINES = {
 -python3 "<plugin-root>/scripts/resolve_skill.py" --model-invoked \
 +python3 "<plugin-root>/scripts/resolve_skill.py" --host antigravity --model-invoked \
 +`<plugin-root>` is this plugin's root, two levels above the skill folder.
--Use `dev-skills:step-workflow` for numbered planning files and the session task
--list, within repository layout rules. Keep the planning files in the planning
-+Use `dev-skills:step-workflow` for numbered planning files, within repository
-+layout rules. Keep the session task list as a Markdown task list in your own
-+task artifact, never in a tracked file. Keep the planning files in the planning
--Use the host's PR monitoring mechanism for pending checks.
-+For pending PR checks, run `gh pr checks`, and check again later until the
-+required checks finish.
--Give each agent a self-contained task, owned files, and relevant planning-file
--sections by path and line. Run each full test suite through
-+Start each sub-agent with `invoke_subagent`: `TypeName: "self"`, a `Role`, and a
-+`Prompt`. Give each agent a self-contained task, owned files, and relevant
-+planning-file sections by path and line. Run each full test suite through
 ''',
     'dev-skills/codex-skills/pressure-test/SKILL.md': r'''
 # In Codex, Codex holds the position, and the critic is Claude, run through Claude Code.

@@ -8,6 +8,11 @@
 > **Superseded in part (2026-12-03, issue #766).** `status` also prints the
 > fixed steps of the current phase, not only a pointer to the skill. Read
 > [Steps of the current phase](#steps-of-the-current-phase).
+>
+> **Superseded in part (2026-12-03, issue #773).** The phase text leaves the
+> skill copies for one phase rules file, which each view of the script prints,
+> and matt-automode serves a GitHub tracker only. Read
+> [Rules of each phase](#rules-of-each-phase).
 
 matt-automode held its phase order, its gates, and its position only as text
 in three skill copies. In 35 recorded failures, runs started coding before
@@ -49,7 +54,9 @@ Decisions:
    this script holds a pointer, because the order of the phases is the rule
    that it enforces. (Superseded in part on 2026-12-03 by #766: the script
    also prints the steps of the current phase. Read
-   [Steps of the current phase](#steps-of-the-current-phase).)
+   [Steps of the current phase](#steps-of-the-current-phase). Superseded in
+   part on 2026-12-03 by #773: each view also prints the phase rules of the
+   current position. Read [Rules of each phase](#rules-of-each-phase).)
 5. **`ticket start` is the phase 4 gate.** It needs the records of phases 1
    to 3, and runs the checks of `phase_gate.py` by import. It records the
    comparison commit.
@@ -96,7 +103,9 @@ Decisions:
   that does not run the script meets no gate, as with `phase_gate.py`
   before.
 - The script is for a GitHub tracker. With another tracker, the skill keeps
-  its text rules.
+  its text rules. (Superseded on 2026-12-03 by #773: matt-automode serves a
+  GitHub tracker only, and with another tracker the agent reports a blocker.
+  Read [Rules of each phase](#rules-of-each-phase).)
 - The text tests of the skill lose the assertions for the sentences that
   leave the skill, and gain tests that run the script.
 
@@ -123,6 +132,52 @@ form of the research file only from a refusal of `pass grilling`.
   keep the other phase text, because a run with a tracker other than GitHub
   has no step script. They lose only the description of the `FAIL` lines of
   the phase 4 gate and the procedure that sets aside changes from before the
-  gate. The refusal of `ticket start` now gives that procedure.
+  gate. The refusal of `ticket start` now gives that procedure. (Superseded
+  on 2026-12-03 by #773: the judgment rules and the other phase text move to
+  the phase rules, and the step names the phase rules that the view prints.
+  Read [Rules of each phase](#rules-of-each-phase).)
 - The script still records no phase 5 or 6, so one block gives the steps of
   phases 4 to 6.
+
+## Rules of each phase
+
+The user decided on 2026-12-03
+([#773](https://github.com/aeghnnsw/cc-toolkit/issues/773)): the
+instructions go into the step script and the hook, and the skill holds only
+brief instructions. All phase text moves to the step script word for word,
+and no rule of the review or of the retrospective changes. The script prints
+the rules of the current phase, and one command prints the rules of any
+phase without a run, because a leader runs only the retrospective.
+matt-automode serves a GitHub tracker only. A test fails when the body of a
+skill copy exceeds 500 words. After a compaction, Claude Code attaches only
+the first 5,000 tokens of a skill again, and the skill had about 3,400
+words, so its end, with the retrospective and the finish rules, was lost.
+
+- The phase rules are one Markdown file of the plugin,
+  `references/matt-automode-rules.md`, for the three hosts. Each level 2
+  heading starts a part: a phase, or a part that serves several phases (plan
+  and decide, the automode hook, when work changes or waits, sub-agent
+  briefs, and finish). The script replaces `<plugin-root>` in the text with
+  the root of the installed plugin. One file keeps one text; the three skill
+  copies had kept three.
+- The three sentences that differed by host stay in the one text: the
+  sentence of the other hosts, then the Antigravity sentence, which starts
+  with "In Antigravity,".
+- Each view prints the parts of the current position before its `Current:`
+  line, at each call, not a pointer to them. The move is for the case of a
+  context summary, and the hook reminds the agent to run `status` after a
+  compaction; a pointer to a second command adds a step that the agent can
+  skip. The rules of phases 4 to 6, the largest position, have about 1,400
+  words.
+- `rules <part>` prints any part by its key or phase number, without a run
+  and outside a Git working tree. The close-out step of the project lead
+  names it for the retrospective.
+- A test limits each part to 800 words and the rules of one view to 1,500
+  words, beside the limit of 500 words for the body of a skill copy.
+- The move changes no rule. It changes only the plugin-root paths, the links
+  relative to the skill folder, which become skill names, the words that
+  pointed to another place in the skill, the host sentences above, and the
+  text that served only another tracker, which it removes.
+- The skill copies keep what the mode delegates, how to load the other
+  skills, the GitHub-only rule, and the commands `init`, `status`, and
+  `rules`.

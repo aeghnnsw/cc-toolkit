@@ -11,6 +11,9 @@ Issue #463 moves two mechanical checks into scripts: resolve_skill.py
 --model-invoked stops at a user-invoked Matt skill, and planning_folder.py
 makes the planning folder. Agent behavior is checked by the scenario review in
 grill-with-research-scenarios.md.
+
+The phase text of matt-automode is one phase rules file for the three hosts (#773), so the checks of that text
+read the file.
 """
 
 from __future__ import annotations
@@ -43,7 +46,8 @@ PLUGIN_ROOT_PATHS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin
 # the script prints the next free step prefix, which differs from grilling's on a later run.
 LEAVE_OUT_ISSUE = "without `--issue <issue>` until an issue exists, then again:"
 NEXT_FREE_STEP = "It prints the folder and the next free `dev-skills:step-workflow` prefix, which grilling takes."
-RETRO_HEADING = "## Navigation retrospective"
+RETRO_HEADING = "### Navigation retrospective"
+RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
 # Issue #458: the retrospective reads the sessions of every host, including
 # Antigravity, with the session script that dev-skills ships.
 SESSION_COMMAND = ('`python3 "<plugin-root>/scripts/retro_sessions.py" --repo . '
@@ -81,6 +85,11 @@ def load_section(host: str) -> str:
 def automode(host: str) -> str:
     """Return the text of one host copy of matt-automode."""
     return (PLUGIN_ROOT / host / "matt-automode" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def rules() -> str:
+    """Return the phase rules of matt-automode, one text for the three hosts (#773)."""
+    return RULES_FILE.read_text(encoding="utf-8")
 
 
 class GrillWithResearchTest(unittest.TestCase):
@@ -160,10 +169,9 @@ class GrillWithResearchTest(unittest.TestCase):
 
 class MattAutomodeUsesTheWrapperTest(unittest.TestCase):
     def test_phase_one_loads_the_wrapper_and_no_pressure_test_remains(self) -> None:
-        for host in HOSTS:
-            text = automode(host)
-            with self.subTest(host=host):
-                self.assertIn("(../grill-with-research/SKILL.md)", text)
+        self.assertIn("use `dev-skills:grill-with-research`", " ".join(rules().split()))
+        for name, text in [("rules", rules())] + [(host, automode(host)) for host in HOSTS]:
+            with self.subTest(text=name):
                 self.assertNotRegex(text, r"(?i)pressure[- ]test")
                 self.assertNotIn("design-critical", text)
 
@@ -172,35 +180,27 @@ class MattAutomodeUsesTheWrapperTest(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertIn(RESOLVER[host], automode(host))
 
-    def test_each_copy_makes_the_planning_folder_with_the_script(self) -> None:
-        for host in HOSTS:
-            plan = " ".join(sections(automode(host))["## Plan and decide"].split())
-            with self.subTest(host=host):
-                self.assertIn(f'`python3 "{PLUGIN_ROOT_PATHS[host]}/scripts/planning_folder.py" <slug> '
-                              "--issue <issue>` prints.", plan)
-                self.assertIn("Leave out `--issue <issue>` until an issue exists, then run the command "
-                              "again with it.", plan)
-                self.assertNotIn("[--", plan)
-                self.assertNotIn('"Planning folder"', plan)
+    def test_the_rules_make_the_planning_folder_with_the_script(self) -> None:
+        plan = " ".join(sections(rules())["## Plan and decide"].split())
+        self.assertIn('`python3 "<plugin-root>/scripts/planning_folder.py" <slug> --issue <issue>` prints.', plan)
+        self.assertIn("Leave out `--issue <issue>` until an issue exists, then run the command again with it.",
+                      plan)
+        self.assertNotIn("[--", plan)
+        self.assertNotIn('"Planning folder"', plan)
 
 
 class AntigravityCopiesTest(unittest.TestCase):
-    """Issue #432: the Antigravity copies use Antigravity terms and sessions."""
+    """Issue #432: Antigravity uses Antigravity terms and sessions; since #773, in the one phase rules file."""
 
     def test_antigravity_automode_keeps_its_task_list_in_a_task_artifact(self) -> None:
-        text = automode("antigravity-skills")
-        self.assertIn("Markdown task list", text)
+        text = " ".join(rules().split())
+        self.assertIn("In Antigravity, keep the session task list as a Markdown task list", text)
         self.assertIn("task artifact, never in a tracked file", text)
 
-    def test_every_retrospective_runs_the_session_script_with_one_text(self) -> None:
-        # The plugin root is the one host-specific part of the retrospective (#446).
-        retros = {host: sections(automode(host))[RETRO_HEADING].replace(
-            "${CLAUDE_PLUGIN_ROOT}", "<plugin-root>") for host in HOSTS}
-        for host in HOSTS:
-            with self.subTest(host=host):
-                self.assertIn(SESSION_COMMAND, retros[host])
-                self.assertNotIn("conversation_summaries.db", retros[host])
-                self.assertEqual(retros[host], retros["skills"])
+    def test_the_retrospective_runs_the_session_script(self) -> None:
+        retro = rules().partition(RETRO_HEADING)[2].partition("\n## ")[0]
+        self.assertIn(SESSION_COMMAND, " ".join(retro.split()))
+        self.assertNotIn("conversation_summaries.db", retro)
 
 
 if __name__ == "__main__":

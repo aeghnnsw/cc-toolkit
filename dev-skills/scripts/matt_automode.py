@@ -10,6 +10,7 @@ Usage, from the checkout where the session started:
     python3 dev-skills/scripts/matt_automode.py pass tickets
     python3 dev-skills/scripts/matt_automode.py ticket start N [--worktree PATH]
     python3 dev-skills/scripts/matt_automode.py finish
+    python3 dev-skills/scripts/matt_automode.py rules [PART ...]
 
 The run state is automode.json, with the event history automode-events.jsonl
 and the lock .automode.lock, in the planning folder that planning_folder.py
@@ -38,6 +39,15 @@ T3CODE_THREAD_ID as the owner when the variable is set.
   with the facts of the run filled in. Each command that prints the view
   prints them, so that an agent can do the current phase without the text of
   the skill, also after a context summary. A finished run has no steps.
+- The phase rules (#773) are the text of each phase, word for word as the
+  skill held it, in the one file references/matt-automode-rules.md of the
+  plugin for the three hosts. Each level 2 heading starts a part. Each view
+  prints the parts of the current position before the Current: line, with
+  each <plugin-root> replaced by the root of this plugin. A finished run has
+  no rules.
+- rules prints the parts that it names, by key or by phase number, without
+  a run and outside a Git working tree, so that a leader can run only the
+  retrospective. Without a part, it lists the parts.
 - pass records an attested fact: the agent states that a judgment phase is
   complete and names its evidence. The script checks only the structure of
   the evidence, and needs the record of the earlier phase:
@@ -125,10 +135,41 @@ RESEARCH_NAME = re.compile(r"\d+_research\.md")
 RESEARCH_FORM = ("one section, a heading of level 2 or more, for each question, with the finding, the source, and "
                  "one line in the form \"- Status: verified\" or \"- Status: assumed\"")
 
+# The phase rules (#773): one shipped file for the three hosts, one part for each level 2 heading. Each key names
+# the heading of its part; the phase number of a phase part is a second name of it. The view prints the parts of
+# the current position, and rules prints any part.
+RULES_FILE = os.path.join(os.path.dirname(HERE), "references", "matt-automode-rules.md")
+PLUGIN_ROOT_MARK = "<plugin-root>"
+PARTS = {
+    "plan": "Plan and decide",
+    "hook": "The automode hook",
+    "grilling": "Phase 1: Grilling",
+    "spec": "Phase 2: Spec",
+    "tickets": "Phase 3: Tickets",
+    "implement": "Phase 4: Implement",
+    "review": "Phase 5: Review",
+    "pr": "Phase 6: PR",
+    "cleanup": "Phase 7: Cleanup",
+    "retro": "Phase 8: Retro",
+    "changes": "When work changes or waits",
+    "briefs": "Sub-agent briefs",
+    "finish": "Finish",
+}
+PHASE_PARTS = ("grilling", "spec", "tickets", "implement", "review", "pr", "cleanup", "retro")
+# The parts that each position prints, in this order.
+POSITION_PARTS = {
+    "grilling": ("plan", "grilling"),
+    "spec": ("plan", "spec"),
+    "tickets": ("plan", "tickets"),
+    "start": ("implement", "briefs"),
+    "work": ("implement", "review", "pr", "hook", "changes", "briefs"),
+    "close": ("cleanup", "retro", "finish"),
+}
+
 # The fixed steps of each position of a run (#766). The view prints the steps of the current position, so that an
 # agent can do it without the text of the skill, also after a context summary. The text is the same for each host:
-# it names a skill as <plugin>:<skill> and no host tool. A rule that needs judgment stays in the skill, and the step
-# names its phase. The values in braces are facts of the run.
+# it names a skill as <plugin>:<skill> and no host tool. A rule that needs judgment is in the phase rules, which the
+# view prints before the steps, and the step names its phase. The values in braces are facts of the run.
 GATE_PATCH = ("When the worktree or commits line fails, run git fetch origin and git merge-base HEAD <ref>, where "
               "<ref> is the ref that the commits line names. Save git diff --binary <merge-base> as a patch in "
               "{folder}. Then run git reset --hard <ref>, run the gate again, and after it passes, run git apply "
@@ -192,8 +233,9 @@ STEPS = {
         "Before each commit, run {avoid_terms} --base {comparison}, and use the glossary term in each listed line "
         "that names its concept. Commit the changes.",
         "Review (phase 5). Load the skill mattpocock-skills:code-review, and run one full review of the changes "
-        "since the comparison commit {comparison} against #{ticket} and the spec. Phase 5 of the skill says which "
-        "findings block, the added rules for a change to a safety check, and when a ticket stops without a merge.",
+        "since the comparison commit {comparison} against #{ticket} and the spec. The rules of phase 5 above say "
+        "which findings block, the added rules for a change to a safety check, and when a ticket stops without a "
+        "merge.",
         "Close all blocking findings in one fix, commit, and pass the affected checks. Run no second review. Record "
         "the head that the review covers.",
         "PR (phase 6). Load the skill mattpocock-skills:pr, and open the PR with Closes #{ticket}. After the "
@@ -215,9 +257,9 @@ STEPS = {
         "Close a ticket by hand only after its merge, when the tracker did not close it. Close #{spec} only when "
         "the tickets fully satisfy it. Then run {open_closing} {pr_numbers}, and report each OPEN issue with the "
         "reason that it stays open.",
-        "Retro (phase 8). Run the navigation retrospective of the skill once for the run, and post its record on "
-        "the last merged PR. When the task says that a leader runs the retrospective, skip it and report the "
-        "merged PR links.",
+        "Retro (phase 8). Run the navigation retrospective of the phase 8 rules above once for the run, and post "
+        "its record on the last merged PR. When the task says that a leader runs the retrospective, skip it and "
+        "report the merged PR links.",
     ),
 }
 
@@ -478,20 +520,77 @@ def step_block(title: str, key: str, **values: str) -> list[str]:
                                      for number, step in enumerate(STEPS[key], 1)]
 
 
-def position(folder: str, state: dict, facts: dict[int, dict] | None, error: str) -> tuple[str, list[str], str]:
-    """Return the Current: text, the step lines, and the Next: text of a run."""
+def read_rules() -> dict[str, str]:
+    """Return the text of each part of the phase rules by its key, with the plugin root filled in.
+
+    Refuse when the file cannot be read, or when its level 2 headings are not each known part once.
+    """
+    try:
+        with open(RULES_FILE, encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError) as error:
+        raise Refused(f"cannot read the phase rules {RULES_FILE}: {error}") from None
+    keys = {title: key for key, title in PARTS.items()}
+    parts: dict[str, list[str]] = {}
+    current, fence = None, ""
+    for line in text.replace(PLUGIN_ROOT_MARK, os.path.dirname(HERE)).splitlines():
+        mark = FENCE.match(line)
+        if mark:
+            if not fence:
+                fence = mark.group(1)
+            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = ""
+        elif not fence and line.startswith("## "):
+            title = line[3:].strip()
+            if title not in keys or keys[title] in parts:
+                raise Refused(f"the phase rules {RULES_FILE} have an unknown or repeated part: {title}")
+            current = keys[title]
+            parts[current] = []
+            continue
+        if current:
+            parts[current].append(line)
+    missing = [title for key, title in PARTS.items() if key not in parts]
+    if missing:
+        raise Refused(f"the phase rules {RULES_FILE} lack the part " + ", ".join(missing))
+    return {key: "\n".join(lines).strip("\n") for key, lines in parts.items()}
+
+
+def part_lines(rules: dict[str, str], keys: tuple[str, ...] | list[str]) -> list[str]:
+    """Return the lines of the parts with these keys: the heading of each part, then its text as the file has it."""
+    lines: list[str] = []
+    for key in keys:
+        lines += ([""] if lines else []) + [f"## {PARTS[key]}", ""] + rules[key].splitlines()
+    return lines
+
+
+def rule_block(keys: tuple[str, ...]) -> list[str]:
+    """Return the rule lines of one position: a title line, then the parts. A file that cannot be read gives one line."""
+    if not keys:
+        return []
+    try:
+        rules = read_rules()
+    except Refused as error:
+        return [f"Rules: cannot print them: {error}"]
+    return [f"Rules of this position, from {RULES_FILE} ({COMMAND} rules <part> prints any part):"] + part_lines(
+        rules, keys)
+
+
+def position(folder: str, state: dict, facts: dict[int, dict] | None,
+             error: str) -> tuple[str, list[str], str, tuple[str, ...]]:
+    """Return the Current: text, the step lines, the Next: text, and the keys of the rule parts of a run."""
     if state.get("finished"):
         return (f"the run finished at {state['finished']}", [],
-                f"none. To start another run in this working tree, run: {COMMAND} init <slug>")
+                f"none. To start another run in this working tree, run: {COMMAND} init <slug>", ())
     research = research_file(folder, state)
     missing = first_missing(state)
     if missing:
         title = f"phase {PHASE_NUMBER[missing]} {missing}"
         spec = (state["phases"].get("spec") or {}).get("issue")
-        return title, step_block(title, missing, research=research, spec=str(spec)), missing_next(state, missing)
+        return (title, step_block(title, missing, research=research, spec=str(spec)), missing_next(state, missing),
+                POSITION_PARTS[missing])
     if facts is None:
         return ("phases 4 to 6", [], f"cannot decide, because GitHub cannot be read: {error}. Fix gh, "
-                f"then run: {COMMAND} status")
+                f"then run: {COMMAND} status", ())
     for ticket in state["tickets"]:
         number = ticket["number"]
         if done(facts[number]):
@@ -503,17 +602,18 @@ def position(folder: str, state: dict, facts: dict[int, dict] | None, error: str
             return (f"phases 4 to 6 for ticket #{number}, started at {ticket['started']}, comparison "
                     f"commit {ticket['comparison']}", steps,
                     f"Do the steps above for #{number}. This script does not record phases 5 and 6 yet. After "
-                    f"the merge, run: {COMMAND} status")
+                    f"the merge, run: {COMMAND} status", POSITION_PARTS["work"])
         steps = step_block(f"phase 4 for ticket #{number}", "start", ticket=str(number), command=COMMAND,
                            folder=folder)
-        return f"phase 4 for ticket #{number}", steps, f"run: {COMMAND} ticket start {number}"
+        return (f"phase 4 for ticket #{number}", steps, f"run: {COMMAND} ticket start {number}",
+                POSITION_PARTS["start"])
     prs = sorted({pr for ticket in state["tickets"] for pr in facts[ticket["number"]]["merged"]})
     steps = step_block("phases 7 and 8", "close", spec=str(state["phases"]["spec"]["issue"]),
                        tickets=", ".join(f"#{ticket['number']}" for ticket in state["tickets"]),
                        prs=", ".join(f"#{pr}" for pr in prs) or "none",
                        open_closing=script_command("open_closing_issues.py"),
                        pr_numbers=" ".join(map(str, prs)) or "<PR>...")
-    return "phases 7 and 8", steps, f"Do the steps above, then run: {COMMAND} finish"
+    return "phases 7 and 8", steps, f"Do the steps above, then run: {COMMAND} finish", POSITION_PARTS["close"]
 
 
 def view_lines(folder: str, state: dict) -> list[str]:
@@ -537,8 +637,9 @@ def view_lines(folder: str, state: dict) -> list[str]:
                      f"{ticket['comparison']}")
         lines.append(line + "; GitHub: " + (ticket_text(facts[ticket["number"]]) if facts
                                             else f"cannot read ({error})"))
-    current, steps, following = position(folder, state, facts, error)
-    return lines + gate_lines(state, facts) + [f"Current: {current}"] + steps + [f"Next: {following}"]
+    current, steps, following, parts = position(folder, state, facts, error)
+    return (lines + gate_lines(state, facts) + rule_block(parts) + [f"Current: {current}"] + steps
+            + [f"Next: {following}"])
 
 
 # Gates (#754). The automode hook, a Claude Code hook, records each session that runs
@@ -1120,7 +1221,28 @@ def parser() -> argparse.ArgumentParser:
     start.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
     start.add_argument("--worktree", metavar="PATH", help="the worktree that holds the code of the ticket")
     commands.add_parser("finish", help="close the run")
+    commands.add_parser("rules", help="print parts of the phase rules, without a run").add_argument(
+        "parts", nargs="*", metavar="PART", help="a part key or a phase number; without one, list the parts")
     return root
+
+
+def part_key(part: str) -> str | None:
+    """Return the key of a part that a key or a phase number names, or None."""
+    if part in PARTS:
+        return part
+    if part.isdigit() and 1 <= int(part) <= len(PHASE_PARTS):
+        return PHASE_PARTS[int(part) - 1]
+    return None
+
+
+def cmd_rules(parts: list[str]) -> list[str]:
+    rules = read_rules()
+    if parts:
+        return part_lines(rules, [part_key(part) for part in parts])
+    numbers = {key: f" ({number})" for number, key in enumerate(PHASE_PARTS, 1)}
+    return ([f"Phase rules of matt-automode, from {RULES_FILE}. Print parts with: {COMMAND} rules <part> ..., "
+             "where <part> is a key or a phase number:"]
+            + [f"{key}{numbers.get(key, '')}: {title}" for key, title in PARTS.items()])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1131,24 +1253,18 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("issue", "number"):
         if getattr(args, name, 1) is not None and getattr(args, name, 1) < 1:
             parser().error(f"the {name} number is positive")
+    unknown = [part for part in getattr(args, "parts", []) if part_key(part) is None]
+    if unknown:
+        parser().error(f"unknown part {', '.join(unknown)}; the parts are {', '.join(PARTS)}, or a phase number "
+                       f"from 1 to {len(PHASE_PARTS)}")
     print(f'Steps: "{SCRIPT}"', flush=True)
     try:
-        top = working_tree(os.getcwd())
-        if args.command == "init":
-            lines = cmd_init(top, args)
-        elif args.command == "status":
-            folder = find_run(top)
-            lines = view_lines(folder, load(folder)) if folder else [
-                f"No open automode run in {os.path.join(top, planning_folder.SCRATCH)}.",
-                f"Next: run: {COMMAND} init <slug>"]
-        elif args.command == "pass":
-            folder = require_run(top)
-            lines = {"grilling": cmd_pass_grilling, "spec": cmd_pass_spec,
-                     "tickets": cmd_pass_tickets}[args.phase](folder, args)
-        elif args.command == "ticket":
-            lines = cmd_ticket_start(top, require_run(top), args)
+        if args.command == "rules":
+            lines = cmd_rules(args.parts)
+        elif args.command == "init":
+            lines = cmd_init(working_tree(os.getcwd()), args)
         else:
-            lines = cmd_finish(require_run(top), args)
+            lines = run_command(working_tree(os.getcwd()), args)
     except Refused as refused:
         print(f"matt_automode: {refused}", file=sys.stderr)
         print("Next: " + (refused.next_step or f"fix the cause above, then run again: {COMMAND} {shlex.join(argv)}"),
@@ -1156,6 +1272,21 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print("\n".join(lines))
     return 0
+
+
+def run_command(top: str, args) -> list[str]:
+    """Return the output lines of a command of a run: status, pass, ticket, or finish."""
+    if args.command == "status":
+        folder = find_run(top)
+        return view_lines(folder, load(folder)) if folder else [
+            f"No open automode run in {os.path.join(top, planning_folder.SCRATCH)}.",
+            f"Next: run: {COMMAND} init <slug>"]
+    if args.command == "pass":
+        return {"grilling": cmd_pass_grilling, "spec": cmd_pass_spec,
+                "tickets": cmd_pass_tickets}[args.phase](require_run(top), args)
+    if args.command == "ticket":
+        return cmd_ticket_start(top, require_run(top), args)
+    return cmd_finish(require_run(top), args)
 
 
 if __name__ == "__main__":

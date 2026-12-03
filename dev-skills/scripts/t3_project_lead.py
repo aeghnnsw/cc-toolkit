@@ -502,7 +502,8 @@ project line. Write: "Add no GTD capture; report what waits on the user." and
 the close-out rule below, copied exactly. Then write:
 "Run only the Navigation retrospective of matt-automode, once, in place of the
 leader of these runs:", with this thread's link and the worker links, worktree
-paths, and merged PRs below. Then write: "Pass each worktree path to
+paths, and merged PRs below. Then write: "Its rules print with: python3
+{automode} rules retro." and "Pass each worktree path to
 retro_sessions.py with --worktree." and "After the retrospective, run
 repo-cleanup." and "List the lead thread's tool calls other than T3, GitHub,
 and GTD tools and t3_project_lead.py. Its history with real times is in:"
@@ -596,6 +597,9 @@ approval.\""""
 # The brief and the close-out rule name approval_relay.py, next to this script, in place of this mark (#693):
 # by its absolute path, so that a worker runs the installed copy from its own checkout.
 RELAY_MARK = "{relay}"
+# The close-out step names matt_automode.py, next to this script, in place of this mark, so that the close-out
+# worker prints the phase rules of the retrospective without a run (#773).
+AUTOMODE_MARK = "{automode}"
 # What a start prints in place of the fixed lead steps once this thread saw them (#603): a lead
 # session ran start 133 times, and the fixed steps were most of its tool output.
 STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when your context does not hold "
@@ -2451,9 +2455,11 @@ def steps_due(state: dict | None) -> bool:
 
 
 def with_relay_path(text: str) -> str:
-    """Return the text with the absolute path of approval_relay.py, next to this script, for its mark (#693)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "approval_relay.py")
-    return text.replace(RELAY_MARK, shlex.quote(path))
+    """Return the text with the absolute paths of approval_relay.py (#693) and matt_automode.py (#773), next to
+    this script, for their marks."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return (text.replace(RELAY_MARK, shlex.quote(os.path.join(here, "approval_relay.py")))
+            .replace(AUTOMODE_MARK, shlex.quote(os.path.join(here, "matt_automode.py"))))
 
 
 def write_hook_stamp(folder: str) -> None:

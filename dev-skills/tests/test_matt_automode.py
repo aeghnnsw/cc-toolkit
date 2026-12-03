@@ -1,5 +1,8 @@
-"""Contract checks for the review (phase 5) and PR (phase 6) phases of matt-automode.
+"""Contract checks for the text of matt-automode: the three short skill copies and the one phase rules file.
 
+Issue #773: the phase text is one phase rules file, references/matt-automode-rules.md, for the three hosts, and
+the step script prints it. The body of each skill copy has at most 500 words, and each part of the rules at most
+800 words. The sentence checks below read the rules file once, with <plugin-root> for the plugin root.
 Issue #409: before the merge, phase 6 posts the phase 5 review record on the
 PR for the full head SHA, then merges with `--match-head-commit` on that SHA.
 After a push changes the head, the run posts a new record before the merge.
@@ -32,10 +35,10 @@ copies the Verify: line into the review record, and reports each merge check.
 Issue #766: the copies say to do the steps of the current phase that status
 prints, and the refusal of ticket start gives the procedure that sets aside
 changes from before the gate, which the copies no longer hold.
-Issue #767: the copies say that the hook adds one line when a session loads
-the skill.
+Issue #767: the hook adds one line when a session loads the skill.
 Agent behavior is checked by the scenario review in
-matt-automode-scenarios.md.
+matt-automode-scenarios.md. The output of the step script is checked in
+test_matt_automode_state.py.
 """
 
 from __future__ import annotations
@@ -45,7 +48,19 @@ import unittest
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
+PLUGIN_ROOT_PATHS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin-root>",
+                     "antigravity-skills": "<plugin-root>"}
+ROOT = "<plugin-root>"
+# Decision 5 of #773: a test fails when the body of a copy exceeds 500 words. The run set the limit of one part.
+SKILL_WORD_LIMIT = 500
+PART_WORD_LIMIT = 800
+SKILL_HEADINGS = ["# Matt Automode", "## Load skills as needed", "## Run the step script"]
+PART_HEADINGS = ["## Plan and decide", "## The automode hook", "## Phase 1: Grilling", "## Phase 2: Spec",
+                 "## Phase 3: Tickets", "## Phase 4: Implement", "## Phase 5: Review", "## Phase 6: PR",
+                 "## Phase 7: Cleanup", "## Phase 8: Retro", "## When work changes or waits",
+                 "## Sub-agent briefs", "## Finish"]
 GET_HEAD_COMMAND = "gh pr view <PR> --json headRefOid --jq .headRefOid"
 POST_REVIEW_COMMAND = "gh pr review <PR> --comment --body-file <file>"
 MERGE_COMMAND = "gh pr merge <PR> --match-head-commit <head SHA>"
@@ -83,8 +98,6 @@ REBASE_RULE = ("When the repository has a script that sets the next free version
                "the version and changelog checks, such as a package validator, and let CI run the "
                "suites on the new head. Rerun a suite locally only when the resolution changes "
                "another file.")
-PLUGIN_ROOT_PATHS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin-root>",
-                     "antigravity-skills": "<plugin-root>"}
 SAFETY_RULE = ("For a change to a safety check, such as a command hook, the spec states what the "
                "check must block. Where the check cannot decide, it blocks: it fails closed.")
 # Issue #708: the review of a safety check change finds a fail-open rule, and the one fix changes the rule.
@@ -102,7 +115,7 @@ FAIL_OPEN_RULE = (
     "A fix that only adds the reported inputs to a list of refused forms does not close the finding.",
     "The review record lists the inputs that the review tried.",
 )
-PIN_LINK = '"Pin the requirement sources" in the review mode of [lean-tests](../lean-tests/SKILL.md)'
+PIN_LINK = '"Pin the requirement sources" in the review mode of `dev-skills:lean-tests` says.'
 PIN_RULE = ("Make the pin record with `lean_tests.py pin --record`, which needs Python 3.9 or newer. "
             "Do not write the record with another script: `pin --check` rejects it. Without a file after "
             "`--record`, the record lasts after the worktree is removed. Record its path and the SHA-256 "
@@ -120,7 +133,7 @@ IMPLEMENT_STEPS = (
 # Issue #609: mattpocock-skills 1.3.2 sets disable-model-invocation: true in implement.
 USER_INVOKED_IMPLEMENT = ("mattpocock-skills:implement", "`implement`")
 # Issue #615: mattpocock-skills 1.3.2 sets disable-model-invocation: true in to-spec, to-tickets, and retro,
-# so a copy names only these Matt skills.
+# so the text names only these Matt skills.
 MODEL_INVOKED_SKILLS = {"mattpocock-skills:tdd", "mattpocock-skills:code-review", "mattpocock-skills:pr"}
 SPEC_STEPS = (
     "2. **Spec.** After phase 1",
@@ -131,14 +144,16 @@ SPEC_STEPS = (
 TICKET_STEPS = (
     "3. **Tickets.** After phase 2, break the spec into tracer-bullet tickets.",
     "Publish one ticket per slice, blocking tickets first, with the `ready-for-agent` triage label.",
-    "On GitHub, publish each ticket as an issue and a sub-issue of the spec. On a tracker of local files, "
-    "write one file per ticket,",
+    "On GitHub, publish each ticket as an issue and a sub-issue of the spec.",
     "On GitHub, `## Parent` references the spec as `#N`, and `## Blocked by` lists each blocking ticket as "
     "`#N`, or `None (can start immediately)`; native blocking links can replace it.",
     "Verify that the tickets cover the spec.",
 )
+# Decision 4 of #773: matt-automode serves a GitHub tracker only, so the text for other trackers left.
+OTHER_TRACKER_TEXT = ("tracker of local files", "another tracker", "When the tracker is GitHub")
+GITHUB_ONLY = "matt-automode serves a GitHub tracker only. With another tracker, report a blocker, and start no phase."
 # A worker edited code before its spec and ticket existed; the gate now fails on such edits. The refusal of
-# ticket start says how to set them aside, so the copies do not hold these sentences.
+# ticket start says how to set them aside, so the text does not hold these sentences.
 GATE_PATCH_STEPS = (
     "Each `FAIL` line names the missing issue, the blocker without a merged PR, the tracked files that "
     "differ from `HEAD`, the commits that the default branch of `origin` lacks, or the reason that the "
@@ -149,15 +164,20 @@ GATE_PATCH_STEPS = (
     "passes, run `git apply --3way <patch>`. Name the ordering failure in the report, unless the patch adds "
     "only the glossary and ADR records of phases 1 and 2, or changes that `<ref>` already holds.",
 )
-# Issue #752: the step script keeps the run state, and its ticket start runs the phase 4 gate.
+# Issue #752: the step script keeps the run state, and its ticket start runs the phase 4 gate. Issue #773: each copy
+# names the three commands, and the rules say how phases 1-3 pass.
+ENTRY_COMMANDS = (
+    'Run `python3 "{root}/scripts/matt_automode.py" init <slug>` once.',
+    'Run `python3 "{root}/scripts/matt_automode.py" status` first, after each context summary, and when the next '
+    "action is unclear.",
+    "Follow the phase rules and do the steps that `status` prints, and do what its `Next:` line says.",
+    "To read the phase rules without a run, as when a leader runs only the retrospective, run "
+    '`python3 "{root}/scripts/matt_automode.py" rules <part>`, such as `rules retro`.',
+)
 STEP_SCRIPT_RULES = (
-    "Run each of its commands from the checkout where the session started: `init <slug>` once, and "
-    "`status` first, after each context summary, and when the next action is unclear.",
-    "Do the steps of the current phase that `status` prints, and do what its `Next:` line says.",
-    "Phases 1–3 pass only through its `pass` command, which records your statement that the phase is "
-    "complete and checks the structure of the evidence.",
-    "Record the completion evidence and next action of the other phases, and of each phase with another "
-    "tracker, in the planning files.",
+    "Phases 1–3 pass only through the `pass` command of the step script, which records your statement that the "
+    "phase is complete and checks the structure of the evidence.",
+    "Record the completion evidence and next action of the other phases in the planning files.",
 )
 STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktree. On exit status 1, do not "
                     "start. It refuses while phases 1–3 have no record, and it runs the checks of "
@@ -165,8 +185,8 @@ STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktr
 # Issue #754: the automode hook of dev-skills, in Claude Code only.
 HOOK_RULES = (
     "The automode hook of dev-skills runs only in Claude Code.",
-    "When a session loads this skill, the hook adds one line: run `init <slug>`, then `status`, or only "
-    "`status` when the working tree has an open run.",
+    "When a session loads the matt-automode skill, the hook adds one line: run `init <slug>`, then `status`, or "
+    "only `status` when the working tree has an open run.",
     "It records the session when the session runs a command of the step script.",
     "After a compaction or a resume, the hook reminds you to run `status`.",
     "It also checks each merge, with the gate modes that `.dev-skills/automode-gates.json` sets at the "
@@ -190,6 +210,14 @@ LOAD_RULE = ("When the resolver exits with status 3 because a skill is user-invo
              "and use no other workflow for that skill.")
 OLD_LOAD_RULES = ("user-invoked skills, resolve their paths", "Explicit-only skills may be omitted",
                   "including user-invoked skills")
+# The three moved sentences that differ by host: each other host's sentence, then the Antigravity sentence.
+ANTIGRAVITY_SENTENCES = (
+    "In Antigravity, keep the session task list as a Markdown task list in your own task artifact, never in a "
+    "tracked file.",
+    "Use the host's PR monitoring mechanism for pending checks. In Antigravity, for pending PR checks, run "
+    "`gh pr checks`, and check again later until the required checks finish.",
+    'In Antigravity, start each sub-agent with `invoke_subagent`: `TypeName: "self"`, a `Role`, and a `Prompt`.',
+)
 
 
 def automode(host: str) -> str:
@@ -197,32 +225,89 @@ def automode(host: str) -> str:
     return (PLUGIN_ROOT / host / "matt-automode" / "SKILL.md").read_text(encoding="utf-8")
 
 
+def body(host: str) -> str:
+    """Return the body of one host copy: the text after its frontmatter."""
+    return automode(host).split("---", 2)[2]
+
+
+def rules() -> str:
+    return RULES_FILE.read_text(encoding="utf-8")
+
+
 def flat(text: str) -> str:
     """Join wrapped lines so that a phrase can cross a line break."""
     return " ".join(text.split())
 
 
-def between(host: str, start: str, end: str) -> str:
-    """Return the joined text of one host copy from `start` up to `end`."""
-    text = flat(automode(host))
+def between(start: str, end: str, text: str | None = None) -> str:
+    """Return the joined text of the phase rules, or of text, from `start` up to `end`."""
+    text = flat(rules() if text is None else text)
     return text[text.index(start):text.index(end)]
 
 
-def phase_six(host: str) -> str:
-    match = re.search(r"^6\. \*\*PR .*?(?=^7\. \*\*Cleanup)", automode(host), flags=re.M | re.S)
+def parts() -> dict[str, str]:
+    """Return the text of each part of the phase rules by its level 2 heading."""
+    found: dict[str, str] = {}
+    for chunk in re.split(r"(?m)^(?=## )", rules())[1:]:
+        heading, _, text = chunk.partition("\n")
+        found[heading] = text
+    return found
+
+
+def phase_six() -> str:
+    match = re.search(r"^6\. \*\*PR .*?(?=^## Phase 7)", rules(), flags=re.M | re.S)
     if match is None:
-        raise AssertionError(f"{host}: phase 6 not found")
+        raise AssertionError("phase 6 not found")
     return match.group(0)
 
 
-class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
-    def test_phase_six_is_the_same_in_every_copy(self) -> None:
-        for host in HOSTS[1:]:
-            with self.subTest(host=host):
-                self.assertEqual(phase_six(host), phase_six("skills"))
+class TheSkillIsShortTest(unittest.TestCase):
+    """Issue #773: each copy holds only the entry, and the phase rules hold the phase text."""
 
+    def test_each_body_stays_within_the_word_limit(self) -> None:
+        for host in HOSTS:
+            words = len(body(host).split())
+            with self.subTest(host=host, words=words):
+                self.assertLessEqual(words, SKILL_WORD_LIMIT, f"{host}/matt-automode has {words} words in its "
+                                     f"body; move phase text to {RULES_FILE.name}")
+
+    def test_each_copy_holds_only_the_entry_sections(self) -> None:
+        for host in HOSTS:
+            with self.subTest(host=host):
+                self.assertEqual(re.findall(r"(?m)^#{1,6} .*$", re.sub(r"(?ms)^```.*?^```", "", body(host))),
+                                 SKILL_HEADINGS)
+
+    def test_each_copy_names_the_three_commands_and_the_github_tracker(self) -> None:
+        for host in HOSTS:
+            text = flat(body(host))
+            with self.subTest(host=host):
+                for command in ENTRY_COMMANDS:
+                    self.assertIn(command.format(root=PLUGIN_ROOT_PATHS[host]), text)
+                self.assertIn(GITHUB_ONLY, text)
+
+    def test_each_part_of_the_rules_stays_within_its_word_limit(self) -> None:
+        for heading, text in parts().items():
+            words = len(heading.split()) + len(text.split())
+            with self.subTest(part=heading, words=words):
+                self.assertLessEqual(words, PART_WORD_LIMIT)
+
+    def test_the_rules_have_the_known_parts_in_order(self) -> None:
+        self.assertEqual(list(parts()), PART_HEADINGS)
+
+    def test_one_rules_file_serves_the_three_hosts(self) -> None:
+        text = flat(rules())
+        for sentence in ANTIGRAVITY_SENTENCES:
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, text)
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", text)
+        self.assertNotIn("](../", text)
+        for old in OTHER_TRACKER_TEXT:
+            self.assertNotIn(old, text)
+
+
+class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
     def test_the_record_for_the_full_head_sha_comes_before_the_merge(self) -> None:
-        text = flat(phase_six("skills"))
+        text = flat(phase_six())
         self.assertIn("full 40-character head SHA", text)
         self.assertLess(text.index(GET_HEAD_COMMAND), text.index(POST_REVIEW_COMMAND))
         self.assertLess(text.index(POST_REVIEW_COMMAND), text.index(MERGE_COMMAND))
@@ -236,21 +321,19 @@ class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
                       "and state what changed since it.", record)
 
     def test_phase_five_records_the_head_that_it_reviewed(self) -> None:
-        for host in HOSTS:
-            with self.subTest(host=host):
-                self.assertIn("Record the head SHA that the review covers. 6. **PR",
-                              flat(automode(host)))
+        self.assertIn("Record the head SHA that the review covers. ## Phase 6: PR 6. **PR", flat(rules()))
 
     def test_every_merge_command_pins_the_head(self) -> None:
+        tails = re.findall(r"gh\s+pr\s+merge([^`]*)", rules())
+        self.assertTrue(tails)
+        for tail in tails:
+            self.assertIn("--match-head-commit <head SHA>", tail)
         for host in HOSTS:
-            tails = re.findall(r"gh\s+pr\s+merge([^`]*)", automode(host))
             with self.subTest(host=host):
-                self.assertTrue(tails)
-                for tail in tails:
-                    self.assertIn("--match-head-commit <head SHA>", tail)
+                self.assertNotIn("gh pr merge", automode(host))
 
     def test_a_new_head_needs_a_new_record_before_the_merge(self) -> None:
-        text = flat(phase_six("skills"))
+        text = flat(phase_six())
         self.assertIn("When the head changes after step 1, such as after a fix, a rebase, or a "
                       "conflict resolution, or when step 3 fails because the head changed, wait for "
                       "the required checks on the new head. Then do steps 1 and 2 again before "
@@ -260,198 +343,150 @@ class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
 
 class ReviewLoopIsBoundedTest(unittest.TestCase):
     def test_phase_five_runs_one_full_review_and_one_fix(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "5. **Review", "6. **PR")
-            for rule in REVIEW_BOUND:
-                with self.subTest(host=host, rule=rule):
-                    self.assertIn(rule, phase)
+        phase = between("5. **Review", "6. **PR")
+        for rule in REVIEW_BOUND:
+            with self.subTest(rule=rule):
+                self.assertIn(rule, phase)
 
-    def test_no_copy_runs_a_focused_check(self) -> None:
+    def test_no_text_runs_a_focused_check(self) -> None:
+        self.assertEqual(set(re.findall(r"(\S+) focused checks?", flat(rules()))), {"no"})
         for host in HOSTS:
-            words_before = re.findall(r"(\S+) focused checks?", flat(automode(host)))
             with self.subTest(host=host):
-                self.assertEqual(set(words_before), {"no"})
+                self.assertNotIn("focused check", automode(host))
 
     def test_a_fix_for_a_failing_check_gets_no_review(self) -> None:
-        for host in HOSTS:
-            paragraph = between(host, "Fix failures on the PR branch", "For a rebase")
-            with self.subTest(host=host):
-                for old in OLD_FIX_RULES:
-                    self.assertNotIn(old, flat(automode(host)))
-                self.assertIn(FIX_RULE, paragraph)
+        paragraph = between("Fix failures on the PR branch", "For a rebase")
+        for old in OLD_FIX_RULES:
+            self.assertNotIn(old, flat(rules()))
+        self.assertIn(FIX_RULE, paragraph)
 
     def test_a_rebase_reruns_only_the_version_and_changelog_checks(self) -> None:
-        for host in HOSTS:
-            paragraph = between(host, "For a rebase", "## Navigation retrospective")
-            with self.subTest(host=host):
-                self.assertIn(REBASE_RULE, paragraph)
+        self.assertIn(REBASE_RULE, between("For a rebase", "## Sub-agent briefs"))
 
     def test_the_spec_of_a_safety_check_change_fails_closed(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "2. **Spec", "3. **Tickets")
-            with self.subTest(host=host):
-                self.assertIn(SAFETY_RULE, phase)
+        self.assertIn(SAFETY_RULE, between("2. **Spec", "3. **Tickets"))
 
     def test_the_review_of_a_safety_check_change_closes_a_fail_open_rule(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "5. **Review", "6. **PR")
-            with self.subTest(host=host):
-                for rule in FAIL_OPEN_RULE:
-                    self.assertIn(rule, phase)
-                self.assertLess(phase.index("List other findings with a reason in the review record."),
-                                phase.index(FAIL_OPEN_RULE[0]))
-                self.assertLess(phase.index(FAIL_OPEN_RULE[-1]),
-                                phase.index("Close all blocking findings in one fix"))
+        phase = between("5. **Review", "6. **PR")
+        for rule in FAIL_OPEN_RULE:
+            self.assertIn(rule, phase)
+        self.assertLess(phase.index("List other findings with a reason in the review record."),
+                        phase.index(FAIL_OPEN_RULE[0]))
+        self.assertLess(phase.index(FAIL_OPEN_RULE[-1]), phase.index("Close all blocking findings in one fix"))
 
 
 class RetrospectiveRunsTheShippedCutoffScriptTest(unittest.TestCase):
     def test_steps_one_and_four_run_the_shipped_script(self) -> None:
-        for host in HOSTS:
-            steps = between(host, "## Navigation retrospective", "A leader is a session")
-            run = (f'Run `python3 "{PLUGIN_ROOT_PATHS[host]}/scripts/find_retrospective_cutoff.py"` '
-                   "from the checkout root")
-            with self.subTest(host=host):
-                self.assertIn(run, steps)
-                self.assertIn("4. When step 1 found a record, run the script again.", steps)
-                self.assertNotIn("scripts/find-retrospective-cutoff.py", steps)
-                self.assertNotIn("When the repository has", steps)
+        steps = between("### Navigation retrospective", "A leader is a session")
+        self.assertIn(f'Run `python3 "{ROOT}/scripts/find_retrospective_cutoff.py"` from the checkout root', steps)
+        self.assertIn("4. When step 1 found a record, run the script again.", steps)
+        self.assertNotIn("scripts/find-retrospective-cutoff.py", steps)
+        self.assertNotIn("When the repository has", steps)
 
 
 class ScriptsReplaceProseRulesTest(unittest.TestCase):
-    """Issue #458: each host copy runs the script that replaces a prose rule."""
+    """Issue #458: the phase rules run the script that replaces a prose rule."""
 
     def test_phase_four_runs_the_phase_gate_and_the_glossary_term_scan(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "4. **Implement", "5. **Review")
-            root = PLUGIN_ROOT_PATHS[host]
-            with self.subTest(host=host):
-                self.assertIn(f'`python3 "{root}/scripts/matt_automode.py" ticket start <N>`', phase)
-                self.assertIn(STEP_SCRIPT_GATE, phase)
-                self.assertNotIn("phase_gate.py\" --ticket", phase)
-                self.assertIn(f'`python3 "{root}/scripts/avoid_terms.py" --base <comparison commit>`',
-                              phase)
-                self.assertNotIn("search new prose", phase)
+        phase = between("4. **Implement", "5. **Review")
+        self.assertIn(f'`python3 "{ROOT}/scripts/matt_automode.py" ticket start <N>`', phase)
+        self.assertIn(STEP_SCRIPT_GATE, phase)
+        self.assertNotIn("phase_gate.py\" --ticket", phase)
+        self.assertIn(f'`python3 "{ROOT}/scripts/avoid_terms.py" --base <comparison commit>`', phase)
+        self.assertNotIn("search new prose", phase)
 
     def test_the_step_script_keeps_the_run_state(self) -> None:
         """Issue #752: the agent reads its position from status and passes phases 1-3 through the script."""
-        for host in HOSTS:
-            checks = between(host, "## Phases and completion checks", "1. **Grilling")
-            root = PLUGIN_ROOT_PATHS[host]
-            with self.subTest(host=host):
-                self.assertIn(f'`python3 "{root}/scripts/matt_automode.py"` keeps the run state', checks)
-                for rule in STEP_SCRIPT_RULES:
-                    self.assertIn(rule, checks)
+        plan = between("## Plan and decide", "## The automode hook")
+        for rule in STEP_SCRIPT_RULES:
+            self.assertIn(rule, plan)
 
     def test_the_automode_hook_guards_the_merge(self) -> None:
         """Issue #754: the agent follows a block of the hook and reports each merge check."""
-        for host in HOSTS:
-            checks = between(host, "## Phases and completion checks", "1. **Grilling")
-            record = flat(phase_six(host))
-            record = record[record.index(POST_REVIEW_COMMAND):record.index(MERGE_COMMAND)]
-            finish = flat(automode(host)).partition("## Finish")[2]
-            with self.subTest(host=host):
-                for rule in HOOK_RULES:
-                    self.assertIn(rule, checks)
-                self.assertIn(VERIFY_LINE_RULE, record)
-                self.assertIn(CHECK_REPORT, finish)
+        hook = between("## The automode hook", "## Phase 1")
+        record = flat(phase_six())
+        record = record[record.index(POST_REVIEW_COMMAND):record.index(MERGE_COMMAND)]
+        for rule in HOOK_RULES:
+            self.assertIn(rule, hook)
+        self.assertIn(VERIFY_LINE_RULE, record)
+        self.assertIn(CHECK_REPORT, flat(parts()["## Finish"]))
 
-    def test_the_copies_no_longer_hold_the_set_aside_procedure(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "4. **Implement", "5. **Review")
-            with self.subTest(host=host):
-                for step in GATE_PATCH_STEPS:
-                    self.assertNotIn(step, phase)
-                self.assertNotIn("git merge-base", phase)
+    def test_the_text_no_longer_holds_the_set_aside_procedure(self) -> None:
+        phase = between("4. **Implement", "5. **Review")
+        for step in GATE_PATCH_STEPS:
+            self.assertNotIn(step, phase)
+        self.assertNotIn("git merge-base", phase)
 
     def test_phase_seven_closes_issues_also_when_the_task_skips_repo_cleanup(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "7. **Cleanup", "8. **Retro")
-            with self.subTest(host=host):
-                self.assertIn(CLOSURE_UNDER_LEAD, phase)
+        self.assertIn(CLOSURE_UNDER_LEAD, between("7. **Cleanup", "8. **Retro"))
 
     def test_full_suites_run_through_the_suite_lock(self) -> None:
-        for host in HOSTS:
-            briefs = between(host, "## Sub-agent briefs", "## Finish")
-            root = PLUGIN_ROOT_PATHS[host]
-            with self.subTest(host=host):
-                self.assertIn(f'`python3 "{root}/scripts/run_suite.py" -- <suite command>`', briefs)
-                self.assertNotIn("Allow only one full test suite at a time", briefs)
+        briefs = between("## Sub-agent briefs", "## Finish")
+        self.assertIn(f'`python3 "{ROOT}/scripts/run_suite.py" -- <suite command>`', briefs)
+        self.assertNotIn("Allow only one full test suite at a time", briefs)
 
 
 class RetrospectiveProposesACheckFirstTest(unittest.TestCase):
     """Issue #467: a retrospective proposes a check before a prose rule and changes no tracked file."""
 
     def test_steps_propose_a_check_first_and_compare_git_status(self) -> None:
-        for host in HOSTS:
-            steps = between(host, "## Navigation retrospective", "## Sub-agent briefs")
-            with self.subTest(host=host):
-                self.assertIn("Propose a check, a script, or a test first. Propose new text in a steering "
-                              "file only when no check, script, or test can work, and give the reason in the "
-                              "issue.", steps)
-                self.assertIn("git rev-parse HEAD git diff HEAD --binary | git hash-object --stdin", steps)
-                self.assertIn("7. Run the two commands from before step 1 again. They must print the same two "
-                              "lines.", steps)
-                self.assertIn("it also states why no check, script, or test can work.", steps)
-                self.assertNotIn("Prefer a tool fix or an automated check", steps)
+        steps = between("### Navigation retrospective", "## When work changes or waits")
+        self.assertIn("Propose a check, a script, or a test first. Propose new text in a steering "
+                      "file only when no check, script, or test can work, and give the reason in the "
+                      "issue.", steps)
+        self.assertIn("git rev-parse HEAD git diff HEAD --binary | git hash-object --stdin", steps)
+        self.assertIn("7. Run the two commands from before step 1 again. They must print the same two "
+                      "lines.", steps)
+        self.assertIn("it also states why no check, script, or test can work.", steps)
+        self.assertNotIn("Prefer a tool fix or an automated check", steps)
 
 
 class PhasesThreeAndFourNameTheirStepsTest(unittest.TestCase):
     """Issues #608 and #609: phase 3 names the pin command, and phase 4 states its own steps."""
 
     def test_phase_three_makes_the_pins_with_lean_tests(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "3. **Tickets", "4. **Implement")
-            with self.subTest(host=host):
-                self.assertIn(PIN_LINK, phase)
-                self.assertIn(PIN_RULE, phase)
-                self.assertNotIn("using Python 3.9 or newer; record", phase)
+        phase = between("3. **Tickets", "4. **Implement")
+        self.assertIn(PIN_LINK, phase)
+        self.assertIn(PIN_RULE, phase)
+        self.assertNotIn("using Python 3.9 or newer; record", phase)
 
     def test_the_report_gives_the_checked_pin_record(self) -> None:
         """Issue #623: the report gives the path of a checked pin record to the next session."""
-        for host in HOSTS:
-            with self.subTest(host=host):
-                self.assertIn(PIN_REPORT, flat(automode(host)).partition("## Finish")[2])
+        self.assertIn(PIN_REPORT, flat(parts()["## Finish"]))
 
     def test_phase_four_states_the_steps_of_implement(self) -> None:
-        for host in HOSTS:
-            phase = between(host, "4. **Implement", "5. **Review")
-            with self.subTest(host=host):
-                for step in IMPLEMENT_STEPS:
-                    self.assertIn(step, phase)
-                self.assertNotIn("testing workflow", phase)
+        phase = between("4. **Implement", "5. **Review")
+        for step in IMPLEMENT_STEPS:
+            self.assertIn(step, phase)
+        self.assertNotIn("testing workflow", phase)
 
-    def test_no_copy_names_the_user_invoked_implement_skill(self) -> None:
-        for host in HOSTS:
-            text = automode(host)
-            with self.subTest(host=host):
-                for name in USER_INVOKED_IMPLEMENT:
-                    self.assertNotIn(name, text)
+    def test_no_text_names_the_user_invoked_implement_skill(self) -> None:
+        for name, text in [("rules", rules())] + [(host, automode(host)) for host in HOSTS]:
+            with self.subTest(text=name):
+                for skill in USER_INVOKED_IMPLEMENT:
+                    self.assertNotIn(skill, text)
 
 
 class PhasesTwoThreeAndEightNameTheirStepsTest(unittest.TestCase):
     """Issue #615: phases 2, 3, and 8 state their steps, as phase 4 does, and name no user-invoked skill."""
 
     def test_phases_two_three_and_eight_state_their_steps(self) -> None:
-        for host in HOSTS:
-            spec = between(host, "2. **Spec", "3. **Tickets")
-            tickets = between(host, "3. **Tickets", "4. **Implement")
-            retro = between(host, "8. **Retro", "### When work changes")
-            with self.subTest(host=host):
-                for step in SPEC_STEPS:
-                    self.assertIn(step, spec)
-                for step in TICKET_STEPS:
-                    self.assertIn(step, tickets)
-                self.assertIn(RETRO_STEP, retro)
+        spec = between("2. **Spec", "3. **Tickets")
+        tickets = between("3. **Tickets", "4. **Implement")
+        for step in SPEC_STEPS:
+            self.assertIn(step, spec)
+        for step in TICKET_STEPS:
+            self.assertIn(step, tickets)
+        self.assertIn(RETRO_STEP, between("8. **Retro", "### Navigation retrospective"))
 
     def test_every_named_matt_skill_is_model_invoked(self) -> None:
-        for host in HOSTS:
-            text = automode(host)
-            with self.subTest(host=host):
+        for name, text in [("rules", rules())] + [(host, automode(host)) for host in HOSTS]:
+            with self.subTest(text=name):
                 self.assertLessEqual(set(re.findall(r"mattpocock-skills:[\w-]+", text)), MODEL_INVOKED_SKILLS)
 
     def test_a_user_invoked_skill_is_a_blocker(self) -> None:
         for host in HOSTS:
-            section = between(host, "## Load skills as needed", "## Plan and decide")
+            section = between("## Load skills as needed", "## Run the step script", automode(host))
             with self.subTest(host=host):
                 self.assertIn("/scripts/resolve_skill.py\" ", section)
                 self.assertIn(" --model-invoked \\ mattpocock-skills:tdd mattpocock-skills:code-review "

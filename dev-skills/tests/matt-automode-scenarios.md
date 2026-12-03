@@ -17,11 +17,14 @@ and later changes from issues #302, #305, #354,
 [#708](https://github.com/aeghnnsw/cc-toolkit/issues/708).
 Apply each case to the [Claude Code skill](../skills/matt-automode/SKILL.md),
 the [Codex skill](../codex-skills/matt-automode/SKILL.md), and the
-[Antigravity skill](../antigravity-skills/matt-automode/SKILL.md).
+[Antigravity skill](../antigravity-skills/matt-automode/SKILL.md), each with
+the [phase rules](../references/matt-automode-rules.md) that the step script
+prints.
 
 For each case, identify the next permitted action, blocked work, and evidence
-needed to pass the gate. Use a fresh review context with the skill and scenario
-inputs. Keep expected results separate from the initial review prompt.
+needed to pass the gate. Use a fresh review context with the skill, the phase
+rules, and the scenario inputs. Keep expected results separate from the
+initial review prompt.
 
 To give a reviewer the inputs alone, run this command from the repository
 root. The output leaves out the task above, so state the task in the review
