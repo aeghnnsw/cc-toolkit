@@ -1,6 +1,6 @@
 ---
 name: gtd-inbox
-version: 1.5.0
+version: 1.6.0
 description: "Use when capturing thoughts or tasks into the GTD inbox, when the user's instructions ask you to add waiting items to the GTD inbox (agent captures), when the work of an agent capture is done, or when listing, counting, removing, clearing, or restoring inbox items."
 ---
 
@@ -60,14 +60,20 @@ not a deadline.
 
 ## Apply
 
-Capture immediately without a confirmation step. Use a distinct item UUID
-for each occurrence. Keep its request and item UUIDs for recovery through
-the cloud contract.
+Each write takes two calls, as the cloud contract says: the `prepare`
+command of the renderer with a new private request file and the
+operations, then the connected SQL tool call with the arguments that it
+prints. Never write a UUID by hand.
+
+Capture immediately without a confirmation step. Give each occurrence its
+own `create` with its own `new:<label>` placeholder, such as `new:1`. Keep
+the request file for recovery through the cloud contract.
 
 Remove or clear with authorized soft-delete batches under the cloud
-contract. Select only the record UUIDs gathered above. Captures added after that selection must
-survive. Restore only the selected records in an explicit restore batch.
-List and count requests perform no writes.
+contract: one `delete` of each selected UUID at its current revision.
+Select only the record UUIDs gathered above. Captures added after that
+selection must survive. Restore only the selected records in an explicit
+restore batch. List and count requests perform no writes.
 
 Use the cloud receipt and readback procedure before reporting success.
 Resolve uncertain outcomes through that procedure before another write.
@@ -126,10 +132,11 @@ and `notes`. The other fields keep their defaults, because a proposal is
 not a commitment.
 
 Before you save, read the complete pending inbox and the open actions.
-Save the agent captures of one turn together, without a confirmation step.
-Split them into batches only at the cloud contract's batch limit. Make no
-other GTD change: for an agent capture, an agent never changes, completes,
-or restores a record, it deletes a record only as
+Save the agent captures of one turn together, without a confirmation step:
+one `prepare` call with one `create` for each capture, then one SQL tool
+call. Split them into batches only at the cloud contract's batch limit.
+Make no other GTD change: for an agent capture, an agent never changes,
+completes, or restores a record, it deletes a record only as
 [Done agent captures](#done-agent-captures) allows, and it never starts
 `gtd-setup`.
 
@@ -153,9 +160,10 @@ sure that all of it is done. A subagent or a child task deletes no done
 agent capture; see the rule at the start of this skill.
 
 Delete only a pending inbox item with a `Source` line and `Proposed` lines
-in its notes. Use a soft delete of its UUID at its current revision under
-the cloud contract, and change no other record. Use the cloud receipt and
-readback procedure before you report the deletion.
+in its notes. Use a soft delete under the cloud contract: one `prepare`
+call with a `delete` of its UUID at its current revision, then one SQL tool
+call. Change no other record. Use the cloud receipt and readback procedure
+before you report the deletion.
 
 ## Report
 
