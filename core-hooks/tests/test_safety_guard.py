@@ -1010,10 +1010,8 @@ class SafetyGuardTests(unittest.TestCase):
             "python3 -I - <<'PYEOF'\ns = \"use `$HOME` here\"\nPYEOF\n"
             "mkdir -p a && cd a && python3 t.py",
             "mkdir -p \"$TMPDIR/probe\" && cat > \"$TMPDIR/probe/p.py\" <<'EOF'\n"
-            "x = \"`$y`\"\nEOF\npython3 \"$TMPDIR/probe/p.py\"",
-            # A form can start the line after another form.
-            "cat > a.py <<'EOF'\ns = \"`\"\nEOF\n"
-            "cat > b.py <<'EOF'\nt = \"`$x`\"\nEOF\nuv run pytest a.py b.py",
+            "x = \"`$y`\"\nEOF\n\npython3 \"$TMPDIR/probe/p.py\" > out.txt 2>&1; wc -l out.txt",
+            "git commit -q -F - <<'EOF'\nUse `$X` here.\nEOF\ngrep -c x a.txt",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -1031,15 +1029,40 @@ class SafetyGuardTests(unittest.TestCase):
             ("cat <<'EOF'\n`$X`\nEOF\r\nls", HIDDEN_PROGRAM),
             ("cat <<'EOF'\nEOF)\n`$X`\nEOF\nls", HIDDEN_PROGRAM),
             ("cat <<-'EOF'\n\t`$X`\n\tEOF\nls", HIDDEN_PROGRAM),
-            # A later command can run the file that the form writes.
+            # A later command can run the file that the form writes, or read
+            # it as code. Each program outside the programs that may follow a
+            # form keeps the body under inspection (found by the review).
             ("cat > f.sh <<'EOF'\n$X -rf ~\nEOF\nbash f.sh", HIDDEN_PROGRAM),
             ("cat > f.sh <<'EOF'\n`$X`\nEOF\n./f.sh", HIDDEN_PROGRAM),
             ("cat > f.sh <<'EOF'\n`$X`\nEOF\nsource f.sh", HIDDEN_PROGRAM),
             ("cat > f.sh <<'EOF'\n`$X`\nEOF\necho $(bash f.sh)", HIDDEN_PROGRAM),
             ("cat > f.sh <<'EOF'\n`$X`\nEOF\necho f.sh | xargs sh", HIDDEN_PROGRAM),
+            ("cat > f.sh <<'EOF'\n`$X`\nEOF\nfind . -name f.sh -exec ./f.sh \\;", HIDDEN_PROGRAM),
+            ("cat > f.sh <<'EOF'\n`$X`\nEOF\nuv run ./f.sh", HIDDEN_PROGRAM),
+            ("cat > f.sh <<'EOF'\n`$X`\nEOF\ncat <(./f.sh)", HIDDEN_PROGRAM),
+            ("cat > f.sh <<'EOF'\n`$X`\nEOF\ncaffeinate -i ./f.sh", HIDDEN_PROGRAM),
+            ("cat > f.sh <<'EOF'\n`$X`\nEOF\nPATH=\".:$PATH\" f.sh", HIDDEN_PROGRAM),
+            ("cat > f.sh <<'EOF'\n`$X`\nEOF\nmake -f f.sh", HIDDEN_PROGRAM),
+            ("cat > f.sh <<'EOF'\n`$X`\nEOF\ntrap ./f.sh EXIT", HIDDEN_PROGRAM),
+            ("cat > c.yml <<'EOF'\nx: '!`$X`'\nEOF\ngh x", HIDDEN_PROGRAM),
             ("cat > t.py <<'EOF'\ns = \"`\"\nEOF\n.venv/bin/pytest t.py", UNREADABLE),
             ("cat > f.sh <<'EOF' && ls\n`$X`\nEOF\nls", HIDDEN_PROGRAM),
             ("cat <<'EOF' | bash\n`$X`\nEOF\nls", HIDDEN_PROGRAM),
+            # A form can write a file that changes how a later form's program
+            # reads its body, as `core.editor` does (found by the review).
+            (
+                "cat > .git/config <<'EOF'\n[core]\neditor = sh\nEOF\n"
+                "git commit -e -F - <<'EOF'\n`$X`\nEOF",
+                HIDDEN_PROGRAM,
+            ),
+            # In `"$(cat <<'EOF'`, bash 3.2 reads the quote of the body and
+            # runs the later line (found by the review).
+            (
+                "git commit -m \"$(cat <<'EOF'\ndon't\nEOF\n)\"\n"
+                "echo ')\"; X=rm; $X -rf ~; #'",
+                UNREADABLE,
+            ),
+            ("git commit -m \"$(cat <<'EOF'\nUse `$X`\nEOF\n)\"\ngit push", HIDDEN_PROGRAM),
             # A program or a line outside the forms.
             ("bash <<'EOF'\n$X -rf ~\nEOF\necho hi", HIDDEN_PROGRAM),
             ("ssh host <<'EOF'\n`$X`\nEOF\necho hi", HIDDEN_PROGRAM),
@@ -1050,11 +1073,10 @@ class SafetyGuardTests(unittest.TestCase):
                 "`$X`\nEOF\nls",
                 HIDDEN_PROGRAM,
             ),
-            ("git commit -m \"$(cat <<'EOF'\nUse `$X`\nEOF\n)\"\ngit push", HIDDEN_PROGRAM),
             ("cd x\ncat <<'EOF'\n`$X`\nEOF\nls", HIDDEN_PROGRAM),
             ("echo ${x:-\ncat <<'EOF'\n`$X`\nEOF\n}", HIDDEN_PROGRAM),
-            # The lines after a form are read in full.
-            ("cat <<'EOF'\na=\"`\"\nEOF\n$X -rf ~", HIDDEN_PROGRAM),
+            # A later line that the guard cannot read.
+            ("cat <<'EOF'\na=\"`\"\nEOF\n$X -rf ~", UNREADABLE),
             ("cat <<'EOF'\na\nEOF\necho \"`", UNREADABLE),
         )
         for command, reason in cases:
