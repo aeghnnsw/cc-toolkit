@@ -33,7 +33,7 @@ REPO = "o/r"
 LABEL = "ready-for-agent"
 TICKET_BODY = ("## Parent\n\n#10\n\n## What to build\n\nA thing.\n\n## Acceptance criteria\n\n"
                "- [ ] It works.\n\n## Blocked by\n\nNone (can start immediately)\n")
-RESEARCH = ("# Research\n\nStatus words: verified, assumed, pending, unresolved.\n\n"
+RESEARCH = ("# Research\n\nOne section for each question.\n\n"
             "## Q1\n\n- Finding: yes.\n- Status: verified.\n\n## Q2\n\n**Status:** assumed\n")
 
 
@@ -101,6 +101,8 @@ class MattAutomodeStateTests(unittest.TestCase):
         """Run a command that the script refuses, and return its reason."""
         result = self.run_script(*args, cwd=cwd, code=1)
         self.assertTrue(result.stderr.startswith("matt_automode: "), result.stderr)
+        self.assertTrue(result.stderr.splitlines()[-1].startswith("Next: "), result.stderr)
+        self.assertIn(COMMAND, result.stderr.splitlines()[-1])
         return result.stderr
 
     def lines(self, result: subprocess.CompletedProcess[str], prefix: str) -> list[str]:
@@ -160,7 +162,7 @@ class MattAutomodeStateTests(unittest.TestCase):
 
         self.assertIn("is not a file", self.refused("pass", "grilling", "--evidence", str(missing)))
         self.research("# Notes\n\nGrilling is done.\n")
-        self.assertIn("has no section status line", self.refused("pass", "grilling", "--evidence", str(missing)))
+        self.assertIn("it has no question section", self.refused("pass", "grilling", "--evidence", str(missing)))
         self.research(RESEARCH + "\n## Q3\n\n- Status: pending\n\n## Q4\n\n- Status: decided\n")
         reason = self.refused("pass", "grilling", "--evidence", str(missing))
         self.assertIn("line 16 has the status pending", reason)
@@ -172,9 +174,33 @@ class MattAutomodeStateTests(unittest.TestCase):
 
         record = self.state()["phases"]["grilling"]
         self.assertEqual((record["kind"], record["evidence"]), ("attested", "01_research.md"))
-        self.assertIn("Passed phase 1 grilling: 2 section statuses, each verified or assumed.", result.stdout)
+        self.assertIn("Passed phase 1 grilling: 2 sections and 2 statuses, each verified or assumed.",
+                      result.stdout)
         self.assertEqual(self.lines(result, "Current:"), ["Current: phase 2 spec"])
         self.assertIn("already passed", self.refused("pass", "grilling", "--evidence", str(missing)))
+
+    def test_pass_grilling_refuses_each_status_that_it_cannot_read(self):
+        """The accept rule: a line that names a status has the one form "Status: <word>", outside code."""
+        self.run_script("init", "demo")
+        cases = {
+            "Status words: verified, pending.\n": "line 13 names a status in a form that the script cannot read",
+            "| Q3 | Status | pending |\n": "line 13 names a status in a form",
+            "- Status - unresolved\n": "line 13 names a status in a form",
+            "Status:pending\n": "line 13 names a status in a form",
+            "- Status: verified (code); the split is pending.\n": "line 13 names pending after its status",
+            "1. Status: unresolved\n": "line 13 has the status unresolved",
+            "```\n- Status: verified\n```\n": "line 14 names a status inside a code block",
+            "<!-- Status: verified -->\n": "line 13 names a status in a form",
+            "## Q3\n\n- Finding: open.\n": "the section at line 13 (## Q3) has no status line",
+            "## Status\n": "line 13 names a status in a heading",
+        }
+        for tail, problem in cases.items():
+            with self.subTest(tail=tail):
+                path = self.research(RESEARCH + tail)
+                self.assertIn(problem, self.refused("pass", "grilling", "--evidence", str(path)))
+        self.assertNotIn("grilling", self.state()["phases"])
+        path = self.research(RESEARCH + "## Q3\n\n### Q3a\n\n- STATUS: Verified, from the tests.\n")
+        self.assertIn("4 sections and 3 statuses", self.run_script("pass", "grilling", "--evidence", str(path)).stdout)
 
     def test_pass_spec_needs_grilling_and_an_open_labeled_issue(self):
         self.run_script("init", "demo")
@@ -301,6 +327,18 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertEqual(self.lines(self.run_script("status"), "Next:"),
                          [f"Next: Do phases 7 and 8 as the skill says, then run: {COMMAND} finish"])
 
+    def test_status_reads_the_spec_from_github_at_each_call(self):
+        self.through_tickets()
+        self.assertIn("Phase 2 spec: passed at ", self.run_script("status").stdout)
+        self.assertIn("(attested; #10; GitHub: open, ready-for-agent label)", self.run_script("status").stdout)
+        self.issues[10] = issue(10, state="CLOSED", labels=())
+        self.github()
+
+        result = self.run_script("status")
+
+        self.assertIn("(attested; #10; GitHub: closed, no ready-for-agent label)", result.stdout)
+        self.assertIn("Ticket #10: planned; GitHub: closed, no merged PR", result.stdout)
+
     def test_status_cannot_decide_without_github(self):
         self.through_tickets()
         self.github({"fail": "gh: network down"})
@@ -314,6 +352,11 @@ class MattAutomodeStateTests(unittest.TestCase):
             "Next: cannot decide, because GitHub cannot be read: gh api graphql failed: gh: network down. "
             f"Fix gh, then run: {COMMAND} status"])
         self.assertIn("cannot decide", self.refused("pass", "tickets"))
+        self.github({"graphql": {"nameWithOwner": REPO, "issues": {"10": {"number": 10}}}})
+        result = self.run_script("status")
+        self.assertIn("GitHub: cannot read (gh gave an answer without the field 'closedByPullRequestsReferences')",
+                      result.stdout)
+        self.assertIn("Next: cannot decide", result.stdout)
 
     def test_ticket_start_checks_the_named_worktree(self):
         self.through_tickets()
@@ -324,6 +367,8 @@ class MattAutomodeStateTests(unittest.TestCase):
         result = self.run_script("ticket", "start", "10", "--worktree", str(tree), code=1)
 
         self.assertIn("FAIL worktree: tracked files differ from HEAD: a.py", result.stdout)
+        self.assertIn("is not a folder", self.refused("ticket", "start", "10", "--worktree", str(self.tmp / "none")))
+        self.assertIn("is not a folder", self.refused("ticket", "start", "10", "--worktree", str(self.tmp / "gh.json")))
         other = self.tmp / "other"
         self.git("init", "-q", str(other), cwd=self.tmp)
         self.assertIn("is not a worktree of the repository",
@@ -331,6 +376,27 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.git("checkout", "--", "a.py", cwd=tree)
         self.run_script("ticket", "start", "10", "--worktree", str(tree))
         self.assertEqual(self.state()["tickets"][0]["worktree"], str(tree.resolve()))
+
+    def test_init_at_the_same_time_leaves_one_open_run(self):
+        runs = [subprocess.Popen([sys.executable, str(SCRIPT), "init", f"run-{n}"], cwd=self.repo, env=self.env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for n in range(6)]
+        codes = sorted(run.wait(timeout=60) for run in runs)
+        for run in runs:
+            run.stdout.close()
+            run.stderr.close()
+
+        self.assertEqual(codes, [0, 1, 1, 1, 1, 1])
+        self.assertEqual(len(list((self.repo / ".scratch").glob("*/automode.json"))), 1)
+
+    def test_a_second_open_run_or_an_unknown_schema_is_refused(self):
+        self.run_script("init", "demo")
+        state = self.state()
+        other = self.repo / ".scratch" / "copy"
+        other.mkdir()
+        (other / "automode.json").write_text(json.dumps(state))
+        self.assertIn("more than one open run", self.refused("status"))
+        (other / "automode.json").write_text(json.dumps({**state, "schema": True}))
+        self.assertIn("unknown run state schema", self.refused("status"))
 
     def test_finish_closes_the_run_after_phase_three(self):
         self.run_script("init", "demo")

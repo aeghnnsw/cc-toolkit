@@ -65,8 +65,8 @@ session started: `init <slug>` once, and `status` first, after each context
 summary, and when the next action is unclear. Do what the `Next:` line of
 `status` says. Phases 1–3 pass only through its `pass` command, which records
 your statement that the phase is complete and checks the structure of the
-evidence. Record the completion evidence of the other phases, and of each
-phase with another tracker, in the planning files.
+evidence. Record the completion evidence and next action of the other
+phases, and of each phase with another tracker, in the planning files.
 Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
 Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.

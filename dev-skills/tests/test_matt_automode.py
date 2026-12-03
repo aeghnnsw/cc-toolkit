@@ -147,6 +147,8 @@ STEP_SCRIPT_RULES = (
     "Do what the `Next:` line of `status` says.",
     "Phases 1–3 pass only through its `pass` command, which records your statement that the phase is "
     "complete and checks the structure of the evidence.",
+    "Record the completion evidence and next action of the other phases, and of each phase with another "
+    "tracker, in the planning files.",
 )
 STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktree. On exit status 1, do not "
                     "start. It refuses while phases 1–3 have no record, and it runs the checks of "

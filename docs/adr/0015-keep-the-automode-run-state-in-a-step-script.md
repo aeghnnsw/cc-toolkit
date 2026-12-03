@@ -74,9 +74,10 @@ Decisions:
 ## Consequences
 
 - The run state is lost when its worktree is removed before `finish`.
-- `status` and the `pass` and `ticket start` commands need `gh`. Without it,
-  a check that reads GitHub cannot decide, and the command refuses; `status`
-  still prints the stored records.
+- `pass spec`, `pass tickets`, and `ticket start` read GitHub, and `status`
+  reads it once the spec has a record. Without `gh`, a check that reads
+  GitHub cannot decide, and the command refuses; `status` still prints the
+  stored records, and its `Next:` line says that it cannot decide.
 - The gates stop a mistaken agent, not a hostile one. With no hook, an agent
   that does not run the script meets no gate, as with `phase_gate.py`
   before.
