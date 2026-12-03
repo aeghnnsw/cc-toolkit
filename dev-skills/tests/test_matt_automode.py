@@ -132,11 +132,11 @@ GATE_PATCH_STEPS = (
     "Each `FAIL` line names the missing issue, the blocker without a merged PR, the tracked files that "
     "differ from `HEAD`, the commits that the default branch of `origin` lacks, or the reason that the "
     "script cannot decide.",
-    "When the `worktree` or `commits` line fails, run `git merge-base HEAD <ref>`, where `<ref>` is the ref "
-    "that the `commits` line names, and save `git diff --binary <merge base>` as a patch in the planning "
-    "folder. Then run `git reset --hard <ref>`, run the gate again, and after it passes, run "
-    "`git apply --3way <patch>`. Name the order failure in the report, unless the patch holds only the "
-    "glossary and ADR records of phases 1 and 2.",
+    "When the `worktree` or `commits` line fails, run `git fetch origin` and `git merge-base HEAD <ref>`, "
+    "where `<ref>` is the ref that the `commits` line names. Save `git diff --binary <merge-base>` as a "
+    "patch in the planning folder. Then run `git reset --hard <ref>`, run the gate again, and after it "
+    "passes, run `git apply --3way <patch>`. Name the ordering failure in the report, unless the patch adds "
+    "only the glossary and ADR records of phases 1 and 2, or changes that `<ref>` already holds.",
 )
 # Under a lead, the parent spec of a merged ticket stayed open until the close-out of the batch.
 CLOSURE_UNDER_LEAD = ('When the task says "Do not run repo-cleanup", skip only its Git cleanup, and do the '

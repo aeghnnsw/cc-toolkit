@@ -17,8 +17,11 @@ work tree of the current folder with `git`, and makes these checks:
    merged pull request that closes it. A line such as
    "None (can start immediately)" names no blocker.
 4. Worktree: no tracked file differs from HEAD, as
-   `git status --porcelain --untracked-files=no` lists them. Untracked and
-   ignored files, such as the planning folder, do not count.
+   `git status --porcelain --untracked-files=no --ignore-submodules=none`
+   lists them. A tracked file that an assume-unchanged or skip-worktree flag
+   hides from git status differs when its content differs from the index, or
+   when it is missing and has no skip-worktree flag. Untracked and ignored
+   files, such as the planning folder, do not count.
 5. Commits: HEAD has no commit that the default branch of origin lacks. The
    default branch is the branch that refs/remotes/origin/HEAD names.
 
@@ -27,8 +30,9 @@ when gh fails.
 
 A body section references an issue as "#123", or as
 "https://github.com/OWNER/REPO/issues/123" of the current repository. A
-reference to another repository, or a line that the script cannot read as an
-issue reference, fails the check.
+complete HTML comment, "<!-- ... -->", is not part of a line. A reference to
+another repository, or a line that the script cannot read as an issue
+reference, fails the check.
 
 The script prints one line for each check, "PASS ..." or "FAIL ...", and then
 a summary line.
@@ -41,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -68,6 +73,7 @@ TICKET = """query($owner: String!, $name: String!, $number: Int!) {
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.*?)[\s#]*$")
 BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
 NONE = re.compile(r"^[*_`\s]*none\b", re.IGNORECASE)
+COMMENT = re.compile(r"<!--.*?-->")
 REFERENCE = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/(\d+)\b"
                        r"|(?<![\w/#])(?:([\w.-]+/[\w.-]+))?#(\d+)\b")
 
@@ -102,11 +108,11 @@ def graphql(query: str, *fields: str) -> dict:
     return repository
 
 
-def git(*args: str) -> str:
-    """Return the output of a read-only git command in the current folder."""
+def git(*args: str, cwd: str | None = None) -> str:
+    """Return the output of a read-only git command in the current folder, or in cwd."""
     try:
         result = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True,
-                                text=True)
+                                text=True, cwd=cwd)
     except FileNotFoundError:
         raise CannotDecide("git is not installed") from None
     if result.returncode:
@@ -115,9 +121,37 @@ def git(*args: str) -> str:
     return result.stdout
 
 
+def flagged_paths() -> list[str]:
+    """Return each tracked path that a flag hides from git status, and that differs from the index.
+
+    An assume-unchanged or skip-worktree flag hides a changed file from git
+    status. A missing file with a skip-worktree flag is outside a sparse
+    checkout, so it does not count. A flagged submodule always counts.
+    """
+    root = git("rev-parse", "--show-toplevel").strip()
+    flagged = {}
+    for entry in git("ls-files", "-v", "-s", "-z", "--full-name", cwd=root).split("\0"):
+        tag, _, rest = entry.partition(" ")
+        if entry and (tag == "S" or tag.islower()):
+            fields, _, path = rest.partition("\t")
+            mode, index_object = fields.split()[:2]
+            flagged[path] = (tag, mode, index_object)
+    paths, files = [], []
+    for path, (tag, mode, _) in flagged.items():
+        present = os.path.lexists(os.path.join(root, path))
+        if mode == "160000" or not present and tag != "S":
+            paths.append(path)
+        elif present:
+            files.append(path)
+    hashes = git("hash-object", "--", *files, cwd=root).split() if files else []
+    return paths + [path for path, value in zip(files, hashes) if value != flagged[path][2]]
+
+
 def changed_paths() -> list[str]:
     """Return each tracked path that differs from HEAD, in the index or the work tree."""
-    entries, paths = iter(git("status", "--porcelain", "-z", "--untracked-files=no").split("\0")), set()
+    entries = iter(git("status", "--porcelain", "-z", "--untracked-files=no",
+                       "--ignore-submodules=none").split("\0"))
+    paths = set(flagged_paths())
     for entry in entries:
         if entry:
             paths.add(entry[3:])
@@ -128,17 +162,23 @@ def changed_paths() -> list[str]:
     return sorted(paths - {""})
 
 
+# What `git symbolic-ref --quiet` gives when the ref is not a symbolic ref, or does not exist.
+NOT_SYMBOLIC = "git symbolic-ref failed: exit 1"
+
+
 def default_ref() -> str:
     """Return the remote-tracking ref of the default branch of origin, such as origin/master."""
     try:
         head = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").strip()
-    except CannotDecide:
+    except CannotDecide as error:
+        if str(error) != NOT_SYMBOLIC:
+            raise
         raise CannotDecide("refs/remotes/origin/HEAD is not set. "
                            "Run `git remote set-head origin --auto`.") from None
     return head[len("refs/remotes/"):] if head.startswith("refs/remotes/") else head
 
 
-def worktree(results: list[bool]) -> None:
+def git_checks(results: list[bool]) -> None:
     """Add the results of the Git checks: changed tracked files, and commits ahead of origin."""
     try:
         paths = changed_paths()
@@ -174,10 +214,11 @@ def references(lines: list[str], repo: str) -> tuple[list[int], list[str]]:
     """Return the issue numbers that the lines reference, and the problems."""
     numbers, problems = [], []
     for line in lines:
-        text = BULLET.sub("", line).strip()
-        if not text or text.startswith("<!--"):
+        text = COMMENT.sub(" ", BULLET.sub("", line)).strip()
+        if not text:
             continue
-        found = list(REFERENCE.finditer(text))
+        # A part of an HTML comment that spans lines can hide a reference.
+        found = [] if "<!--" in text or "-->" in text else list(REFERENCE.finditer(text))
         if not found and not NONE.match(text):
             problems.append(f"cannot read an issue reference in {text!r}")
         for match in found:
@@ -190,6 +231,14 @@ def references(lines: list[str], repo: str) -> tuple[list[int], list[str]]:
             else:
                 numbers.append(int(url_number or short_number))
     return list(dict.fromkeys(numbers)), problems
+
+
+def section_parent(body: str, repo: str) -> tuple[int | None, list[str]]:
+    """Return the issue that the "## Parent" section of a body references, and the problems."""
+    numbers, problems = references(section(body, "Parent"), repo)
+    if len(numbers) > 1:
+        problems.append("names more than one issue: " + ", ".join(f"#{n}" for n in numbers))
+    return (numbers[0] if numbers and not problems else None), problems
 
 
 def issues_query(numbers: list[int]) -> str:
@@ -216,12 +265,7 @@ def gate(ticket: int, results: list[bool]) -> None:
 
     parent, body_parent, parent_problems = issue["parent"], None, []
     if not parent:
-        numbers, parent_problems = references(section(body, "Parent"), repo)
-        if len(numbers) > 1:
-            parent_problems.append("names more than one issue: "
-                                   + ", ".join(f"#{n}" for n in numbers))
-        elif numbers and not parent_problems:
-            body_parent = numbers[0]
+        body_parent, parent_problems = section_parent(body, repo)
 
     native, blocker_problems = {}, []
     blocked = issue["blockedBy"]
@@ -291,7 +335,7 @@ def main() -> None:
         gate(ticket, results)
     except CannotDecide as error:
         check(results, False, f"cannot decide: {error}")
-    worktree(results)
+    git_checks(results)
     failed = results.count(False)
     if failed:
         print(f"FAIL: do not start coding ticket #{ticket}; "

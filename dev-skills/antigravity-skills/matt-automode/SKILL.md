@@ -117,12 +117,13 @@ Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
    without a merged PR, the tracked files that differ from `HEAD`, the
    commits that the default branch of `origin` lacks, or the reason that the
    script cannot decide. When the `worktree` or `commits` line fails, run
-   `git merge-base HEAD <ref>`, where `<ref>` is the ref that the `commits`
-   line names, and save `git diff --binary <merge base>` as a patch in the
-   planning folder. Then run `git reset --hard <ref>`, run the gate again,
-   and after it passes, run `git apply --3way <patch>`. Name the order
-   failure in the report, unless the patch holds only the glossary and ADR
-   records of phases 1 and 2. Use
+   `git fetch origin` and `git merge-base HEAD <ref>`, where `<ref>` is the
+   ref that the `commits` line names. Save `git diff --binary <merge-base>`
+   as a patch in the planning folder. Then run `git reset --hard <ref>`, run
+   the gate again, and after it passes, run `git apply --3way <patch>`. Name
+   the ordering failure in the report, unless the patch adds only the
+   glossary and ADR records of phases 1 and 2, or changes that `<ref>`
+   already holds. Use
    `mattpocock-skills:tdd` at the test seams of the spec. When the repository
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run

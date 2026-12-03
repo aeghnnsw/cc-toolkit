@@ -15,8 +15,10 @@ as phase_gate.py reads it. Each output line has three tab-separated fields:
 
 The exit status is 0 when every closing issue and parent is closed, 1 when one
 is still open, and 2 when the check cannot run: gh fails, a PR is not merged,
-or a "## Parent" section names no single issue of the same repository. The
-script runs only read commands.
+or the script cannot read a "## Parent" section. It cannot read a section that
+references another repository, a pull request, or more than one issue, or that
+has a line that is not an issue reference or "None". The script runs only read
+commands.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import subprocess
 import sys
 from typing import NoReturn
 
-from phase_gate import references, section
+from phase_gate import section_parent
 
 ISSUE_URL = re.compile(r"(https://github\.com/([\w.-]+/[\w.-]+))/issues/\d+")
 
@@ -60,16 +62,14 @@ def parent_of(issue: dict) -> dict | None:
         return issue["parent"]
     url = issue.get("url") or ""
     match = ISSUE_URL.fullmatch(url)
-    if not match:
-        fail(f"cannot read the repository of issue {url!r}")
-    numbers, problems = references(section(issue.get("body") or "", "Parent"), match.group(2))
-    if len(numbers) > 1:
-        problems.append("names more than one issue: " + ", ".join(f"#{n}" for n in numbers))
+    number, problems = section_parent(issue.get("body") or "", match.group(2) if match else "")
     if problems:
         fail(f"cannot read the ## Parent section of {url}: {'; '.join(problems)}")
-    if not numbers:
+    if number is None:
         return None
-    return gh("issue", "view", f"{match.group(1)}/issues/{numbers[0]}", "--json", "state,url")
+    if not match:
+        fail(f"cannot read the repository of issue {url!r}")
+    return gh("issue", "view", f"{match.group(1)}/issues/{number}", "--json", "state,url")
 
 
 def main() -> None:
@@ -77,7 +77,7 @@ def main() -> None:
     parser.add_argument("prs", nargs="+", metavar="pr", help="a PR number, URL, or branch")
     args = parser.parse_args()
 
-    found_open, parents = False, set()
+    found_open, parent_urls = False, set()
     for arg in args.prs:
         pr = gh("pr", "view", arg, "--json", "number,state,url,closingIssuesReferences")
         url = pr.get("url", arg)
@@ -93,8 +93,8 @@ def main() -> None:
             found_open = found_open or state != "CLOSED"
             print(f"{state}\t{issue.get('url')}\tmerged PR {url}", flush=True)
             parent = parent_of(issue)
-            if parent and parent.get("url") not in parents:
-                parents.add(parent.get("url"))
+            if parent and parent.get("url") not in parent_urls:
+                parent_urls.add(parent.get("url"))
                 found_open = found_open or parent.get("state") != "CLOSED"
                 print(f"{parent.get('state')}\t{parent.get('url')}\tparent of {issue.get('url')}",
                       flush=True)

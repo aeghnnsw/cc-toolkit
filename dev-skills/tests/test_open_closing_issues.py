@@ -101,13 +101,17 @@ class OpenClosingIssuesTests(unittest.TestCase):
 
     def test_lists_the_native_or_section_parent_of_each_closing_issue(self):
         # Under a lead, the parent spec of a merged ticket stayed open, and the script printed only the ticket.
-        ticket = "## Parent\n\n#91 (the spec)\n\n## What to build\n\nA thing.\n"
+        ticket = "## Parent\n\n<!-- the spec --> #91\n\n## What to build\n\nA thing.\n"
         self.data["pr_view"]["74"] = pr(74, closes=(84, 85, 86))
+        # A closing issue outside github.com with no ## Parent section has no parent line.
+        other = "https://ghe.example.com/o/r/issues/1"
+        self.data["pr_view"]["74"]["closingIssuesReferences"].append({"number": 1, "url": other})
         self.data["issues"].update([
             issue(84, "CLOSED", "COMPLETED", parent=90),
             issue(85, "CLOSED", "COMPLETED", body=ticket.replace("#91", "#90"), parent=None),
             issue(86, "CLOSED", "COMPLETED", body=ticket),
             issue(90, "OPEN"), issue(91, "CLOSED", "COMPLETED"),
+            (other, {"number": 1, "state": "CLOSED", "url": other, "body": "", "parent": None}),
         ])
 
         result = self.run_script("74")
@@ -119,6 +123,7 @@ class OpenClosingIssuesTests(unittest.TestCase):
             f"CLOSED\t{REPO_URL}/issues/85\tmerged PR {REPO_URL}/pull/74",
             f"CLOSED\t{REPO_URL}/issues/86\tmerged PR {REPO_URL}/pull/74",
             f"CLOSED\t{REPO_URL}/issues/91\tparent of {REPO_URL}/issues/86",
+            f"CLOSED\t{other}\tmerged PR {REPO_URL}/pull/74",
         ])
 
     def test_passes_when_the_parent_is_closed_and_skips_a_none_section(self):
@@ -138,7 +143,8 @@ class OpenClosingIssuesTests(unittest.TestCase):
         ])
 
     def test_cannot_check_a_parent_section_that_it_cannot_read(self):
-        for parent in ("x/y#90", "The spec issue", "#90 and #91", f"{REPO_URL}/pull/90"):
+        for parent in ("x/y#90", "The spec issue", "#90 and #91", f"{REPO_URL}/pull/90",
+                       "<!-- the spec is #90"):
             with self.subTest(parent=parent):
                 self.data["pr_view"]["74"] = pr(74, closes=(84,))
                 self.data["issues"].update([

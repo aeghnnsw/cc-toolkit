@@ -22,6 +22,10 @@ SCRIPT = TESTS.parent / "scripts" / "phase_gate.py"
 REPO = "o/r"
 CLEAN = ["PASS worktree: no tracked file differs from HEAD",
          "PASS commits: HEAD has no commit that origin/master lacks"]
+# The gh check lines of ticket 12 with the native parent 10 and no blockers.
+READY = ["PASS ticket: issue #12 exists in o/r",
+         "PASS spec: native parent issue #10 exists",
+         "PASS blockers: ticket #12 has no blockers"]
 
 
 def issue(number: int, body: str = "", parent: int | None = None,
@@ -185,12 +189,6 @@ class PhaseGateTests(unittest.TestCase):
             "FAIL: do not start coding ticket #12; 1 of 3 checks failed",
         ])
 
-    def ready(self) -> list[str]:
-        """Return the gh check lines of a ticket that can start."""
-        return ["PASS ticket: issue #12 exists in o/r",
-                "PASS spec: native parent issue #10 exists",
-                "PASS blockers: ticket #12 has no blockers"]
-
     def test_fails_when_a_tracked_file_differs_from_head(self):
         # A worker edited code before its spec and ticket existed, and the gate passed.
         self.write("a.py", "a = 2\n")
@@ -201,10 +199,75 @@ class PhaseGateTests(unittest.TestCase):
         result = self.gate(issue(12, parent=10))
 
         self.assert_gate(result, 1, [
-            *self.ready(),
+            *READY,
             "FAIL worktree: tracked files differ from HEAD: .gitignore, a.py, b.py, ignore.txt",
             "PASS commits: HEAD has no commit that origin/master lacks",
             "FAIL: do not start coding ticket #12; 1 of 5 checks failed",
+        ])
+
+    def test_fails_when_a_flag_hides_a_changed_file_from_git_status(self):
+        # An assume-unchanged or skip-worktree flag, or a submodule ignore setting, hides a change from
+        # plain git status.
+        self.write("b.py", "b = 1\n")
+        self.write("c.py", "c = 1\n")
+        self.write("d.py", "d = 1\n")
+        self.git("add", "b.py", "c.py", "d.py")
+        self.git("commit", "-q", "-m", "more")
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+        self.git("update-index", "--assume-unchanged", "a.py")
+        self.git("update-index", "--skip-worktree", "b.py", "c.py", "d.py")
+        self.write("a.py", "a = 2\n")
+        self.write("b.py", "b = 2\n")
+        (self.repo / "c.py").unlink()
+
+        result = self.gate(issue(12, parent=10))
+
+        # c.py is missing with a skip-worktree flag, as outside a sparse checkout; d.py is unchanged.
+        self.assert_gate(result, 1, [
+            *READY,
+            "FAIL worktree: tracked files differ from HEAD: a.py, b.py",
+            "PASS commits: HEAD has no commit that origin/master lacks",
+            "FAIL: do not start coding ticket #12; 1 of 5 checks failed",
+        ])
+
+    def test_fails_when_a_submodule_that_git_status_ignores_changed(self):
+        sub = self.tmp / "sub"
+        self.git("init", "-q", "-b", "master", str(sub), cwd=self.tmp)
+        (sub / "s.txt").write_text("s\n")
+        self.git("add", "s.txt", cwd=sub)
+        self.git("commit", "-q", "-m", "s", cwd=sub)
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+        self.git("config", "-f", ".gitmodules", "submodule.sub.ignore", "all")
+        self.git("add", ".gitmodules", "sub")
+        self.git("commit", "-q", "-m", "sub")
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+        (self.repo / "sub" / "s.txt").write_text("t\n")
+        self.git("commit", "-q", "-am", "early code", cwd=self.repo / "sub")
+
+        result = self.gate(issue(12, parent=10))
+
+        self.assert_gate(result, 1, [
+            *READY,
+            "FAIL worktree: tracked files differ from HEAD: sub",
+            "PASS commits: HEAD has no commit that origin/master lacks",
+            "FAIL: do not start coding ticket #12; 1 of 5 checks failed",
+        ])
+
+    def test_reads_a_reference_beside_an_html_comment(self):
+        # A complete comment hides only itself; a comment that spans lines cannot be read.
+        body = ("## Parent\n\n<!-- the spec --> #10\n\n## Blocked by\n\n"
+                "- <!-- adds the parser --> #13\n- <!-- #11 is merged\n")
+
+        result = self.gate(issue(12, body))
+
+        self.assert_gate(result, 1, [
+            "PASS ticket: issue #12 exists in o/r",
+            "PASS spec: parent issue #10 from the ## Parent section exists",
+            "FAIL blockers: ## Blocked by section: cannot read an issue reference in "
+            "'<!-- #11 is merged'",
+            "FAIL blocker #13: no merged PR closes it; closing PRs: #21 (OPEN)",
+            *CLEAN,
+            "FAIL: do not start coding ticket #12; 2 of 6 checks failed",
         ])
 
     def test_fails_when_head_has_a_commit_that_the_default_branch_lacks(self):
@@ -216,7 +279,7 @@ class PhaseGateTests(unittest.TestCase):
                 result = self.gate(issue(12, parent=10))
 
                 self.assert_gate(result, 1, [
-                    *self.ready(),
+                    *READY,
                     "PASS worktree: no tracked file differs from HEAD",
                     f"FAIL commits: HEAD has {count} {word} that origin/master lacks",
                     "FAIL: do not start coding ticket #12; 1 of 5 checks failed",
@@ -234,7 +297,7 @@ class PhaseGateTests(unittest.TestCase):
         result = self.gate(issue(12, parent=10))
 
         self.assert_gate(result, 0, [
-            *self.ready(), *CLEAN,
+            *READY, *CLEAN,
             "PASS: ticket #12 can start coding; all 5 checks passed",
         ])
 
@@ -244,7 +307,7 @@ class PhaseGateTests(unittest.TestCase):
         result = self.gate(issue(12, parent=10))
 
         self.assert_gate(result, 1, [
-            *self.ready(),
+            *READY,
             "PASS worktree: no tracked file differs from HEAD",
             "FAIL commits: cannot decide: refs/remotes/origin/HEAD is not set. "
             "Run `git remote set-head origin --auto`.",
@@ -258,7 +321,8 @@ class PhaseGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         lines = result.stdout.splitlines()
         self.assertRegex(lines[3], r"^FAIL worktree: cannot decide: git status failed: .*not a git repository")
-        self.assertRegex(lines[4], r"^FAIL commits: cannot decide: ")
+        self.assertRegex(lines[4], r"^FAIL commits: cannot decide: git symbolic-ref failed: "
+                                   r".*not a git repository")
         self.assertEqual(lines[5], "FAIL: do not start coding ticket #12; 2 of 5 checks failed")
 
 
