@@ -44,7 +44,7 @@
     ],
     "UserPromptExpansion": [
       {
-        "matcher": "verify",
+        "matcher": "^(verify|matt-automode|dev-skills:matt-automode)$",
         "hooks": [
           {
             "type": "command",

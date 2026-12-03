@@ -32,6 +32,8 @@ copies the Verify: line into the review record, and reports each merge check.
 Issue #766: the copies say to do the steps of the current phase that status
 prints, and the refusal of ticket start gives the procedure that sets aside
 changes from before the gate, which the copies no longer hold.
+Issue #767: the copies say that the hook adds one line when a session loads
+the skill.
 Agent behavior is checked by the scenario review in
 matt-automode-scenarios.md.
 """
@@ -162,8 +164,10 @@ STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktr
                     "`phase_gate.py`. Its refusal says how to set aside changes from before the gate.")
 # Issue #754: the automode hook of dev-skills, in Claude Code only.
 HOOK_RULES = (
-    "The automode hook of dev-skills runs only in Claude Code. It records the session when the session runs "
-    "a command of the step script.",
+    "The automode hook of dev-skills runs only in Claude Code.",
+    "When a session loads this skill, the hook adds one line: run `init <slug>`, then `status`, or only "
+    "`status` when the working tree has an open run.",
+    "It records the session when the session runs a command of the step script.",
     "After a compaction or a resume, the hook reminds you to run `status`.",
     "It also checks each merge, with the gate modes that `.dev-skills/automode-gates.json` sets at the "
     "default branch.",

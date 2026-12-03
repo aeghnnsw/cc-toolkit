@@ -1,6 +1,6 @@
 ---
 name: matt-automode
-version: 1.36.0
+version: 1.37.0
 description: Run the Matt planning-to-merge workflow with code review and a navigation retrospective when the user delegates a task fully to the agent without human checkpoints. Requires Matt Pocock's skills plugin.
 ---
 
@@ -71,7 +71,9 @@ Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
 Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
 
-The automode hook of dev-skills runs only in Claude Code. It records the
+The automode hook of dev-skills runs only in Claude Code. When a session
+loads this skill, the hook adds one line: run `init <slug>`, then `status`,
+or only `status` when the working tree has an open run. It records the
 session when the session runs a command of the step script. After a
 compaction or a resume, the hook reminds you to run `status`. It also checks
 each merge, with the gate modes that `.dev-skills/automode-gates.json` sets
