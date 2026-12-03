@@ -60,10 +60,11 @@ not a deadline.
 
 ## Apply
 
-Each write takes two calls, as the cloud contract says: the `prepare`
-command of the renderer with a new private request file and the
-operations, then the connected SQL tool call with the arguments that it
-prints. Never write a UUID by hand.
+Each write takes two calls, as the cloud contract says. First, run the
+`prepare` command with the path of a new private request file and the
+operations. `prepare` creates the file and prints `project_id` and
+`query`. Then send both fields unchanged with one connected SQL tool call.
+Never write the UUID of a new item or a request by hand.
 
 Capture immediately without a confirmation step. Give each occurrence its
 own `create` with its own `new:<label>` placeholder, such as `new:1`. Keep
@@ -73,7 +74,8 @@ Remove or clear with authorized soft-delete batches under the cloud
 contract: one `delete` of each selected UUID at its current revision.
 Select only the record UUIDs gathered above. Captures added after that
 selection must survive. Restore only the selected records in an explicit
-restore batch. List and count requests perform no writes.
+restore batch: one `restore` of each selected UUID at its current
+revision. List and count requests perform no writes.
 
 Use the cloud receipt and readback procedure before reporting success.
 Resolve uncertain outcomes through that procedure before another write.
@@ -133,10 +135,11 @@ not a commitment.
 
 Before you save, read the complete pending inbox and the open actions.
 Save the agent captures of one turn together, without a confirmation step:
-one `prepare` call with one `create` for each capture, then one SQL tool
-call. Split them into batches only at the cloud contract's batch limit.
-Make no other GTD change: for an agent capture, an agent never changes,
-completes, or restores a record, it deletes a record only as
+one `prepare` call with one `create` for each capture, then one connected
+SQL tool call. Above the batch limit of the cloud contract, split the
+captures into batches, with one request for each batch. Make no other GTD
+change: for an agent capture, an agent never changes, completes, or
+restores a record, it deletes a record only as
 [Done agent captures](#done-agent-captures) allows, and it never starts
 `gtd-setup`.
 
@@ -161,9 +164,9 @@ agent capture; see the rule at the start of this skill.
 
 Delete only a pending inbox item with a `Source` line and `Proposed` lines
 in its notes. Use a soft delete under the cloud contract: one `prepare`
-call with a `delete` of its UUID at its current revision, then one SQL tool
-call. Change no other record. Use the cloud receipt and readback procedure
-before you report the deletion.
+call with a `delete` of its UUID at its current revision, then one
+connected SQL tool call. Change no other record. Use the cloud receipt and
+readback procedure before you report the deletion.
 
 ## Report
 
