@@ -448,6 +448,9 @@ REQUIRED = {
                "is no decision for the user: after it is reported or filed there, name its link in one line, "
                "and add no wait item for it.",
                "The discovery list is not a waiting item. Write no other list of decisions for the user.",
+               # A lead named a wrong cause for the time of a task (#723).
+               "When you say where the time of a task went, cite the times that show and task verified print, "
+               "or the worker's report.",
                "Name no detail of a worker's decisions.",
                "Run done <number> when the user decides an item.",
                "When your instructions ask for agent captures, keep one for each waiting item.",

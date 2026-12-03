@@ -92,6 +92,36 @@ HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start 
 # The due line of a finished lead names the report rule for decisions first (#567).
 FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that only the user can make "
                "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
+# task add checks each --issue with gh (#725): the lead hook blocks the lead's own gh call.
+CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you start "
+                "a worker.")
+ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
+                 "one.")
+# A fake gh that answers `issue view N --json number,title,state` from issues.json next to it, as gh 2.105.0 does,
+# and logs each call. An answer that is a string is printed as it is.
+FAKE_GH = """import json, sys
+from pathlib import Path
+folder = Path(__file__).resolve().parent
+args = sys.argv[1:]
+with open(folder / "calls.log", "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+issues = json.loads((folder / "issues.json").read_text(encoding="utf-8"))
+if args[:2] == ["issue", "view"] and args[3:] == ["--json", "number,title,state"] and args[2] in issues:
+    answer = issues[args[2]]
+    print(answer if isinstance(answer, str) else json.dumps(answer))
+    sys.exit(0)
+number = args[2] if len(args) > 2 else ""
+print(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)",
+      file=sys.stderr)
+sys.exit(1)
+"""
+# The due line while each running or pr-open task waits on the user and no task is planned (#706).
+NO_WAKE = ("Each running or pr-open task waits on the user, and no task is planned: no worker wakes you until the "
+           "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
+           "such as an open issue with the ready-for-agent label; read only its labels and title. When no work "
+           "remains, report.")
+# The time of a task that task verified prints (#723), here for a task that ran for less than a minute.
+NO_TIME = "Time: 0 min, 0 min of it waiting on the user."
 # What the script says about a lead state in another worktree, and how a flagged lead recovers.
 CONTINUE = ("Continue that lead in its own worktree. A lead can continue in three ways: change the provider "
             "of the lead thread; fork the lead thread; or start a thread with t3_thread_launch and "
@@ -210,6 +240,24 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "pr", name, pr)
         self.ok("task", "merged", name, pr, "abcdef1")
         self.ok("task", "verified", name, "--decisions", "0")
+
+    def fake_gh(self, issues: dict) -> Path:
+        """Put FAKE_GH first on PATH with the issues that it shows, and return its log of calls (#725)."""
+        folder = self.tmp / "bin"
+        folder.mkdir(exist_ok=True)
+        (folder / "issues.json").write_text(json.dumps({str(number): answer for number, answer in issues.items()}),
+                                            encoding="utf-8")
+        script = folder / "gh"
+        script.write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
+        script.chmod(0o755)
+        self.env["PATH"] = f"{folder}{os.pathsep}{self.env['PATH']}"
+        return folder / "calls.log"
+
+    def ok_at(self, minute: int, *args: str) -> str:
+        """Run a command at 10:00Z on 2026-12-02 plus `minute` minutes, as the script's clock gives it (#723)."""
+        time = datetime.datetime(2026, 12, 2, 10, tzinfo=datetime.timezone.utc) + datetime.timedelta(minutes=minute)
+        with mock.patch.object(LEAD, "utc_now", return_value=time.strftime("%Y-%m-%dT%H:%M:%SZ")):
+            return self.ok(*args)
 
     def test_the_command_line_runs_as_a_process(self) -> None:
         # The other checks call main() in this process (#568). This one runs the script as a lead does,
@@ -799,6 +847,7 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn("run init <slug> first", result.stderr)
 
     def test_a_task_runs_its_life_cycle_with_utc_times(self) -> None:
+        self.fake_gh({503: {"number": 503, "title": "Fix the lean-tests history check", "state": "OPEN"}})
         self.ok("init", "demo")
         self.ok("task", "add", "fix-503", "Fix the lean-tests history check", "--issue", "503")
         self.ok("task", "start", "fix-503", WORKER.format(1), "--branch", "fix-503")
@@ -902,7 +951,7 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "merged", "a", "5", "abcdef1")
         # b of the same batch still runs: c is ready now, and d still waits for c.
         self.assertEqual(self.ok("task", "verified", "a", "--decisions", "0").strip(),
-                         f"a is verified. Unpin its worker {WORKER.format('a')} with t3_thread_organize. c is ready "
+                         f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. c is ready "
                          "to start: run t3_project_lead.py dispatch for it now.")
         view = self.ok("show")
         self.assertIn("- c is ready to start: run t3_project_lead.py dispatch for it now.", view)
@@ -921,7 +970,7 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "merged", "a", "5", "abcdef1")
         line = "close-1 is ready to start: run t3_project_lead.py closeout for it now."
         self.assertEqual(self.ok("task", "verified", "a", "--decisions", "0").strip(),
-                         f"a is verified. Unpin its worker {WORKER.format('a')} with t3_thread_organize. {line}")
+                         f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. {line}")
         view = self.ok("show")
         self.assertIn(f"- {line}", view)
         self.assertNotIn("dispatch for it now", view)
@@ -1068,11 +1117,11 @@ class LeadStateTests(unittest.TestCase):
                      reason="a count above 0 takes one task name")
         # The decisions wait on the user, so the worker keeps its pin, and T3 does not settle it (#679).
         self.assertEqual(self.ok("task", "verified", "survey", "--decisions", "2", "--no-pr").strip(),
-                         f"survey is verified. Item 1 added: [survey] 2 decisions. "
+                         f"survey is verified. {NO_TIME} Item 1 added: [survey] 2 decisions. "
                          f"[survey thread]({WORKER.format('survey')}) Keep its worker pinned while item 1 waits on "
                          "the user: done of the last waiting item tells you to unpin it.")
         self.assertEqual(self.ok("task", "verified", "audit", "--decisions", "0", "--no-pr").strip(),
-                         f"audit is verified. Unpin its worker {WORKER.format('audit')} with t3_thread_organize.")
+                         f"audit is verified. {NO_TIME} Unpin its worker {WORKER.format('audit')} with t3_thread_organize.")
         self.assertEqual([(event["task"], event["decisions"]) for event in self.events()
                           if event["command"] == "task verified"], [("survey", 2), ("audit", 0)])
         view = self.ok("show")
@@ -1229,7 +1278,7 @@ class LeadStateTests(unittest.TestCase):
         self.assertNotIn("- a (", view)
         self.assertNotIn("- b (", view)
         self.assertIn("Closed out, worker not settled: 1 task.", view)
-        self.assertIn(f"- c (batch 2) running, 0 min: Task c. Worker: [c thread]({WORKER.format(3)})\n", view)
+        self.assertIn(f"- c (batch 2) running, 0 min, 0 min of it waiting on the user: Task c. Worker: [c thread]({WORKER.format(3)})\n", view)
         self.assertRegex(view, r"Now: " + UTC.pattern)
 
     def test_due_lines_name_the_next_mechanical_steps(self) -> None:
@@ -1414,7 +1463,7 @@ class LeadStateTests(unittest.TestCase):
         self.assertTrue(output.startswith("c is running. Pin its worker with t3_thread_organize. The failed thread "
                                           "start stays open until "), output)
         self.assertEqual(self.ok("task", "verified", "a", "--decisions", "0", "--no-pr").strip(),
-                         f"a is verified. Unpin its worker {WORKER.format('a')} with t3_thread_organize.")
+                         f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize.")
         self.assertEqual(self.ok("task", "cancel", "b").strip(),
                          f"b is cancelled. Unpin and settle its worker: {WORKER.format('b')}")
         self.ok("task", "cancel", "c")
@@ -1479,8 +1528,8 @@ class LeadStateTests(unittest.TestCase):
         after = self.ok("start").splitlines()
         self.assertEqual(len(after), len(before))
         view = "\n".join(after)
-        self.assertRegex(view, r"\n- run \(batch 1\) running, \d+ min: Running task\. Worker: ")
-        self.assertRegex(view, r"\n- pr \(batch 1\) pr-open, \d+ min: Task with a PR\. PRs: #4 open\. ")
+        self.assertRegex(view, r"\n- run \(batch 1\) running, \d+ min, \d+ min of it waiting on the user: Running task\. Worker: ")
+        self.assertRegex(view, r"\n- pr \(batch 1\) pr-open, \d+ min, \d+ min of it waiting on the user: Task with a PR\. PRs: #4 open\. ")
         self.assertIn("\nOther tasks: 1 planned, 10 verified. Decisions: 10. Run show to list them.\n", view)
         self.assertIn("\n- next is ready to start: run t3_project_lead.py dispatch for it now.\n", view)
         self.assertTrue(view.endswith("\n\nWaiting on you (1):\n- 1: Approve the release?"))
@@ -1491,7 +1540,7 @@ class LeadStateTests(unittest.TestCase):
         full = self.ok("show")
         for index in range(10):
             with self.subTest(index=index):
-                self.assertIn(f"- v{index} (batch 1) verified: Title of v{index}.", full)
+                self.assertIn(f"- v{index} (batch 1) verified, 0 min, 0 min of it waiting on the user: Title of v{index}.", full)
                 self.assertIn(f"- D{index + 1} Decision {index}.", full)
         self.assertIn("- next (batch 1) planned: Ready task.", full)
 
@@ -1510,8 +1559,8 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "start", "a", WORKER.format("a"))
         self.ok("task", "start", "b", WORKER.format("b"))
         self.assertEqual(self.ok("task", "verified", "a", "b", "--decisions", "0", "--no-pr").strip(),
-                         f"a is verified. Unpin its worker {WORKER.format('a')} with t3_thread_organize. b is "
-                         f"verified. Unpin its worker {WORKER.format('b')} with t3_thread_organize. c is ready to "
+                         f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. b is "
+                         f"verified. {NO_TIME} Unpin its worker {WORKER.format('b')} with t3_thread_organize. c is ready to "
                          "start: run t3_project_lead.py dispatch for it now.")
         self.ok("task", "start", "c", WORKER.format("c"))
         self.ok("task", "verified", "c", "--decisions", "0", "--no-pr")
@@ -1545,8 +1594,8 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "start", "a", WORKER.format("a"))
         self.ok("task", "start", "b", WORKER.format("b"))
         self.assertEqual(self.ok("task", "verified", "a", "b", "--decisions", "0", "--no-pr").strip(),
-                         f"a is verified. Unpin its worker {WORKER.format('a')} with t3_thread_organize. b is "
-                         f"verified. Unpin its worker {WORKER.format('b')} with t3_thread_organize. c is ready to "
+                         f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. b is "
+                         f"verified. {NO_TIME} Unpin its worker {WORKER.format('b')} with t3_thread_organize. c is ready to "
                          "start: run t3_project_lead.py dispatch for it now.")
 
     def test_a_worker_records_its_worktree(self) -> None:
@@ -1721,7 +1770,7 @@ class LeadStateTests(unittest.TestCase):
                          "a is running. Pin its worker with t3_thread_organize.")
         self.assertEqual((self.task("a")["worker"], self.events()[-1]["worker"]), (link, link))
         self.refused("task", "worker", "a", bare, reason=refusal.format(bare))
-        self.assertIn(f"\n- a (batch 1) running, 0 min: Fix a. Worker: [a thread]({link})\n", self.ok("show"))
+        self.assertIn(f"\n- a (batch 1) running, 0 min, 0 min of it waiting on the user: Fix a. Worker: [a thread]({link})\n", self.ok("show"))
         self.ok("wait", "--task", "a", "--decisions", "1")
         self.ok("wait", "Read the log", "--link", WORKER.format("x"))
         self.assertEqual(self.ok("waiting").splitlines(), [
@@ -1745,7 +1794,7 @@ class LeadStateTests(unittest.TestCase):
         state["tasks"][0]["worker"] = state["items"][0]["link"] = bare
         path.write_text(json.dumps(state), encoding="utf-8")
         view = self.ok("show")
-        self.assertIn(f"\n- a (batch 1) running, 0 min: Fix a. Worker: {bare}\n", view)
+        self.assertIn(f"\n- a (batch 1) running, 0 min, 0 min of it waiting on the user: Fix a. Worker: {bare}\n", view)
         self.assertIn(f"\n- 1: [a] 1 decision. {bare}\n", view)
         self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
         self.ok("done", "1")
@@ -1778,6 +1827,100 @@ class LeadStateTests(unittest.TestCase):
         self.ok("show")
         self.assertEqual([event["command"] for event in self.events()],
                          ["init", "outcome", "criteria", "task add"])
+
+    def test_task_add_shows_each_issue_that_gh_shows(self) -> None:
+        # A lead started a worker for an issue that did not exist, and the lead hook blocks the lead's gh (#725).
+        calls = self.fake_gh({725: {"number": 725, "title": "A lead starts a worker", "state": "OPEN"},
+                              730: {"number": 730, "title": "A merged PR", "state": "MERGED"}})
+        self.ok("init", "demo")
+        output = words(self.ok("task", "add", "a", "Fix it", "--issue", "725", "--issue", "730"))
+        self.assertEqual(output, "Task a added to batch 1. Issue #725: A lead starts a worker (OPEN). Issue #730: A "
+                                 f"merged PR (MERGED). {CHECK_TITLES}")
+        self.assertEqual(self.task("a")["issues"], [725, 730])
+        self.assertEqual([json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()],
+                         [["issue", "view", "725", "--json", "number,title,state"],
+                          ["issue", "view", "730", "--json", "number,title,state"]])
+        # No issue, no gh call.
+        self.assertEqual(self.ok("task", "add", "b", "Fix it").strip(), "Task b added to batch 1.")
+        self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_task_add_refuses_an_issue_that_gh_does_not_show(self) -> None:
+        # The check fails closed (#725): a missing issue, output that names no such issue, and no gh add no task.
+        self.fake_gh({725: {"number": 725, "title": "A lead starts a worker", "state": "OPEN"},
+                      7: "not JSON", 8: {"number": 9, "title": "Another issue", "state": "OPEN"},
+                      10: {"number": 10, "state": "OPEN"}, 11: ["a list"]})
+        self.ok("init", "demo")
+        missing = ("gh issue view 2407 failed: GraphQL: Could not resolve to an issue or pull request with the "
+                   f"number of 2407. (repository.issue). {ISSUE_REFUSAL}")
+        self.refused("task", "add", "a", "Fix it", "--issue", "725", "--issue", "2407", reason=missing)
+        for issue in ("7", "8", "10", "11"):
+            with self.subTest(issue=issue):
+                self.refused("task", "add", "a", "Fix it", "--issue", issue,
+                             reason=f"gh issue view {issue} printed no issue #{issue} with a title and a state. "
+                                    f"{ISSUE_REFUSAL}")
+        no_gh = self.tmp / "no-gh"
+        no_gh.mkdir()
+        (no_gh / "git").symlink_to(shutil.which("git"))
+        self.env["PATH"] = str(no_gh)
+        self.refused("task", "add", "a", "Fix it", "--issue", "725", reason="gh issue view 725 failed: ")
+        self.assertEqual(json.loads(self.state_text())["tasks"], [])
+
+    def test_a_due_line_names_plan_while_each_worker_waits_on_the_user(self) -> None:
+        # A lead ended its turn while each running worker waited on the user; no worker woke it (#706).
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("wait", "--task", "a", "--decisions", "1")
+        self.assertNotIn(NO_WAKE, words(self.ok("show")), "a state without an outcome")
+        self.ok("outcome", "Ship it.")
+        self.assertIn(f"- {NO_WAKE}", words(self.ok("show")))
+        self.assertIn(f"- {NO_WAKE}", words(self.ok("start")))
+        self.ok("task", "add", "b", "Task b")
+        self.assertNotIn(NO_WAKE, words(self.ok("show")), "a planned task")
+        self.ok("task", "start", "b", WORKER.format("b"))
+        self.ok("task", "pr", "b", "5")
+        self.assertNotIn(NO_WAKE, words(self.ok("show")), "a pr-open task that does not wait")
+        self.ok("wait", "Approve the live run with the exact commands.", "--answer-in", WORKER.format("b"))
+        self.assertIn(f"- {NO_WAKE}", words(self.ok("show")))
+        self.ok("done", "1")
+        self.assertNotIn(NO_WAKE, words(self.ok("show")), "a running task that does not wait")
+
+    def test_show_and_task_verified_give_the_time_of_each_task_and_its_wait(self) -> None:
+        # A lead named a wrong cause for a task of 77 min that waited 50 min on the user (#723).
+        self.ok_at(0, "init", "demo")
+        self.ok_at(0, "task", "add", "a", "Task a")
+        self.ok_at(0, "task", "add", "b", "Task b")
+        self.ok_at(0, "task", "start", "a", WORKER.format("a"))
+        self.ok_at(0, "task", "start", "b", WORKER.format("b"))
+        self.ok_at(10, "wait", "Approve the run of b.", "--answer-in", WORKER.format("b"))
+        self.ok_at(15, "done", "1")
+        # Two items of a overlap from minute 30 to 50, and count once: from 20 to 70.
+        self.ok_at(20, "wait", "--task", "a", "--decisions", "1")
+        self.ok_at(30, "wait", "Approve the live runs of a.", "--answer-in", WORKER.format("a"))
+        self.ok_at(50, "done", "2")
+        self.ok_at(70, "done", "3")
+        # An item of no task counts for none.
+        self.ok_at(72, "wait", "Approve the release?")
+        view = self.ok_at(77, "show")
+        self.assertIn("\n- a (batch 1) running, 77 min, 50 min of it waiting on the user: Task a.", view)
+        self.assertIn("\n- b (batch 1) running, 77 min, 5 min of it waiting on the user: Task b.", view)
+        self.assertIn("\n- a (batch 1) running, 77 min, 50 min of it waiting on the user: Task a.",
+                      self.ok_at(77, "start"))
+        self.ok_at(78, "task", "pr", "a", "9")
+        self.ok_at(80, "task", "merged", "a", "9", "abcdef1")
+        self.assertTrue(self.ok_at(85, "task", "verified", "a", "--decisions", "0").startswith(
+            "a is verified. Time: 85 min, 50 min of it waiting on the user. Unpin its worker"))
+        # The worker of a takes task c, in batch 2 after the merge. Its item counts for c, which runs now, and not
+        # for a, which ended.
+        self.ok_at(86, "task", "add", "c", "Task c")
+        self.ok_at(86, "task", "start", "c", WORKER.format("a"))
+        self.ok_at(88, "wait", "Approve the run of c.", "--answer-in", WORKER.format("a"))
+        # An item that still waits counts until now.
+        self.ok_at(90, "wait", "Approve the next run of b.", "--answer-in", WORKER.format("b"))
+        view = self.ok_at(100, "show")
+        self.assertIn("\n- a (batch 1) verified, 85 min, 50 min of it waiting on the user: Task a.", view)
+        self.assertIn("\n- b (batch 1) running, 100 min, 15 min of it waiting on the user: Task b.", view)
+        self.assertIn("\n- c (batch 2) running, 14 min, 12 min of it waiting on the user: Task c.", view)
 
 
 if __name__ == "__main__":
