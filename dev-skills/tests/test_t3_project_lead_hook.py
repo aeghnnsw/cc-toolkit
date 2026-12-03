@@ -114,6 +114,34 @@ PROJECT_LINES = ["BLOCKED: t3-project-lead: A lead works only in its own project
                  "another project, report it to that project's lead with t3_thread_send, or have a worker file "
                  "an issue there. Do not list or offer that work."]
 OTHER_PROJECT = "project-other"
+# A lead's issue names its source thread with a T3 thread link in its body. The hook cannot tell which thread
+# the link names, because a Codex hook may lack T3CODE_THREAD_ID. It accepts a link whose two IDs each hold a
+# UUID, as the IDs of T3 Code do, so that no placeholder or made-up ID passes.
+ISSUE_LINES = ["BLOCKED: t3-project-lead: A lead's issue names its source thread.",
+               "Give the issue body the T3 thread link of its source thread, the thread where the user asked for "
+               "it, as t3_thread_read returns it: t3-thread://v2/<environmentId>/<threadId>. Quote the user's "
+               "request, and mark each rule that the user did not ask for as a proposal."]
+ENVIRONMENT_ID = "0b7e5c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c"
+SOURCE_LINK = f"t3-thread://v2/{ENVIRONMENT_ID}/4c6f8a2e-1b3d-4f5a-8e7c-9d0b1a2c3e4f"
+# The thread ID of a delegated task holds two UUIDs, with each ":" written as %3A.
+TASK_LINK = (f"t3-thread://v2/{ENVIRONMENT_ID}/thread:delegated-task:command%3Amcp%3A"
+             "5d1e2f3a-4b5c-4d6e-8f7a-0b1c2d3e4f5a%3Adelegate-task%3A6e2f3a4b-5c6d-4e7f-9a8b-1c2d3e4f5a6b")
+LINKED_BODIES = (SOURCE_LINK, TASK_LINK,
+                 f'Source thread: {SOURCE_LINK}\n\nThe user asked: "Relay any answer."',
+                 f"Source thread: {SOURCE_LINK}.", f"Source thread: {TASK_LINK}, where the user asked.",
+                 f"Source: [lead thread]({SOURCE_LINK}).\nProposal of the lead: one job at most.",
+                 f"Source: <{SOURCE_LINK}>", f"Facts.\n\n> Source ({SOURCE_LINK})", f"Source:{SOURCE_LINK}",
+                 f"Source: `{SOURCE_LINK}`", f"Source:\n\n```\n{TASK_LINK}\n```", f"Source: **{SOURCE_LINK}**",
+                 f"t3-thread://v2/<environmentId>/<threadId>, here {SOURCE_LINK}")
+UNLINKED_BODIES = ("Facts.", "", "https://github.com/o/r/issues/1", f"x{SOURCE_LINK}", f"-{SOURCE_LINK}",
+                   f"{SOURCE_LINK}/more", SOURCE_LINK.replace("v2", "v1"), SOURCE_LINK.upper(),
+                   f"t3-thread://v2/{ENVIRONMENT_ID}", f"t3-thread://v2/{ENVIRONMENT_ID}/",
+                   f"[lead thread](t3-thread://v2/{ENVIRONMENT_ID})", SOURCE_LINK.replace("-4f5a-", "-4f5a\n-"),
+                   "t3-thread://v2/<environmentId>/<threadId>", "t3-thread://v2/{environmentId}/{threadId}",
+                   "t3-thread://v2/environmentId/threadId", "t3-thread://v2/%3CenvironmentId%3E/%3CthreadId%3E",
+                   "t3-thread://v2/&lt;environmentId&gt;/&lt;threadId&gt;", "t3-thread://v2/＜id＞/＜id＞",
+                   "t3-thread://v2/env-1/thread-lead-1", f"t3-thread://v2/{ENVIRONMENT_ID}/thread-lead-1",
+                   "t3-thread://v2/X/Y", "t3-thread://v2/.../...")
 
 
 def t3_names(tool):
@@ -152,7 +180,8 @@ ALLOWED_PROJECT_CALLS = {
     "t3_thread_send": ({"threadId": "thread:other-lead", "projectId": OTHER_PROJECT,
                         "message": "Report: a shared script fails. Link: https://github.com/o/r/issues/1"},),
     "t3_thread_search": ({"query": "lead", "projectId": OTHER_PROJECT},),
-    "create_issue": ({"projectId": OTHER_PROJECT, "title": "A shared script fails", "body": "Facts."},),
+    "create_issue": ({"projectId": OTHER_PROJECT, "title": "A shared script fails",
+                      "body": f"Facts. Source thread: {SOURCE_LINK}"},),
 }
 
 
@@ -339,6 +368,13 @@ class SessionWithoutRecordTests(HookCase):
     def test_calls_of_another_project_pass(self):
         self.check([(host, tool_payload(host, name, tool_input, self.main))
                     for host, name, tool_input in project_calls(OTHER_PROJECT_CALLS)], allowed=True)
+        self.assertFalse(self.state.exists())
+
+    def test_issues_without_a_thread_link_pass(self):
+        self.check([(host, tool_payload(host, name, tool_input, self.main))
+                    for host, name, tool_input in project_calls(
+                        {"create_issue": ({"title": "Fix it", "body": "Facts."}, {"title": "Fix it"})})],
+                   allowed=True)
         self.assertFalse(self.state.exists())
 
     def test_antigravity_reads_the_conversation_id_not_a_session_id(self):
@@ -1120,6 +1156,47 @@ class ProjectScopeTests(HookCase):
         }), allowed=False)
 
 
+class IssueLinkTests(HookCase):
+    """A recorded session files no issue whose body lacks the T3 link of its source thread."""
+
+    def setUp(self):
+        super().setUp()
+        self.record()
+
+    def check_issues(self, inputs, *, allowed, env=None):
+        """Check each create_issue input in each Claude Code and Codex name; a blocked call prints the issue
+        lines."""
+        jobs = [(host, tool_payload(host, name, tool_input, self.main))
+                for host, name, tool_input in project_calls({"create_issue": inputs})]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda job: self.run_hook(*job, env), jobs))
+        for (host, payload), result in zip(jobs, results):
+            with self.subTest(host=host, payload=payload):
+                if allowed:
+                    self.assert_passes(result)
+                else:
+                    self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                    self.assertEqual(result.stderr.splitlines(), ISSUE_LINES)
+
+    def test_an_issue_with_a_thread_link_passes(self):
+        # The check reads no T3CODE_THREAD_ID, so the link may name any thread, and the issue any project.
+        inputs = [{"title": "Fix it", "body": body} for body in LINKED_BODIES]
+        inputs.append({"projectId": OTHER_PROJECT, "title": "Fix it", "body": LINKED_BODIES[1], "labels": ["bug"]})
+        for env in (None, {"T3CODE_THREAD_ID": LEAD_THREAD}):
+            self.check_issues(inputs, allowed=True, env=env)
+
+    def test_an_issue_without_a_thread_link_is_blocked(self):
+        inputs = [{"title": "Fix it", "body": body} for body in UNLINKED_BODIES]
+        inputs.append({"projectId": OTHER_PROJECT, "title": "Fix it", "body": "Facts."})
+        for env in (None, {"T3CODE_THREAD_ID": LEAD_THREAD}):
+            self.check_issues(inputs, allowed=False, env=env)
+
+    def test_an_issue_that_the_hook_cannot_check_is_blocked(self):
+        self.check_issues(("not a dict", None, [], {"title": "Fix it"}, {"title": "Fix it", "body": None},
+                           {"title": "Fix it", "body": [SOURCE_LINK]}, {"title": SOURCE_LINK, "body": "Facts."}),
+                          allowed=False)
+
+
 class UnmarkTests(HookCase):
     """`unmark` removes the record of a session whose thread is not a lead (#612). The main work tree holds
     a lead state that the lead thread owns; the developer's worktree is a worker's worktree."""
@@ -1536,7 +1613,8 @@ class HookFileTests(HookCase):
                      "x_request_user_input", "mcp__t3_code__t3_thread_read_x", "mcp__other__t3_thread_read",
                      "mcp__t3_code__t3_thread_list_x", "mcp__t3_code__t3_thread_organize_x",
                      "mcp__other__t3_thread_organize", "mcp__other__delegate_task", "mcp__t3_code__t3_thread_send",
-                     "mcp__t3_code__t3_thread_search", "mcp__t3_code__create_issue"):
+                     "mcp__t3_code__t3_thread_search", "mcp__t3_code__create_issue_x",
+                     "mcp__other__create_issue", "mcp__t3_code__comment_on_issue"):
             with self.subTest(name=name):
                 self.assertNotRegex(name, entry["matcher"])
         self.assertEqual(command, '[ -f "${PLUGIN_ROOT}/scripts/t3_project_lead_hook.py" ] || exit 0; '

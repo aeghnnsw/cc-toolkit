@@ -122,6 +122,10 @@
 > The lead counts a message that another session sends to its thread, such
 > as a voice approval. Read
 > [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).
+>
+> **Superseded in part (2026-12-03, issue #732).** The hook blocks a lead's
+> `create_issue` whose body has no T3 thread link. Read
+> [A lead's issue names its source thread](#a-leads-issue-names-its-source-thread).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -900,7 +904,10 @@ names any project, also the lead's own. The check reads no
 `T3CODE_THREAD_ID`, so a Codex hook without it acts the same. The hook does
 not check `t3_thread_send`, `t3_thread_search`, or `create_issue`, because a
 report and an issue are the allowed actions, and the lead finds the thread
-of another project's lead with `t3_thread_search`. The Claude Code and Codex hook
+of another project's lead with `t3_thread_search`. (Superseded in part by
+#732: the hook checks the body of `create_issue`, not its project; read
+[A lead's issue names its source thread](#a-leads-issue-names-its-source-thread).)
+The Claude Code and Codex hook
 matchers select the five checked tools. The check is only a backstop: the
 hook gates the lead, not its workers. In Antigravity, only the step text
 holds the rule.
@@ -1036,3 +1043,38 @@ lead starts the worker of that task on that instance, by its
 `providerInstanceId` in `orchestrator_capabilities`. The lead reads the name
 as a login inside the task only when the user says so. A lead had read such a
 name as a login, and started the worker on another provider.
+
+## A lead's issue names its source thread
+
+Added on 2026-12-03 for
+[#732](https://github.com/aeghnnsw/cc-toolkit/issues/732).
+
+A lead of another project filed an issue in this repository's tracker with
+`create_issue`. The issue named no source thread, and it added rules that
+the user had not asked for. Its worker took about 4 minutes and 49 tool calls
+to find the user's request, and its first grilling round followed the added
+rules, which the user then rejected.
+
+Now lead action 9 of `start` says that an issue in another project gives the
+T3 thread link of its source thread: the thread where the user asked for it.
+The issue quotes the user's request, and marks each rule that the user did
+not ask for as a proposal. In a recorded session, the hook blocks
+`create_issue` unless its `body` holds a T3 thread link,
+`t3-thread://v2/<environmentId>/<threadId>`, whose two IDs each hold a UUID.
+On 2026-12-03, T3 Code gave a UUID as the environment ID, and a UUID or a
+`thread:delegated-task:command%3Amcp%3A<UUID>%3Adelegate-task%3A<UUID>` ID as
+the thread ID. So a placeholder or a made-up ID does not pass. A link in code
+or with punctuation around it passes: the body still names the thread. The
+hook cannot tell which thread the link names, because a Codex hook may lack
+`T3CODE_THREAD_ID` ([#672](https://github.com/aeghnnsw/cc-toolkit/issues/672)).
+It cannot learn the project of the issue either, so the check applies in
+every project. It fails closed: an input that is not an object, a missing
+body, and a body that is not a string block. A link only in the title does
+not count. No check can tell a quote of the user's request from the lead's
+own words, so only the step text asks for the quote and the proposal marks.
+The Claude Code and Codex hook matchers select `create_issue`. The check is
+only a backstop: the hook gates the lead, not a worker that files the issue.
+In Antigravity, only the step text holds the rule.
+
+`dev-skills/tests/test_t3_project_lead_hook.py` and
+`dev-skills/tests/test_t3_project_lead.py` check these rules.
