@@ -159,8 +159,8 @@ STEP_SCRIPT_GATE = ("with `--worktree <path>` when the code is in another worktr
                     "`phase_gate.py`.")
 # Issue #754: the automode hook of dev-skills, in Claude Code only.
 HOOK_RULES = (
-    "In Claude Code, the automode hook of dev-skills records the session when the session runs a command "
-    "of the step script.",
+    "The automode hook of dev-skills runs only in Claude Code. It records the session when the session runs "
+    "a command of the step script.",
     "After a compaction or a resume, the hook reminds you to run `status`.",
     "It also checks each merge, with the gate modes that `.dev-skills/automode-gates.json` sets at the "
     "default branch.",

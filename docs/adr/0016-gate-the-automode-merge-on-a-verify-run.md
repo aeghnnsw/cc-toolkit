@@ -81,14 +81,24 @@ Decisions:
 6. **The user merges a change of the gate settings file.** In a recorded
    session, the hook blocks a merge of a PR that changes the file, in every
    mode.
-7. **The hook fails closed on a merge that it cannot read.** It accepts
-   `gh pr merge [<PR>] --match-head-commit <40-hex SHA>` in plain words, and
-   the T3 merge tool with a 40-hex `expectedHeadSha` and no `stack`,
-   `auto`, or `environmentId`. Each other call that names `gh` and a merge
-   blocks in every mode, as does a head that the local repository lacks, a
-   default branch or a gate settings file that the hook cannot read, and an
-   error of the hook. The block names the reason and the next step. The
-   agent has no override for a blocked merge.
+7. **The hook reads a merge with an accept rule of exact forms, and fails
+   closed.** It accepts `gh pr merge [<PR>] --match-head-commit <40-hex SHA>`
+   in plain words: the known options of `gh pr merge`, each as a word of its
+   own, the SHA as a literal after its option, no `GH_REPO` or `GH_HOST`, a
+   known folder (no `cd` before it), and origin as the repository. It accepts
+   the T3 merge tool with a 40-hex `expectedHeadSha`, an integer number or
+   none, origin or no repository, and no `stack`, `auto`, `environmentId`,
+   or other key. It allows the `gh` calls that cannot merge: `gh pr` with a
+   known subcommand other than `merge`, `gh api` reads, `gh api` writes that
+   name no merge and read no file, and the other known `gh` commands. Each
+   other call that may merge blocks in every mode: an unknown `gh` command
+   (an alias or an extension), a `gh` call through another command, a
+   command that the hook cannot read as plain words and that names `gh` in a
+   form that may merge, and a `gh` word that the hook finds in no command,
+   such as after `exec`. A head that the local repository lacks, a default
+   branch, a gate settings file, or a session record that the hook cannot
+   read, and an error of the hook, also block. The block names the reason
+   and the next step. The agent has no override for a blocked merge.
 8. **Claude Code only.** Codex and Antigravity get no automode hook. Their
    `status` says "Verify: not checked", because no session of the run has a
    session record. Antigravity stays off until
@@ -130,6 +140,12 @@ Decisions:
   hook checks nothing, as with the lead hook.
 - In a recorded session, a merge that the hook cannot read blocks also when
   the verify gate is off, because the settings file rule needs the head.
+- The accept rule also blocks some calls that do not merge, such as a commit
+  message that names `gh` and a merge in a recorded session. The agent then
+  writes the text to a file.
+- The gates stop a mistaken agent, not a hostile one (ADR 0015). A command
+  that the hook cannot read as plain words and that builds the word `gh`
+  inside a substitution passes.
 - A rebase that changes a file other than docs and tests needs a new verify
   run before the merge.
 - The later slices (the merge-permit gate, and the gates for `git commit`,

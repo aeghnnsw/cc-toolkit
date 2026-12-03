@@ -24,9 +24,12 @@ T3CODE_THREAD_ID as the owner when the variable is set.
   while the working tree has an open run.
 - status changes nothing. It prints each phase record with its evidence, the
   spec and each ticket with their state, label, and merged PRs as GitHub
-  reports them at this call, one Current: line, and one Next: line with the
-  command to run. The value that GitHub reports wins over a stored value.
-  When gh fails, the Next: line says that the script cannot decide.
+  reports them at this call, the gates part, one Current: line, and one Next:
+  line with the command to run. The value that GitHub reports wins over a
+  stored value. When gh fails, the Next: line says that the script cannot
+  decide. The gates part (#754) gives the mode of each gate, the session
+  records of the Claude Code hook, a Verify: line for HEAD, the verify runs,
+  and each merge check of matt_automode_hook.py.
 - pass records an attested fact: the agent states that a judgment phase is
   complete and names its evidence. The script checks only the structure of
   the evidence, and needs the record of the earlier phase:
@@ -94,6 +97,7 @@ DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt")
 DOC_FOLDERS = frozenset({"docs", "doc"})
 TEST_FOLDERS = frozenset({"tests", "test", "__tests__", "spec", "specs"})
 SHA = re.compile(r"[0-9a-f]{40}")
+DELETED = "deleted"
 PHASES = ("grilling", "spec", "tickets")
 PHASE_NUMBER = {phase: number for number, phase in enumerate(PHASES, 1)}
 TICKET_SECTIONS = ("Parent", "What to build", "Acceptance criteria", "Blocked by")
@@ -435,8 +439,15 @@ def gate_modes(top: str, default: str) -> tuple[dict[str, str], str]:
     where = f"{SETTINGS_FILE} at {default}"
     if not gate_git(top, "ls-tree", "--name-only", default, "--", SETTINGS_FILE).strip():
         return {gate: DEFAULT_MODE for gate in GATES}, f"no {where}, so each gate is in {DEFAULT_MODE} mode"
+    def unique(pairs: list) -> dict:
+        names = [name for name, _ in pairs]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            raise ValueError("the key " + ", ".join(repeated) + " is repeated")
+        return dict(pairs)
+
     try:
-        data = json.loads(gate_git(top, "show", f"{default}:{SETTINGS_FILE}"))
+        data = json.loads(gate_git(top, "show", f"{default}:{SETTINGS_FILE}"), object_pairs_hook=unique)
     except ValueError as error:
         raise phase_gate.CannotDecide(f"{where} is not valid JSON: {error}") from None
     if not isinstance(data, dict):
@@ -464,10 +475,33 @@ def docs_or_test(path: str) -> bool:
 
 
 def verify_skill(top: str, default: str) -> str | None:
-    """Return the path of a tracked project verify skill at the default branch, or None."""
-    for path in gate_git(top, "ls-tree", "-r", "--name-only", "-z", default).split("\0"):
+    """Return the path of a tracked project verify skill at the default branch, or None.
+
+    A folder of the skill path can be a symbolic link to a folder of the same tree.
+    """
+    entries = {}
+    for entry in gate_git(top, "ls-tree", "-r", "-z", default).split("\0"):
+        fields, _, path = entry.partition("\t")
+        if path:
+            entries[path] = fields.split()
+    for path in entries:
         if path == VERIFY_SKILL or path.endswith("/" + VERIFY_SKILL):
             return path
+    parts = VERIFY_SKILL.split("/")
+    for path, (mode, _, oid) in entries.items():
+        name = path.rsplit("/", 1)[-1]
+        if mode != "120000" or name not in parts[:-1]:
+            continue
+        prefix = "/".join(parts[:parts.index(name) + 1])
+        if path != prefix and not path.endswith("/" + prefix):
+            continue
+        target = gate_git(top, "cat-file", "blob", oid)
+        if os.path.isabs(target):
+            continue
+        folder = os.path.normpath(os.path.join(os.path.dirname(path), target))
+        skill = "/".join([folder] + parts[parts.index(name) + 1:])
+        if not folder.startswith("..") and entries.get(skill, [""])[0] in ("100644", "100755"):
+            return f"{path} -> {skill}"
     return None
 
 
@@ -478,9 +512,9 @@ def changed_files(top: str, default: str, head: str) -> list[str]:
     return sorted(name for name in names if name)
 
 
-def object_ids(top: str, commit: str, paths: list[str]) -> dict[str, str | None]:
-    """Return the Git object ID of each path in commit, or None for a path that commit does not have."""
-    ids: dict[str, str | None] = {path: None for path in paths}
+def object_ids(top: str, commit: str, paths: list[str]) -> dict[str, str]:
+    """Return the Git object ID of each path in commit, or "deleted" for a path that commit does not have."""
+    ids: dict[str, str] = {path: DELETED for path in paths}
     if paths:
         for entry in gate_git(top, "ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths).split("\0"):
             fields, _, path = entry.partition("\t")
@@ -489,14 +523,14 @@ def object_ids(top: str, commit: str, paths: list[str]) -> dict[str, str | None]
     return ids
 
 
-def worktree_changes(top: str) -> dict[str, str | None]:
+def worktree_changes(top: str) -> dict[str, str]:
     """Return each file of the work tree that differs from HEAD, with the object ID of its content.
 
-    The value is None for a deleted file, and "folder" for a folder, such as a changed submodule.
+    The value is "deleted" for a deleted file, and "folder" for a folder, such as a changed submodule.
     """
     entries = gate_git(top, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames",
                        "--ignore-submodules=none").split("\0")
-    changes: dict[str, str | None] = {}
+    changes: dict[str, str] = {}
     files = []
     for entry in entries:
         path = entry[3:]
@@ -508,7 +542,7 @@ def worktree_changes(top: str) -> dict[str, str | None]:
         elif os.path.lexists(full):
             files.append(path)
         else:
-            changes[path] = None
+            changes[path] = DELETED
     if files:
         changes.update(zip(files, gate_git(top, "hash-object", "--", *files).split()))
     return changes
@@ -520,7 +554,7 @@ def verify_run(top: str, session: str) -> dict:
             "tree": top, "changes": worktree_changes(top)}
 
 
-def run_ids(top: str, run: dict, paths: list[str]) -> dict[str, str | None]:
+def run_ids(top: str, run: dict, paths: list[str]) -> dict[str, str]:
     """Return the object ID of each path at the time of a verify run."""
     try:
         changes, head = run["changes"], run["head"]

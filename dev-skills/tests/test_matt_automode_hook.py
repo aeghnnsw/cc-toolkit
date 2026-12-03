@@ -54,7 +54,7 @@ class AutomodeHookTests(unittest.TestCase):
                         GIT_CEILING_DIRECTORIES=str(self.tmp),
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-        for name in ("T3CODE_THREAD_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+        for name in ("T3CODE_THREAD_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GH_REPO", "GH_HOST"):
             self.env.pop(name, None)
         self.repo = self.tmp / "repo"
         self.git("init", "-q", "-b", "master", str(self.repo), cwd=self.tmp)
@@ -320,7 +320,8 @@ class AutomodeHookTests(unittest.TestCase):
         self.start()
         self.write("a.py", "a = 2\n")
         self.commit("change", "a.py")
-        for text in ('{"verify": "strict"}', '{"verfy": "enforce"}', "not json", "[]"):
+        for text in ('{"verify": "strict"}', '{"verfy": "enforce"}', "not json", "[]",
+                     '{"verify": "enforce", "verify": "off"}'):
             with self.subTest(text=text):
                 self.on_master(SETTINGS, text + "\n")
                 head = self.git("rev-parse", "HEAD")
@@ -352,12 +353,46 @@ class AutomodeHookTests(unittest.TestCase):
             "other repository": f"gh pr merge 5 -R x/y --match-head-commit {head}",
             "other repository URL": f"gh pr merge https://github.com/x/y/pull/5 --match-head-commit {head}",
             "unknown head": "gh pr merge 5 --match-head-commit " + "0" * 40,
+            # The fail-open inputs of the review of #754: each may merge, and the hook cannot read it.
+            "flag before merge": "gh pr -R o/r merge 5 --squash",
+            "repo before merge": f"gh pr --repo=o/r merge 5 --match-head-commit {head}",
+            "exec": "exec gh pr merge 5 --squash",
+            "exit before": "true || exit; gh pr merge 5 --squash",
+            "exit pipe": "exit | gh pr merge 5",
+            "logout pipe": "logout | gh pr merge 5",
+            "here-string": 'bash <<< "gh pr merge 5 --squash"',
+            "comment": "gh pr view 5 # gh pr merge 5",
+            "assigned head": f"S={head}; gh pr merge 5 --match-head-commit $S",
+            "reassigned head": f"S={'1' * 40}; false && S={head}; gh pr merge 5 --match-head-commit $S",
+            "joined short flags": f"gh pr merge 5 -dRx/y --match-head-commit {head}",
+            "attached value": f"gh pr merge 5 -Ro/r --match-head-commit {head}",
+            "uppercase URL": f"gh pr merge HTTPS://github.com/x/y/pull/5 --match-head-commit {head}",
+            "lookalike host": f"gh pr merge 5 --repo evilgithub.com/o/r --match-head-commit {head}",
+            "GH_REPO": f"GH_REPO=x/y gh pr merge 5 --match-head-commit {head}",
+            "exported GH_REPO": f"export GH_REPO=x/y; gh pr merge 5 --match-head-commit {head}",
+            "GH_HOST": f"GH_HOST=example.com gh pr merge 5 --match-head-commit {head}",
+            "cd": f"cd {self.repo} && gh pr merge 5 --match-head-commit {head}",
+            "split merge": 'gh pr mer""ge 5',
+            "split gh": 'g""h pr merge 5',
+            "ANSI-C": "gh pr $'\\x6derge' 5",
+            "built gh": "G=g; ${G}h pr merge 5",
+            "query file": "gh api graphql -F query=@q.graphql",
+            "input file": "gh api -X PUT repos/o/r/pulls/5/x --input body.json",
+            "alias": "gh pm 5",
+            "alias in sh": "sh -c 'gh pm 5'",
+            "wrapped alias": "env gh pm 5",
         }
         for name, command in commands.items():
             with self.subTest(name=name):
                 result = self.shell(command, code=2)
                 self.assertIn("matt-automode hook: blocked the merge", result.stderr)
                 self.assertIn("The agent cannot override a blocked merge", result.stderr)
+
+    def test_a_monitor_call_gets_the_same_check(self):
+        self.start()
+
+        self.hook({"hook_event_name": "PreToolUse", "tool_name": "Monitor",
+                   "tool_input": {"command": "exec gh pr merge 5 --squash"}}, code=2)
 
     def test_t3_merges_that_the_hook_cannot_check_are_blocked(self):
         self.start()
@@ -366,7 +401,11 @@ class AutomodeHookTests(unittest.TestCase):
         calls = {"stack": {"expectedHeadSha": head, "stack": True},
                  "auto": {"expectedHeadSha": head, "auto": True},
                  "environment": {"expectedHeadSha": head, "environmentId": "e"},
-                 "short head": {"expectedHeadSha": head[:7]}}
+                 "short head": {"expectedHeadSha": head[:7]},
+                 "other repository": {"expectedHeadSha": head, "repository": "x/y"},
+                 "other repository URL": {"expectedHeadSha": head, "repository": "https://github.com/x/y"},
+                 "unknown key": {"expectedHeadSha": head, "cwd": "/"},
+                 "text number": {"expectedHeadSha": head, "number": "5"}}
         for name, arguments in calls.items():
             with self.subTest(name=name):
                 self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
@@ -392,9 +431,83 @@ class AutomodeHookTests(unittest.TestCase):
         for command in ("gh pr view 5 --json mergeable,mergeStateStatus | jq .", "git merge origin/master",
                         "gh pr list --state merged", "gh pr merge 5 --disable-auto",
                         f"gh pr merge https://github.com/o/r/pull/5 --match-head-commit {head}",
-                        f"gh pr merge t3/feature --repo o/r --match-head-commit {head}"):
+                        f"gh pr merge t3/feature --repo o/r --match-head-commit {head}",
+                        f"gh pr merge 5 -s -d --match-head-commit={head}",
+                        'gh issue comment 5 --body "Closed by the merge of #6"',
+                        'gh pr comment 5 --body "merge note"',
+                        "SHA=$(gh pr view 5 --json headRefOid --jq .headRefOid)",
+                        "gh api repos/o/r/pulls/5", "gh api -X GET repos/o/r/pulls/5/merge",
+                        "gh api graphql -f query='query { viewer { login } }'",
+                        "cat ~/.config/gh/hosts.yml", "ls *.py", "gh --version", "which gh",
+                        "env gh pr view 5"):
             with self.subTest(command=command):
                 self.shell(command)
+
+    def test_a_second_remote_needs_the_repository_of_origin(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.git("remote", "add", "upstream", "https://github.com/x/r.git")
+
+        blocked = self.merge(head, code=2)
+        self.shell(f"gh pr merge 5 --repo o/r --match-head-commit {head}")
+        self.git("config", "remote.origin.gh-resolved", "base")
+        self.merge(head)
+
+        self.assertIn("a remote other than origin", blocked.stderr)
+
+    def test_a_verify_skill_through_a_folder_link_counts(self):
+        self.start()
+        self.mode("enforce")
+        self.git("checkout", "-q", "master")
+        self.write("tools/verify/SKILL.md", "---\nname: verify\ndescription: Run it.\n---\nRun it.\n")
+        (self.repo / ".claude" / "skills").mkdir(parents=True)
+        (self.repo / ".claude" / "skills" / "verify").symlink_to("../../tools/verify")
+        self.commit("link the verify skill", "tools/verify/SKILL.md", ".claude/skills/verify")
+        self.publish()
+        self.git("checkout", "-q", "feature")
+        self.git("rebase", "-q", "master")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("no verify run", result.stderr)
+
+    # Inputs that the hook cannot read: it blocks the merge.
+
+    def test_an_unreadable_session_record_blocks_a_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        (self.state_dir / SESSION).write_text("{")
+
+        result = self.merge(head, code=2)
+        self.shell("gh pr view 5")
+
+        self.assertIn("cannot be read", result.stderr)
+
+    def test_a_default_branch_that_the_hook_cannot_read_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("the hook cannot check this merge", result.stderr)
+        self.assertEqual((self.checks()[-1]["decision"], self.checks()[-1]["gate"]), ("blocked", "error"))
+
+    def test_an_error_of_the_hook_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        (path,) = self.repo.glob(".scratch/*/automode.json")
+        path.write_text("{")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn("the hook cannot check this merge", result.stderr)
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")

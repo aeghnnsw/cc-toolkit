@@ -54,7 +54,10 @@ Decisions:
    the commit, and the close of a ticket) against the run state, with an
    accept rule of exact command forms, and with the override rule of the
    user's decision 2. The core-hooks merge hook keeps its own rules, and a
-   merge passes both.
+   merge passes both. (Superseded in part on 2026-12-03 by #754: the first
+   hook slice guards the merge with a verify gate, and each gate has a mode
+   that starts in observe. Read
+   [ADR 0016](0016-gate-the-automode-merge-on-a-verify-run.md).)
 
 ## Considered options
 

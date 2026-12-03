@@ -70,12 +70,12 @@ Existing specs and tickets can satisfy a phase after checking their content and
 current validity. An existing recommendation alone does not complete grilling.
 Run phases 4–6 per ticket in dependency order, then phases 7 and 8 once.
 
-In Claude Code, the automode hook of dev-skills records the session when the
-session runs a command of the step script. After a compaction or a resume,
-the hook reminds you to run `status`. It also checks each merge, with the
-gate modes that `.dev-skills/automode-gates.json` sets at the default
-branch. When the hook blocks a merge, do not try the merge again in another
-form: do what its `Next:` line says. A PR that changes
+The automode hook of dev-skills runs only in Claude Code. It records the
+session when the session runs a command of the step script. After a
+compaction or a resume, the hook reminds you to run `status`. It also checks
+each merge, with the gate modes that `.dev-skills/automode-gates.json` sets
+at the default branch. When the hook blocks a merge, do not try the merge
+again in another form: do what its `Next:` line says. A PR that changes
 `.dev-skills/automode-gates.json` waits for the user's merge: report it as
 waiting. On the other hosts, `status` shows `Verify: not checked`.
 
