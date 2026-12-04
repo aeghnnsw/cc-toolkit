@@ -1400,6 +1400,54 @@ class LeadStateTests(unittest.TestCase):
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "d", "--decisions", "1"))
         self.assertEqual(before_list(self.ok("done", "6", "7")), "Item 6 is done. Item 7 is done.")
 
+    def test_a_talk_task_keeps_its_worker_pinned_until_the_user_ends_the_talk(self) -> None:
+        # The user still talks with the worker of a talk task, such as an explainer, after its report (#854):
+        # an unpinned worker is settled by T3 at the end of each turn.
+        self.ok("init", "demo")
+        self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
+        self.ok("task", "add", "audit", "Audit the hooks")
+        for name in ("explain", "audit"):
+            self.ok("task", "start", name, WORKER.format(name))
+        self.assertEqual(before_list(self.ok("task", "verified", "explain", "--decisions", "0", "--no-pr")),
+                         f"explain is verified. {NO_TIME} Item 1 added: [explain] Talk with the worker in its "
+                         f"thread; tell me when you are done. [explain thread]({WORKER.format('explain')}) Keep "
+                         "its worker pinned while item 1 waits on the user: done of the last waiting item tells "
+                         "you to unpin it.")
+        # A task without --talk keeps its unpin line.
+        self.assertEqual(self.ok("task", "verified", "audit", "--decisions", "0", "--no-pr").strip(),
+                         f"audit is verified. {NO_TIME} Unpin its worker {WORKER.format('audit')} with "
+                         "t3_thread_organize.")
+        view = self.ok("show")
+        # Only the user ends the talk: no due line offers done for it or settles its worker.
+        self.assertNotIn("Run done 1", view)
+        self.assertNotIn("Unpin and settle the worker of explain", view)
+        self.assertIn("- Unpin and settle the worker of audit", view)
+        self.refused("task", "settled", "explain",
+                     reason="item 1 of explain waits on the user; settle its worker after done 1")
+        self.assertEqual(before_list(self.ok("done", "1")),
+                         "Item 1 is done. Nothing of explain waits on the user: unpin its worker "
+                         f"{WORKER.format('explain')} with t3_thread_organize.")
+        self.assertIn("- Unpin and settle the worker of explain", self.ok("show"))
+
+    def test_the_decisions_of_a_talk_task_do_not_end_the_talk(self) -> None:
+        # Done of the decisions item leaves the talk item, so the worker keeps its pin (#854).
+        self.ok("init", "demo")
+        self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
+        self.assertIn("- explain (batch 1) planned: Explain the lead skill. The user talks with its worker.",
+                      self.ok("show"))
+        self.ok("task", "start", "explain", WORKER.format("explain"))
+        output = before_list(self.ok("task", "verified", "explain", "--decisions", "1", "--no-pr"))
+        self.assertIn(f"Item 1 added: [explain] 1 decision. [explain thread]({WORKER.format('explain')}) Item 2 "
+                      "added: [explain] Talk with the worker in its thread; tell me when you are done.", output)
+        self.assertNotIn("Unpin", output)
+        self.assertTrue(output.endswith("Keep its worker pinned while items 1, 2 wait on the user: done of the last "
+                                        "waiting item tells you to unpin it."))
+        self.assertEqual([event.get("talk") for event in self.events() if event["command"] == "task add"], [True])
+        self.assertEqual(before_list(self.ok("done", "1")), "Item 1 is done.")
+        self.assertEqual(before_list(self.ok("done", "2")),
+                         "Item 2 is done. Nothing of explain waits on the user: unpin its worker "
+                         f"{WORKER.format('explain')} with t3_thread_organize.")
+
     def test_a_reused_worker_thread_keeps_its_pin_while_an_item_of_an_earlier_task_waits(self) -> None:
         # A pin belongs to the thread, and a later task can reuse the worker of a verified task (#602, #679).
         self.ok("init", "demo")
