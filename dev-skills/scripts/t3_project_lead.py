@@ -818,7 +818,8 @@ PR_LIMIT = 100
 # An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
 # names an issue only when it is the URL that gh gives.
 ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")
-# The text of the item that a talk task adds at task verified (#854).
+# The item that task verified adds for a talk task (#854). The user still talks with its worker, so only the user
+# ends the item, and the worker keeps its pin until done.
 TALK_ITEM = "Talk with the worker in its thread; tell me when you are done"
 CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you start "
                 "a worker.")
@@ -2191,9 +2192,9 @@ def add_item(state: dict, time: str, body: str | None = None, task: dict | None 
     Recommended lines (#800). They go in a field of their own: an older script reads "recommend" as one text.
 
     An item for a task that is verified, closed out, cancelled, or settled holds decisions of the
-    worker's final report (#567): no due line offers done for it, because only the user ends it. A settle
-    item gives the settle of the task's worker to the user (#633); only the user ends it too. An --answer-in
-    item waits for the user's answer in a worker's thread (#611).
+    worker's final report (#567), or the talk of a talk task (#854): no due line offers done for it, because
+    only the user ends it. A settle item gives the settle of the task's worker to the user (#633); only the user
+    ends it too. An --answer-in item waits for the user's answer in a worker's thread (#611).
     """
     if body is None:
         body = plural(decisions, "decision") if decisions else "waits on you"

@@ -1402,7 +1402,7 @@ class LeadStateTests(unittest.TestCase):
 
     def test_a_talk_task_keeps_its_worker_pinned_until_the_user_ends_the_talk(self) -> None:
         # The user still talks with the worker of a talk task, such as an explainer, after its report (#854):
-        # an unpinned worker is settled by T3 at the end of each turn.
+        # T3 settles an unpinned worker at the end of each turn.
         self.ok("init", "demo")
         self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
         self.ok("task", "add", "audit", "Audit the hooks")
