@@ -34,7 +34,7 @@ LINES = {
     'dev-skills/scripts/cleanup_plan.py': 873,
     'dev-skills/scripts/matt_automode.py': 1688,
     'dev-skills/scripts/matt_automode_hook.py': 1473,
-    'dev-skills/scripts/t3_project_lead.py': 3512,
+    'dev-skills/scripts/t3_project_lead.py': 3561,
     'dev-skills/scripts/t3_project_lead_hook.py': 1708,
     'dev-skills/skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/skills/lean-tests/scripts/lt_mutate.py': 1250,
