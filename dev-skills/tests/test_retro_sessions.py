@@ -357,6 +357,37 @@ class RetroSessionsTests(unittest.TestCase):
         self.assertEqual(manifest["repository"]["added_worktrees"], [str(removed)])
         self.assertIn(str(removed), manifest["repository"]["roots"])
 
+    def test_removed_worktrees_option_selects_each_diagnosed_worktree_in_one_run(self):
+        # Issue #841: the option reads the folders that removed_worktree diagnostics name, in the same run.
+        registered, removed = self.linked_worktree()
+        old = registered.parent / "old"
+        self.transcript(self.claude, "removed/session.jsonl", [
+            self.claude_message("in a subfolder", cwd=str(removed / "dev-skills")),
+            self.claude_message("before the window", cwd=str(removed), timestamp="2026-01-01T00:00:00Z"),
+            self.claude_message("in the worktree", cwd=str(removed))])
+        self.transcript(self.codex, "removed.jsonl", [
+            {"type": "session_meta", "payload": {"cwd": str(removed)}},
+            {"type": "response_item", "timestamp": "2026-01-02T12:00:00Z", "payload": {
+                "type": "message", "role": "user", "content": [{"type": "input_text", "text": "Codex"}]}}])
+        # A removed worktree with records outside the window only is not listed.
+        self.transcript(self.claude, "old.jsonl", [
+            self.claude_message("old", cwd=str(old), timestamp="2026-01-01T00:00:00Z")])
+        window = ("--after", "2026-01-02T00:00:00Z", "--through", "2026-01-03T00:00:00Z")
+        summary, manifest, selected, digests = self.artifacts(self.run_cli("--removed-worktrees", *window))
+        self.assertEqual(summary["status"], "ok")
+        self.assertEqual((manifest["diagnostics"], [source["diagnostics"] for source in selected]), ([], [[], []]))
+        self.assertEqual(sorted(event["text"] for digest in digests for event in digest["events"]),
+                         ["Codex", "in a subfolder", "in the worktree"])
+        self.assertEqual(manifest["repository"]["added_worktrees"], [str(removed)])
+        self.assertEqual(manifest["repository"]["roots"], [str(self.repo), str(registered), str(removed)])
+        # Each record of a removed worktree counts as a repository record.
+        self.assertEqual((manifest["counts"]["foreign_records"], manifest["counts"]["outside_window_records"]), (0, 2))
+        self.assertIn("--removed-worktrees", manifest["limitations"][0])
+        # The --worktree paths come first.
+        self.output = self.base / "with-both"
+        _, manifest, _, _ = self.artifacts(self.run_cli("--removed-worktrees", "--worktree", str(old), *window))
+        self.assertEqual(manifest["repository"]["added_worktrees"], [str(old), str(removed)])
+
     def test_existing_or_unrelated_cwd_and_records_outside_the_window_get_no_worktree_diagnostic(self):
         registered, removed = self.linked_worktree()
         unregistered = registered.parent / "unregistered"

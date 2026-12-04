@@ -236,14 +236,16 @@ def timeline_line(line, time, event, tool, gap, max_text):
 
 
 def extract(stream, host, repository_roots, after, through, max_events, max_text, cwd=None,
-            linked_parents=frozenset()):
+            linked_parents=frozenset(), read_removed=False):
     """Return the bounded digest and the timeline of one transcript.
 
     CWD is the starting working folder. Antigravity records carry no cwd, so
     the caller gives the matched workspace folder. LINKED_PARENTS holds the
     parent folder of each linked worktree that Git lists. A foreign record in
     the window whose cwd is in a missing folder in one of these parent folders
-    gets a removed_worktree diagnostic.
+    gets a removed_worktree diagnostic. With READ_REMOVED, each record in such
+    a removed worktree is a repository record instead, and the result lists
+    each removed worktree that holds a selected record.
     """
     timeline = []
     tool_names = {}
@@ -283,6 +285,7 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
     counts = {"records": 0, "foreign_records": 0, "outside_window_records": 0,
               "unattributed_records": 0, "ignored_records": 0, "unsupported_items": 0}
     selected = False
+    removed_worktrees = {}
     time_field = "created_at" if host == "antigravity" else "timestamp"
     for line, raw in enumerate(stream, 1):
         counts["records"] += 1
@@ -323,23 +326,26 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
             counts["unattributed_records"] += 1
             diagnose("invalid_cwd", line)
             continue
+        worktree = None
         if not any(current_path.is_relative_to(root) for root in repository_roots):
-            counts["foreign_records"] += 1
             worktree = removed_worktree(current_path, linked_parents)
-            instant = None if worktree is None else record_instant(record)
-            if instant is not None and in_window(instant):
-                diagnose("removed_worktree", line, worktree=str(worktree),
-                         message="Pass this worktree path with --worktree to select these records.")
-            continue
+            if worktree is None or not read_removed:
+                counts["foreign_records"] += 1
+                instant = None if worktree is None else record_instant(record)
+                if instant is not None and in_window(instant):
+                    diagnose("removed_worktree", line, worktree=str(worktree),
+                             message="Pass this worktree path with --worktree to select these records.")
+                continue
         instant = record_instant(record)
-        if instant is None:
-            selected = True
-            diagnose("invalid_timestamp", line)
-            continue
-        if not in_window(instant):
+        if instant is not None and not in_window(instant):
             counts["outside_window_records"] += 1
             continue
         selected = True
+        if worktree is not None:
+            removed_worktrees[worktree] = None
+        if instant is None:
+            diagnose("invalid_timestamp", line)
+            continue
         for shape in unknown:
             counts["unsupported_items"] += 1
             diagnose("unsupported_content", line, type=shape)
@@ -365,7 +371,8 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
                   omitted_events=eligible_events - len(events),
                   clipped_characters=sum(event["omitted_characters"] for event in events))
     return {"selected": selected, "events": events, "timeline": timeline, "counts": counts,
-            "diagnostics": diagnostics, "ignored_types": ignored_types}
+            "diagnostics": diagnostics, "ignored_types": ignored_types,
+            "removed_worktrees": list(removed_worktrees)}
 
 
 def bound_event(event, max_text):
@@ -500,6 +507,10 @@ def main(argv=None):
         "roots. When that cwd is in a missing folder in the same parent folder as "
         "a linked worktree that Git lists, the source gets a removed_worktree "
         "diagnostic. Its worktree field names the folder to pass with --worktree. "
+        "With --removed-worktrees, the script reads that folder in the same run, "
+        "as if --worktree named it, and gives no diagnostic for it. A parent "
+        "folder that other projects share can hold a removed worktree of another "
+        "project, so check repository.added_worktrees in the manifest. "
         f"With --after, a source modified {MTIME_STEP_SECONDS} s or more before that "
         "cutoff is not copied or read; counts.unchanged_sources counts it. "
         "Each selected source has a digest and a timeline: one tab-separated "
@@ -520,6 +531,10 @@ def main(argv=None):
     parser.add_argument("--worktree", action="append", type=Path, default=[], metavar="PATH", help=(
         "worktree path that Git no longer lists, such as one that T3 Code removed; repeatable; "
         "adds the path to the repository roots"))
+    parser.add_argument("--removed-worktrees", action="store_true", help=(
+        "also read each removed worktree that a removed_worktree diagnostic would name, in the same run, "
+        "as if --worktree named it; the manifest lists each one that holds a selected record in "
+        "repository.added_worktrees"))
     parser.add_argument("--max-events", type=int, default=60, help="head/tail events per digest (default: 60)")
     parser.add_argument("--max-text", type=int, default=300, help="characters per displayed text field (default: 300)")
     parser.add_argument("--claude-root", action="append", type=Path, default=[],
@@ -581,8 +596,8 @@ def main(argv=None):
     # the parent folders of linked worktrees.
     repo = git_roots[0]
     linked_parents = frozenset(root.parent for root in git_roots[1:])
-    added_worktrees = list(dict.fromkeys(path.expanduser().resolve() for path in args.worktree))
-    repository_roots = list(dict.fromkeys(git_roots + added_worktrees))
+    added_worktrees = dict.fromkeys(path.expanduser().resolve() for path in args.worktree)
+    repository_roots = list(dict.fromkeys([*git_roots, *added_worktrees]))
     output = args.output.expanduser().resolve()
     if args.output.exists() or args.output.is_symlink():
         parser.error("--output must be a new path")
@@ -652,7 +667,9 @@ def main(argv=None):
                     continue
                 with (output / copy).open("rb") as stream:
                     extracted = extract(stream, host, repository_roots, after, through,
-                                        args.max_events, args.max_text, workspace, linked_parents)
+                                        args.max_events, args.max_text, workspace, linked_parents,
+                                        args.removed_worktrees)
+                added_worktrees.update(dict.fromkeys(extracted["removed_worktrees"]))
                 extracted["diagnostics"] = copy_diagnostics + extracted["diagnostics"]
                 for key in totals:
                     totals[key] += extracted["counts"][key]
@@ -678,16 +695,18 @@ def main(argv=None):
     status = "partial" if diagnostic_count else "ok"
     manifest = {"schema_version": 1, "status": status,
                 "repository": {"requested": str(args.repo.resolve()), "main": str(repo),
-                               "roots": [str(root) for root in repository_roots],
+                               "roots": [str(root) for root in dict.fromkeys([*repository_roots, *added_worktrees])],
                                "added_worktrees": [str(path) for path in added_worktrees]},
                 "window": {"after": args.after, "through": through_text},
                 "limits": {"max_events": args.max_events, "max_text": args.max_text},
                 "roots": roots, "sources": sources, "diagnostics": diagnostics,
-                "limitations": ["A worktree that Git no longer lists is read only when --worktree names it. "
-                                "Without that option, a Claude Code or Codex record in the window can get a "
-                                "removed_worktree diagnostic. It gets one when its cwd is in a missing folder "
-                                "in the same parent folder as a linked worktree that Git lists. Other removed "
-                                "worktrees and Antigravity conversations get none.",
+                "limitations": ["A worktree that Git no longer lists is read only when --worktree names it, "
+                                "or with --removed-worktrees for a Claude Code or Codex record whose cwd is in "
+                                "a missing folder in the same parent folder as a linked worktree that Git lists. "
+                                "Without these options, such a record in the window gets a removed_worktree "
+                                "diagnostic. Other removed worktrees and Antigravity conversations get none, "
+                                "and only --worktree reads them. A parent folder that other projects share can "
+                                "hold a removed worktree of another project.",
                                 "Copies are measured byte prefixes, not atomic filesystem snapshots.",
                                 f"A source modified {MTIME_STEP_SECONDS} s or more before --after is not read; "
                                 f"a record more than {MTIME_STEP_SECONDS} s later than its file's modification "
