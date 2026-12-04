@@ -35,9 +35,9 @@ sorted by path and line, for example:
     docs/setup.md:12: "Subagent" (glossary term: Worker)
 
 Run it from any folder of the checkout. A path in the output is relative to
-the repository root, or absolute for a named file outside the checkout. As
-in Git, a line ends at a newline character only, not at a lone carriage
-return.
+the repository root, or absolute for a named file outside the checkout. A
+line number counts lines as Git does: a line ends at a newline character
+only, not at a lone carriage return.
 
 Exit status: 0 when no checked line has an _Avoid_ term, or when the
 repository has no tracked glossary; 1 when a hit exists; 2 for a usage error,
@@ -62,8 +62,8 @@ AVOID = re.compile(r"_Avoid_:(.*)")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 CODE_SPAN = re.compile(r"(`+).*?\1")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})")
-ESCAPE = re.compile(r"\\([0-7]{3}|.)")
-ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r"}
+C_ESCAPE = re.compile(r"\\([0-7]{3}|.)")
+LETTER_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r"}
 
 
 def git(root: Path | None, *args: str) -> str:
@@ -203,14 +203,25 @@ def changed_files(root: Path, base: str, skip: set[str]) -> dict[str, Change | N
 def file_name(line: str, prefix: str) -> str:
     """Return the path of a "--- " or "+++ " diff line, or "" for /dev/null."""
     # Git ends the name with a tab when it has a space.
-    name = line[4:].rstrip("\t")
-    # Git quotes a name with a double quote, a backslash, or a control character,
-    # and escapes them as C does. With core.quotepath=off, an octal escape is a
-    # character below 128, and other characters are not escaped.
-    if name.startswith('"'):
-        name = ESCAPE.sub(lambda match: chr(int(match.group(1), 8)) if len(match.group(1)) == 3
-                          else ESCAPES.get(match.group(1), match.group(1)), name[1:-1])
+    name = unquote(line[4:].rstrip("\t"))
     return name[len(prefix):] if name.startswith(prefix) else ""
+
+
+def unquote(name: str) -> str:
+    """Return a diff name without the quotes and C escapes that Git adds.
+
+    Git quotes a name with a double quote, a backslash, or a control character.
+    With core.quotepath=off, an octal escape is a character below 128, and
+    other characters are not escaped.
+    """
+    if not name.startswith('"'):
+        return name
+
+    def character(match: re.Match) -> str:
+        escape = match.group(1)
+        return chr(int(escape, 8)) if len(escape) == 3 else LETTER_ESCAPES.get(escape, escape)
+
+    return C_ESCAPE.sub(character, name[1:-1])
 
 
 def hunk_hits(root: Path, base: str, change: Change, text: str, pattern: re.Pattern,
