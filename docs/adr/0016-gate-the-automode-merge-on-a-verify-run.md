@@ -10,8 +10,9 @@
 > failed, in every mode. Read
 > [The checks of the PR head](#the-checks-of-the-pr-head).
 >
-> **Superseded in part (2026-12-04, issue #824).** A here-document body is
-> data in more forms than one, and `git merge-base` names no merge. Read
+> **Superseded in part (2026-12-04, issue #824).** The body of a
+> here-document with a quoted delimiter is data in a call of exact forms,
+> such as `cat > <file>`, and `git merge-base` names no merge. Read
 > [Here-documents and git merge-base](#here-documents-and-git-merge-base).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
@@ -126,7 +127,7 @@ Decisions:
    `git commit -m "$(cat <<'EOF' … EOF)"` or
    `gh pr create --body "$(cat <<'EOF' … EOF)"`, with only plain commands
    after `&&` on the last line. (Superseded in part on 2026-12-04 by #824:
-   a here-document body is also data in a call of data commands. Read
+   a here-document body is also data in a call of exact forms. Read
    [Here-documents and git merge-base](#here-documents-and-git-merge-base).)
    Each other call that may merge blocks in
    every mode. These calls are:
@@ -194,7 +195,10 @@ Decisions:
   `ls # check gh later`. The block of a comment is intended: the hook does
   not tell a comment from a word that bash runs. The block says that the
   call may merge, and the agent then writes the text to a file and gives
-  the file, as in `git commit -F <file>`.
+  the file, as in `git commit -F <file>`. (Superseded in part on
+  2026-12-04 by #824: such text passes in a here-document of the exact
+  forms, and beside `git merge-base`. Read
+  [Here-documents and git merge-base](#here-documents-and-git-merge-base).)
 - The gates stop a mistaken agent, not a hostile one (ADR 0015). A command
   that the hook cannot read as plain words and that builds the word `gh`
   inside a substitution passes, and so does a file that a command runs.
@@ -205,7 +209,7 @@ Decisions:
   command or process substitution. A note that names `gh event` in a code
   span, in a here-document that the hook cannot read as plain words, thus
   blocks. (Superseded in part on 2026-12-04 by #824: such a note passes in
-  a here-document with a quoted delimiter that data commands read. Read
+  a here-document with a quoted delimiter in a call of exact forms. Read
   [Here-documents and git merge-base](#here-documents-and-git-merge-base).)
 - A known `gh` command wins over an alias or an extension of its name only
   from the gh release that adds it. On an older gh, a name such as `event`
@@ -292,26 +296,32 @@ a call with `git merge-base` that the hook could not read as plain words,
 and a saved brief, ADR, or note in a here-document that names `gh` and a
 merge.
 
-- The body of each here-document with a quoted delimiter, as in
-  `cat > $P/notes.md <<'EOF'`, is data when each command of the call is a
-  data command or a `gh` call that cannot merge. The shell expands nothing
-  in such a body, and no command of the call can run it, also not as a file
-  that the call writes and then runs. The hook reads the rest of the call
-  by the rules above.
-- The hook finds each here-document with a scan that follows quotes,
-  backslashes, and comments, so a `<<` in a quoted word or a comment is no
-  here-document. It reads the call with its bodies, as before, for a form
-  that the scan does not read: a delimiter without quotes, `<<-`, a body
-  without its end line, a substitution, a subshell, or an expansion that is
-  not plain.
-- This rule is stricter than the rule for the words of a data command: a
-  call that writes a here-document to a file and then runs another command,
-  such as `chmod` or `./m.sh`, still blocks. A call that only writes its
-  body to a file passes.
+- The body of each here-document with a quoted delimiter is data in a call
+  of one of two exact forms. In the first, each command is one of a short
+  list of commands that run nothing, such as `cat`, `tee`, `mkdir`, and
+  `wc`, named without a path and with no assignment before it, or an
+  assignment of a variable with a one-letter name, as in
+  `P=...; cat > $P/notes.md <<'EOF'`. In the second, the call is one
+  `git commit` or one `gh issue` or `gh pr` call that reads the body as
+  text, such as `gh issue create --body-file -`. The shell expands nothing
+  in such a body, and no command of the call runs it, also not as a file
+  that the call writes. The hook reads the rest of the call by the rules
+  above.
+- An accept rule of exact forms is needed, not the rule for the words of a
+  data command. Many commands can run a body that a call writes: a Git
+  hook that `git commit` runs, `GIT_EXTERNAL_DIFF` of `git diff`, the
+  `--pre` option of an `rg` configuration file, a command after a change of
+  `PATH`, the `NULLCMD` of zsh for a command of redirects only, and
+  `gh codespace ssh`, which runs its input in a codespace.
+- The hook finds each here-document with a scan that follows quotes and
+  backslashes, so a `<<` in a quoted word is no here-document. It reads the
+  call with its bodies, as before, for a form that the scan does not read:
+  a `#` outside quotes, which can start a comment, a delimiter without
+  quotes, `<<-`, a body without its end line, a substitution, a subshell,
+  or an expansion that is not plain.
 - `git merge-base` is a data command. In a call that the hook cannot read
-  as plain words, the merge word check skips its subcommand only when no
-  `gh` call of the call can take a merge word: no `gh api` call, no `gh`
-  command that runs another command, no `gh pr` call without a known
-  subcommand, and no `gh` word in a command that is not data. So a word
-  that the shell builds from `merge-base` reaches no `gh` call that can
-  merge.
+  as plain words, the merge word check skips its subcommand only when each
+  command of the call only reads: a data command, a `gh issue` or `gh pr`
+  call that reads, such as `gh issue view`, or a loop word. So no command
+  of the call can send a merge word that the shell builds from
+  `merge-base`, as `curl` can with the token of `gh auth token`.

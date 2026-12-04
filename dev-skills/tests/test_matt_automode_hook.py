@@ -841,6 +841,24 @@ class AutomodeHookTests(unittest.TestCase):
             "merge-base beside a gh api merge": f"{loop} gh api -X PUT repos/o/r/pulls/5/${{_%-base}}; done",
             "merge-base beside a gh alias": f"{loop} gh alias set pm \"pr ${{_%-base}}\"; done",
             "merge-base in a word of env gh": f"{loop} env gh api -X PUT repos/o/r/pulls/5/${{_%-base}}; done",
+            # The ways past the gate that the review of #824 found: the shell can run each body.
+            "escaped space before a #": "echo a\\ #\"\n<<'EOF' a\\ #\"\ngh pr merge 5 --admin\nEOF\n",
+            "continued line before a #": "echo a\\\n#\"\n<<'EOF' b\\\n#\"\ngh pr merge 5 --admin\nEOF\n",
+            "here-document with a tab before its end line": "cat > n.md <<-'EOF'\nx\n\tEOF\ngh pr merge 5 --squash",
+            "zsh NULLCMD runs a bare here-document": "NULLCMD=sh; <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "printf sets NULLCMD": "printf -v NULLCMD sh; <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "PATH before cat": "PATH=/tmp/x cat <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "gh codespace ssh reads a here-document": "gh codespace ssh -c X <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "git hook from a here-document": "cat > .husky/pre-commit <<'EOF'\ngh pm 5\nEOF\ngit commit -qm x",
+            "external diff runs a here-document": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\ngit add m.sh && "
+                                                  "GIT_EXTERNAL_DIFF=sh git diff --cached",
+            "rg runs a here-document": "cat > m <<'EOF'\ngh pm 5\nEOF\nRIPGREP_CONFIG_PATH=rc rg -l . m",
+            "curl with a gh token beside merge-base": ("git merge-base; curl -X PUT -H \"Authorization: Bearer "
+                                                       "$(gh auth token)\" https://api.github.com/repos/o/r/pulls/1/"
+                                                       "${_%-base}"),
+            "built gh beside merge-base": "gh issue view 1; git merge-base; for i in 1; do ${G:-gh} pr ${_%-base} 5; "
+                                          "done",
+            "gh codespace ssh beside merge-base": f"{loop} gh codespace ssh -c X -- gh pr ${{_%-base}} 5; done",
         }
         for name, command in commands.items():
             with self.subTest(name=name):

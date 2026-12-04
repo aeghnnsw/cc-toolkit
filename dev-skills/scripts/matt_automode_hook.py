@@ -73,11 +73,12 @@ load.
   interpreter of the call can run them.
   The body of a commit message or a PR body in a here-document with a quoted
   delimiter, in the exact form of TEXT_HEREDOC, is data too. So is the body
-  of each here-document with a quoted delimiter in a call whose commands are
-  all data commands or gh calls that cannot merge, as in
-  `cat > $P/notes.md <<'EOF'` (#824). `git merge-base` is a data command; in
-  a call that the hook cannot read as plain words, it names no merge when no
-  gh call of the call can take a merge word. It accepts the
+  of each here-document with a quoted delimiter in a call of an exact form
+  (#824): commands such as `cat`, `tee`, and `mkdir` with one-letter
+  variables, as in `P=...; cat > $P/notes.md <<'EOF'`, or one `git commit`
+  or `gh issue`/`gh pr` call that reads the body as text. `git merge-base`
+  is a data command; in a call that the hook cannot read as plain words, it
+  names no merge when each command of the call only reads. It accepts the
   T3 merge tool with a 40-hex expectedHeadSha, an integer number or none,
   origin or no repository, and no stack, auto, environmentId, or other key.
 - Fail closed: in a recorded session, the hook blocks each other call that
@@ -162,8 +163,20 @@ TEXT_HEREDOC = re.compile(r"(?P<head>[^\n]*?)\"\$\(cat <<(?P<quote>['\"])(?P<tag
 HEREDOC_OPERATOR = re.compile(r"<<[ \t]*(?P<quote>['\"])(?P<tag>[A-Za-z_]\w*)(?P=quote)(?=[\s;&|<>]|$)")
 # A ${...} expansion with no quote, escape, substitution, nested expansion, or redirect in it.
 PLAIN_EXPANSION = re.compile(r"\$\{[^'\"`\\${}()<>\n]*\}")
-# The characters that end a word, so that a # after one of them starts a comment.
-WORD_ENDS = " \t\n;&|<>"
+# The word that stands for a here-document in a call without its bodies, while the hook reads the call.
+HEREDOC_WORD = "_heredoc_"
+# The exact forms of a call whose here-document bodies are data (#824). Each command is a command of
+# HEREDOC_DATA by its name alone, with no assignment before it, or an assignment of a variable with a one-letter
+# name, which no shell or tool reads; or the call is one command of HEREDOC_TEXT, which reads a body as text.
+HEREDOC_DATA = frozenset({":", "cat", "echo", "head", "ls", "mkdir", "tail", "tee", "touch", "true", "wc"})
+HEREDOC_TEXT = {"issue": frozenset({"comment", "create", "edit"}),
+                "pr": frozenset({"comment", "create", "edit", "review"})}
+LETTER_ASSIGNMENT = re.compile(r"[A-Za-z]=")
+# gh calls that only read, and the shell words of a loop, beside which the merge-base subcommand of git names
+# no merge in a text (#824).
+GH_READS = {"issue": frozenset({"list", "status", "view"}),
+            "pr": frozenset({"checks", "diff", "list", "status", "view"})}
+LOOP_WORDS = frozenset({"done", "fi", "for"})
 QUOTED = re.compile(r"'[^']*'|\"[^\"$`\\]*\"")
 PLAIN = re.compile(r"[^;&|()<>`$#\\{}'\"\n]*")
 TAIL = re.compile(r"(?:[ \t]*&&[^;&|()<>`$#\\{}'\"\n]+)*[ \t]*")
@@ -560,20 +573,21 @@ def strip_heredoc(command: str) -> str:
 
 
 def heredoc_scan(command: str) -> str | None:
-    """Return command with each here-document as a `</dev/null` redirect and without its body, or None.
+    """Return command with each here-document as the word HEREDOC_WORD and without its body, or None.
 
-    The scan follows quotes, backslashes, and comments as the shell does, so
-    a `<<` in a quoted word or a comment is no here-document. A body starts
-    after the next new line outside quotes and ends at the first line that
-    is its delimiter. The result is None for a form that the scan does not
-    read: a delimiter without quotes, `<<-`, a body without its end line, a
-    command or process substitution, a subshell, a backtick, ANSI-C quoting,
-    `$[`, or a `${...}` that is not a plain expansion.
+    The scan follows quotes and backslashes as the shell does, so a `<<` in a
+    quoted word is no here-document. A body starts after the next new line
+    outside quotes and ends at the first line that is its delimiter. The
+    result is None for a form that the scan does not read: a `#` outside
+    quotes, which can start a comment, a delimiter without quotes, `<<-`, a
+    body without its end line, a command or process substitution, a
+    subshell, a backtick, ANSI-C quoting, `$[`, or a `${...}` that is not a
+    plain expansion.
     """
     out, pending, index, length = [], [], 0, len(command)
     while index < length:
         char = command[index]
-        if char in "()`" or command.startswith(("$'", "$[", "$("), index):
+        if char in "()`#" or command.startswith(("$'", "$[", "$("), index):
             return None
         if command.startswith("${", index):
             expansion = PLAIN_EXPANSION.match(command, index)
@@ -601,11 +615,6 @@ def heredoc_scan(command: str) -> str | None:
                 return None
             out.append(command[index:end + 1])
             index = end + 1
-        elif char == "#" and (index == 0 or command[index - 1] in WORD_ENDS):
-            end = command.find("\n", index)
-            end = length if end < 0 else end
-            out.append(command[index:end])
-            index = end
         elif command.startswith("<<<", index):
             out.append("<<<")
             index += 3
@@ -614,7 +623,7 @@ def heredoc_scan(command: str) -> str | None:
             if operator is None:
                 return None
             pending.append(operator["tag"])
-            out.append("</dev/null")
+            out.append(f" {HEREDOC_WORD} ")
             index = operator.end()
         elif char == "\n" and pending:
             index += 1
@@ -635,35 +644,53 @@ def heredoc_scan(command: str) -> str | None:
     return None if pending else "".join(out)
 
 
+def heredoc_data(words: list[str]) -> bool:
+    """Return whether a command of a call with here-documents is a HEREDOC_DATA command or a one-letter assignment."""
+    return words[0] in HEREDOC_DATA or all(LETTER_ASSIGNMENT.match(word) for word in words)
+
+
+def heredoc_text(words: list[str]) -> bool:
+    """Return whether a command is `git commit` or a gh call of HEREDOC_TEXT, which reads a body as text."""
+    if words[0] == "gh":
+        return len(words) > 2 and words[2] in HEREDOC_TEXT.get(words[1], ())
+    return words[:2] == ["git", "commit"]
+
+
 def strip_data_heredocs(command: str) -> str:
     """Return command without the bodies of its here-documents when they are data, else command (#824).
 
-    The body of a here-document with a quoted delimiter is data when each
-    command of the call, after its control words and assignments, is a data
-    command or a gh call that cannot merge, as in `cat > $P/notes.md <<'EOF'`.
-    Then no command of the call can run the body, also not as a file that the
-    call writes and runs. The call without its bodies must also parse as plain
-    words and hold no expansion that runs a command. In each other case, the
-    hook reads the call with its bodies, as text.
+    The body of a here-document with a quoted delimiter is data in a call of
+    one of two exact forms. Each command is a HEREDOC_DATA command, by its
+    name and with no assignment before it, or an assignment of a one-letter
+    variable, as in `P=...; cat > $P/notes.md <<'EOF'`; these commands run
+    nothing that a body or a file can hold. Or the call is one `git commit`
+    or gh call of HEREDOC_TEXT, which reads the body as the text of a commit,
+    an issue, a PR, or a comment. A here-document of a command with no
+    command word blocks, as zsh then runs NULLCMD or READNULLCMD. The call
+    without its bodies must also parse as plain words and hold no expansion
+    that runs a command. In each other case, the hook reads the call with
+    its bodies, as text.
     """
     import t3_project_lead_hook as lead
 
-    stripped = heredoc_scan(command)
-    if stripped is None or stripped == command or EXPANSION_CODE.search(stripped):
+    if HEREDOC_WORD in command:
         return command
-    tokens = lead.command_tokens(stripped)
+    marked = heredoc_scan(command)
+    if marked is None or marked == command or EXPANSION_CODE.search(marked):
+        return command
+    tokens = lead.command_tokens(marked)
     if tokens is None:
         return command
-    words = []
+    calls, words = [], []
     for kind, value in tokens + [("op", None)]:
         if kind == "word":
             words.append(value.translate(QUOTES))
-            continue
-        if words and not all(ASSIGNMENT.match(word) for word in words) and not safe_command(
-                command_words(" ".join(words))):
-            return command
-        words = []
-    return stripped
+        elif words:
+            calls.append(words)
+            words = []
+    if not (len(calls) == 1 and heredoc_text(calls[0]) or all(map(heredoc_data, calls))):
+        return command
+    return marked.replace(f" {HEREDOC_WORD} ", "</dev/null")
 
 
 def mention_check(top: str | None, sub: str | None, text: str) -> None:
@@ -706,6 +733,17 @@ def call_span(text: str, start: int) -> list[int]:
     return indexes
 
 
+def reads_only(words: list[str]) -> bool:
+    """Return whether a command of a text only reads, so that it sends no merge word (#824).
+
+    It is a data command named without a path, a gh call of GH_READS, or a
+    loop word.
+    """
+    if words[0] == "gh":
+        return len(words) > 2 and words[2] in GH_READS.get(words[1], ())
+    return words[0] in LOOP_WORDS or "/" not in words[0] and data_command(words)
+
+
 def text_check(text: str) -> None:
     """Raise Unreadable when text, a command that the hook cannot read as plain words, may merge.
 
@@ -716,18 +754,17 @@ def text_check(text: str) -> None:
     The rest of the text must name no merge, and no command may run code from
     its input or from a word that the hook cannot know. The words of a data
     command are data only when they cannot reach code (data_reaches_code).
-    The merge-base subcommand of a git call names no merge when no gh call of
-    the text can take a merge word: a `gh api` call, a gh command that runs
-    another command, `gh pr` without a known subcommand, or gh in a command
-    that is not data. Then a word that the shell builds from merge-base, as
-    with `${_%-base}`, reaches no gh call that can merge (#824).
+    The merge-base subcommand of a git call names no merge when each command
+    of the text only reads (reads_only). Then no command can send a merge
+    word, also one that the shell builds from merge-base, as with
+    `${_%-base}` (#824).
     """
     if not GH_NAME.search(text):
         return
     commands = [words for words in map(command_words, re.split(r"[;&|\n()`]", text)) if words]
     risky = data_reaches_code(commands, "|" in text)
     event_check(text, risky)
-    blank, open_call = set(), False
+    blank = set()
     for match in GH_NAME.finditer(text):
         start = max(text.rfind(char, 0, match.start()) for char in SEPARATORS) + 1
         words = command_words(text[start:match.start()])
@@ -738,14 +775,12 @@ def text_check(text: str) -> None:
                 tokens = TOKEN.findall(text[match.end():end])
                 mention_check(tokens[0] if tokens else None, tokens[1] if len(tokens) > 1 else None,
                               text[match.end():end])
-                open_call = True
             continue
         call = GH_CALL.match(text, match.start())
         top, sub = (call.group(1), call.group(2)) if call else (None, None)
         if top in NO_MERGE_TOPS or top == "pr" and sub in PR_SAFE:
             blank.update(call_span(text, match.start()))
-            continue
-        if top == "api":
+        elif top == "api":
             if "@" in text[match.end():end] or "--input" in text[match.end():end]:
                 raise Unreadable("the command holds a `gh api` call that reads its request from a file")
         elif top == "extension" and sub == "exec":
@@ -753,8 +788,7 @@ def text_check(text: str) -> None:
         elif top is not None and top not in RUN_TOPS and not (top == "pr" and sub is None):
             raise Unreadable(f"the command holds `gh {top}{' ' + sub if sub else ''}`, a form that the hook "
                              "cannot read")
-        open_call = True
-    if not open_call:
+    if all(map(reads_only, commands)):
         for found in GIT_MERGE_BASE.finditer(text):
             blank.update(range(found.start(1), found.end(1)))
     if names_merge("".join(" " if index in blank else char for index, char in enumerate(text))):
