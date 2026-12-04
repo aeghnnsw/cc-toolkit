@@ -67,6 +67,7 @@ POST_REVIEW_COMMAND = "gh pr review <PR> --comment --body-file <file>"
 MERGE_COMMAND = "gh pr merge <PR> --match-head-commit <head SHA>"
 RECORD_ITEMS = (
     "the comparison commit",
+    "the reviewed head in full",
     "the head SHA",
     "the Standards and Spec results",
     "the fixes",
@@ -86,8 +87,8 @@ REVIEW_BOUND = (
     "Stop the ticket without a merge only for a blocking problem that the run cannot settle: a "
     "design or scope choice that the ticket and the spec do not settle, a needed approval or "
     "access, or a test or CI failure that the fix does not close.",
-    "In that case, keep the work, report the problem to the user, and continue independent "
-    "tickets. Otherwise, go to phase 6 and merge.",
+    "In that case, keep the work, run `ticket stop`, report the problem to the user, and continue "
+    "independent tickets. Otherwise, go to phase 6 and merge.",
 )
 OLD_FIX_RULES = ("code changes need review against the same comparison commit",
                  "Give each fix one focused check")
@@ -192,8 +193,8 @@ HOOK_RULES = (
     "only `status` when the working tree has an open run.",
     "It records the session when the session runs a command of the step script.",
     "After a compaction or a resume, the hook reminds you to run `status`.",
-    "It also checks each merge, with the gate modes that `.dev-skills/automode-gates.json` sets at the "
-    "default branch.",
+    "It also checks each merge with its verify and merge-permit gates, in the gate modes that "
+    "`.dev-skills/automode-gates.json` sets at the default branch.",
     "When the hook blocks a merge, do not try the merge again in another form: do what its `Next:` line "
     "says.",
     "When it blocks a call that does not merge, write the text that names `gh` to a file and give the file, "
@@ -210,6 +211,10 @@ WAIT_RULES = (
 VERIFY_LINE_RULE = ("When the step script keeps the run state, also copy the `Verify:` line of `status` "
                     "into the record.")
 CHECK_REPORT = "Report each merge check and observation that `status` lists."
+# Issue #851: the merge permit of the step script comes before the merge on each host, and finish needs each ticket
+# done or stopped.
+PERMIT_COMMAND = "Merge with the command that `ticket permit <N> --pr <PR>` prints:"
+FINISH_RULE = "`finish` refuses while a ticket is open, has no merged PR, and has no `ticket stop` record."
 # Under a lead, the parent spec of a merged ticket stayed open until the close-out of the batch.
 CLOSURE_UNDER_LEAD = ('When the task says "Do not run repo-cleanup", skip only its Git cleanup, and do the '
                       "issue steps of this phase yourself. Verify ticket closure and close the parent only "
@@ -320,16 +325,19 @@ class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
         self.assertLess(text.index(GET_HEAD_COMMAND), text.index(POST_REVIEW_COMMAND))
         self.assertLess(text.index(POST_REVIEW_COMMAND), text.index(MERGE_COMMAND))
         self.assertLess(text.index(MERGE_COMMAND), text.index("4. Record the merged PR link."))
+        self.assertLess(text.index(POST_REVIEW_COMMAND), text.index(PERMIT_COMMAND))
+        self.assertLess(text.index(PERMIT_COMMAND), text.index(MERGE_COMMAND))
         record = text[text.index(POST_REVIEW_COMMAND):text.index(MERGE_COMMAND)]
         for item in RECORD_ITEMS:
             with self.subTest(item=item):
                 self.assertIn(item, record)
         self.assertNotIn("focused check", record)
-        self.assertIn("When the head is not the commit that phase 5 reviewed, name that commit "
+        self.assertIn("When the head is not the reviewed head, state what changed since it.", record)
+        self.assertNotIn("When the head is not the commit that phase 5 reviewed, name that commit "
                       "and state what changed since it.", record)
 
     def test_phase_five_records_the_head_that_it_reviewed(self) -> None:
-        self.assertIn("Record the head SHA that the review covers. ## Phase 6: PR 6. **PR", flat(rules()))
+        self.assertIn("Record the reviewed head with `pass review`. ## Phase 6: PR 6. **PR", flat(rules()))
 
     def test_every_merge_command_pins_the_head(self) -> None:
         tails = re.findall(r"gh\s+pr\s+merge([^`]*)", rules())
@@ -427,6 +435,7 @@ class ScriptsReplaceProseRulesTest(unittest.TestCase):
             self.assertIn(rule, hook)
         self.assertIn(VERIFY_LINE_RULE, record)
         self.assertIn(CHECK_REPORT, flat(parts()["## Finish"]))
+        self.assertIn(FINISH_RULE, flat(parts()["## Finish"]))
 
     def test_the_text_no_longer_holds_the_set_aside_procedure(self) -> None:
         phase = between("4. **Implement", "5. **Review")

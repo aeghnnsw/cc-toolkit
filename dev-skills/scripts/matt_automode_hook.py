@@ -49,7 +49,9 @@ load.
   settings file
   .dev-skills/automode-gates.json at that branch, in the work tree of the
   merge. It blocks a merge of a PR that changes that file in every mode: the
-  user merges such a PR. Then it reads the check rollup of the head commit
+  user merges such a PR. The merge-permit gate (#851) needs a permit of
+  `ticket permit` for the PR and its head; off passes, observe stores an
+  observation, and enforce blocks. Then it reads the check rollup of the head commit
   (GitHub's combined state of all the checks of a commit) on github.com, by
   its SHA, in the GitHub repository of origin (#793). In every
   mode, it blocks the merge while a check of the head is pending or failed;
@@ -127,14 +129,10 @@ SKILL_FILE = os.path.join(".claude", "skills", VERIFY, "SKILL.md")
 PERSONAL_SKILLS = (os.path.join("skills", VERIFY, "SKILL.md"), os.path.join("commands", VERIFY + ".md"))
 STEPS = frozenset({"init", "status", "pass", "ticket", "finish"})
 SHA = re.compile(r"[0-9a-f]{40}")
-# The checks of the head commit of a merge (#793): GitHub's rollup state decides, as on the merge box of a PR.
+# The checks of the head commit of a merge (#793): GitHub's rollup state decides, as on the merge box of a PR. The
+# step script holds the rollup fields and the rules (#851), which its merge permit shares; %s takes its ROLLUP.
 CHECKS_QUERY = ("query($owner: String!, $name: String!, $head: GitObjectID!) { repository(owner: $owner, "
-                "name: $name) { object(oid: $head) { ... on Commit { statusCheckRollup { state contexts(first: 100) "
-                "{ nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context "
-                "state } } } } } } } }")
-PENDING_STATES = frozenset({"PENDING", "EXPECTED"})
-CHECK_STATES = PENDING_STATES | {"SUCCESS", "FAILURE", "ERROR"}
-PASSED_RUNS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+                "name: $name) { object(oid: $head) { ... on Commit { %s } } } }")
 CHECKS_WAIT = ("wait until each check of the head finishes, then merge again. When your host gives you no PR "
               "monitoring mechanism, or your instructions forbid you to watch or poll a PR, report the PR URL and "
               "the full head SHA as waiting on checks, and end your turn; merge when the agent that delegated you "
@@ -1151,13 +1149,7 @@ class Unchecked(Exception):
     """The hook cannot read the checks of a head commit on GitHub."""
 
 
-def passed_check(node: dict) -> bool:
-    if node.get("__typename") == "StatusContext":
-        return node.get("state") == "SUCCESS"
-    return node.get("status") == "COMPLETED" and node.get("conclusion") in PASSED_RUNS
-
-
-def head_checks(top: str, head: str) -> tuple[str | None, list[str]]:
+def head_checks(automode, top: str, head: str) -> tuple[str | None, list[str]]:
     """Return the check rollup state of a head commit on GitHub, or None for a head without checks, and the names of
     its checks that did not pass; raise Unchecked.
 
@@ -1172,7 +1164,7 @@ def head_checks(top: str, head: str) -> tuple[str | None, list[str]]:
     owner, name = slug.split("/")
     # origin is on github.com (ORIGIN_FORM), so GH_HOST or the default host of gh must not choose another host.
     command = ["gh", "api", "graphql", "--hostname", "github.com", "-f", f"owner={owner}", "-f", f"name={name}",
-               "-f", f"head={head}", "-f", f"query={CHECKS_QUERY}"]
+               "-f", f"head={head}", "-f", f"query={CHECKS_QUERY % automode.ROLLUP}"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, cwd=top, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -1187,16 +1179,11 @@ def head_checks(top: str, head: str) -> tuple[str | None, list[str]]:
         commit = answer["data"]["repository"]["object"]
         if commit is None:
             raise Unchecked(f"GitHub has no commit {head} in {slug}")
-        rollup = commit["statusCheckRollup"]
-        if rollup is None:
-            return None, []
-        state, nodes = rollup["state"], rollup["contexts"]["nodes"]
-        if state not in CHECK_STATES:
-            raise Unchecked(f"GitHub gives the check state {state}, which the hook does not know")
-        names = [node.get("name") or node.get("context") or "(no name)" for node in nodes if not passed_check(node)]
+        return automode.rollup_checks(commit["statusCheckRollup"])
+    except automode.phase_gate.CannotDecide as error:
+        raise Unchecked(str(error)) from None
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise Unchecked(f"gh gave an answer without the expected fields ({type(error).__name__}: {error})") from None
-    return state, names
 
 
 def check_merges(automode, runs: list, session: str, merges) -> int:
@@ -1231,17 +1218,34 @@ def check_merges(automode, runs: list, session: str, merges) -> int:
             return block(text, "leave this merge to the user, and report the PR as waiting for the user's merge")
         # The checks of the head (#793) block in every mode: the gate settings file has no key for them.
         try:
-            rollup_state, names = head_checks(top, head)
+            rollup_state, names = head_checks(automode, top, head)
         except Unchecked as error:
             text = f"the hook cannot read the checks of the head {head}: {error}"
             store_check(automode, folder, session, pr, head, "blocked", "checks", None, text)
             return block(text, CHECKS_UNREAD)
         if rollup_state not in (None, "SUCCESS"):
-            pending = rollup_state in PENDING_STATES
-            text = (f"a check of the head {head} {'is pending' if pending else 'failed'} ({rollup_state}): "
-                    + (", ".join(names) or "GitHub names no check"))
+            text = automode.checks_text(head, rollup_state, names)
             store_check(automode, folder, session, pr, head, "blocked", "checks", None, text)
-            return block(text, CHECKS_WAIT if pending else CHECKS_FIX)
+            return block(text, CHECKS_WAIT if rollup_state in automode.PENDING_STATES else CHECKS_FIX)
+        # The merge-permit gate (#851): the step script stores a merge permit after its checks of the ticket.
+        mode = modes["permit"]
+        if mode == "off":
+            store_check(automode, folder, session, pr, head, "passed", "permit", mode, "the merge-permit gate is off")
+        else:
+            permitted, text = automode.permit_for(state, pr, head)
+            if permitted:
+                store_check(automode, folder, session, pr, head, "passed", "permit", mode, text)
+            elif mode == "observe":
+                store_check(automode, folder, session, pr, head, "observed", "permit", mode, text)
+                notes.append(f"The merge-permit gate of matt-automode is in observe mode, so this merge goes through. "
+                             f"In enforce mode it would block the merge of {head}: {text}. Before a merge, run "
+                             f"{automode.COMMAND} ticket permit <N> --pr <PR>. The run state records this "
+                             "observation; report it in the final report.")
+            else:
+                store_check(automode, folder, session, pr, head, "blocked", "permit", mode, text)
+                return block(f"the merge-permit gate failed for {head}: {text}",
+                             f"run the merge permit of the ticket: {automode.COMMAND} ticket permit <N> --pr <PR>, "
+                             "then merge with the command that it prints")
         mode = modes["verify"]
         if mode == "off":
             store_check(automode, folder, session, pr, head, "passed", "verify", mode, "the verify gate is off")

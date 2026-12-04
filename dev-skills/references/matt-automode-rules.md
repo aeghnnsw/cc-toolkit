@@ -51,9 +51,9 @@ loads the matt-automode skill, the hook adds one line: run `init <slug>`,
 then `status`, or only `status` when the working tree has an open run. It
 records the session when the session runs a command of the step script.
 After a compaction or a resume, the hook reminds you to run `status`. It
-also checks each merge, with the gate modes that
-`.dev-skills/automode-gates.json` sets at the default branch. When the hook
-blocks a merge, do not try the merge again in another form: do what its
+also checks each merge with its verify and merge-permit gates, in the gate
+modes that `.dev-skills/automode-gates.json` sets at the default branch.
+When the hook blocks a merge, do not try the merge again in another form: do what its
 `Next:` line says. When it blocks a call that does not merge, write the text
 that names `gh` to a file and give the file, as in `git commit -F <file>`. A
 PR that changes `.dev-skills/automode-gates.json` waits for the user's
@@ -161,9 +161,9 @@ merge: report it as waiting. On the other hosts, `status` shows
    blocking problem that the run cannot settle: a design or scope choice that
    the ticket and the spec do not settle, a needed approval or access, or a
    test or CI failure that the fix does not close. In that case, keep the
-   work, report the problem to the user, and continue independent tickets.
-   Otherwise, go to phase 6 and merge. Record the head SHA that the review
-   covers.
+   work, run `ticket stop`, report the problem to the user, and continue
+   independent tickets. Otherwise, go to phase 6 and merge. Record the
+   reviewed head with `pass review`.
 
 ## Phase 6: PR
 
@@ -174,16 +174,15 @@ merge: report it as waiting. On the other hosts, `status` shows
    reviews pass, merge under repository rules:
    1. Get the full 40-character head SHA with
       `gh pr view <PR> --json headRefOid --jq .headRefOid`.
-      `--match-head-commit` rejects a short SHA.
    2. Post the phase 5 review record for that head with
       `gh pr review <PR> --comment --body-file <file>`. Name the comparison
-      commit, the head SHA, the Standards and Spec results, the fixes, and
-      the test results. When the step script keeps the run state, also copy
-      the `Verify:` line of `status` into the record. When the head is not
-      the commit that phase 5 reviewed, name that commit and state what
-      changed since it.
-   3. Merge with `gh pr merge <PR> --match-head-commit <head SHA>` and the
-      merge method that the repository requires, such as `--squash`.
+      commit and the reviewed head in full, the head SHA, the Standards and
+      Spec results, the fixes, and the test results. When the step script
+      keeps the run state, also copy the `Verify:` line of `status` into the
+      record. When the head is not the reviewed head, state what changed
+      since it.
+   3. Merge with the command that `ticket permit <N> --pr <PR>` prints:
+      `gh pr merge <PR> --match-head-commit <head SHA>`.
    4. Record the merged PR link.
 
    When the head changes after step 1, such as after a fix, a rebase, or a
@@ -344,8 +343,10 @@ Require measured evidence for claims about external tool behavior.
 
 ## Finish
 
-Report completed and blocked phases accurately, with evidence, review results,
-retro history limits, issue and PR links, and remaining work. Report each
+`finish` refuses while a ticket is open, has no merged PR, and has no
+`ticket stop` record. Report completed and blocked phases accurately, with
+evidence, review results, retro history limits, issue and PR links, and
+remaining work. Report each
 merge check and observation that `status` lists. When the run
 pinned requirement sources or received a pin record, run `pin --check` on each
 pin record, and report its path and the SHA-256 value of each source.

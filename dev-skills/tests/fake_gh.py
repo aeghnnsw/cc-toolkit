@@ -26,7 +26,11 @@ The data file has these optional keys:
   "commits" key answers an `object(oid: $head)` field, with `-f head=<sha>`:
   the commit object of that full SHA, or of the key "*" for each other SHA.
   A SHA with no answer gets null, as GitHub answers for a commit that it
-  lacks.
+  lacks. Its optional "pulls" key answers a `pullRequest(number: $number)`
+  field with the PR of that number, whatever fields the query asks for; a
+  missing PR is null with a NOT_FOUND error, as for an issue. The keys
+  squashMergeAllowed, mergeCommitAllowed, and rebaseMergeAllowed answer the
+  fields of those names that the query asks for.
 """
 
 from __future__ import annotations
@@ -53,6 +57,14 @@ def graphql(args: list[str], repository: dict) -> int:
         if answer[key] is None:
             errors.append({"type": "NOT_FOUND", "path": ["repository", key],
                            "message": f"Could not resolve to an Issue with the number of {number}."})
+    if re.search(r"pullRequest\(number:\s*\$number\)", fields["query"]):
+        answer["pullRequest"] = repository.get("pulls", {}).get(fields["number"])
+        if answer["pullRequest"] is None:
+            errors.append({"type": "NOT_FOUND", "path": ["repository", "pullRequest"],
+                           "message": f"Could not resolve to a PullRequest with the number of {fields['number']}."})
+    for name in ("squashMergeAllowed", "mergeCommitAllowed", "rebaseMergeAllowed"):
+        if re.search(rf"\b{name}\b", fields["query"]):
+            answer[name] = repository.get(name, True)
     if re.search(r"object\(oid:\s*\$head\)", fields["query"]):
         commits = repository.get("commits", {})
         answer["object"] = commits.get(fields["head"], commits.get("*"))
