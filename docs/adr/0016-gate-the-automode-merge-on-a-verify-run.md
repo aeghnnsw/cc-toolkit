@@ -186,6 +186,16 @@ Decisions:
 - The gates stop a mistaken agent, not a hostile one (ADR 0015). A command
   that the hook cannot read as plain words and that builds the word `gh`
   inside a substitution passes, and so does a file that a command runs.
+- `gh event`, which gh 2.105.0 adds, is a known `gh` command that cannot
+  merge. It prints the text of its `--jq` or `--template` option, which can
+  hold a merge. So a call that names `gh event` passes only when no pipe,
+  shell, or interpreter of the call can run text, and the call has no
+  command or process substitution. A note that names `gh event` in a code
+  span, in a here-document that the hook cannot read as plain words, thus
+  blocks.
+- A known `gh` command wins over an alias or an extension of its name only
+  from the gh release that adds it. On an older gh, a name such as `event`
+  can run an alias or an extension, which the hook does not read.
 - The hook reads no GitHub state. The settings file rule and the verify
   gate compare the PR head with the default branch, not with the base of
   the PR, so a PR to another branch can pass or block in error; the modes

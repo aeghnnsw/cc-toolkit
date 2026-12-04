@@ -37,6 +37,7 @@ HOOK = SCRIPTS / "matt_automode_hook.py"
 SETTINGS = ".dev-skills/automode-gates.json"
 SKILL = ".claude/skills/verify/SKILL.md"
 SESSION = "session-1"
+LISTEN = "gh event listen --resource https://github.com/o/r/pull/5"
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
@@ -500,6 +501,7 @@ class AutomodeHookTests(unittest.TestCase):
         self.start()
         self.write("a.py", "a = 2\n")
         head = self.commit("change", "a.py")
+        run = "--jq '\"gh pr merge 5 --squash\"'"
         commands = {
             "no head": "gh pr merge 5 --squash",
             "short head": f"gh pr merge 5 --match-head-commit {head[:12]}",
@@ -580,6 +582,28 @@ class AutomodeHookTests(unittest.TestCase):
             "gh in a comment": "ls # check gh later",
             "alias in sh": "sh -c 'gh pm 5'",
             "wrapped alias": "env gh pm 5",
+            # A merge beside a gh event call, which cannot merge by itself.
+            "event, then merge": f"{LISTEN}; gh pr merge 5 --squash",
+            "event, then alias": f"{LISTEN} && gh pm 5",
+            "merge in an event option": f'{LISTEN} --jq "$(gh pr merge 5 --squash)"',
+            "merge in backticks": f"{LISTEN} --jq `gh pr merge 5 --squash`",
+            "event into sh": f"{LISTEN} {run} | sh",
+            "event into xargs": f"{LISTEN} --jq .number | xargs gh pr merge",
+            # A call that names gh event and can run text: the --jq text of gh event can hold a merge.
+            "event into python -c": f"{LISTEN} {run} | python3 -c 'import os, sys; os.system(sys.stdin.read())'",
+            "event into perl -e": f"{LISTEN} {run} | perl -e 'system(<STDIN>)'",
+            "event in a process substitution": f"sh <({LISTEN} {run})",
+            "event into a file that sh runs": f"{LISTEN} {run} > run.sh; sh run.sh",
+            "event through tee into a file that bash runs": f"{LISTEN} {run} | tee run.sh && bash run.sh",
+            "event in interpreter code": f"python3 -c \"import os; os.system('{LISTEN}')\"",
+            "event text as a gh api path": f'P="$({LISTEN} --jq \'"repos/o/r/pulls/5/merge"\')"; gh api -X PUT "$P"',
+            "event in a substitution": f'gh api -X PUT "$({LISTEN} --jq .path)"',
+            "eval of event and merge": f'eval "{LISTEN}; gh pr merge 5 --squash"',
+            "sh -c of event and merge": f"sh -c '{LISTEN} && gh pr merge 5 --squash'",
+            "quoted event, then merge": 'gh "event" listen; gh pr merge 5',
+            "here-document of event and merge into sh": f"sh <<'EOF'\n{LISTEN}\ngh pr merge 5 --squash\nEOF",
+            "event, then exec merge": f"{LISTEN}; exec gh pr merge 5 --squash",
+            "head from event": f'gh pr merge 5 --match-head-commit "$({LISTEN} --jq .sha)"',
         }
         for name, command in commands.items():
             with self.subTest(name=name):
@@ -647,6 +671,14 @@ class AutomodeHookTests(unittest.TestCase):
                         "git commit -m \"$(cat <<'EOF'\nMerge with gh pr merge.\nEOF\n)\" && git push",
                         "gh pr list --json number -q '.[].number' | xargs -n 1 gh pr view",
                         "git ls-files | xargs grep -l gh"):
+            with self.subTest(command=command):
+                self.shell(command)
+
+    def test_gh_event_and_its_name_in_a_note_pass(self):
+        self.start()
+        listen = f"{LISTEN} --event com.github.pull_request.review.submitted.v1"
+        for command in (f"{listen} --timeout 30m", "gh event subscription list", f"timeout 1900 {listen}",
+                        f"{listen} | jq -r .type", f"cat >> notes.md <<'EOF'\n- Wait with {listen}\nEOF"):
             with self.subTest(command=command):
                 self.shell(command)
 
