@@ -50,7 +50,7 @@ Decisions:
    head: <full head SHA>; for a PR target
    thread: <threadId of the user's message>
    item: <itemId of the user's message>
-   question: <itemId of the message that the user answered>; optional
+   question: <itemId of the message that the user answered, in the thread of the user's message>; optional
    number: <the decision number that the user answered>; only with question
    quote: <the user's exact words>
    ```
@@ -133,3 +133,59 @@ Consequences:
 - A host gate can still decline a step. The worker then asks the user.
 - Workers that already run keep their briefs.
 - This decision supersedes parts of ADR 0013, as its notes say.
+
+## Newest installed copy
+
+The brief and the close-out rule name `approval_relay.py` by the absolute
+path of the lead's copy, a version folder of the plugin cache. A worker
+keeps the path after a plugin install, so it checks a relay with the old
+copy. In batch 66 of the researcher lead, a worker refused a relay with
+the dev-skills copy 3.100.0 that the copy 3.103.0 accepts, and the user
+typed the answer again 9 h 53 min later
+([#742](https://github.com/aeghnnsw/cc-toolkit/issues/742)).
+
+Decisions:
+
+1. **A copy runs the newest installed copy.** When the script runs, it
+   looks at the other version folders of its plugin. The newest installed
+   copy is the highest version folder that holds the script as its own
+   file, not as a link out of the plugin cache, and no `.orphaned_at` file,
+   which Claude Code puts in each replaced folder. A version is two or more
+   numbers joined by dots, and versions compare as numbers, so 1.10.0 is
+   above 1.9.0. When that copy is
+   newer, the script prints one line that names it and replaces its own
+   process with that copy, with the same arguments. So `--help` and the
+   check come from the newest installed copy, and the exit status is that
+   copy's.
+2. **A copy outside a version folder runs itself**, as in a repository
+   checkout.
+3. **The command line stays.** Each later version keeps `--relay FILE
+   --project PROJECT_ID PAGE`, `--direct-only`, and `--help`, because older
+   copies run it with these arguments.
+4. **The `question` line names its thread.** The check looks for the
+   question in the page of the source thread. Leads relayed answers that
+   the user gave in the lead thread with the item of the worker's question,
+   and the check refused them. The form now says that the question is in
+   the thread of the user's message, and the `answer` step says to leave
+   out `question` and `number` for an answer to a question of another
+   thread.
+
+Rejected alternatives:
+
+- **A note that names the newer copy, and the old check.** The worker still
+  refuses a valid relay.
+- **A relay line that names the script path.** An older copy refuses a line
+  that it does not know as malformed.
+- **A path without a version in the brief.** The hosts name the folders of
+  the plugin cache by version and give no such path.
+
+Consequences:
+
+- Only copies with this change look for a newer copy. A brief that names
+  an older copy keeps the old check.
+- A Codex plugin cache keeps one version folder, so after an install the
+  path of an older brief is gone, and no copy can run the newer one.
+- Another host may mark a replaced folder in another way. Then its highest
+  version folder counts as the newest installed copy.
+- A copy runs only a higher version. After a downgrade, a brief that names
+  the replaced higher copy keeps that copy.
