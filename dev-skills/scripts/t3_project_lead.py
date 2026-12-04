@@ -1254,8 +1254,8 @@ def waiting_items(state: dict, task: dict) -> list[dict]:
 
 
 def thread_items(state: dict, worker: str | None, names: set[str]) -> list[dict]:
-    """Return the open items that wait on the user in the thread `worker`, other than a settle item: the items of
-    the tasks `names`, and each --answer-in item in the thread."""
+    """Return the waiting items in the thread `worker`, other than a settle item: the items of the tasks `names`,
+    and each --answer-in item in the thread."""
     return [item for item in state["items"] if not item.get("settles")
             and (item["task"] in names or (item.get("answer_in") and worker and item["link"] == worker))]
 
