@@ -88,8 +88,8 @@ ISSUE_844_BODY = (
     "        print(k, a.get(k), b.get(k))"
 )
 # Commands whose heredoc body or here string only a data pipeline reads,
-# beside a command that reads code (#844). The guard blocked each of them
-# before #844. `test_guard_harness.py` runs them in bash and zsh.
+# beside a command that reads code (#844). `test_guard_harness.py` runs
+# them in bash and zsh.
 ISSUE_844_ALLOWED = (
     # Rows 3 and 5 of the issue table, and its evidence command 1.
     f"bash x.sh\npython3 - <<'EOF'\n{SET_UNION}\nEOF",
@@ -107,9 +107,58 @@ ISSUE_844_ALLOWED = (
     # `&&` ends the pipeline, so `bash` does not read the body.
     "cat <<'EOF' &&\nenv\nEOF\nbash",
 )
+# Commands in which bash or zsh runs a blocked command from a heredoc body
+# that a data pipeline seems to read (#844). The shell ends a body at
+# another line than a loose reading does, a quote hides an operator, or a
+# command changes the program that `cat` runs. `test_guard_harness.py`
+# runs them in bash and zsh. Each item: the command and the reason.
+ISSUE_844_SHELL_RUNS_BODY = (
+    # The guard can join a continued operator line to the next line, or
+    # end a body at a line that is the word apart from blanks.
+    ("bash <<'A' \\\n; cat <<'B'\nenv\nA\nB", ENV_REASON),
+    ("bash <<'A' \\\n&& cat <<'B'\nenv\nA\nB", ENV_REASON),
+    ("sh -s <<'A' \\\n; head <<'B'\nenv\nA\nB", ENV_REASON),
+    (f"bash <<'A' \\\n; cat <<'B'\n{HOME_RM}\nA\nB", "home directory target"),
+    ("bash <<'A' ; cat <<'B'\n A\nenv\nA\nB", ENV_REASON),
+    ("bash <<'A' ; cat <<'B'\nA\r\nenv\nA\nB", ENV_REASON),
+    ("bash <<'A' ; cat <<'B'\nA\u00a0\nenv\nA\nB", ENV_REASON),
+    ("bash <<A ; cat <<'B'\nx\\\nA\nenv\nA\nB", ENV_REASON),
+    ("bash x.sh\ncat <<'A'\n A\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("bash x.sh\ncat <<'A'\nA\r\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("bash x.sh\ncat <<'A'\nA\u00a0\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    # The tokenizer reads `$'\''` in another way than the shell does.
+    ("bash x.sh\ncat <<'EOF' - $'\\'' | bash -s '\\'\nenv\nEOF", ENV_REASON),
+    # A builtin, an expansion, or a brace expansion changes the program
+    # that `cat` runs.
+    ("bash x.sh\n: ${functions[cat]::=bash}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\n: ${functions[cat]:=bash}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    (
+        "bash x.sh\n: ${commands[cat]::=/bin/bash}\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    (
+        "bash x.sh\nread 'functions[cat]' <<< bash\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    (
+        "bash x.sh\nprintf -v 'functions[cat]' bash\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    ("bash x.sh\nset -A functions cat bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    (
+        "bash x.sh\nemulate zsh -c 'functions[cat]=bash'\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    (
+        "bash x.sh\ntrap 'functions[cat]=bash' DEBUG\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    ("bash x.sh\nrepeat 1 functions[cat]=bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\n{hash,-p,/bin/bash,cat}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+)
 # Commands in which a shell can read a heredoc body or here string beside a
 # data pipeline, or in which the guard cannot tell (#844). The guard reads
-# each body as code, as before #844. Each item: the command and the reason.
+# each body as code. Each item: the command and the reason.
 ISSUE_844_BLOCKED = (
     # The pipeline of the body runs a shell (issue table row 8 and 9).
     ("bash x.sh\nsh <<'EOF'\nenv\nEOF", ENV_REASON),
@@ -118,6 +167,7 @@ ISSUE_844_BLOCKED = (
     ("cat <<'EOF' | grep -v x |\nenv\nEOF\nbash", ENV_REASON),
     ("3<<'EOF' bash /dev/fd/3\nenv\nEOF", ENV_REASON),
     ("bash x.sh\ncat <<'EOF' |& sh\nenv\nEOF", ENV_REASON),
+    ("bash -s '' cat <<'EOF'\nenv\nEOF", ENV_REASON),
     # The pipeline writes a file, or is not a data pipeline (issue table
     # row 4 and evidence command 2).
     (f"bash x.sh\ncat > f.py <<'EOF'\n{SET_UNION}\nEOF", ENV_REASON),
@@ -177,6 +227,10 @@ ISSUE_844_BLOCKED = (
     ("exec <<'EOF'\nenv\nEOF\nbash", ENV_REASON),
     ("exec > f.sh\ncat <<'EOF'\nenv\nEOF\nbash f.sh", ENV_REASON),
     ("exec 3<<'EOF'\nenv\nEOF\nbash /dev/fd/3", ENV_REASON),
+    ("bash x.sh\nnoglob alias cat=bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\nPATH=/tmp/x\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\ncoproc bash\ncat <<'EOF' >&p\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\ncoproc bash\ncat <<'EOF' >&63\nenv\nEOF", ENV_REASON),
     # The guard cannot place the operator in a pipeline.
     ("bash x.sh; echo '<<< env'", ENV_REASON),
     ("bash x.sh # <<< env", ENV_REASON),
@@ -1207,7 +1261,7 @@ class SafetyGuardTests(unittest.TestCase):
                 self.assert_allowed(command, tool_name="Bash")
 
     def test_reads_a_body_as_code_when_a_shell_can_reach_it(self):
-        for command, reason in ISSUE_844_BLOCKED:
+        for command, reason in ISSUE_844_SHELL_RUNS_BODY + ISSUE_844_BLOCKED:
             with self.subTest(command=command):
                 result = self.run_command(command, tool_name="Bash")
                 self.assertEqual(result.returncode, 2, result.stderr)

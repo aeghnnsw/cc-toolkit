@@ -556,8 +556,9 @@ creation.
 
 **Data pipeline**:
 A pipeline of a shell command whose commands only read and print the heredoc
-body or here string that it holds, and write no file. The safety guard reads
-such a body as data, also when another command of the same text runs a shell.
+body or here string of the pipeline, and write no file. When no other command
+of the text can change the program that a command runs, the safety guard reads
+such a body as data, also when another command of the text runs a shell.
 _Avoid_: Safe pipeline, data command
 
 ## Grilling language
