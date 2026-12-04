@@ -120,13 +120,16 @@ writes no warning.
 
 ## Git policy script errors
 
-An error of the git policy script blocks the tool call in Claude Code,
-Codex, and Antigravity. After an error, the script cannot check the call,
-so it cannot decide, and a check that cannot decide blocks, as the safety
-script does. Before this rule, an error exited 1, so Claude Code ran the
-call with no git policy check, such as the check of the head SHA pin of
-`gh pr merge`. See [#710](https://github.com/aeghnnsw/cc-toolkit/issues/710)
-and [PR #715](https://github.com/aeghnnsw/cc-toolkit/pull/715).
+An error that the git policy script catches blocks the tool call in Claude
+Code, Codex, and Antigravity. After an error, the script cannot check the
+call, so it cannot decide. A safety check that cannot decide blocks: it
+fails closed, as the safety script does since
+[#487](https://github.com/aeghnnsw/cc-toolkit/issues/487). Before this rule,
+an error exited 1. Claude Code then ran the call with no git policy check.
+One such check is the merge pin: `gh pr merge` must give
+`--match-head-commit` a literal full head SHA. See
+[#710](https://github.com/aeghnnsw/cc-toolkit/issues/710) and
+[PR #715](https://github.com/aeghnnsw/cc-toolkit/pull/715).
 
 When a check stops with an error, such as on input that is not JSON, the
 script writes the error and the host's way to turn off Core Hooks to
