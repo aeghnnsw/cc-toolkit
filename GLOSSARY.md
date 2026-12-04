@@ -356,10 +356,9 @@ _Avoid_: Handoff, worker prompt
 
 **Close-out worker**:
 The worker that runs the navigation retrospective of a batch with merged PRs,
-and then repo-cleanup. Its cleanup removes the merged worktrees of the batch's
-verified tasks without asking the user. The project lead settles the batch's
-workers only after the close-out worker reports, so that the retrospective can
-read their sessions.
+and then repo-cleanup. Its cleanup removes only what the plan removes. The
+project lead settles the batch's workers only after the close-out worker
+reports, so that the retrospective can read their sessions.
 _Avoid_: Cleanup worker, retro worker
 
 **Task**:

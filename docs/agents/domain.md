@@ -36,6 +36,7 @@ Current decisions:
 - [Keep the state of an automode run in a step script](../adr/0015-keep-the-automode-run-state-in-a-step-script.md)
 - [Gate the automode merge on a verify run, with gate modes](../adr/0016-gate-the-automode-merge-on-a-verify-run.md)
 - [Use the squash commit subjects as the changelog](../adr/0017-use-squash-commit-subjects-as-the-changelog.md)
+- [Let the project lead own the batch cleanup](../adr/0018-let-the-project-lead-own-the-batch-cleanup.md)
 
 ## Host compatibility
 

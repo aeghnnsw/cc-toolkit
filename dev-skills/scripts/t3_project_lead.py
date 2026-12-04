@@ -87,9 +87,9 @@ continue the user's numbers; the number only moves forward (issue #642).
 `decision add` removes a label such as `D7:` at the start of the text when it
 is the next ID, and refuses another label (issue #614). `task add --kind
 closeout` refuses a batch with a task that is not verified or cancelled, as
-`task start` does (issue #644). The close-out of a batch removes the worktrees
-of its verified tasks (issue #639): the worker of such a task is no idle
-worker, and `task start` and `task worker` do not reuse it. The `closeout`
+`task start` does (issue #644). Once the close-out of a batch starts, the
+worker of its verified task is no idle worker (issue #639), and `task start`
+and `task worker` do not reuse it. The `closeout`
 step prints the close-out rule after its text. `wait <text> --answer-in
 <worker link>` adds an item that the user answers in a worker's thread (issue
 #611). The waiting list prints it in the section "Type in that thread", with
@@ -626,13 +626,13 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # carry a Recommended line, as those of a worker report do, so that an approval relay can cite the decision (#693).
 # The auto-mode classifier refused a comment with evidence on an existing issue, which the rule did not name. So
 # the rule names it next to the proposal issues, and its approvals sentence asks for both in one message (#733).
+# The close-out acts only on the plan's REMOVE lines (#819): the plan keeps the worktrees of the batch's verified
+# tasks, and the old rule let the worker remove them by hand.
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
-delete without asking each merged worktree and branch of a finished task,
-also of this batch's verified tasks. Ask first only for an item with work
-that the default branch lacks, or that a running task or an unsettled T3
-thread outside this batch uses. Ask also before you change user or host
+act on the plan's REMOVE lines without asking. Remove nothing that the plan
+keeps, and report each KEEP line. Ask also before you change user or host
 settings, and name the exact commands. The user's answer in an approval
 relay counts when python3 {relay} accepts it; its --help says how. File each
 proposal issue, and add evidence to an existing issue as a comment, only after
@@ -1184,9 +1184,8 @@ def batch_done(state: dict, batch: int) -> bool:
 
 
 def worktree_released(state: dict, task: dict) -> bool:
-    """Return whether the close-out of the task's batch removes the task's worktree (#639): the task is
-    verified or closed out, and the close-out task of its batch has started. cleanup_plan.py then keeps no
-    worktree for the task, and no task reuses its worker."""
+    """Return whether the task is verified or closed out, and the close-out task of its batch has started (#639).
+    No task reuses its worker."""
     return task["state"] in (VERIFIED, CLOSED_OUT) and closeout_started(state, task["batch"])
 
 
@@ -1508,7 +1507,7 @@ def busy_task(state: dict, worker: str, task: dict | None = None) -> dict | None
 
 def idle_workers(state: dict) -> list[str]:
     """Return the workers of verified tasks that no busy task uses (#602), whose settle the lead did not give
-    to the user (#633), whose worktree the close-out of their batch does not remove (#639), and that wait on
+    to the user (#633), whose batch close-out has not started (#639), and that wait on
     the user for no item (#679)."""
     links = [task["worker"] for task in state["tasks"]
              if task["state"] == VERIFIED and task["worker"] and not worktree_released(state, task)
@@ -1627,7 +1626,7 @@ def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
     if others and all(other["state"] == SETTLED or worktree_released(state, other) for other in others):
         released = next(other for other in others if worktree_released(state, other))
         return (f"{worker} is the worker of {released['name']}, and the close-out of batch {released['batch']} "
-                f"removes its worktree; give {task['name']} to an idle worker or a new thread")
+                f"has started; give {task['name']} to an idle worker or a new thread")
     item = settle_items(state).get(worker)
     if item is not None:
         return (f"item {item['number']} gives the settle of {worker} to the user; never reuse a worker that "

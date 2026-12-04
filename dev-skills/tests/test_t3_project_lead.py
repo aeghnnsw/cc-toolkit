@@ -224,7 +224,8 @@ WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text,
 NOT_FOUND_LINE = ('"When you report that something does not exist, name each place that you searched, and show '
                   'that each place exists."')
 # The close-out worker deletes merged work without asking (#639): a close-out that asked about 34 merged
-# items waited 7 hours for the user. A batch close-out removes the worktrees of its verified tasks.
+# items waited 7 hours for the user. It acts only on the plan's REMOVE lines: the plan keeps the worktrees of the
+# batch's verified tasks while their tasks are not settled, because such a worker can still wait on the user (#744).
 # The rule keeps the brief's lines on questions and approvals (#607, #611, #635, #693).
 # A close-out files its proposal issues only after the user's yes, so a lead brief needs no "do not file" (#690).
 # The auto-mode classifier refused a comment with evidence on an existing issue, which the rule did not name. So
@@ -232,10 +233,9 @@ NOT_FOUND_LINE = ('"When you report that something does not exist, name each pla
 # Its decisions carry a Recommended line, as those of a worker report do: the #690 evidence came from
 # close-outs (#693).
 CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
-                "tool. Then end your turn to wait for the reply. In repo-cleanup, delete without asking each "
-                "merged worktree and branch of a finished task, also of this batch's verified tasks. Ask first "
-                "only for an item with work that the default branch lacks, or that a running task or an "
-                "unsettled T3 thread outside this batch uses. Ask also before you change user or host settings, "
+                "tool. Then end your turn to wait for the reply. In repo-cleanup, act on the plan's REMOVE lines "
+                "without asking. Remove nothing that the plan keeps, and report each KEEP line. Ask also before "
+                "you change user or host settings, "
                 f"and name the exact commands. {RELAY_RULE} File each proposal issue, and add evidence to an "
                 "existing issue as a comment, only after the user's yes. Give each decision that waits on the "
                 "user its action word and target in its text, and a line 'Recommended: <action> <target>', with "
@@ -940,7 +940,9 @@ class StepTests(unittest.TestCase):
         text = words(step("closeout"))
         self.assertIn(CLEANUP_RULE, text)
         assert_word_limit(self, "the close-out rule", CLEANUP_RULE, CLOSEOUT_RULE_WORD_LIMIT)
-        for line in ("Ask also before you delete outside your worktree", 'the line "Ask the user your questions'):
+        for line in ("Ask also before you delete outside your worktree", 'the line "Ask the user your questions',
+                     # R1-14 of #819: a close-out removes nothing that the cleanup plan keeps.
+                     "delete without asking", "also of this batch's verified tasks"):
             with self.subTest(line=line):
                 self.assertNotIn(line, text)
 

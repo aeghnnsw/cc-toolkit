@@ -1947,8 +1947,8 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1")
 
     def test_the_workers_of_a_started_close_out_take_no_new_task(self) -> None:
-        # A batch close-out removes the worktrees of its verified tasks (#639), so their workers are no idle
-        # workers.
+        # Once a batch close-out starts, the workers of its verified tasks are no idle workers (#639). The refusal
+        # names the started close-out: the cleanup plan keeps such a worktree while its task is not settled.
         self.ok("init", "demo")
         self.merged_task("a", "5")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
@@ -1958,8 +1958,8 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "start", "close-1", WORKER.format("close"))
         self.assertIn("Idle workers: none: tell the user", words(self.ok("start")))
         self.refused("task", "start", "b", WORKER.format("a"),
-                     reason=f"{WORKER.format('a')} is the worker of a, and the close-out of batch 1 removes its "
-                            "worktree; give b to an idle worker or a new thread")
+                     reason=f"{WORKER.format('a')} is the worker of a, and the close-out of batch 1 has started; "
+                            "give b to an idle worker or a new thread")
         self.assertTrue(LEAD.worktree_released(json.loads(self.state_text()), self.task("a")))
 
     def test_an_answer_in_item_waits_in_its_own_section_with_its_number(self) -> None:

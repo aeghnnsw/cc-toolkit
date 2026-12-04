@@ -5,9 +5,9 @@ repo-cleanup acts only on the REMOVE lines. This script removes nothing: it
 runs git, read-only gh commands, and live_worktrees.py, which is next to it.
 
 Each line has four tab-separated fields: KEEP or REMOVE; the kind (folder,
-worktree, branch, config-section, or remote-branch); the folder path, the
-worktree path as `git worktree list` prints it, the branch name, or the config
-section; and the reason. The rules:
+worktree, branch, config-section, remote-branch, or ended); the folder path,
+the worktree path as `git worktree list` prints it, the branch name, the
+config section, or the --ended path as given; and the reason. The rules:
 
 - Keep the main checkout, the Default Branch, and the worktree that the
   current session runs in: the top level of --repo.
@@ -17,12 +17,10 @@ section; and the reason. The rules:
   .scratch or lead folder cannot be read.
 - Read each lead state, also the one in the main checkout. Keep each worktree
   whose path a task of a lead state records while the task is not settled,
-  except a task that is verified or closed-out once the close-out task of its
-  batch has started (#639): the batch close-out removes the worktrees of its
-  verified tasks. A task matches no worktree by its branch: T3 Code renames a
-  branch after the task starts. When a .scratch, a lead folder, or a lead
-  state cannot be read, keep every worktree that the plan would otherwise
-  remove, with the error.
+  also after the close-out task of its batch starts (#819). A task matches no
+  worktree by its branch: T3 Code renames a branch after the task starts.
+  When a .scratch, a lead folder, or a lead state cannot be read, keep every
+  worktree that the plan would otherwise remove, with the error.
 - Keep each worktree that a T3 Code thread owns while the thread is not
   settled (#578). The t3 CLI is T3CODE_CLI_PATH when it is set, else t3 on
   PATH. Run `t3 thread list --json --project <main checkout>` once, then
@@ -39,14 +37,16 @@ section; and the reason. The rules:
 - Keep each worktree that live_worktrees.py lists, with its evidence. When
   that script fails, keep every worktree. When only session logs and
   Antigravity conversations list a worktree, the reason gives the time when
-  their 60-minute window ends, or says that the end is unknown. Session logs
-  and Antigravity conversations do not keep a worktree when each task that
-  records its path is in an accepted state (#610): verified, closed-out, or
-  settled, and not cancelled, as accepted() of t3_project_lead.py tells. The
-  workers of such a task have ended their sessions. The rule for a task that
-  is not settled decides first, so the #610 rule frees the worktree of a
-  settled task. The plan then applies the rules below, and the reason names
-  the task. A Git lock or a running process still keeps the worktree.
+  their 60-minute window ends, or says that the end is unknown.
+- With --ended <path>, the caller states that each session in the worktree at
+  that path has ended (#819). Session logs and Antigravity conversations then
+  do not keep it: the plan applies the rules below, and the reason names
+  --ended. Every other rule still applies, also a Git lock and a running
+  process. A path matches a worktree by its real path. A path that is not a
+  worktree that Git lists, the main checkout, and the current worktree change
+  nothing; the plan prints a KEEP line of the kind ended for each. An empty
+  value is a usage error: its real path is the folder of this process, which
+  need not be the checkout of --repo.
 - Keep a worktree with a detached HEAD or with uncommitted changes.
 - A branch is merged when a merged PR of the branch has the branch tip as its
   head commit (headRefOid). The plan also treats a branch as merged when its
@@ -76,8 +76,9 @@ section; and the reason. The rules:
   stays (#643). With --config-sections, print only these lines, and run none
   of the other checks.
 
-The exit status is 0 when the plan is printed, and 1 when no plan can be
-made, for example outside a repository or without a known Default Branch.
+The exit status is 0 when the plan is printed, 1 when no plan can be made,
+for example outside a repository or without a known Default Branch, and 2
+for a usage error, such as an empty --ended value.
 """
 
 from __future__ import annotations
@@ -96,8 +97,7 @@ from typing import NoReturn
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 from live_worktrees import WINDOW_MINUTES
 from planning_folder import Failed as PlanningFailed, entries as planning_entries
-from t3_project_lead import (SETTLED, Refused as LeadStateRefused, accepted as accepted_task,
-                             lead_folders, load as load_lead_state, worktree_released)
+from t3_project_lead import SETTLED, Refused as LeadStateRefused, lead_folders, load as load_lead_state
 
 LIVE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_worktrees.py")
 ISSUE_KEY = re.compile(r"(\d+)-")
@@ -279,45 +279,31 @@ def find_lead_folders(root: str) -> tuple[list[str], str | None]:
         return [], f"cannot look for a lead state: {error}"
 
 
-def lead_task_worktrees(folders: list[str]) -> tuple[dict[str, str], dict[str, str], str | None]:
-    """Return the worktrees that the tasks of the lead states record (#575, #610, #639).
+def lead_task_worktrees(folders: list[str]) -> tuple[dict[str, str], str | None]:
+    """Return the worktrees that the tasks of the lead states record while not settled (#575).
 
-    The result is (kept, ended, None), with the error of the first lead state
-    that cannot be read in place of None. kept maps the real path of each
-    worktree that a task that is not settled records to the reason to keep it.
-    ended maps the real path of each other worktree to a description of an
-    accepted task that records it, when every task that records it is
-    accepted. The lead accepted the final report of that task's worker, and
-    settles a replaced worker at once (task worker), so their sessions have
-    ended. A task whose worktree the close-out of its batch removes keeps no
-    worktree (worktree_released of t3_project_lead.py).
+    The result is (kept, None), with the error of the first lead state that
+    cannot be read in place of None. kept maps the real path of each worktree
+    that a task that is not settled records to the reason to keep it. A task
+    keeps its worktree also after the close-out of its batch starts (#819).
     """
     kept: dict[str, str] = {}
-    ended: dict[str, str] = {}
-    not_accepted: set[str] = set()
     first_error = None
     for folder in folders:
         try:
-            state = load_lead_state(folder)
-            for task in state["tasks"]:
+            for task in load_lead_state(folder)["tasks"]:
                 paths = task.get("worktrees") or []
                 if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
                     raise TypeError(f"task {task['name']} has the worktrees {paths!r}")
-                about = f"task {task['name']} of the lead state {folder} is {task['state']}"
-                for path in map(os.path.realpath, paths):
-                    if accepted_task(task):
-                        ended.setdefault(path, about)
-                    else:
-                        not_accepted.add(path)
-                    if task["state"] != SETTLED and not worktree_released(state, task):
-                        kept.setdefault(path, f"{about}, not settled")
+                if task["state"] != SETTLED:
+                    for path in map(os.path.realpath, paths):
+                        kept.setdefault(path, f"task {task['name']} of the lead state {folder} is "
+                                              f"{task['state']}, not settled")
         except (OSError, ValueError, KeyError, TypeError, AttributeError,
                 LeadStateRefused) as error:
             first_error = first_error or (f"cannot read the lead state {folder}: "
                                           f"{type(error).__name__}: {one_line(str(error))}")
-    ended = {path: about for path, about in ended.items()
-             if path not in kept and path not in not_accepted}
-    return kept, ended, first_error
+    return kept, first_error
 
 
 class T3Error(Exception):
@@ -376,6 +362,33 @@ def unsettled_thread_worktrees(project: str) -> tuple[dict[str, str], str | None
         return {}, (f"cannot read the T3 Code threads: {type(error).__name__}: "
                     f"{one_line(str(error))}")
     return kept, None
+
+
+def ended_worktrees(given: list[str], real: dict[str, str], main: str,
+                    current: str) -> tuple[set[str], list[tuple[str, str, str, str]]]:
+    """Return the real paths of the --ended worktrees, and a KEEP line for each other path (#819).
+
+    real maps each worktree path that Git lists to its real path; main and
+    current are the real paths of the main checkout and the current worktree.
+    A path matches a worktree by its real path. A path that is not a worktree
+    that Git lists, the main checkout, and the current worktree change
+    nothing; the line names the path as given.
+    """
+    ended: set[str] = set()
+    lines = []
+    for path in dict.fromkeys(given):
+        target = os.path.realpath(path)
+        if target == main:
+            why = "it is the main checkout"
+        elif target == current:
+            why = "it is the current worktree"
+        elif target not in real.values():
+            why = "no worktree that Git lists has this path"
+        else:
+            ended.add(target)
+            continue
+        lines.append((KEEP, "ended", path, f"--ended changes nothing: {why}"))
+    return ended, lines
 
 
 def worktree_list(repo: str) -> list[dict[str, str]]:
@@ -469,9 +482,15 @@ def main() -> None:
     parser.add_argument("--config-sections", action="store_true",
                         help="print only the config-section lines, and run none of the other "
                              "checks")
+    parser.add_argument("--ended", action="append", default=[], metavar="PATH",
+                        help="a worktree in which each session has ended, as the caller states: its "
+                             "session logs and Antigravity conversations do not keep it (repeatable)")
     args = parser.parse_args()
+    if "" in args.ended:
+        # Its real path is the folder of this process, which need not be the checkout of --repo.
+        parser.error("--ended needs a path; an empty value names none")
 
-    current = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel").strip())
+    current =os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel").strip())
     local = refs(args.repo, "refs/heads/")
     if args.config_sections:
         for line in config_sections(args.repo, local):
@@ -497,16 +516,17 @@ def main() -> None:
 
     # The lead states in each checkout, and the worktrees that their tasks record (#575).
     lead_scans = {tree["path"]: find_lead_folders(tree["path"]) for tree in worktrees}
-    recorded, ended, lead_error = lead_task_worktrees(
+    recorded, lead_error = lead_task_worktrees(
         [folder for folders, _ in lead_scans.values() for folder in folders])
     lead_error = next((error for _, error in lead_scans.values() if error), None) or lead_error
     # The worktrees that unsettled T3 Code threads own (#578).
     thread_worktrees, thread_error = unsettled_thread_worktrees(worktrees[0]["path"])
-    # The worktrees that only session logs and Antigravity conversations list, whose
-    # task the lead accepted: that evidence does not keep them (#610).
-    ignored = {path: (f"{ended[real[path]]}, so its session logs and Antigravity "
-                      "conversations do not keep it")
-               for path, (_, end) in live.items() if end and real.get(path) in ended}
+    # The worktrees in which the caller states that each session has ended (#819).
+    ended, ended_lines = ended_worktrees(args.ended, real, real[worktrees[0]["path"]], current)
+    lines += ended_lines
+    # The worktrees of --ended that only session logs and Antigravity conversations
+    # list: that evidence does not keep them.
+    ignored = {path for path, (_, end) in live.items() if end and real.get(path) in ended}
 
     # Each worktree's action and reason, before the planning folders.
     plan: dict[str, tuple[str, str]] = {}
@@ -549,7 +569,8 @@ def main() -> None:
                     plan[path] = planner.branch(pr_head(branch), head, f"refs/heads/{branch}")
             if path in ignored:
                 action, reason = plan[path]
-                plan[path] = (action, f"{reason}; {ignored[path]}")
+                plan[path] = (action, f"{reason}; --ended: each session in it has ended, so its "
+                                      "session logs and Antigravity conversations do not keep it")
 
     # A lead state or a T3 Code thread that cannot be read may own any worktree.
     if lead_error is not None or thread_error is not None:

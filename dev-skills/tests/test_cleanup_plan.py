@@ -1,25 +1,26 @@
 """Command-line checks for cleanup_plan.py, the plan that repo-cleanup acts on.
 
-Cases 1-16 come from the scenario review of repo-cleanup before issue #459:
-planning folders (#358), the worktrees that cleanup keeps (#419), and planning
-folders in worktrees (#421). Cases 17-19 come from issue #543: the worktrees
-that hold a lead state of t3-project-lead. Cases 20-25 come from issue #528:
+Cases 1-16 and 31 check the planning folders, in the main checkout and in
+worktrees, and the worktrees that cleanup keeps. Cases 17-19 check the
+worktrees that hold a lead state of t3-project-lead. Cases 20-25 check
 branches with no commit of their own, and a worktree that contains another
-worktree. Issue #528 also changed cases 7, 16, and 18. Cases 26-30 come from
-issue #575: the worktrees that the tasks of a lead state record, and a lead
-state that cannot be read; issue #575 also changed cases 17-19. Case 31 comes
-from issue #577, which also changed case 16. Cases 32-35 come from issue #578:
-the worktrees of T3 Code threads that are not settled, read with the t3 CLI.
-Cases 36-41 come from issue #610: the session logs of a worktree whose task the
-lead accepted, and the end of the 60-minute window. Cases 42 and 43 come from
-issue #599: planning_folder.py lists the planning location and the lead folders
-for the plan. Cases 44-47 come from issue #643: the branch.<name> config
-sections that `git branch -D` leaves when it cannot write the config. Case 48
-comes from issue #639: the batch close-out removes the worktrees of its
-verified tasks. Each check builds a temporary repository with a bare origin,
-runs the script with a fake gh (fake_gh.py), and reads the lines that it
-prints. No check runs the real t3 CLI: the checks of #578 use a fake t3
-(fake_t3.py), and the other checks run with no t3 on PATH and no T3CODE_CLI_PATH. The real
+worktree. Cases 26-30 and 48 check the worktrees that the tasks of a lead
+state record, also after the close-out of their batch starts, and a lead
+state that cannot be read. Cases 32-35 check the worktrees of T3 Code threads
+that are not settled, read with the t3 CLI. Cases 36-41 check the session
+logs of a worktree that `settled` tasks record, and the end of the 60-minute
+window. Cases 42 and 43 check that planning_folder.py lists the planning
+location and the lead folders for the plan. Cases 44-47 check the
+branch.<name> config sections that `git branch -D` leaves when it cannot
+write the config. The checks named R1-1 to R1-14 are the regression cases of
+the standalone cleanup design in issue #819, with the --ended option. Of
+these, R1-7 is case 17, R1-8 is cases 19, 29, 30, and 43, R1-9 is cases
+32-35, and R1-13 is tests/test_host_copies.py of the repository root.
+
+Each check builds a temporary repository with a bare origin, runs the script
+with a fake gh (fake_gh.py), and reads the lines that it prints. No check runs
+the real t3 CLI: the checks of T3 Code threads use a fake t3 (fake_t3.py), and
+the other checks run with no t3 on PATH and no T3CODE_CLI_PATH. The real
 live_worktrees.py runs, so most checks need lsof. Each class makes as few plan
 runs as it can, because each run takes some seconds: one, or one for each mode.
 No check touches another repository.
@@ -179,6 +180,14 @@ class Repo:
         (path / "01_notes.md").write_text("notes\n")
         return path
 
+    def session_log(self, worktree: Path, minutes_ago: int = 0) -> None:
+        """Write a Claude Code session log with its working directory in the worktree, changed minutes ago."""
+        log = self.claude_dir / "projects" / "-repo" / f"{worktree.name}.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(json.dumps({"type": "user", "cwd": str(worktree)}) + "\n")
+        changed = time.time() - minutes_ago * 60
+        os.utime(log, (changed, changed))
+
     def issue(self, number: int, state: str, reason: str = "") -> None:
         self.gh_data["issues"][str(number)] = {"number": number, "state": state,
                                                "stateReason": reason}
@@ -328,7 +337,10 @@ class TrackerFailureCase(PlanTestCase):
 
 @NEEDS_LSOF_AND_GIT
 class WorktreeCases(PlanTestCase):
-    """Cases 6-9 and 11: the worktrees that cleanup keeps; the session runs in the main checkout."""
+    """Cases 6-9 and 11, R1-1, and R1-2: the worktrees that cleanup keeps; the session runs in the main checkout.
+
+    No lead state and no t3 exist. feat-a has a session log of 10 minutes ago, and feat-o one of 90 minutes ago.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -361,21 +373,30 @@ class WorktreeCases(PlanTestCase):
         repo.git("push", "-q", "-u", "origin", "old-renamed:steven/old-renamed")
         repo.git("switch", "-q", "master")
         repo.squash_merge("old-renamed", 57, pr_head="steven/old-renamed")
+        cls.feat_o = repo.worktree("feat-o")
+        repo.squash_merge("feat-o", 58)
         # These start at the final tip of the Default Branch.
         cls.feat_b = repo.worktree("feat-b", own_commit=False)
         cls.fix_x = repo.worktree("fix-x", own_commit=False)
         repo.record_pr("fix-x", 30, first)
         cls.scratch = repo.path / "trees" / "scratch"
         repo.git("worktree", "add", "-q", "--detach", str(cls.scratch), "master")
-        log = repo.claude_dir / "projects" / "-repo" / "s1.jsonl"
-        log.parent.mkdir(parents=True)
-        log.write_text(json.dumps({"type": "user", "cwd": str(cls.feat_a)}) + "\n")
+        repo.session_log(cls.feat_a, minutes_ago=10)
+        repo.session_log(cls.feat_o, minutes_ago=90)
         cls.before = repo.snapshot()
         cls.plan = repo.plan()
         cls.after = repo.snapshot()
 
     def test_case_06_keeps_a_worktree_with_a_live_session(self):
         self.assert_kept_with_branches(self.feat_a, "live session", "session log")
+
+    def test_case_06_r1_01_the_reason_gives_the_end_of_the_window(self):
+        self.assertRegex(self.line("worktree", self.feat_a)[1],
+                         r"^live session: session log .*; its 60-minute window ends at "
+                         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+    def test_r1_02_a_session_log_of_90_minutes_ago_keeps_no_worktree(self):
+        self.assert_removed_with_branches(self.feat_o, "merged PR #58")
 
     def test_case_07_keeps_a_new_branch_at_the_default_tip(self):
         self.assert_kept_with_branches(self.feat_b, "no commit of its own",
@@ -536,12 +557,14 @@ def lead_state(folder: Path, *tasks: dict) -> None:
 
 @NEEDS_LSOF_AND_GIT
 class LeadStateCases(PlanTestCase):
-    """Cases 17, 18, 26-28, and 48: merged worktrees and lead states, with and without --main-only.
+    """Cases 17, 18, 26-28, 48, R1-3, R1-5, and R1-6: merged worktrees and lead states, with and without --main-only.
 
     The lead state in the main checkout records task-a, task-b, and the branch
     of task-c. The lead state in lead-a records task-d, task-e of batch 2,
     whose close-out task runs, and task-f of batch 3, whose close-out task is
-    planned.
+    planned. It records shared-g for a settled task and a running task, and
+    shared-h for a settled task and a verified task of batch 2. task-b has a
+    session log of 90 minutes ago.
     """
 
     plans: dict[str, dict[tuple[str, str], tuple[str, str]]]
@@ -551,11 +574,12 @@ class LeadStateCases(PlanTestCase):
         repo = cls.repo = cls.make_repo()
         worktrees = {}
         for number, name in enumerate(("lead-a", "lead-b", "task-a", "task-b", "task-c", "task-d",
-                                       "task-e", "task-f"), start=70):
+                                       "task-e", "task-f", "shared-g", "shared-h"), start=70):
             worktrees[name] = repo.worktree(name)
             repo.squash_merge(name, number)
         (cls.lead_a, cls.lead_b, cls.task_a, cls.task_b, cls.task_c, cls.task_d, cls.task_e,
-         cls.task_f) = worktrees.values()
+         cls.task_f, cls.shared_g, cls.shared_h) = worktrees.values()
+        repo.session_log(cls.task_b, minutes_ago=90)
         cls.state = repo.folder(cls.lead_a, "20261122-lead-batch")
         lead_state(cls.state, {"name": "check-574", "state": "pr-open", "worktrees": [cls.task_d]},
                    {"name": "fix-639", "state": "verified", "batch": 2, "worktrees": [cls.task_e]},
@@ -563,7 +587,11 @@ class LeadStateCases(PlanTestCase):
                     "worktrees": []},
                    {"name": "fix-640", "state": "verified", "batch": 3, "worktrees": [cls.task_f]},
                    {"name": "close-3", "state": "planned", "kind": "closeout", "batch": 3,
-                    "worktrees": []})
+                    "worktrees": []},
+                   {"name": "fix-641", "state": "settled", "batch": 2, "worktrees": [cls.shared_g]},
+                   {"name": "fix-642", "state": "running", "batch": 3, "worktrees": [cls.shared_g]},
+                   {"name": "fix-643", "state": "settled", "batch": 2, "worktrees": [cls.shared_h]},
+                   {"name": "fix-644", "state": "verified", "batch": 2, "worktrees": [cls.shared_h]})
         repo.folder(cls.lead_b, "20261122-lead-old")
         cls.main_state = repo.folder(repo.path, "20261124-lead-main")
         lead_state(cls.main_state,
@@ -599,7 +627,7 @@ class LeadStateCases(PlanTestCase):
                     self.task_d, f"task check-574 of the lead state {self.state} is pr-open, "
                     "not settled")
 
-    def test_case_27_removes_the_worktree_of_a_settled_task(self):
+    def test_case_27_r1_05_removes_the_worktree_of_a_settled_task_with_an_old_session_log(self):
         for mode, plan in self.plans.items():
             with self.subTest(mode=mode):
                 self.plan = plan
@@ -611,26 +639,39 @@ class LeadStateCases(PlanTestCase):
                 self.plan = plan
                 self.assert_removed_with_branches(self.task_c, "merged PR #74")
 
-    def test_case_48_a_started_close_out_removes_the_worktrees_of_its_verified_tasks(self):
-        # A close-out asked the user about each merged worktree of a finished task (#639).
+    def test_case_48_r1_03_a_started_close_out_keeps_the_worktrees_of_its_verified_tasks(self):
+        # A task that is not settled keeps its worktree, also after its batch close-out starts: the worker of a
+        # verified task can still wait on the user (#744).
         for mode, plan in self.plans.items():
             with self.subTest(mode=mode):
                 self.plan = plan
-                self.assert_removed_with_branches(self.task_e, "merged PR #76")
+                self.assert_kept_with_branches(
+                    self.task_e, f"task fix-639 of the lead state {self.state} is verified, "
+                    "not settled")
                 self.assert_kept_with_branches(
                     self.task_f, f"task fix-640 of the lead state {self.state} is verified, "
                     "not settled")
 
+    def test_r1_06_a_task_that_is_not_settled_keeps_a_path_that_it_shares_with_a_settled_task(self):
+        for mode, plan in self.plans.items():
+            with self.subTest(mode=mode):
+                self.plan = plan
+                self.assert_kept_with_branches(
+                    self.shared_g, f"task fix-642 of the lead state {self.state} is running, "
+                    "not settled")
+                self.assert_kept_with_branches(
+                    self.shared_h, f"task fix-644 of the lead state {self.state} is verified, "
+                    "not settled")
+
 
 @NEEDS_LSOF_AND_GIT
-class AcceptedTaskCases(PlanTestCase):
-    """Cases 36-41: merged worktrees with a session log of the last 60 minutes (#610).
+class SettledTaskLogCases(PlanTestCase):
+    """Cases 36-41 and R1-4: merged worktrees with a session log of 10 minutes ago.
 
-    The lead state in the main checkout records done-a, done-b, and dirty-f
-    for settled tasks, and gone-c for a task that was cancelled and then
-    settled. It records shared-e for a settled task and for a cancelled task.
-    No lead state records free-d. A process also runs in done-b, and dirty-f
-    has uncommitted changes.
+    Session logs keep these worktrees for their window, also when only `settled` tasks record them. The lead
+    state in the main checkout records done-a, done-b, and dirty-f for settled tasks, and gone-c for a task that
+    was cancelled and then settled. It records shared-e for a settled task and for a cancelled task. No lead state
+    records free-d. A process also runs in done-b, and dirty-f has uncommitted changes.
     """
 
     @classmethod
@@ -641,9 +682,7 @@ class AcceptedTaskCases(PlanTestCase):
                                        "dirty-f"), start=120):
             worktrees[name] = repo.worktree(name)
             repo.squash_merge(name, number)
-            log = repo.claude_dir / "projects" / "-repo" / f"{name}.jsonl"
-            log.parent.mkdir(parents=True, exist_ok=True)
-            log.write_text(json.dumps({"type": "user", "cwd": str(worktrees[name])}) + "\n")
+            repo.session_log(worktrees[name], minutes_ago=10)
         (cls.done_a, cls.done_b, cls.gone_c, cls.free_d, cls.shared_e,
          cls.dirty_f) = worktrees.values()
         repo.start(cls.done_b)
@@ -660,15 +699,12 @@ class AcceptedTaskCases(PlanTestCase):
                    {"name": "fix-615", "state": "settled", "worktrees": [cls.dirty_f]})
         cls.plan = repo.plan()
 
-    def test_case_36_a_session_log_does_not_keep_the_worktree_of_an_accepted_task(self):
-        self.assert_removed_with_branches(self.done_a, "merged PR #120")
-        # The remote branch has its own reason: no worktree keeps it.
-        for kind, item in (("worktree", self.done_a), ("branch", self.done_a.name)):
-            self.assert_removed(
-                kind, item, f"task fix-610 of the lead state {self.state} is settled, so its "
-                "session logs and Antigravity conversations do not keep it")
+    def test_case_36_r1_04_a_session_log_keeps_the_worktree_of_a_settled_task_for_its_window(self):
+        self.assert_kept_with_branches(self.done_a, "live session: session log",
+                                       "its 60-minute window ends at")
+        self.assertNotIn("fix-610", self.line("worktree", self.done_a)[1])
 
-    def test_case_37_a_process_still_keeps_the_worktree_of_an_accepted_task(self):
+    def test_case_37_a_process_still_keeps_the_worktree_of_a_settled_task(self):
         self.assert_kept_with_branches(self.done_b, "live session", "process", "session log")
         self.assertNotIn("window", self.line("worktree", self.done_b)[1])
 
@@ -685,10 +721,97 @@ class AcceptedTaskCases(PlanTestCase):
         self.assert_kept_with_branches(self.shared_e, "live session: session log",
                                        "its 60-minute window ends at")
 
-    def test_case_41_another_rule_keeps_the_worktree_and_the_reason_names_the_task(self):
-        self.assert_kept_with_branches(
-            self.dirty_f, f"uncommitted changes; task fix-615 of the lead state {self.state} is "
-            "settled, so its session logs and Antigravity conversations do not keep it")
+    def test_case_41_r1_04_the_session_log_keeps_a_dirty_worktree_and_the_reason_names_no_task(self):
+        self.assert_kept_with_branches(self.dirty_f, "live session: session log",
+                                       "its 60-minute window ends at")
+        self.assertNotIn("fix-615", self.line("worktree", self.dirty_f)[1])
+
+
+@NEEDS_LSOF_AND_GIT
+class EndedCases(PlanTestCase):
+    """R1-10 to R1-12: the caller states with --ended that each session in a worktree has ended (#819).
+
+    Each worktree has a session log of 10 minutes ago, and each but plain-b is named with --ended; ended-a through
+    a symlink to its parent folder. A settled task records ended-a. locked-c has a Git lock, a process runs in
+    proc-d, dirty-e has uncommitted changes, and unmerged-f has a commit of its own and no merged PR. A verified task
+    of batch 2, whose close-out task runs, records verified-g, and an unsettled T3 Code thread owns thread-h. The
+    session runs in here-i, which is named with --ended too, as are the main checkout, a folder that is not a
+    worktree, and a path that does not exist. One plan runs.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        names = ("ended-a", "plain-b", "locked-c", "proc-d", "dirty-e", "unmerged-f", "verified-g", "thread-h",
+                 "here-i")
+        worktrees = {}
+        for number, name in enumerate(names, start=130):
+            worktrees[name] = repo.worktree(name)
+            if name != "unmerged-f":
+                repo.squash_merge(name, number)
+            repo.session_log(worktrees[name], minutes_ago=10)
+        (cls.ended_a, cls.plain_b, cls.locked_c, cls.proc_d, cls.dirty_e, cls.unmerged_f, cls.verified_g,
+         cls.thread_h, cls.here_i) = worktrees.values()
+        repo.git("worktree", "lock", "--reason", "a session runs here", str(cls.locked_c))
+        repo.start(cls.proc_d)
+        (cls.dirty_e / "wip.txt").write_text("unsaved work\n")
+        cls.state = repo.folder(repo.path, "20261204-lead-main")
+        lead_state(cls.state,
+                   {"name": "fix-819", "state": "settled", "worktrees": [cls.ended_a]},
+                   {"name": "fix-744", "state": "verified", "batch": 2, "worktrees": [cls.verified_g]},
+                   {"name": "close-2", "state": "running", "kind": "closeout", "batch": 2, "worktrees": []})
+        repo.t3_data = {"projects": {str(repo.path): [{"threadId": "thread-h", "settled": False}]},
+                        "threads": {"thread-h": {"thread": {"worktreePath": str(cls.thread_h)}}}}
+        link = repo.tmp / "trees-link"
+        link.symlink_to(repo.path / "trees")
+        cls.not_worktree = repo.tmp / "home"
+        cls.missing = repo.tmp / "missing"
+        named = [link / "ended-a"] + [worktrees[name] for name in names[2:]] + [
+            repo.path, cls.not_worktree, cls.missing]
+        env = dict(repo.env, T3CODE_CLI_PATH=str(fake_t3(repo.tmp / "t3-bin")))
+        cls.plan = repo.plan(*[word for path in named for word in ("--ended", str(path))],
+                             cwd=cls.here_i, env=env)
+        # The process runs in plain-b, and --repo names the main checkout.
+        cls.empty = repo.run("--repo", str(repo.path), "--ended", "", cwd=cls.plain_b, env=env)
+
+    def test_r1_10_ended_removes_a_merged_clean_worktree_with_a_recent_session_log(self):
+        self.assert_removed_with_branches(self.ended_a, "merged PR #130")
+        for kind, item in (("worktree", self.ended_a), ("branch", self.ended_a.name)):
+            self.assert_removed(kind, item, "--ended")
+        # Without --ended, the same session log keeps the worktree.
+        self.assert_kept_with_branches(self.plain_b, "live session: session log",
+                                       "its 60-minute window ends at")
+
+    def test_r1_11_ended_drops_only_the_session_log_evidence(self):
+        cases = {"a Git lock": (self.locked_c, "live session: locked: a session runs here"),
+                 "a process": (self.proc_d, "process"),
+                 "uncommitted changes": (self.dirty_e, "uncommitted changes"),
+                 "an unmerged branch": (self.unmerged_f, "not merged"),
+                 "a task that is not settled": (
+                     self.verified_g, f"task fix-744 of the lead state {self.state} is verified, not settled"),
+                 "an unsettled T3 thread": (self.thread_h, "T3 thread thread-h is not settled")}
+        for name, (worktree, phrase) in cases.items():
+            with self.subTest(name):
+                self.assert_kept_with_branches(worktree, phrase)
+
+    def test_r1_12_ended_changes_nothing_for_a_path_that_is_no_other_worktree(self):
+        self.assertEqual(self.line("worktree", self.repo.path), ("KEEP", "the main checkout"))
+        self.assert_kept_with_branches(self.here_i, "the current session runs here", "merged PR #138")
+        self.assertNotIn("--ended", self.line("worktree", self.here_i)[1])
+        cases = {self.repo.path: "it is the main checkout", self.here_i: "it is the current worktree",
+                 self.not_worktree: "no worktree that Git lists has this path",
+                 self.missing: "no worktree that Git lists has this path"}
+        for path, reason in cases.items():
+            with self.subTest(path=path.name):
+                self.assertEqual(self.line("ended", path), ("KEEP", f"--ended changes nothing: {reason}"))
+        self.assertEqual(sorted(item for kind, item in self.plan if kind == "ended"),
+                         sorted(str(path) for path in cases))
+
+    def test_ended_refuses_an_empty_value(self):
+        # An empty value names no path, but its real path is the process's folder, which can be a worktree
+        # other than the checkout that --repo names. A plan with it could remove that worktree.
+        self.assertEqual((self.empty.returncode, self.empty.stdout), (2, ""), self.empty.stderr)
+        self.assertIn("--ended needs a path", self.empty.stderr)
 
 
 @NEEDS_LSOF_AND_GIT
@@ -1095,6 +1218,31 @@ class HostCopyTests(unittest.TestCase):
                 self.assertIn("After a closing issue, it prints the state of its parent issue, once for each "
                               "parent.", text)
                 self.assertIn("It exits 1 when a closing issue or a parent is still open,", text)
+
+    def skill_words(self, folder: str) -> str:
+        return " ".join((PLUGIN_ROOT / folder / "repo-cleanup" / "SKILL.md").read_text(encoding="utf-8").split())
+
+    def test_r1_01_no_copy_waits_for_the_window_or_runs_the_plan_again_for_it(self):
+        # No run waits for a window end: a later run removes the worktree, and a standalone run reads no lead state.
+        rule = ("When only session logs and Antigravity conversations keep a worktree, report the time when their "
+                "window ends, and leave the worktree: a later run removes it. Do not wait, and do not ask the user to "
+                "remove it.")
+        for folder in HOSTS:
+            text = self.skill_words(folder)
+            with self.subTest(folder=folder):
+                self.assertIn(rule, text)
+                for line in ("Wait until the latest such time", "Do these steps once"):
+                    self.assertNotIn(line, text)
+
+    def test_every_repo_cleanup_copy_documents_ended_and_reads_no_batch_state(self):
+        # repo-cleanup reads no batch state of t3-project-lead (#819, items 3 and 4).
+        for folder in HOSTS:
+            text = self.skill_words(folder)
+            with self.subTest(folder=folder):
+                self.assertIn("Add `--ended <path>` for each worktree", text)
+                for line in ("accepted state", "removes the worktrees of its verified tasks",
+                             "close-out task of its batch has started"):
+                    self.assertNotIn(line, text)
 
     def test_the_matt_automode_rules_run_the_closure_check_in_phase_7(self):
         # The phase rules of matt-automode are one file for the three hosts (#773).
