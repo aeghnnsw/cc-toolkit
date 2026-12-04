@@ -306,7 +306,7 @@ REQUIRED = {
              "Give a task that needs another task's result, or edits the same files, --after "
              "that task.",
              START_RULE,
-             "A batch (--batch) only decides when its workers are closed out and settled.",
+             "A batch (--batch) only decides when its workers are settled and closed out.",
              "Text is at most 200 characters",
              # init runs on the first start, before the discovery task; outcome waits for the user (#545).
              "init <slug>, once, on the first start;",
@@ -374,10 +374,10 @@ REQUIRED = {
               f"Every brief also says: {NO_GTD_CAPTURE} and {WORKER_QUESTIONS} and {NOT_FOUND_LINE}",
               REPORT_LINE,
               f"Add: {PR_WAIT_WORKER}",
-              # A close-out removes a worktree with its uncommitted files, and a reopened brief named such a file.
-              # A pin record is outside every worktree, so dispatch still names it.
-              "Name a file in the worktree of an earlier task only when it is committed on a pushed branch or on "
-              "the default branch: a close-out removes that worktree.",
+              # repo-cleanup removes the worktree of a settled task with its uncommitted files, and a reopened brief
+              # named such a file. A pin record is outside every worktree, so dispatch still names it.
+              "Name a file in the worktree of an earlier task only when it is committed on a pushed branch or the "
+              "default branch: repo-cleanup removes a settled task's worktree.",
               # A lead guessed the access path to a production database, and the worker offered a path that the
               # project does not document.
               "For a task that reads or writes a live system, such as a production database or server, name no "
@@ -503,15 +503,17 @@ REQUIRED = {
                # T3 settled two workers whose decisions waited on the user (#679).
                "Then unpin its worker only when the output says so: while an item of the task waits on the "
                "user, the worker keeps its pin, and done of the last item tells you to unpin it. Settle it only "
-               "when a due line lists it. When T3 refuses the settle, give it to the user with wait --settles "
-               "<name>.",
+               "when a due line lists it, before closeout. When T3 refuses, give the settle to the user: wait "
+               "--settles <name>.",
                START_RULE,
                "The task verified output names each such task and its step.",
                "Next: t3_project_lead.py dispatch or closeout, as task verified or a due line "
                "names."],
     "closeout": ["--kind closeout, unless a due line names a planned one.",
-                 # task add refuses a close-out task for a batch that is not done (#644).
-                 "The script refuses it until each task of the batch is verified or cancelled.",
+                 # task add refuses a close-out task for a batch that is not done (#644), and while a worker of the
+                 # batch has a settle due, so that the cleanup line lists the batch's worktrees (#820).
+                 "The script refuses it until each task of the batch is verified or cancelled, and while a settle "
+                 "of the batch is due.",
                  # The close-out brief has the project line, and the lead triages no issue of another
                  # project (#666).
                  # The close-out brief has no budget (#719).
@@ -522,16 +524,19 @@ REQUIRED = {
                  CLEANUP_RULE,
                  "Run only the Navigation retrospective of matt-automode, once, in place of the "
                  "leader of these runs:",
-                 '"After the retrospective, run repo-cleanup."',
+                 '"Pass each worktree path to retro_sessions.py with --worktree." and the cleanup line below, '
+                 "copied exactly,",
                  "with this thread's link and the worker links, worktree paths, and merged PRs below.",
-                 '"Pass each worktree path to retro_sessions.py with --worktree."',
                  "List the lead thread's tool calls other than T3, GitHub, and GTD tools and "
                  "t3_project_lead.py.",
                  "When it reports, run task verified <name> --decisions <N> --no-pr, as verify says; the "
                  "batch's verified tasks are then closed out.",
-                 "Unpin and settle each worker that a due line lists with t3_thread_organize, and run task "
+                 # The lead settles the workers before the close-out (#820): a settled thread stays readable, and
+                 # its session logs stay on disk for retro_sessions.py --worktree.
+                 "First unpin and settle each worker that a due line lists with t3_thread_organize, and run task "
                  "settled <name>...; never reuse one. When T3 refuses a settle, give it to the user with "
-                 "wait --settles <name>."],
+                 "wait --settles <name>. A settled thread stays readable, and its session logs stay on disk.",
+                 "Settle the close-out worker when a due line lists it."],
     # Leads rewrote the list, and dropped its numbers and links (#796).
     "report": ['End with the "Waiting on you" list below, with its "Type in that thread" section, copied as it '
                "is: the header with its count, each item number, and each link.",
@@ -846,9 +851,16 @@ class StepTests(unittest.TestCase):
 
     def test_closeout_runs_the_retrospective_before_cleanup(self) -> None:
         text = words(step("closeout"))
-        self.assertLess(text.find("Run only the Navigation retrospective"),
-                        text.find("run repo-cleanup"))
-        self.assertLess(text.find("run repo-cleanup"), text.find("When it reports, run task verified"))
+        self.assertLess(text.find("Run only the Navigation retrospective"), text.find("the cleanup line below"))
+        self.assertLess(text.find("the cleanup line below"), text.find("When it reports, run task verified"))
+
+    def test_closeout_settles_the_workers_before_the_close_out_task(self) -> None:
+        # The close-out removes the worktrees of settled tasks only (#820), so the settles come first.
+        text = words(step("closeout"))
+        settle = text.find("First unpin and settle each worker that a due line lists")
+        self.assertNotEqual(settle, -1)
+        self.assertLess(settle, text.find("task add <name> <title> --batch N --kind closeout"))
+        self.assertNotIn("Unpin and settle each worker that a due line lists", text)
 
     def test_the_script_offers_exactly_the_steps_and_state_commands(self) -> None:
         choices = re.search(r"choose from (.*)\)", run("merge").stderr)
@@ -1104,10 +1116,17 @@ class CloseoutPathTests(unittest.TestCase):
         lines = self.batch_lines()
         self.assertEqual(lines[:4], ["Batch 1:", "Workers: t3-thread://v2/env/a t3-thread://v2/env/b2",
                                      "Worktrees: /wt/t3-a '/wt/t3 b1' /wt/t3-b2", "Merged PRs in merge order: #5, #6"])
-        # The close-out worker's own worktree is not in its brief.
+        # The close-out worker's own worktree is not in its brief. The lead settles the workers first (#820).
+        self.lead("task", "settled", "a", "b")
         self.lead("task", "add", "close-1", "Task close-1", "--kind", "closeout")
         self.lead("task", "start", "close-1", "t3-thread://v2/env/c", "--worktree", "/wt/t3-c")
-        self.assertNotIn("/wt/t3-c", self.lead("closeout"))
+        closeout = self.lead("closeout")
+        self.assertNotIn("/wt/t3-c", closeout)
+        # Outside every Git work tree, Git lists no worktree, and the cleanup line names none: an empty list only
+        # keeps more worktrees.
+        self.assertRegex(" ".join(closeout.split()), r"Git cannot list the worktrees \(.+\), so the cleanup line "
+                                                     r"names no ended worktree\. Cleanup line: \"After the "
+                                                     r"retrospective, .* Run repo-cleanup\.\"$")
 
     def test_a_state_without_worktree_paths_still_prints_its_close_out(self) -> None:
         self.lead("init", "demo")
