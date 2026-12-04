@@ -667,6 +667,33 @@ class PackageValidationTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_added_history_lines_in_plugin_scripts_fail(self):
+        self.bump()
+        for path, text in [('demo/scripts/tool.py', 'import sys\n# #12 adds the --dry-run option.\nDRY = 1\n'),
+                           ('demo/skills/greet/scripts/run.py', '"""Run the greeting.\n\nIssue #12 adds a wave.\n"""\n')]:
+            with self.subTest(path=path):
+                self.write(path, text)
+                self.assert_failure(f'{path}:')
+                (self.root / path).unlink()
+        self.write('demo/tool.py', '# #12 adds the --dry-run option.\n')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_unchanged_and_moved_history_lines_in_a_plugin_script_pass(self):
+        self.write('demo/scripts/tool.py', '# #12 adds the --dry-run option.\nDRY = 1\n')
+        self.commit()
+        self.git('tag', '-f', 'baseline')
+        self.bump()
+        self.write('demo/scripts/tool.py', '# #12 adds the --dry-run option.\nDRY = 2\n')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.root / 'demo/scripts/lib').mkdir()
+        self.git('mv', 'demo/scripts/tool.py', 'demo/scripts/lib/tool.py')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.write('demo/scripts/lib/tool.py', '# #12 adds the --dry-run option.\n# #13 adds a bow.\nDRY = 2\n')
+        self.assert_failure('demo/scripts/lib/tool.py:2: a history line, "#13 adds a bow."')
+
     def test_added_adr_dateline_fails(self):
         self.write('docs/adr/0001-greet.md', '# Greet\n\nSay hello.\n\n## Wave\n\nAdded on 2026-11-21 for\n'
                    '[#12](https://github.com/o/r/issues/12).\n\nWave as well.\n')

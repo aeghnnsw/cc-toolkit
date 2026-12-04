@@ -226,13 +226,16 @@ it. A branch that deletes such a file passes.
 
 ## History line checks
 
-A history line is a sentence in a test, a scenario file, or an ADR that only
-records which issue added or changed something. The issue and its pull
-request keep that history, and parallel branches that add such lines at one
-place conflict on them. In its comparison with the merge base, the
-validator fails on a history line that the branch adds or changes in a
-Python or Markdown file in a `tests` folder, or in a Markdown file of
-`docs/adr/`.
+A history line is a sentence in a test, a scenario file, a plugin script,
+or an ADR that only records which issue added or changed something. The
+issue and its pull request keep that history, and parallel branches that add
+such lines at one place conflict on them. In its comparison with the merge
+base, the validator fails on a history line that the branch adds or changes
+in a Python or Markdown file in a `tests` folder, in a Markdown file of
+`docs/adr/`, or in a plugin script: a Python file under a `scripts` folder
+of a registered plugin directory, such as `dev-skills/scripts/` or
+`dev-skills/skills/lean-tests/scripts/`. The plugin directories of the
+merge base also count, so a moved plugin keeps the lines of its old path.
 
 The check reads sentences, not lines, because a wrapped sentence can put an
 issue link alone on a line. A Markdown link whose text is `#N`, `issue #N`,
@@ -266,7 +269,8 @@ another verb, or with an issue number without `#`, passes the check;
 CONTRIBUTING states the rule for it. One error lists each history line of
 each checked file, so one run shows all of them. Each entry gives the
 `path:line` and the text of the history line from its first issue
-reference. A sentence with two such issue references is one history line.
+reference, from `Cases`, or from the `Added on` of an ADR dateline. A
+sentence with two such issue references is one history line.
 
 ## Adoption and verification
 
@@ -283,8 +287,8 @@ host-specific changes; exemptions; unknown files; plugin and skill version
 rules; resource changes and source moves; registration lifecycle; missing
 history; staged, unstaged, and new files; a version increase without a
 changelog entry; added, changed, and deleted entry files; and new,
-unchanged, and edited history lines, superseded notes, and the lines that
-pass. The [version script tests](../../tests/test_version_script.py) run
+unchanged, edited, and moved history lines in tests, ADRs, and plugin
+scripts, superseded notes, and the lines that pass. The [version script tests](../../tests/test_version_script.py) run
 the version script, also after a rebase of two branches.
 
 The [skill link test](../../tests/test_skill_links.py) imports the

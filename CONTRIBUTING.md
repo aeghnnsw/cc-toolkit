@@ -58,6 +58,59 @@ CC Customize uses Bash and `jq`, with Git for status information.
 Dev Skills `repo-cleanup` runs `lsof` and `ps` to find live sessions.
 See [Verification](#verification) for test commands and test prerequisites.
 
+### Script layout and comments
+
+A plugin script is a Python file in a `scripts` folder of a plugin, outside
+its tests. A script entry is a plugin script that a hook, a skill, or a user
+runs by its path, such as `dev-skills/scripts/matt_automode.py`. Hook
+configs, skills, and briefs name that path, so the path is the interface of
+the script entry. These rules keep script entries small and comments
+useful. No test or validator checks a rule marked _Review only_; the review
+of K7 checks it.
+
+- **Layout.** A script entry holds its parser and its dispatch. Shared code
+  goes into the package of its plugin: `dev-skills/scripts/dev_skills_lib/`
+  or `core-hooks/scripts/core_hooks_lib/`. _Review only._
+- **K1.** Keep a comment that states what the code cannot show: host or
+  tool behavior, a protocol, or a safety or fail-closed rule.
+  _Review only._
+- **K2.** Delete a comment that restates the code. _Review only._
+- **K3.** Keep interface docstrings short. _Review only._
+- **K4.** Put help text where the agent reads it: `--help` or a file under
+  `references/`. A module docstring that no command prints holds the
+  purpose and the usage, at most 30 lines. [Script size](#script-size)
+  checks this limit for hook modules; for other scripts, it is review only.
+- **K5.** State the rule and its reason in the ADR, with no change log by
+  issue. Code keeps at most one `(#N)` pointer for a constraint that it
+  cannot express. The package validator fails on the common forms of a new
+  history line in a plugin script; see
+  [What belongs in Git](#what-belongs-in-git). The limit of one pointer is
+  review only.
+- **K6.** Turn a "do not" comment into a test or a check, then shorten the
+  comment to its reason. _Review only._
+- **K7.** A reviewer other than the author checks the comments. The
+  Standards review of `mattpocock-skills:code-review` reads this file, so
+  no other skill is needed.
+
+### Script size
+
+A shipped file, a file in a registered plugin directory outside its `tests/`
+folder, has at most 800 lines. The module docstring of a hook module, a file
+that a hook config runs, has at most 30 lines.
+[tests/test_script_size.py](tests/test_script_size.py) checks both. Its
+`LINES` and `DOCSTRING_LINES` lists hold the larger files, which may only
+shrink:
+
+- An unlisted file above the limit fails.
+- A listed file fails when it has more lines than its entry. When a fix must
+  add lines to a listed file, delete as many lines from that file, or move
+  code out of it. Do not raise an entry.
+- A listed file fails when it has 20 or more lines fewer than its entry.
+  Lower the entry to its line count. A smaller decrease needs no change to
+  the list, so parallel fixes do not conflict on one entry.
+- A listed file fails when it is within the limit or no longer exists.
+  Remove its entry.
+
 ## Repository and package boundaries
 
 The Claude Code and Codex marketplace registries select plugin directories
@@ -332,12 +385,13 @@ link the replacement. In an ADR, also mark each replaced sentence and record
 the new rule with its reason in a new section; see ADR 0002 for an example.
 A change that only adds facts needs no note.
 
-Add no history line to a test, a scenario file, or an ADR. A history line
-is a sentence that only records which issue added or changed something,
-such as `Issue #N adds case 4.`, `#N took the limit to 480 words.`, or a
-dateline `Added on <date> for #N.` under a new ADR section. The issue and
-its pull request keep that history, and parallel pull requests that add such
-lines at one place conflict on them. State the rule and its reason instead.
+Add no history line to a test, a scenario file, a plugin script, or an ADR.
+A history line is a sentence that only records which issue added or changed
+something, such as `Issue #N adds case 4.`, `#N took the limit to 480
+words.`, or a dateline `Added on <date> for #N.` under a new ADR section.
+The issue and its pull request keep that history, and parallel pull
+requests that add such lines at one place conflict on them. State the rule
+and its reason instead.
 A superseded note is not a history line. The package validator fails on the
 common forms of a new or edited history line; see
 [History line checks](docs/design/package-validation.md#history-line-checks).
