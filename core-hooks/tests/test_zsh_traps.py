@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import difflib
 import importlib.util
@@ -259,6 +260,25 @@ HEREDOC_END_TRAPS = [
     "cat <(cat <<'EOF'\nmsg\nEOF\n) && echo ==x",
 ]
 
+# The hook cannot tell where each substitution ends, because a heredoc
+# operator line holds a part that it cannot read, or because a later line
+# is the end word again. zsh runs `echo ==x`, so the hook denies each
+# command whose unread text holds an `=` (#872).
+UNREAD_SUBSTITUTION_TRAPS = [
+    "x=$(cat <<A; echo $[1<<2]\nit's\nA\n); echo ==x",
+    "x=$(cat <<A; echo $${HOME}\nit's\nA\n); echo ==x",
+    "echo $(cat <<A ${x:-<<}\nit's\nA\n) ; echo ==x",
+    "cat <(cat <<A ${x:-<<}\n(\nA\n) ; echo ==x",
+    "echo \"$(cat <<A ${x:-<<}\nit's\nA\n)\" ; echo ==x # '",
+    "echo \"$(cat <<A\na\nA\ncat <<B ${x:-<<}\n(\nB\n)\" ; echo ==x",
+    "echo $(cat <<A $$'x'\nit's\nA\n) ; echo ==x # '",
+    "echo $(cat <<A; echo \"x\ny\"\nit's\nA\n) ; echo ==x # '",
+    "echo $(cat <<'EOF'\nmsg\nEOF\n)\nEOF\necho ==x",
+    "echo $(cat <<-'EOF'\nmsg\n\tEOF\n)\n\tEOF\necho ==x",
+]
+# Without an `=` in the unread text, nothing can start an `=word`.
+UNREAD_SUBSTITUTION_SAFE = ["echo $(cat <<A; echo $[1<<2]\nit's\nA\n); echo x"]
+
 # Each denied command and its corrected command, which has a backslash
 # before the `=` of each word that names no command.
 CORRECTED_COMMANDS = {
@@ -490,15 +510,14 @@ def glob_directory(temp_dir):
 
 
 def heredoc_commands():
-    """Return each command of the lists of this file that opens a heredoc."""
-    commands = []
-    for name, value in globals().items():
-        if name.isupper() and isinstance(value, (list, dict)):
-            commands += [
-                command for command in value
-                if "<<" in command.replace("<<<", "")
-            ]
-    return commands
+    """Return each string literal of this file that opens a heredoc: the
+    commands of the lists and of the tests."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    return [
+        node.value for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        and "<<" in node.value.replace("<<<", "")
+    ]
 
 
 def run_zsh(command, cwd, equals=True):
@@ -563,6 +582,20 @@ class ZshTrapTests(unittest.TestCase):
                         result = run_zsh(command, temp_dir)
                     self.assertIn("=x not found", result.stderr)
 
+    def test_denies_a_substitution_whose_end_it_cannot_find(self):
+        for command in UNREAD_SUBSTITUTION_TRAPS:
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn("cannot tell where a command substitution ends", traps[0].message)
+                if ZSH:
+                    with tempfile.TemporaryDirectory() as temp_dir:
+                        result = run_zsh(command, temp_dir)
+                    self.assertIn("=x not found", result.stderr)
+        for command in UNREAD_SUBSTITUTION_SAFE:
+            with self.subTest(command=command):
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
+
     def test_substitution_end_skips_the_heredoc_lines_of_the_zsh_split(self):
         # The search for the `)` of a substitution blanks heredoc bodies; it
         # keeps the code lines that the zsh split keeps (#872).
@@ -571,7 +604,15 @@ class ZshTrapTests(unittest.TestCase):
                 code, _ = zsh_traps.split_heredoc_bodies(
                     command, zsh_traps._zsh_body_end
                 )
-                kept = zsh_traps._blank_heredoc_bodies(command).split("\n")
+                blanked = zsh_traps._blank_heredoc_bodies(command)
+                if blanked is None:
+                    # The split stops at an operator that it cannot read.
+                    self.assertIn(
+                        command, UNREAD_SUBSTITUTION_TRAPS + UNREAD_SUBSTITUTION_SAFE
+                    )
+                    continue
+                kept = blanked.split("\n")
+                self.assertEqual(len(blanked), len(command))
                 self.assertEqual(
                     [line for line in kept if line.strip()],
                     [line for line in code.split("\n") if line.strip()],
