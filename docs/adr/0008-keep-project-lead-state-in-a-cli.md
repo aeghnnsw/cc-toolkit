@@ -184,9 +184,9 @@
 > Read [Tiers for each project](#tiers-for-each-project).
 >
 > **Superseded in part (2026-12-04, issue #842).** `start` prints each running
-> or pr-open task as one short line, without its title, branch, or worker
-> link, and the `report` step prints the Running lines with the worker links.
-> Read [Short task lines in start](#short-task-lines-in-start).
+> or pr-open task as one compact line, without its title or worker link, and
+> the `report` step prints the Running lines with the worker links. Read
+> [Compact task lines in start](#compact-task-lines-in-start).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -552,8 +552,9 @@ calls, 67% of the characters of all tool results, and the context was
 compacted twice.
 
 So `start` prints a compact view: the lines before the tasks, the running and
-pr-open tasks (superseded in part by #842: each is one short line; read
-[Short task lines in start](#short-task-lines-in-start)), one line that counts the other tasks by state and the
+pr-open tasks (superseded in part by #842: each is one compact line; read
+[Compact task lines in start](#compact-task-lines-in-start)), one line that
+counts the other tasks by state and the
 decisions, the due lines, and the waiting list. All paused tasks share one
 due line. `show` prints the full view. `done`, `task pause`, `task resume`,
 `task verified`, and `task settled` take several arguments; the script makes
@@ -1041,7 +1042,9 @@ Markdown link to `t3-thread://v2/<environmentId>/<threadId>`, the `link` that
 the environment ID, so the script cannot build the link. `task start`,
 `task worker`, `task start-failed`, and `wait --answer-in` now take that
 link, or the Markdown link around it, and refuse another form. The task
-lines, the due lines, and the waiting list print it as a Markdown link. The
+lines, the due lines, and the waiting list print it as a Markdown link
+(superseded in part by #842: the task lines of `start` print no worker link;
+read [Compact task lines in start](#compact-task-lines-in-start)). The
 threadId is the end of the link. A state from before this change prints its
 links as they are.
 
@@ -1474,31 +1477,32 @@ names no file of one project, because the brief serves every project. The
 close-out rule does not carry it, because a close-out runs no tests.
 `dev-skills/tests/test_t3_project_lead.py` checks the sentence.
 
-## Short task lines in start
+## Compact task lines in start
 
 The compact view still printed each running and pr-open task with its title,
 branch, and worker link
 ([#842](https://github.com/aeghnnsw/cc-toolkit/issues/842)). One lead ran
-`start` 83 times in under 3 hours; sampled outputs were 3.1 to 15.4 KB, and the
-session compacted 3 times. After one compaction, the lead's next brief asked
+`start` 83 times in under 3 hours; sampled outputs were 3.1 to 15.4 KB, and
+the session compacted 3 times. After one compaction, the lead's next brief asked
 for a rule that #801 had removed.
 
 The user chose the first of two triage options. `start` prints each running or
-pr-open task as one short line: its name, its batch with its kind and the task
-that it checks, its state, its times, its issues, and its PRs. The title,
-"After", the branch, "Scientific", and the worker link are left out. The
-heading of the list says that `report` prints the worker links. The `report`
-step prints a "Running:" list before the waiting list, one line for each
-running or pr-open task, `- <task> <state>: <worker link>`, which is the
-Running form of the report. `show` keeps the full lines, and the waiting list
-does not change. The other option, a `start` that prints only the lines that
-changed since the last `start`, would need a `start --full` after each
-context summary.
+pr-open task as one compact line: its name, its batch with its kind and the
+task that it checks, its state, its times, its issues, its PRs, and its
+branch. The title, "After", "Scientific", and the worker link are left out.
+The branch stays, because the `flag` step gives the branch from `start` to a
+new worker. The heading of the list says that `report` prints the worker
+links. The `report` step prints a "Running:" list before the waiting list, one
+line for each running or pr-open task, `- <task> <state>: <worker link>`,
+which is the Running form of the report. `show` keeps the full lines, and the
+waiting list does not change. The other option, a `start` that prints only
+the lines that changed since the last `start`, would need a `start --full`
+after each context summary.
 
 `dev-skills/tests/test_t3_project_lead_state.py` checks a lead state with 10
 running or pr-open tasks and 10 waiting items, with worker links of the
-length that `delegate_task` returns: the second `start` prints at most 6,000
-bytes without the two lines that hold machine paths. The script before this
-change printed 9,099 bytes for that state, and on a copy of a live lead state
-with 6 running or pr-open tasks and 4 waiting items, `start` went from 5,186
-to 3,082 bytes.
+length that `delegate_task` returns: the second `start` prints at most 6,500
+bytes without the two lines that hold machine paths. It prints 5,724 bytes,
+and the script before this change printed 9,099 bytes for that state. On a
+copy of a live lead state with 6 running or pr-open tasks and 4 waiting items,
+`start` went from 5,186 to 3,271 bytes.

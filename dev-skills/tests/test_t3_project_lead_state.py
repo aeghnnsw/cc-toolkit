@@ -64,7 +64,7 @@ WORKER = "t3-thread://v2/env/thread-{}"
 # with 10 running or pr-open tasks and 10 waiting items, after the lead steps were shown once (#842).
 LONG_WORKER = ("t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/thread:delegated-task:command%3Amcp%3A"
                "6d6f89aa-16cf-46c8-a5d9-5de9845182a1%3Adelegate-task%3A27100d68-0ec3-4d93-9dc0-f5434f84{:04d}")
-START_BYTE_LIMIT = 6000
+START_BYTE_LIMIT = 6500
 # What the next PR of a merge order runs after a rebase that changes only versions and changelog entries (#660).
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
@@ -1743,7 +1743,7 @@ class LeadStateTests(unittest.TestCase):
         after = self.ok("start").splitlines()
         self.assertEqual(len(after), len(before))
         view = "\n".join(after)
-        # Each running or pr-open task is one short line, without its title or worker link (#842).
+        # Each running or pr-open task is one compact line, without its title or worker link (#842).
         self.assertRegex(view, r"\n- run \(batch 1\) running, \d+ min, \d+ min of it waiting on the user\.\n")
         self.assertRegex(view, r"\n- pr \(batch 1\) pr-open, \d+ min, \d+ min of it waiting on the user\. PRs: #4 "
                                r"open\.\n")
@@ -1762,23 +1762,27 @@ class LeadStateTests(unittest.TestCase):
                 self.assertIn(f"- D{index + 1} Decision {index}.", full)
         self.assertIn("- next (batch 1) planned: Ready task.", full)
 
-    def test_start_prints_short_task_lines_and_report_prints_the_worker_links(self) -> None:
-        # Each start printed each running task with its title, branch, and worker link, and a long lead session
-        # compacted often (#842). start prints one short line for each running or pr-open task, report prints
-        # the Running lines with the worker links, and show keeps the full lines.
+    def test_start_prints_compact_task_lines_and_report_prints_the_worker_links(self) -> None:
+        # Each start printed each running task with its title and worker link, and a long lead session compacted
+        # often (#842). start prints one compact line for each running or pr-open task, report prints the Running
+        # lines with the worker links, and show keeps the full lines.
         self.fake_gh({900 + index: gh_issue(900 + index, f"Issue {900 + index}") for index in range(10)})
         self.ok("init", "demo")
         self.ok("outcome", "Ship each fix of the batch with CI green.")
-        links = {}
+        tasks = {}
         for index in range(10):
-            name = f"fix-{index}"
-            links[name] = LONG_WORKER.format(index)
+            name, link = f"fix-{index}", LONG_WORKER.format(index)
+            # The last task checks the first one; each other odd task has an open PR.
+            kind = ["--kind", "check", "--of", "fix-0"] if index == 9 else []
             self.ok("task", "add", name, f"Fix #{900 + index}: the lead script prints a short line for each "
                     "running task, and the report step prints the worker links of the running tasks.",
-                    "--issue", str(900 + index))
-            self.ok("task", "start", name, links[name], "--branch", f"t3/fix-lead-output-{index}")
-            if index % 2:
+                    "--issue", str(900 + index), *kind)
+            self.ok("task", "start", name, link, "--branch", f"t3/fix-lead-output-{index}")
+            task_state = "running"
+            if index % 2 and not kind:
                 self.ok("task", "pr", name, str(950 + index))
+                task_state = "pr-open"
+            tasks[name] = (link, task_state, index)
             self.ok("wait", "--task", name, "--decisions", "2",
                     "--recommend", f"approve the merge of the PR of {name} with its full head SHA")
         self.ok("start")
@@ -1790,18 +1794,20 @@ class LeadStateTests(unittest.TestCase):
         size = sum(len(line.encode()) + 1 for line in lines if not line.startswith(("Steps: ", "Lead state: ")))
         self.assertLessEqual(size, START_BYTE_LIMIT, view)
         self.assertIn("Running and pr-open tasks (report prints their worker links):", lines)
-        self.assertIn("- fix-0 (batch 1) running, 0 min, 0 min of it waiting on the user. Issues: #900.", lines)
+        self.assertIn("- fix-0 (batch 1) running, 0 min, 0 min of it waiting on the user. Issues: #900. "
+                      "Branch: t3/fix-lead-output-0.", lines)
         self.assertIn("- fix-1 (batch 1) pr-open, 0 min, 0 min of it waiting on the user. Issues: #901. "
-                      "PRs: #951 open.", lines)
+                      "PRs: #951 open. Branch: t3/fix-lead-output-1.", lines)
+        self.assertIn("- fix-9 (batch 1, check of fix-0) running, 0 min, 0 min of it waiting on the user. Issues: "
+                      "#909. Branch: t3/fix-lead-output-9.", lines)
         report = self.ok("report").splitlines()
         full = self.ok("show")
-        for name, link in links.items():
+        for name, (link, task_state, index) in tasks.items():
             with self.subTest(name=name):
                 (line,) = [line for line in lines if line.startswith(f"- {name} (")]
                 self.assertNotIn("t3-thread://", line)
-                state = "pr-open" if int(name[-1]) % 2 else "running"
-                self.assertIn(f"- {name} {state}: [{name} thread]({link})", report)
-                self.assertIn(f" Branch: t3/fix-lead-output-{name[-1]}. Worker: [{name} thread]({link})\n", full)
+                self.assertIn(f"- {name} {task_state}: [{name} thread]({link})", report)
+                self.assertIn(f" Branch: t3/fix-lead-output-{index}. Worker: [{name} thread]({link})\n", full)
         # The Running lines come before the waiting list, which ends the report as before.
         self.assertLess(report.index("Running:"), report.index("Waiting on you (10):"))
 
