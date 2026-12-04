@@ -684,11 +684,15 @@ class PackageValidationTests(unittest.TestCase):
 
     def test_one_run_lists_each_history_line_of_each_file(self):
         self.write('tests/lead-scenarios.md', '# Lead scenarios\n\nIssue #12 adds case 4.\n\nCase 5 waits.\n\n'
-                   '- #13 took `answer` to 480 words.\n')
-        self.write('docs/adr/0001-greet.md', '# Greet\n\nSay hello.\n\nAdded on 2026-11-21 for #14.\n')
+                   '- #13 took `answer` to 480 words.\n- #15 adds case 6, and #16 adds case 7.\n')
+        self.write('docs/adr/0001-greet.md', '# Greet\n\nSay hello.\n\nAdded on 2026-11-21 for #14. #17 adds a bow.\n')
         result = self.assert_failure('docs/adr/0001-greet.md:5: a history line, "Added on 2026-11-21 for #14."')
-        self.assertIn('tests/lead-scenarios.md:3: a history line, "Issue #12 adds case 4."', result.stderr)
-        self.assertIn('tests/lead-scenarios.md:7: a history line, "#13 took `answer` to 480 words."', result.stderr)
+        for entry in ('docs/adr/0001-greet.md:5: a history line, "#17 adds a bow."',
+                      'tests/lead-scenarios.md:3: a history line, "Issue #12 adds case 4."',
+                      'tests/lead-scenarios.md:7: a history line, "#13 took `answer` to 480 words."',
+                      'tests/lead-scenarios.md:8: a history line, "#15 adds case 6, and #16 adds case 7."'):
+            self.assertIn(entry, result.stderr)
+        self.assertEqual(result.stderr.count('a history line'), 5)
         self.assertEqual(result.stderr.count('What belongs in Git'), 1)
 
 

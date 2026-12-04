@@ -533,8 +533,8 @@ def python_units(path, text):
 
 def new_history_lines(units, lines, old_lines):
     """Return [(line number, text)] for each history line of units with a line not in old_lines, in line order.
-    The line number is the first new line of the sentence, and the text runs from the issue reference or "Cases"
-    to the end of the sentence."""
+    A sentence with several matches counts once. The line number is the first new line of the sentence, and the
+    text runs from its first issue reference or "Cases" to the end of the sentence."""
     found = set()
     for unit in units:
         joined, places = '', []
@@ -544,14 +544,20 @@ def new_history_lines(units, lines, old_lines):
             joined += text + ' '
         if SUPERSEDED_NOTE.match(joined):
             continue
+        # Each sentence end maps to the earliest match start in that sentence. The search for the end starts at
+        # the match start, because an ADR dateline match holds the period that ends its sentence.
+        sentences = {}
         for pattern in HISTORY_LINES:
             for match in pattern.finditer(joined):
-                end = SENTENCE_END.search(joined, match.end())
-                start, stop = match.start('start'), end.start() + 1 if end else len(joined)
-                new = [number for first, last, number in places
-                       if first <= stop and last >= start and lines[number - 1] not in old_lines]
-                if new:
-                    found.add((new[0], joined[start:stop].strip()))
+                start = match.start('start')
+                end = SENTENCE_END.search(joined, start)
+                stop = end.start() + 1 if end else len(joined)
+                sentences[stop] = min(start, sentences.get(stop, start))
+        for stop, start in sentences.items():
+            new = [number for first, last, number in places
+                   if first <= stop and last >= start and lines[number - 1] not in old_lines]
+            if new:
+                found.add((new[0], joined[start:stop].strip()))
     return sorted(found)
 
 
@@ -577,10 +583,10 @@ def validate_history_lines(root, changes):
         text = read_text(root, path)
         lines = text.splitlines()
         units = python_units(path, text) if path.endswith('.py') else markdown_units(lines)
-        found += [(path, number, text) for number, text in new_history_lines(units, lines, old_lines)]
+        found += [(path, number, sentence) for number, sentence in new_history_lines(units, lines, old_lines)]
     if found:
-        raise InvalidPackage(''.join(f'{path}:{number}: a history line, "{text}", records which issue added or '
-                                     'changed something.\n' for path, number, text in found)
+        raise InvalidPackage(''.join(f'{place}:{number}: a history line, "{sentence}", records which issue added '
+                                     'or changed something.\n' for place, number, sentence in found)
                              + 'Keep that history in the issue and its pull request, and state only the rule and its '
                              'reason here; see "What belongs in Git" in CONTRIBUTING.md')
 
