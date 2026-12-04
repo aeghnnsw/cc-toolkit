@@ -162,7 +162,7 @@ PROCESS_WRAPPERS = {
 ATTACHED_VALUE_LETTERS = {"parallel": "i", "xargs": "eil"}
 MAX_NESTED_SHELL_DEPTH = 8
 # The most lines with a `#` and a line continuation that the guard reads;
-# see `_continued_lines` (#867).
+# see `too_many_comment_continuations` (#867).
 MAX_COMMENT_CONTINUATIONS = 64
 # `<<WORD`, `<<-WORD`, and the quoted or escaped delimiter forms. The word
 # can mix quoted and plain parts, as in `<<'E'OF` (#479). It stops at
@@ -360,7 +360,8 @@ HIDDEN_CODE_REASON = (
 )
 UNREADABLE_REASON = (
     "unreadable command: the guard cannot split the command into words, or "
-    "the command holds too many nested or chained commands"
+    "the command holds too many nested or chained commands, or more than "
+    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text (#710).
@@ -533,17 +534,20 @@ def _remove_line_continuations(command):
     return joined
 
 
+def too_many_comment_continuations(command):
+    """Report whether more than MAX_COMMENT_CONTINUATIONS lines hold a `#` and
+    end in a line continuation; each needs a scan of the text before it."""
+    return sum(
+        "#" in line and _ends_in_backslash(line) for line in command.split("\n")
+    ) > MAX_COMMENT_CONTINUATIONS
+
+
 def _continued_lines(command):
-    """Return the lines of `command`. Raise ValueError when more than
-    MAX_COMMENT_CONTINUATIONS lines hold a `#` and end in a line
-    continuation, because each of them needs a scan of the text before it
-    (#867); the guard then blocks the command."""
-    lines = command.split("\n")
-    if sum(
-        "#" in line and _ends_in_backslash(line) for line in lines
-    ) > MAX_COMMENT_CONTINUATIONS:
+    """Return the lines of `command`. Raise ValueError when
+    `too_many_comment_continuations` is true, so that a nested check fails."""
+    if too_many_comment_continuations(command):
         raise ValueError("too many continued lines with a `#`")
-    return lines
+    return command.split("\n")
 
 
 def _ends_in_backslash(line):
@@ -1535,14 +1539,9 @@ def _later_line_delimiter(line, after_code):
 
 
 def remove_data_heredoc_bodies(command, after_code=False):
-    """Return `command` without each quoted heredoc body that is data; see
-    `_command_without_data_bodies`. The rm, environment, and hidden command
-    checks read the result (#878). The hidden command check also passes
-    `after_code` (#731).
-
-    Any other command, and any command that the form check fails on, comes
-    back unchanged, so the guard scans it in full.
-    """
+    """Return `command` without each quoted heredoc body that is data (see
+    `_command_without_data_bodies`), else unchanged, so the guard scans it in
+    full. Only the hidden command check passes `after_code`."""
     try:
         reduced = _command_without_data_bodies(command, after_code)
     except Exception:
@@ -3242,14 +3241,6 @@ def hidden_command_reason(command):
         return "shell command safety analysis failed"
 
 
-def is_dangerous_rm_command(command):
-    """
-    Selective detection of dangerous rm commands.
-    Only blocks rm commands with dangerous paths or patterns while allowing explicit removals.
-    """
-    return dangerous_rm_reason(command) is not None
-
-
 def _log_error(text, host, input_data):
     directory = host_log_dir(host, input_data)
     if directory is not None:
@@ -3311,6 +3302,27 @@ def block_on_error(error, host, input_data):
     exit_after_error("safety guard", error, host)
 
 
+def exit_hidden_command(reason, host):
+    """Block a command whose program or code the guard cannot read."""
+    print(
+        "BLOCKED: The core-hooks safety guard cannot read a program or code "
+        "that this command runs, so it cannot tell whether the command "
+        "removes files or prints every variable.",
+        file=sys.stderr,
+    )
+    print(f"Reason: {reason}", file=sys.stderr)
+    print(
+        "Write the program and its code in the command itself: run "
+        "`python3 x.py`, not `\"$PY\" x.py`, and run the commands of an "
+        "`eval` or `sh -c` string directly. To run a downloaded script, save "
+        "it to a file, read the file, and then run it. With `find -exec`, "
+        "`xargs`, or `parallel`, give `{}` to a program as an argument, not "
+        "inside `sh -c` code.",
+        file=sys.stderr,
+    )
+    sys.exit(block_status(host))
+
+
 def log_allowed_call(host, input_data):
     """Append the allowed tool call to `pre_tool_use.jsonl`.
 
@@ -3344,14 +3356,16 @@ def main():
     host = host_argument(sys.argv[1:])
     input_data = None
     try:
-        # Read JSON input from stdin
         input_data = json.load(sys.stdin)
 
         command = get_shell_command(input_data)
         if command:
             command = remove_data_heredoc_bodies(command)
 
-        # Block dangerous rm commands while allowing explicit removals
+        # No check can read such a command, so the rm reason does not fit.
+        if command and too_many_comment_continuations(command):
+            exit_hidden_command(UNREADABLE_REASON, host)
+
         reason = dangerous_rm_reason(command) if command else None
         if reason:
             print("BLOCKED: Potentially dangerous rm command detected", file=sys.stderr)
@@ -3374,23 +3388,7 @@ def main():
 
         reason = hidden_command_reason(command) if command else None
         if reason:
-            print(
-                "BLOCKED: The core-hooks safety guard cannot read a program "
-                "or code that this command runs, so it cannot tell whether "
-                "the command removes files or prints every variable.",
-                file=sys.stderr,
-            )
-            print(f"Reason: {reason}", file=sys.stderr)
-            print(
-                "Write the program and its code in the command itself: run "
-                "`python3 x.py`, not `\"$PY\" x.py`, and run the commands of "
-                "an `eval` or `sh -c` string directly. To run a downloaded "
-                "script, save it to a file, read the file, and then run it. "
-                "With `find -exec`, `xargs`, or `parallel`, give `{}` to a "
-                "program as an argument, not inside `sh -c` code.",
-                file=sys.stderr,
-            )
-            sys.exit(block_status(host))
+            exit_hidden_command(reason, host)
 
         log_allowed_call(host, input_data)
         sys.exit(0)

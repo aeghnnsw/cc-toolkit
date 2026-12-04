@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1453,6 +1454,79 @@ class SafetyGuardTests(unittest.TestCase):
         finally:
             sys.path.pop(0)
         return module
+
+    # --- #877: the time of the checks on a long continued command ---
+
+    @staticmethod
+    def continued_command(count, word="a"):
+        """Return an `echo` command that continues over `count` lines with
+        `word`; a word with a `#` makes each of them a line that counts
+        against the cap."""
+        return "echo \\\n" + f" {word} \\\n" * count + " end"
+
+    def checks_in_main_order(self, module, command):
+        """Run the checks of `main` on `command` in its order, each under
+        2 s, and return the name and result of the first that blocks, or
+        None."""
+        checks = (
+            module.remove_data_heredoc_bodies,
+            module.too_many_comment_continuations,
+            module.dangerous_rm_reason,
+            module.prints_environment,
+            module.hidden_command_reason,
+        )
+        for check in checks:
+            start = time.perf_counter()
+            result = check(command)
+            self.assertLess(time.perf_counter() - start, 2, check.__name__)
+            if check is module.remove_data_heredoc_bodies:
+                command = result
+            elif result:
+                return check.__name__, result
+        return None
+
+    def test_checks_a_long_continued_command_in_bounded_time(self):
+        module = self.load_module()
+        self.assertEqual(module.MAX_COMMENT_CONTINUATIONS, 64)
+        cases = (
+            (self.continued_command(300), None),
+            (self.continued_command(module.MAX_COMMENT_CONTINUATIONS, "a#b"), None),
+            (
+                self.continued_command(300, "a#b"),
+                ("too_many_comment_continuations", True),
+            ),
+        )
+        for command, expected in cases:
+            with self.subTest(lines=command.count("\n")):
+                self.assertEqual(self.checks_in_main_order(module, command), expected)
+
+    def test_comment_scan_grows_linearly_with_continued_lines(self):
+        # A scan of the text before each continued line grows as the square
+        # of the line count, which the time limit alone can miss.
+        module = self.load_module()
+
+        def scanned(count):
+            with mock.patch.object(
+                module, "_strip_shell_comments", wraps=module._strip_shell_comments
+            ) as scan:
+                self.checks_in_main_order(module, self.continued_command(count))
+            return sum(len(call.args[0]) for call in scan.call_args_list)
+
+        small, large = scanned(150), scanned(300)
+        self.assertGreater(small, 0)
+        self.assertLessEqual(large, 2.5 * small)
+
+    def test_blocks_too_many_comment_continuations_as_unreadable(self):
+        module = self.load_module()
+        limit = module.MAX_COMMENT_CONTINUATIONS
+        self.assert_allowed(self.continued_command(limit, "a#b"), tool_name="Bash")
+        result = self.run_command(
+            self.continued_command(limit + 1, "a#b"), tool_name="Bash"
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("BLOCKED", result.stderr)
+        self.assertIn(f"Reason: {module.UNREADABLE_REASON}", result.stderr)
+        self.assertNotIn("Potentially dangerous rm command detected", result.stderr)
 
     def test_blocks_tmp_itself_when_tmpdir_is_a_folder_below_it(self):
         # A sandbox can set TMPDIR to a folder below /tmp. /tmp is then not
