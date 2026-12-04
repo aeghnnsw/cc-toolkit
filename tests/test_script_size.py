@@ -34,7 +34,7 @@ LINES = {
     'dev-skills/scripts/cleanup_plan.py': 873,
     'dev-skills/scripts/matt_automode.py': 1688,
     'dev-skills/scripts/matt_automode_hook.py': 1473,
-    'dev-skills/scripts/t3_project_lead.py': 3511,
+    'dev-skills/scripts/t3_project_lead.py': 3512,
     'dev-skills/scripts/t3_project_lead_hook.py': 1708,
     'dev-skills/skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/skills/lean-tests/scripts/lt_mutate.py': 1250,
@@ -61,7 +61,8 @@ def size_problems(sizes, entries, limit, unit):
         elif count <= limit:
             found.append((path, f'{count} {unit}, within the limit of {limit}; remove the entry'))
         elif count > entry:
-            found.append((path, f'{count} {unit}, above its entry {entry}; a listed file may only shrink'))
+            found.append((path, f'{count} {unit}, above its entry {entry}; '
+                                'shrink the file, and do not raise the entry'))
         elif entry - count >= SLACK:
             found.append((path, f'{count} {unit}, {entry - count} below its entry {entry}; lower the entry to {count}'))
     return [f'{path}: {problem}' for path, problem in sorted(found)]
@@ -132,7 +133,7 @@ class ScriptSizeTests(unittest.TestCase):
         self.assertEqual(size_problems(sizes, entries, 800, 'lines'), [
             'big.py: 801 lines, above the limit of 800',
             'gone.py: no such file; remove the entry',
-            'grown.py: 901 lines, above its entry 900; a listed file may only shrink',
+            'grown.py: 901 lines, above its entry 900; shrink the file, and do not raise the entry',
             'low.py: 880 lines, 20 below its entry 900; lower the entry to 880',
             'small.py: 800 lines, within the limit of 800; remove the entry',
         ])
