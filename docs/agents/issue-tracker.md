@@ -6,6 +6,10 @@ designs and decision records in `docs/` from their issue.
 
 ## Skill integration
 
+- Before you create an issue, search the open issues with
+  `gh issue list --state open --search "<keywords>"`. When an open issue
+  covers the work, add your new evidence to that issue as a comment, and
+  create no issue.
 - When a skill says to publish to the issue tracker, create a GitHub issue.
 - When a skill says to fetch a ticket, use
   `gh issue view <number> --json number,title,state,stateReason,labels,body,comments`.

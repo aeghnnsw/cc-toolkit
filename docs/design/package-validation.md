@@ -263,8 +263,10 @@ PR #12 waits.`, pass. An issue as the subject of a change verb fails even
 when the sentence states evidence, as in `#647 took 9 calls to rebase.`;
 write `The rebase of PR #647 took 9 calls.` instead. A history line with
 another verb, or with an issue number without `#`, passes the check;
-CONTRIBUTING states the rule for it. The error gives the `path:line` and the
-text of the history line from its issue reference.
+CONTRIBUTING states the rule for it. One error lists each history line of
+each checked file, so one run shows all of them. Each entry gives the
+`path:line` and the text of the history line from its first issue
+reference. A sentence with two such issue references is one history line.
 
 ## Adoption and verification
 
