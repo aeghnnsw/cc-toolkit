@@ -286,9 +286,9 @@ metadata; missing and escaped resources; skill headers; shared and
 host-specific changes; exemptions; unknown files; plugin and skill version
 rules; resource changes and source moves; registration lifecycle; missing
 history; staged, unstaged, and new files; a version increase without a
-changelog entry; added, changed, and deleted entry files; and new,
-unchanged, edited, and moved history lines in tests, ADRs, and plugin
-scripts, superseded notes, and the lines that pass. The [version script tests](../../tests/test_version_script.py) run
+changelog entry; added, changed, and deleted entry files; new, unchanged,
+edited, and moved history lines in tests and plugin scripts; an added ADR
+dateline; superseded notes; and the lines that pass. The [version script tests](../../tests/test_version_script.py) run
 the version script, also after a rebase of two branches.
 
 The [skill link test](../../tests/test_skill_links.py) imports the

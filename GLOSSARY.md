@@ -86,7 +86,8 @@ records which issue added or changed something. A superseded note is not a
 history line.
 
 **Plugin script**:
-A Python file in a `scripts` folder of a plugin package, outside its tests.
+A Python file under a `scripts` folder of a plugin package, outside its
+tests.
 
 **Script entry**:
 A plugin script that a hook, a skill, or a user runs by its path. Its path

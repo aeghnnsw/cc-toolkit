@@ -60,13 +60,13 @@ See [Verification](#verification) for test commands and test prerequisites.
 
 ### Script layout and comments
 
-A plugin script is a Python file in a `scripts` folder of a plugin, outside
-its tests. A script entry is a plugin script that a hook, a skill, or a user
-runs by its path, such as `dev-skills/scripts/matt_automode.py`. Hook
-configs, skills, and briefs name that path, so the path is the interface of
-the script entry. These rules keep script entries small and comments
-useful. No test or validator checks a rule marked _Review only_; the review
-of K7 checks it.
+A plugin script is a Python file under a `scripts` folder of a plugin,
+outside its tests. A script entry is a plugin script that a hook, a skill,
+or a user runs by its path, such as `dev-skills/scripts/matt_automode.py`.
+Hook configs, skills, and briefs name that path, so the path is the
+interface of the script entry. These rules keep script entries small and
+comments useful. No test or validator checks a rule marked _Review only_;
+the review of K7 checks it.
 
 - **Layout.** A script entry holds its parser and its dispatch. Shared code
   goes into the package of its plugin: `dev-skills/scripts/dev_skills_lib/`
@@ -94,17 +94,17 @@ of K7 checks it.
 
 ### Script size
 
-A shipped file, a file in a registered plugin directory outside its `tests/`
-folder, has at most 800 lines. The module docstring of a hook module, a file
-that a hook config runs, has at most 30 lines.
+Each file in a registered plugin directory, outside its `tests/` folder,
+has at most 800 lines. The module docstring of a hook module, a file that a
+hook config runs, has at most 30 lines.
 [tests/test_script_size.py](tests/test_script_size.py) checks both. Its
-`LINES` and `DOCSTRING_LINES` lists hold the larger files, which may only
-shrink:
+`LINES` and `DOCSTRING_LINES` lists hold the larger files. Each entry is a
+ceiling that only goes down:
 
 - An unlisted file above the limit fails.
 - A listed file fails when it has more lines than its entry. When a fix must
   add lines to a listed file, delete as many lines from that file, or move
-  code out of it. Do not raise an entry.
+  code out of it. Do not raise an entry; only a review checks this rule.
 - A listed file fails when it has 20 or more lines fewer than its entry.
   Lower the entry to its line count. A smaller decrease needs no change to
   the list, so parallel fixes do not conflict on one entry.
