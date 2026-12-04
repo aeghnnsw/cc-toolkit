@@ -49,14 +49,15 @@ load.
   settings file
   .dev-skills/automode-gates.json at that branch, in the work tree of the
   merge. It blocks a merge of a PR that changes that file in every mode: the
-  user merges such a PR. The merge-permit gate (#851) needs a permit of
-  `ticket permit` for the PR and its head; off passes, observe stores an
-  observation, and enforce blocks. Then it reads the check rollup of the head commit
+  user merges such a PR. Then it reads the check rollup of the head commit
   (GitHub's combined state of all the checks of a commit) on github.com, by
   its SHA, in the GitHub repository of origin (#793). In every
   mode, it blocks the merge while a check of the head is pending or failed;
-  a head with no check passes. In observe mode, a failed verify check stores an
-  observation and allows the merge; in enforce mode, it blocks the merge.
+  a head with no check passes. Then the merge-permit gate (#851) needs a
+  merge permit of `ticket permit` for the head, and for the PR number when
+  the merge names one (matt_automode.permit_for), and the verify gate needs a
+  verify run. In observe mode, a failed gate stores an observation and
+  allows the merge; in enforce mode, it blocks the merge; off skips it.
   matt_automode.verify_check decides the verify gate. The hook stores each
   merge check in the run state.
 - Accept rule: the hook reads a shell call that names gh with exact forms.
@@ -1244,7 +1245,7 @@ def check_merges(automode, runs: list, session: str, merges) -> int:
             else:
                 store_check(automode, folder, session, pr, head, "blocked", "permit", mode, text)
                 return block(f"the merge-permit gate failed for {head}: {text}",
-                             f"run the merge permit of the ticket: {automode.COMMAND} ticket permit <N> --pr <PR>, "
+                             f"get the merge permit of the ticket: {automode.COMMAND} ticket permit <N> --pr <PR>, "
                              "then merge with the command that it prints")
         mode = modes["verify"]
         if mode == "off":

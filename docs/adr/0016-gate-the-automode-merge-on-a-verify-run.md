@@ -14,10 +14,6 @@
 > here-document with a quoted delimiter is data in a call of exact forms,
 > such as `cat > <file>`, and `git merge-base` names no merge. Read
 > [Here-documents and git merge-base](#here-documents-and-git-merge-base).
->
-> **Superseded in part (2026-12-04, issue #851).** The hook adds the
-> merge-permit gate, with the key `permit`. Read
-> [The merge-permit gate](#the-merge-permit-gate).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
 state, show the next step, and gate phase 4
@@ -232,8 +228,8 @@ Decisions:
   run before the merge.
 - The later slices (the merge-permit gate, and the gates for `git commit`,
   `gh pr create`, and `gh issue close`) add their keys to the same file,
-  and each starts in observe mode. (#851 adds the merge-permit gate. Read
-  [The merge-permit gate](#the-merge-permit-gate).)
+  and each starts in observe mode. Read
+  [The merge-permit gate](#the-merge-permit-gate).
 
 ## A line when the skill loads
 
@@ -347,6 +343,11 @@ checks the gates of the merge and stores a permit for the PR and its head
   permit. The verify gate comes after it.
 - A permit of the right head for another PR, and a permit of the PR for
   another head, do not count. A merge without a PR number needs a permit
-  for its head.
+  for its head. The merge names its PR as `N` or `#N`, or names no PR; for
+  another form, such as a branch, no permit counts, because the hook cannot
+  tell the PR.
+- A permit counts only while its ticket is in progress and after its phase
+  5 record. A `ticket stop` or a new `ticket start` thus ends the permits of
+  the ticket.
 - `status` lists the permits, and its gates part gives the mode of both
   gates.

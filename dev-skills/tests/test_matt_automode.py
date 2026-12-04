@@ -200,7 +200,8 @@ HOOK_RULES = (
     "When it blocks a call that does not merge, write the text that names `gh` to a file and give the file, "
     "as in `git commit -F <file>`.",
     "A PR that changes `.dev-skills/automode-gates.json` waits for the user's merge: report it as waiting.",
-    "On the other hosts, `status` shows `Verify: not checked`.",
+    "On the other hosts, `status` shows `Verify: not checked`, and only `ticket permit` checks the PR checks "
+    "before a merge.",
 )
 # Issue #777: the merge waits for each check of the PR head, and the agent that delegated a session owns its wait.
 WAIT_RULES = (
@@ -354,7 +355,7 @@ class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
                       "conflict resolution, or when step 3 fails because the head changed, wait for "
                       "each check of the new head. Then do steps 1 and 2 again before "
                       "step 3.", text)
-        self.assertIn("what changed since the last reviewed head", text)
+        self.assertIn("When the head is not the reviewed head, state what changed since it.", text)
 
     def test_the_merge_waits_for_each_check_of_the_pr_head(self) -> None:
         """Issue #777: the repository may require no check, and a delegated session may have no way to wait."""

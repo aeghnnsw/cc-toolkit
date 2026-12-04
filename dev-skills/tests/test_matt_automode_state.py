@@ -730,6 +730,8 @@ class MattAutomodeStateTests(unittest.TestCase):
             (head[:7], self.review_record(head), "the full 40-character SHA"),
             ("0" * 40, self.review_record("0" * 40), "is not a commit in the work tree"),
             (orphan, self.review_record(orphan), f"the comparison commit {self.head} is not an ancestor of"),
+            (self.head, self.review_record(self.head, name="05_0.md"),
+             f"the head {self.head} is the comparison commit, so the review covers no change"),
             (head, self.folder / "missing.md", "is not a file"),
             (head, self.review_record(head, f"Comparison commit: {self.head}\n", "05_1.md"), "does not name the head"),
             (head, self.review_record(head, f"Reviewed head: {head}\n", "05_2.md"),
@@ -775,13 +777,19 @@ class MattAutomodeStateTests(unittest.TestCase):
     def test_ticket_start_starts_a_stopped_ticket_again(self):
         head = self.started()
         self.run_script("pass", "review", "10", "--head", head, "--record", str(self.review_record(head)))
-        self.run_script("ticket", "stop", "10", "--reason", "CI fails for a cause outside the run")
+        result = self.run_script("ticket", "stop", "10", "--reason", "CI fails for a cause outside the run")
+        stop = self.state()["tickets"][0]["stop"]["time"]
+        self.assertIn(f"Ticket #10: stopped at {stop}: CI fails for a cause outside the run; phase 5 review of {head}",
+                      result.stdout)
         self.git("update-ref", "refs/remotes/origin/master", head)
 
         self.run_script("ticket", "start", "10")
 
         ticket = self.state()["tickets"][0]
         self.assertEqual((ticket["state"], ticket["comparison"]), ("implementing", head))
+        self.assertEqual(self.lines(self.run_script("status"), "Ticket #10:")[0].split(";")[0],
+                         f"Ticket #10: implementing since {ticket['started']} in {self.repo.resolve()}, comparison "
+                         f"commit {head}")
         self.assertNotIn("stop", ticket)
         self.assertNotIn("review", ticket)
 
@@ -795,14 +803,13 @@ class MattAutomodeStateTests(unittest.TestCase):
         """Return PR #30 of ticket #10 at head, as GitHub gives it to the merge permit, with changes."""
         record = f"- Comparison commit: {self.head}\n- Reviewed head: {head}\n"
         pull = {"number": 30, "state": "OPEN", "body": "Closes #10", "headRefOid": head,
-                "files": {"totalCount": 1, "nodes": [{"path": "a.py"}]},
                 "reviews": {"totalCount": 1, "nodes": [{"body": record, "commit": {"oid": head}}]},
                 "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": checks("SUCCESS")}}]}}
         return {**pull, **changes}
 
     def test_ticket_permit_stores_a_permit_and_prints_the_merge_command(self):
         head = self.reviewed()
-        self.pulls[30] = self.pull(head, body="Part of aeghnnsw/cc-toolkit#10.")
+        self.pulls[30] = self.pull(head, body="Part of O/R#10.")
         self.github()
 
         result = self.run_script("ticket", "permit", "10", "--pr", "30")
@@ -811,7 +818,8 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertIn(f"Merge in a call of its own: gh pr merge 30 --match-head-commit {head} --squash",
                       result.stdout)
         permit = self.state()["permits"][0]
-        self.assertEqual((permit["ticket"], permit["pr"], permit["head"]), (10, 30, head))
+        self.assertEqual((permit["ticket"], permit["pr"], permit["head"], permit["command"]),
+                         (10, 30, head, f"gh pr merge 30 --match-head-commit {head} --squash"))
         self.assertIn(f"merge permit for PR #30 at {head}", self.run_script("status").stdout)
         self.methods = {"squashMergeAllowed": True, "mergeCommitAllowed": True, "rebaseMergeAllowed": False}
         self.github()
@@ -847,6 +855,9 @@ class MattAutomodeStateTests(unittest.TestCase):
             ({"state": "CLOSED"}, "PR #30 is closed; a merge permit needs an open PR"),
             ({"state": "MERGED"}, "PR #30 is merged"),
             ({"body": "Fixes #100 and #1"}, "the body of PR #30 does not name the ticket #10"),
+            ({"body": "Part of other/repo#10."}, "the body of PR #30 does not name the ticket #10"),
+            ({"body": "See https://github.com/other/repo/issues/1#10"}, "does not name the ticket #10"),
+            ({"body": "line&#10;break, x#10, #10a"}, "does not name the ticket #10"),
             ({"commits": last(checks("SUCCESS"), other)}, f"the last commit of PR #30 is not its head {head}"),
             ({"commits": last(checks("PENDING", run("tests", "IN_PROGRESS", None)))},
              f"a check of the head {head} is pending (PENDING): tests"),
@@ -857,10 +868,7 @@ class MattAutomodeStateTests(unittest.TestCase):
             ({"reviews": reviews((record, other))}, f"no review of PR #30 at the head {head} names"),
             ({"reviews": reviews((f"- Comparison commit: {self.head}\n- Head: {head[:7]}\n", head))},
              f"names the comparison commit {self.head} and the reviewed head {head} by full SHA"),
-            ({"files": {"totalCount": 2, "nodes": [{"path": "a.py"}, {"path": ".dev-skills/automode-gates.json"}]}},
-             "PR #30 changes the gate settings file .dev-skills/automode-gates.json"),
-            ({"files": {"totalCount": 101, "nodes": [{"path": "a.py"}]}}, "PR #30 changes 101 files"),
-            ({"headRefOid": None, "files": None}, "cannot decide"),
+            ({"headRefOid": None}, "cannot decide"),
         )
         for changes, text in cases:
             with self.subTest(text=text):
@@ -879,16 +887,50 @@ class MattAutomodeStateTests(unittest.TestCase):
             "--head <reviewed head SHA> --record <review record file>"])
         self.run_script("pass", "review", "10", "--head", head, "--record", str(self.review_record(head)))
         self.assertEqual(self.lines(self.run_script("status"), "Next:"), [
-            "Next: Open the PR of #10, wait for each check of its head, and post the review record for that head; "
-            f"then run: {COMMAND} ticket permit 10 --pr <PR>"])
+            "Next: Open the PR of #10, wait for each check of its head, and post the phase 5 review record for that "
+            f"head; then run: {COMMAND} ticket permit 10 --pr <PR>"])
         self.pulls[30] = self.pull(head)
         self.github()
 
         result = self.run_script("ticket", "permit", "10", "--pr", "30")
 
         self.assertEqual(self.lines(result, "Next:"), [
-            f"Next: Merge PR #30 at {head} in a call of its own, with the merge command that ticket permit printed; "
-            f"then run: {COMMAND} status"])
+            f"Next: Merge in a call of its own: gh pr merge 30 --match-head-commit {head} --squash; then run: "
+            f"{COMMAND} status"])
+        self.run_script("ticket", "stop", "10", "--reason", "a scope choice of the user")
+        self.assertEqual(self.lines(self.run_script("status"), "Next:"),
+                         [f"Next: Do the steps above, then run: {COMMAND} finish"])
+
+    def test_ticket_permit_refuses_a_head_that_changes_the_gate_settings_file(self):
+        head = self.reviewed()
+        record = f"- Comparison commit: {self.head}\n- Reviewed head: {head}\n"
+        settings = self.repo / ".dev-skills" / "automode-gates.json"
+        settings.parent.mkdir()
+        settings.write_text('{"permit": "enforce"}\n')
+        self.git("add", ".dev-skills")
+        self.git("commit", "-q", "-m", "settings")
+        added = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/master", added)
+        self.git("mv", ".dev-skills/automode-gates.json", ".dev-skills/automode-gates.off")
+        self.git("commit", "-q", "-m", "rename")
+        renamed = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/master", self.head)
+        for name, pr_head, master in (("added", added, self.head), ("renamed", renamed, added)):
+            with self.subTest(name=name):
+                self.git("update-ref", "refs/remotes/origin/master", master)
+                self.pulls[30] = self.pull(pr_head, reviews={"totalCount": 1, "nodes": [
+                    {"body": record + f"- Head: {pr_head}\n", "commit": {"oid": pr_head}}]})
+                self.github()
+
+                reason = self.refused("ticket", "permit", "10", "--pr", "30")
+
+                self.assertIn("PR #30 changes the gate settings file .dev-skills/automode-gates.json", reason)
+                self.assertIn("leave this merge to the user", reason)
+        self.pulls[30] = self.pull("2" * 40, reviews={"totalCount": 1, "nodes": [
+            {"body": record, "commit": {"oid": "2" * 40}}]})
+        self.github()
+        self.assertIn("cannot decide", self.refused("ticket", "permit", "10", "--pr", "30"))
+        self.assertNotIn("permits", self.state())
 
     def started_after_tickets(self) -> str:
         """Start ticket #10 after phases 1 to 3, and commit a change; return the new head."""

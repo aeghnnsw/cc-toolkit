@@ -647,12 +647,18 @@ class AutomodeHookTests(unittest.TestCase):
 
     # The merge-permit gate (#851).
 
-    def add_permit(self, head: str, pr: int = 5) -> None:
-        """Store a merge permit in the run state, as ticket permit of the step script does after its checks."""
+    def add_permit(self, head: str, pr: int = 5, ticket: str = "implementing",
+                   time: str = "2026-12-04T00:00:00Z") -> None:
+        """Store a merge permit of ticket #10 in the run state, as ticket permit of the step script does after its
+        checks, with the ticket in the state ticket and its phase 5 record at 2026-12-03."""
         (path,) = self.repo.glob(".scratch/*/automode.json")
         state = json.loads(path.read_text())
-        state.setdefault("permits", []).append({"time": "2026-12-04T00:00:00Z", "ticket": 10, "pr": pr,
-                                                "head": head})
+        state["tickets"] = [{"number": 10, "state": ticket, "started": "2026-12-03T00:00:00Z",
+                             "worktree": str(self.repo), "comparison": self.git("rev-parse", "master"),
+                             "review": {"time": "2026-12-03T00:00:00Z", "kind": "attested", "head": head,
+                                        "record": "05_review.md", "checked": "test"}}]
+        state.setdefault("permits", []).append({"time": time, "ticket": 10, "pr": pr, "head": head,
+                                                "command": f"gh pr merge {pr} --match-head-commit {head} --squash"})
         path.write_text(json.dumps(state))
 
     def permit_checks(self) -> list[dict]:
@@ -708,6 +714,42 @@ class AutomodeHookTests(unittest.TestCase):
         self.assertEqual([check["decision"] for check in self.permit_checks()],
                          ["blocked", "blocked", "passed", "passed"])
         self.assertIn("the merge permit of 2026-12-04T00:00:00Z for ticket #10, PR #5", self.permit_checks()[2]["text"])
+
+    def test_a_merge_names_its_pr_by_number_or_names_no_pr(self):
+        self.start()
+        self.on_master(SETTINGS, json.dumps({"permit": "enforce"}) + "\n")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.add_permit(head, pr=6)
+
+        result = self.shell(f"gh pr merge '#5' --squash --match-head-commit {head}", code=2)
+        self.assertIn(f"no merge permit for PR #5 at the head {head}", result.stderr)
+        result = self.shell(f"gh pr merge feature --squash --match-head-commit {head}", code=2)
+        self.assertIn("the merge names the PR as feature; a merge permit counts only for a merge that names the PR "
+                      "by its number, or names no PR", result.stderr)
+        self.shell(f"gh pr merge '#6' --squash --match-head-commit {head}")
+        self.shell(f"gh pr merge --squash --match-head-commit {head}")
+
+        self.assertEqual([(check["pr"], check["decision"]) for check in self.permit_checks()],
+                         [("#5", "blocked"), ("feature", "blocked"), ("#6", "passed"), (None, "passed")])
+
+    def test_a_permit_counts_only_while_its_ticket_is_in_progress_after_its_phase_five_record(self):
+        self.start()
+        self.on_master(SETTINGS, json.dumps({"permit": "enforce"}) + "\n")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        for ticket, time in (("stopped", "2026-12-04T00:00:00Z"), ("planned", "2026-12-04T00:00:00Z"),
+                             ("implementing", "2026-12-02T00:00:00Z")):
+            with self.subTest(ticket=ticket, time=time):
+                (path,) = self.repo.glob(".scratch/*/automode.json")
+                state = json.loads(path.read_text())
+                state["permits"] = []
+                path.write_text(json.dumps(state))
+                self.add_permit(head, ticket=ticket, time=time)
+
+                result = self.merge(head, code=2)
+
+                self.assertIn(f"no merge permit for PR #5 at the head {head}", result.stderr)
 
     def test_the_merge_permit_gate_can_be_off(self):
         self.start()

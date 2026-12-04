@@ -79,14 +79,18 @@ T3CODE_THREAD_ID as the owner when the variable is set.
 - pass review records phase 5 of an implementing ticket (#851): the full SHA
   of the reviewed head, and a review record file that names the comparison
   commit and that head by full SHA. The head is a commit of the work tree
-  that comes after the comparison commit.
-- ticket permit is the merge permit (#851). It needs an implementing ticket
-  with a phase 5 record, and reads PR N on GitHub: the PR is open and its
-  body names #N, the last commit is its head, the check rollup of the head
-  passed or the head has no check, a review at the head names the comparison
-  commit and the reviewed head by full SHA, and the PR does not change the
-  gate settings file. It stores the permit and prints the merge command. It
-  merges nothing; the agent merges in a call of its own.
+  with the comparison commit as an ancestor, and is not the comparison
+  commit.
+- ticket permit stores the merge permit of ticket N (#851). It needs an
+  implementing ticket with a phase 5 record, and reads the PR of --pr on
+  GitHub: the PR is open and its body names #N, the last commit is its head,
+  the check rollup of the head passed or the head has no check, and a review
+  at the head names the comparison commit and the reviewed head by full SHA.
+  In the work tree of the ticket, the head does not change the gate settings
+  file since its merge base with the default branch, as Git compares the
+  files without renames. It stores the permit with the merge command, and
+  prints the command. It merges nothing; the agent merges in a call of its
+  own.
 - ticket stop records the reason that a ticket of the run stops before its
   merge, such as a blocking problem of phase 5 (#851).
 - finish needs the records of phases 1 to 3, and each ticket done or
@@ -137,6 +141,8 @@ DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt")
 DOC_FOLDERS = frozenset({"docs", "doc"})
 TEST_FOLDERS = frozenset({"tests", "test", "__tests__", "spec", "specs"})
 SHA = re.compile(r"[0-9a-f]{40}")
+# The PR of a merge, by number, as N or #N, which the merge-permit gate accepts (#851).
+PR_NUMBER = re.compile(r"#?([1-9][0-9]*)")
 DELETED = "deleted"
 PHASES = ("grilling", "spec", "tickets")
 PHASE_NUMBER = {phase: number for number, phase in enumerate(PHASES, 1)}
@@ -281,7 +287,7 @@ STEPS = {
         "commit and the reviewed head by full SHA, the head SHA, the Standards and Spec results, the fixes, and the "
         "test results. With the PR head checked out, run {command} status again, and copy the Verify: line of that "
         "view into the record.",
-        "Run the merge permit: {command} ticket permit {ticket} --pr <PR>. On exit status 1, do not merge: do what "
+        "Get the merge permit: {command} ticket permit {ticket} --pr <PR>. On exit status 1, do not merge: do what "
         "its Next: line says. Then merge in a call of its own with the command that it prints: gh pr merge <PR> "
         "--match-head-commit <head SHA>, with the merge method that the repository requires, such as --squash. "
         "Write the 40-character head SHA as a literal, not a variable "
@@ -337,7 +343,6 @@ PULL = """query($owner: String!, $name: String!, $number: Int!) {
       state
       body
       headRefOid
-      files(first: 100) { totalCount nodes { path } }
       reviews(last: 100) { totalCount nodes { body commit { oid } } }
       commits(last: 1) { nodes { commit { oid %s } } }
     }
@@ -727,13 +732,23 @@ def work_next(state: dict, ticket: dict) -> str:
     if not ticket.get("review"):
         return (f"Do the steps above for #{number}. After the full review and its fix, run: {COMMAND} pass review "
                 f"{number} --head <reviewed head SHA> --record <review record file>")
-    permits = [permit for permit in records(state, "permits") if permit.get("ticket") == number
-               and permit.get("time", "") >= ticket["review"]["time"]]
+    permits = ticket_permits(state, ticket)
     if not permits:
-        return (f"Open the PR of #{number}, wait for each check of its head, and post the review record for that "
-                f"head; then run: {COMMAND} ticket permit {number} --pr <PR>")
-    return (f"Merge PR #{permits[-1].get('pr')} at {permits[-1].get('head')} in a call of its own, with the merge "
-            f"command that ticket permit printed; then run: {COMMAND} status")
+        return (f"Open the PR of #{number}, wait for each check of its head, and post the phase 5 review record for "
+                f"that head; then run: {COMMAND} ticket permit {number} --pr <PR>")
+    return f"Merge in a call of its own: {permits[-1]['command']}; then run: {COMMAND} status"
+
+
+def ticket_permits(state: dict, ticket: dict) -> list[dict]:
+    """Return the merge permits that count for a ticket: it is in progress, and each came after its phase 5 record.
+
+    A ticket stop and a new ticket start remove the phase 5 record, so they end the permits before them (#851).
+    """
+    review = ticket.get("review")
+    if ticket["state"] != IMPLEMENTING or not review:
+        return []
+    return [permit for permit in records(state, "permits") if permit.get("ticket") == ticket["number"]
+            and permit.get("time", "") >= review["time"] and permit.get("command")]
 
 
 def view_lines(folder: str, state: dict) -> list[str]:
@@ -756,10 +771,10 @@ def view_lines(folder: str, state: dict) -> list[str]:
             line += (f" since {ticket['started']} in {ticket['worktree']}, comparison commit "
                      f"{ticket['comparison']}")
         review, stop = ticket.get("review"), ticket.get("stop")
-        if review:
-            line += f"; phase 5 review of {review['head']} at {review['time']}"
         if stop:
             line += f" at {stop['time']}: {stop['reason']}"
+        if review:
+            line += f"; phase 5 review of {review['head']} at {review['time']}"
         for permit in records(state, "permits"):
             if permit.get("ticket") == ticket["number"]:
                 line += f"; merge permit for PR #{permit.get('pr')} at {permit.get('head')} at {permit.get('time')}"
@@ -983,14 +998,20 @@ def verify_check(top: str, default: str, head: str, state: dict) -> tuple[bool, 
 def permit_for(state: dict, pr: str | None, head: str) -> tuple[bool, str]:
     """Return whether the run state has a merge permit for a merge of head, and why.
 
-    When the merge names a PR number, the permit must name the same number. The hook decides the merge-permit
-    gate with it (#851).
+    The hook decides the merge-permit gate with it (#851). A permit counts only while its ticket is in progress
+    and after its phase 5 record. The merge names its PR by number, as N or #N, or names no PR; for another form,
+    such as a branch, no permit counts. When the merge names a PR number, the permit must name the same number.
     """
-    permits = [permit for permit in records(state, "permits") if permit.get("head") == head]
-    if pr is not None and str(pr).isdigit():
-        permits = [permit for permit in permits if str(permit.get("pr")) == str(pr)]
+    permits = [permit for ticket in state["tickets"] for permit in ticket_permits(state, ticket)
+               if permit.get("head") == head]
+    if pr is not None:
+        number = PR_NUMBER.fullmatch(str(pr))
+        if number is None:
+            return False, (f"the merge names the PR as {pr}; a merge permit counts only for a merge that names "
+                           "the PR by its number, or names no PR")
+        permits = [permit for permit in permits if str(permit.get("pr")) == number.group(1)]
         if not permits:
-            return False, f"no merge permit for PR #{pr} at the head {head}"
+            return False, f"no merge permit for PR #{number.group(1)} at the head {head}"
     if not permits:
         return False, f"no merge permit for the head {head}"
     permit = permits[-1]
@@ -1381,6 +1402,9 @@ def review_check(tree: str, comparison: str, head: str, path: str, again: str) -
         gate_git(tree, "cat-file", "-e", f"{head}^{{commit}}")
     except phase_gate.CannotDecide:
         raise Refused(f"{head} is not a commit in the work tree {tree}", again) from None
+    if head == comparison:
+        raise Refused(f"the head {head} is the comparison commit, so the review covers no change; give the head "
+                      "that the full review covers", again)
     try:
         base = gate_git(tree, "merge-base", comparison, head).strip()
     except phase_gate.CannotDecide:
@@ -1399,8 +1423,7 @@ def review_check(tree: str, comparison: str, head: str, path: str, again: str) -
                if sha not in text]
     if missing:
         raise Refused(f"the review record {path} does not name " + " or ".join(missing) + " by its full SHA", again)
-    return (f"{head} is a commit of {tree} with the comparison commit as an ancestor, and the record names both by "
-            "full SHA")
+    return (f"{head} is a commit of {tree} after the comparison commit, and the record names both by full SHA")
 
 
 def cmd_pass_review(folder: str, args) -> list[str]:
@@ -1456,9 +1479,15 @@ def require_reviewed(state: dict, number: int) -> dict:
     return ticket
 
 
-def names_ticket(body: str, number: int) -> bool:
-    """Return whether a PR body names the ticket as #N, also as owner/repo#N."""
-    return re.search(rf"#{number}(?!\d)", body) is not None
+def names_ticket(body: str, number: int, repository: str) -> bool:
+    """Return whether a PR body names the ticket as #N, or as owner/name#N of the repository of the PR.
+
+    An accept rule of exact forms: the reference starts the body or follows a space or an opening parenthesis, and
+    no letter, digit, or underscore follows it. So a reference to another repository, a fragment of a URL, and a
+    character reference such as &#10; do not name the ticket.
+    """
+    own = re.escape(repository)
+    return re.search(rf"(?<![^\s(])(?:(?i:{own}))?#{number}(?!\w)", body) is not None
 
 
 def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
@@ -1480,7 +1509,7 @@ def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
         if pull["state"] != "OPEN":
             raise Refused(f"PR #{pr} is {pull['state'].lower()}; a merge permit needs an open PR",
                           f"run: {COMMAND} status")
-        if not names_ticket(pull["body"] or "", number):
+        if not names_ticket(pull["body"] or "", number, repository["nameWithOwner"]):
             raise Refused(f"the body of PR #{pr} does not name the ticket #{number}",
                           f"add Closes #{number} to the PR body, then {again}")
         last = pull["commits"]["nodes"]
@@ -1496,13 +1525,11 @@ def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
                    and reviewed in (node["body"] or "") for node in pull["reviews"]["nodes"]):
             raise Refused(f"no review of PR #{pr} at the head {head} names the comparison commit {comparison} and "
                           f"the reviewed head {reviewed} by full SHA",
-                          "post the review record of phase 6 for this head, with both SHAs in full, as a review of "
+                          "post the phase 5 review record for this head, with both SHAs in full, as a review of "
                           f"the PR, then {again}")
-        files = pull["files"]
-        if files["totalCount"] > len(files["nodes"]):
-            raise Refused(f"PR #{pr} changes {files['totalCount']} files, more than the script reads, so it cannot "
-                          f"tell whether the PR changes the gate settings file {SETTINGS_FILE}", USER_MERGE)
-        if any(node["path"] == SETTINGS_FILE for node in files["nodes"]):
+        # Git compares without renames, so a renamed settings file counts as a change, as in the hook.
+        tree = ticket["worktree"]
+        if SETTINGS_FILE in changed_files(tree, phase_gate.default_ref(tree), head):
             raise Refused(f"PR #{pr} changes the gate settings file {SETTINGS_FILE}", USER_MERGE)
         methods = [flag for key, flag in MERGE_METHODS if repository[key] is True]
     except (KeyError, TypeError, AttributeError) as error:
@@ -1515,16 +1542,16 @@ def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
 def cmd_ticket_permit(folder: str, args) -> list[str]:
     number, pr = args.number, args.pr
     head, methods = permit_check(require_reviewed(load(folder), number), pr)
-    record = {"ticket": number, "pr": pr, "head": head}
+    command = f"gh pr merge {pr} --match-head-commit {head}"
+    merge = (f"{command} {methods[0]}" if len(methods) == 1 else
+             f"{command}, with the merge method that the repository requires ({' or '.join(methods) or 'none'})")
+    record = {"ticket": number, "pr": pr, "head": head, "command": merge}
 
     def update(state: dict) -> None:
         require_reviewed(state, number)
         state.setdefault("permits", []).append({"time": utc_now(), **record})
 
     state = change(folder, "ticket permit", record, update)
-    command = f"gh pr merge {pr} --match-head-commit {head}"
-    merge = (f"{command} {methods[0]}" if len(methods) == 1 else
-             f"{command}, with the merge method that the repository requires ({' or '.join(methods) or 'none'})")
     return [f"PASS: merge permit for PR #{pr} at {head} (ticket #{number}).",
             f"Merge in a call of its own: {merge}"] + view_lines(folder, state)
 

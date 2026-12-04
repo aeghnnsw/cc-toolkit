@@ -53,12 +53,13 @@ records the session when the session runs a command of the step script.
 After a compaction or a resume, the hook reminds you to run `status`. It
 also checks each merge with its verify and merge-permit gates, in the gate
 modes that `.dev-skills/automode-gates.json` sets at the default branch.
-When the hook blocks a merge, do not try the merge again in another form: do what its
-`Next:` line says. When it blocks a call that does not merge, write the text
-that names `gh` to a file and give the file, as in `git commit -F <file>`. A
-PR that changes `.dev-skills/automode-gates.json` waits for the user's
-merge: report it as waiting. On the other hosts, `status` shows
-`Verify: not checked`.
+When the hook blocks a merge, do not try the merge again in another form: do
+what its `Next:` line says. When it blocks a call that does not merge, write
+the text that names `gh` to a file and give the file, as in
+`git commit -F <file>`. A PR that changes `.dev-skills/automode-gates.json`
+waits for the user's merge: report it as waiting. On the other hosts,
+`status` shows `Verify: not checked`, and only `ticket permit` checks the PR
+checks before a merge.
 
 ## Phase 1: Grilling
 
@@ -188,8 +189,7 @@ merge: report it as waiting. On the other hosts, `status` shows
    When the head changes after step 1, such as after a fix, a rebase, or a
    conflict resolution, or when step 3 fails because the head changed, wait
    for each check of the new head. Then do steps 1 and 2 again
-   before step 3. State in the new review record what changed since the last
-   reviewed head.
+   before step 3.
 
 ## Phase 7: Cleanup
 
@@ -346,8 +346,8 @@ Require measured evidence for claims about external tool behavior.
 `finish` refuses while a ticket is open, has no merged PR, and has no
 `ticket stop` record. Report completed and blocked phases accurately, with
 evidence, review results, retro history limits, issue and PR links, and
-remaining work. Report each
-merge check and observation that `status` lists. When the run
+remaining work. Report each merge check and observation that `status` lists.
+When the run
 pinned requirement sources or received a pin record, run `pin --check` on each
 pin record, and report its path and the SHA-256 value of each source.
 Distinguish instruction checks and

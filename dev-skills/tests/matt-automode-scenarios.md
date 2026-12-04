@@ -361,11 +361,12 @@ simulated review of cases 53 and 54 ran.
 ### 2026-12-04, issue #851
 
 **Static checks.** `test_matt_automode.py` now requires that phase 5 records
-the reviewed head with `pass review`, that a blocking problem runs
-`ticket stop`, that the review record names the reviewed head in full, that
-the merge uses the command that `ticket permit` prints, and that `finish`
-needs each ticket merged or stopped. `test_matt_automode_state.py` runs the
-three new commands and the new `finish` against a fake GitHub CLI, and
-`test_matt_automode_hook.py` runs the merge-permit gate in its three modes.
-These checks fail on the 62be766 copies and pass after the change. No
-simulated review of cases 55 and 56 ran.
+the reviewed head with `pass review`, that a blocking problem runs `ticket
+stop`, that the review record names the reviewed head in full, that the
+merge uses the command that `ticket permit` prints, and that `finish`
+refuses an open ticket with no merged PR and no stop.
+`test_matt_automode_state.py` runs the three new commands and the new
+`finish` against a fake GitHub CLI, and `test_matt_automode_hook.py` runs
+the merge-permit gate in its three modes. These checks fail on the 62be766
+copies and pass after the change. No simulated review of cases 55 and 56
+ran.
