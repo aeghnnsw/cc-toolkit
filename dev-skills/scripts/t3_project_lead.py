@@ -246,9 +246,7 @@ import urllib.parse
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import codex_usage
 import planning_folder
-from dev_skills_lib import jsonstate
-from dev_skills_lib.gitx import run as git
-from dev_skills_lib.jsonstate import write_json
+from dev_skills_lib import gitx, jsonstate
 
 STEPS = {
     "start": """
@@ -918,7 +916,7 @@ def working_tree_top() -> str:
     """Return the top of the Git working tree that holds the current folder, or the folder."""
     cwd = os.getcwd()
     try:
-        result = git(cwd, "rev-parse", "--show-toplevel")
+        result = gitx.run(cwd, "rev-parse", "--show-toplevel")
     except (OSError, subprocess.SubprocessError):
         return cwd
     # git ends the path with a line break; the path itself can end in a space (#838).
@@ -929,7 +927,7 @@ def working_tree_top() -> str:
 def outside_work_trees(folder: str) -> bool:
     """Return whether Git says that no Git work tree holds `folder`. Another Git failure returns False."""
     try:
-        result = git(folder, "rev-parse", "--show-toplevel")
+        result = gitx.run(folder, "rev-parse", "--show-toplevel")
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode != 0 and NOT_A_REPOSITORY in result.stderr
@@ -970,7 +968,7 @@ def find_lead(top: str) -> str | None:
 def worktree_tops(top: str) -> list[str]:
     """Return the top of each worktree of the repository that holds `top`; raise OSError on failure."""
     try:
-        result = git(top, "worktree", "list", "--porcelain")
+        result = gitx.run(top, "worktree", "list", "--porcelain")
     except subprocess.SubprocessError as error:
         raise OSError(str(error)) from None
     if result.returncode:
@@ -1040,7 +1038,7 @@ def load(folder: str) -> dict:
 
 
 def save(folder: str, state: dict) -> None:
-    write_json(os.path.join(folder, STATE_FILE), state)
+    jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
 
 
 def append_event(folder: str, event: dict) -> None:
@@ -3345,7 +3343,7 @@ def cmd_tiers(args) -> str:
             path, data = project_tiers_file(key), {"project": key, "tiers": tiers}
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            write_json(path, data)
+            jsonstate.write_json(path, data)
         except OSError as error:
             raise Refused(f"cannot write the tiers file {path}: {error}") from None
     return "\n".join(tiers_lines(*load_tiers()))

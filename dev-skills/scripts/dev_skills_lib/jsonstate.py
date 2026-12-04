@@ -1,4 +1,4 @@
-"""The atomic write of a JSON state file, and the lock of its folder."""
+"""The atomic write of a JSON state file, and an exclusive lock on a lock file."""
 from __future__ import annotations
 
 import contextlib

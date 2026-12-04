@@ -1117,7 +1117,7 @@ def patch_file(command):
 
 
 def git_run(cwd, *args):
-    """Run a git command in `cwd` and return the completed process, as dev_skills_lib.gitx.run does."""
+    """Return the completed process of a git command in `cwd`; a git command that fails does not raise."""
     add_script_folder()
     from dev_skills_lib import gitx
 
