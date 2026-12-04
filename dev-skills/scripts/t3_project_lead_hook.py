@@ -183,6 +183,13 @@ JSON payload on stdin. Run it as
   absolute path outside every Git work tree and outside the binding's
   folder, whose content is a GTD binding or a GTD request. The written file
   must be new or hold a GTD binding or request already.
+- Relay check (issue #743): a lead could not see the relay form that a
+  worker's check accepts. So the gate also allows one simple command
+  `python3|python <copy> --help`, exactly these three words, and the reads
+  of a copy, with the read tools or one read command. A copy is a file
+  named `approval_relay.py` that is this hook's sibling or is outside every
+  Git work tree, as an installed copy is. Each other run of the check, a
+  copy in a Git work tree, and a listing of its folder block.
 - Reads of a lead's own files (issue #621): the gate also allows reads of
   the tool outputs that Claude Code saved for this session, in
   `<folder>/<session>/tool-results/` next to the transcript
@@ -231,6 +238,8 @@ import os
 import sys
 
 SCRIPT_NAME = "t3_project_lead.py"
+# The relay check that a worker's brief names; a lead may read it and run its --help (#743).
+RELAY_NAME = "approval_relay.py"
 ANTIGRAVITY = "antigravity"
 CODEX = "codex"
 SESSION_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
@@ -261,13 +270,14 @@ ALLOWED = {
               "user's request, and mark each rule that the user did not ask for as a proposal."),
     "shell": ('Allowed commands: python3 "{script}" <step or command> [arguments]; uv run '
               "--no-project --python '>=3.11' python <installed Productivity Skills>/scripts/gtd_sql.py "
-              "[arguments]; one cat, head, tail, wc, ls, grep, or sed -n of the files that the read tools "
-              "may read. Each is one simple command: no "
+              "[arguments]; python3 <an installed approval_relay.py> --help; one cat, head, tail, wc, ls, grep, "
+              "or sed -n of the files that the read tools may read. Each is one simple command: no "
               "pipe, redirect, list, or substitution. Write a gtd-inbox file with the file edit tool. "
               "Quote text with single quotes."),
     "read": ("Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git "
-             "work tree, the installed Productivity Skills plugin, and the tool outputs that Claude Code "
-             "saved for this session. Print the lead state with t3_project_lead.py show."),
+             "work tree, the installed Productivity Skills plugin, an installed approval_relay.py, and the tool "
+             "outputs that Claude Code saved for this session. Print the lead state with t3_project_lead.py "
+             "show."),
     "edit": ("No file edits, except a whole-file write of a gtd-inbox .json file (a GTD binding copy "
              "or request, new or replacing one) at an absolute path outside every Git work tree. "
              "Change the lead state with t3_project_lead.py commands."),
@@ -927,15 +937,25 @@ def check_reads(paths, cwd, saved_outputs):
     """Raise Blocked unless `paths` is not empty and each path is in T3
     attachments, is the GTD binding, is in an installed Productivity Skills plugin,
     is in `saved_outputs`, the folder of this session's saved tool outputs or None
-    (#621), or is a gtd-inbox file (#621)."""
+    (#621), is a gtd-inbox file (#621), or is a relay check copy (#743)."""
     if not paths:
         raise Blocked("read")
     for path in paths:
         resolved = resolve(path, cwd)
         if resolved is None or not (in_attachments(resolved) or resolved == gtd_binding()
                                     or (saved_outputs is not None and inside(resolved, saved_outputs))
-                                    or productivity_root(resolved) is not None or gtd_file(resolved)):
+                                    or productivity_root(resolved) is not None or gtd_file(resolved)
+                                    or relay_copy(resolved)):
             raise Blocked("read")
+
+
+def relay_copy(path):
+    """Return whether the real path `path` is a copy of the relay check (#743): a file named approval_relay.py
+    that is this hook's sibling, or that is outside every Git work tree, as an installed copy is."""
+    if path is None or os.path.basename(path) != RELAY_NAME or not os.path.isfile(path):
+        return False
+    sibling = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), RELAY_NAME))
+    return path == sibling or outside_work_trees(path)
 
 
 def resolve(path, cwd):
@@ -1154,6 +1174,8 @@ def check_shell(arguments, key, cwd, folder, session, saved_outputs, host):
         except Blocked:
             raise Blocked("shell") from None
         return
+    if words[2:] == ["--help"] and words[1].endswith(RELAY_NAME) and relay_copy(resolve(words[1], cwd)):
+        return  # The lead reads the relay form that a worker's check accepts (#743).
     if len(words) < 3 or not is_step(words[2]) or not step_script(words, cwd):
         raise Blocked("shell")
     if words[2:] == ["unmark"]:

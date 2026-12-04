@@ -1017,6 +1017,21 @@ class StepTests(unittest.TestCase):
                 start = lines.index(form[0])
                 self.assertEqual(lines[start:start + len(form)], form)
 
+    def test_the_answer_step_says_where_the_question_is_and_how_to_read_the_form(self) -> None:
+        # The check looks for the question in the thread of the user's message, so a relay of an answer that the
+        # user gives in the lead thread to a worker's question has no question line. The lead reads the form of
+        # the copy that a worker's check runs with --help (#743).
+        text = words(step("answer"))
+        self.assertIn("question: <itemId of the message that the user answered, in the thread of the user's "
+                      "message>; optional", text)
+        self.assertIn("Leave out question and number when the user answers a question of another thread, such as "
+                      "a worker's question in this thread.", text)
+        match = re.search(r"A worker's check runs the newest installed copy: python3 (\S+) --help prints the form "
+                          r"that it accepts\.", text)
+        self.assertIsNotNone(match, text)
+        (path,) = shlex.split(match.group(1))
+        self.assertEqual(Path(path), RELAY_SCRIPT)
+
     def test_the_brief_names_no_question_tool_for_the_worker(self) -> None:
         # Workers asked with the question tool, 28 and 16 calls, and the user did not want it (#607).
         brief = words(step("brief"))

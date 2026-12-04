@@ -426,9 +426,12 @@ lines with t3_thread_send:
   head: <full head SHA>; for a PR target
   thread: <threadId of the user's message>
   item: <itemId of the user's message>
-  question: <itemId of the message that the user answered>; optional
+  question: <itemId of the message that the user answered, in the thread of the user's message>; optional
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
+Leave out question and number when the user answers a question of another
+thread, such as a worker's question in this thread. A worker's check runs the
+newest installed copy: python3 {relay} --help prints the form that it accepts.
 When a worker's brief lacks the approval relay line, ask the user to type the
 answer in that thread.
 When you ask the user a question that names a provider, ask separately about

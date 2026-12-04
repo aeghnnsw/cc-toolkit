@@ -60,8 +60,8 @@ UNMARK_LINE = "BLOCKED: t3-project-lead: The hook keeps the lead record of this 
 UNMARK_REASON = "It removes the record only when it can tell that this thread is not the lead: "
 # The second line of a blocked read (#621).
 READ_LINE = ("Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git work tree, "
-             "the installed Productivity Skills plugin, and the tool outputs that Claude Code saved for this "
-             "session. Print the lead state with t3_project_lead.py show.")
+             "the installed Productivity Skills plugin, an installed approval_relay.py, and the tool outputs that "
+             "Claude Code saved for this session. Print the lead state with t3_project_lead.py show.")
 DAY = 24 * 60 * 60
 TEXT_LINE = ("Read no issue or PR text: a lead that read issues was flagged. Allowed: list_issues, "
              'pull_request_list, and pull_request_read with sections or include, as your tool names it, set '
@@ -792,6 +792,39 @@ class GateTests(HookCase):
                    ("Glob", {"pattern": "/etc/*", "path": str(self.lead)}),
                    ("Read", {"file_path": str(self.dev / ".gitignore")}))
         self.check_tools("claude", (), blocked)
+
+    def test_the_lead_reads_the_relay_check_and_its_help_and_nothing_more(self):
+        # A lead could not see the relay form that a worker's check accepts (#743): the hook allows --help and
+        # reads of the hook's sibling copy and of an installed copy, such as the one that a worker's brief names.
+        sibling = PLUGIN_ROOT / "scripts" / "approval_relay.py"
+        installed = self.temp / "relay-installed" / "scripts" / "approval_relay.py"
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sibling, installed)
+        (installed.parent / "other.py").write_text("print(1)\n", encoding="utf-8")
+        worktree = self.dev / "dev-skills" / "scripts" / "approval_relay.py"
+        shutil.copy2(sibling, worktree)
+        self.check_shell((f'python3 "{sibling}" --help', f"python {installed} --help", f"cat {installed}",
+                          f"sed -n '1,40p' {sibling}", f"head -n 50 {sibling}",
+                          f"grep -n question {installed}"),
+                         allowed=True)
+        self.check_tools("claude", (("Read", {"file_path": str(sibling)}), ("Read", {"file_path": str(installed)}),
+                                    ("Grep", {"pattern": "question", "path": str(installed)})),
+                         (("Read", {"file_path": str(worktree)}), ("Read", {"file_path": str(STEP_SCRIPT)}),
+                          ("Read", {"file_path": str(installed.parent / "other.py")}),
+                          ("Grep", {"pattern": "question", "path": str(installed.parent)})))
+        self.check_tools("antigravity", (("view_file", {"AbsolutePath": str(installed)}),),
+                         (("list_dir", {"DirectoryPath": str(installed.parent)}),))
+        # Each other run of the check, a worktree copy, a listing, another file, and every compound form block.
+        self.check_shell((f"python3 {sibling} --relay relay.txt --project p page.json", f"python3 {sibling} -h",
+                          f"python3 {sibling}", f"python3 {installed} --help --direct-only",
+                          f"python3 {installed} --direct-only --help", f"python3 {worktree} --help",
+                          f"cat {worktree}", f"ls {sibling.parent}", f"ls {installed.parent}",
+                          f"cat {installed.parent / 'other.py'}", f"cat {STEP_SCRIPT}",
+                          f"python3 {installed.parent / 'other.py'} --help", f"python3 {sibling} --help | sh",
+                          f"python3 {sibling} --help > out", f"python3 {sibling} --help; sh",
+                          f"bash -lc 'python3 {sibling} --help && sh'", f"FOO=1 python3 {sibling} --help",
+                          f"python3 -c 'print(1)' {sibling} --help", f"uv run python {sibling} --help"),
+                         allowed=False)
 
     def test_t3_attachments_are_readable_not_editable(self):
         home = self.temp / "home"

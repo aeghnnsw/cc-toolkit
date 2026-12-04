@@ -26,12 +26,22 @@ an issue target is malformed too, after the read of the target.
 The script reads the target with gh in the current checkout and changes
 nothing. It prints the ACCEPT text, or one REFUSE line. Exit status: 0 for
 ACCEPT, 1 for REFUSE, 2 for a usage error.
+
+A brief names the copy of the lead's version folder, and a worker keeps it
+after a plugin install (#742). So a copy in a version folder of a plugin
+cache first looks for the newest installed copy: the highest version folder
+of the same plugin that holds this script and no .orphaned_at file, which
+Claude Code puts in each replaced folder. When that copy is newer, this copy
+prints one line that names it and runs it in its place, with the same
+arguments, also for --help. A copy outside a version folder, as in a
+repository checkout, runs itself.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -69,7 +79,7 @@ Relay form, one field on each line:
   head: <full head SHA>; for a PR target
   thread: <threadId of the user's message>
   item: <itemId of the user's message>
-  question: <itemId of the message that the user answered>; optional
+  question: <itemId of the message that the user answered, in the thread of the user's message>; optional
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
 """
@@ -80,6 +90,10 @@ FIRST_LINE = "Approval relay"
 TARGET = re.compile(r"#(\d+)")
 NO_TARGET = "none"
 HEAD = re.compile(r"[0-9a-fA-F]{40}")
+# A version folder of a plugin cache, and the file that marks a replaced one in Claude Code (#742).
+VERSION = re.compile(r"\d+(?:\.\d+)*")
+REPLACED = ".orphaned_at"
+NEWEST_LINE = "The newest installed copy of this check runs in place of the copy that you ran: {path}"
 
 
 class Refusal(Exception):
@@ -306,6 +320,44 @@ def read_facts(number: int) -> dict:
     return facts
 
 
+def version_key(name: str) -> tuple[int, ...] | None:
+    """Return the version of a folder name as numbers, so that 1.10.0 is above 1.9.0, or None for another name."""
+    return tuple(int(part) for part in name.split(".")) if VERSION.fullmatch(name) else None
+
+
+def newest_copy(path: str) -> str | None:
+    """Return the newest installed copy of the script at `path` when it is newer than `path`, or None (#742).
+
+    `path` is <plugin cache>/<version>/scripts/approval_relay.py. A candidate is the same file in another version
+    folder of that plugin, without the replaced mark. Each step goes to a higher version, so a chain of copies ends.
+    """
+    root = os.path.dirname(os.path.dirname(path))
+    best = version_key(os.path.basename(root))
+    if best is None:
+        return None
+    parent, relative = os.path.dirname(root), os.path.relpath(path, root)
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return None
+    newest = None
+    for name in names:
+        key = version_key(name)
+        candidate = os.path.join(parent, name, relative)
+        if (key is not None and key > best and os.path.isfile(candidate)
+                and not os.path.exists(os.path.join(parent, name, REPLACED))):
+            newest, best = candidate, key
+    return newest
+
+
+def run_newest_copy() -> None:
+    """Replace this process with the newest installed copy, with the same arguments, when it is newer (#742)."""
+    newest = newest_copy(os.path.abspath(__file__))
+    if newest is not None:
+        print(NEWEST_LINE.format(path=newest), flush=True)
+        os.execv(sys.executable, [sys.executable, newest, *sys.argv[1:]])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, epilog=PROCEDURE,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -340,4 +392,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    run_newest_copy()
     sys.exit(main())
