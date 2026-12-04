@@ -3,8 +3,9 @@
 Each check runs the hook as a process with a Claude Code payload on stdin, in a
 temporary Git repository with an origin remote and refs/remotes/origin/HEAD,
 and a run state that matt_automode.py made. The origin URL names GitHub, and a
-Git URL rewrite sends it to a local bare repository. A gh stub fails, so no
-check reads GitHub. The checks follow the user stories and the block rules of
+Git URL rewrite sends it to a local bare repository. A fake gh (fake_gh.py)
+answers the checks of each head as passed, unless a test sets them, so no
+test reads GitHub. The checks follow the user stories and the block rules of
 #754, and the fixes of the panel review of PR #755:
 
 - the session record and the reminder after a compaction or a resume;
@@ -15,7 +16,9 @@ check reads GitHub. The checks follow the user stories and the block rules of
   every mode, an unknown mode blocked;
 - the merges that the hook cannot decide, which it blocks in every mode, and
   the calls that it reads as data, which pass;
-- `status` shows the gates part, and "not checked" without a session record.
+- `status` shows the gates part, and "not checked" without a session record;
+- the checks of the PR head (#793): a pending or failed check blocks the merge,
+  and so does a head that the hook cannot check.
 """
 
 from __future__ import annotations
@@ -40,6 +43,19 @@ SESSION = "session-1"
 LISTEN = "gh event listen --resource https://github.com/o/r/pull/5"
 
 
+def rollup(state: str, *nodes: dict) -> dict:
+    """Return a commit object as GitHub gives it: its check rollup state and its checks."""
+    return {"statusCheckRollup": {"state": state, "contexts": {"nodes": list(nodes)}}}
+
+
+def check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS") -> dict:
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion}
+
+
+def passed() -> dict:
+    return rollup("SUCCESS", check_run("tests"), check_run("claude", conclusion="SKIPPED"))
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class AutomodeHookTests(unittest.TestCase):
     def setUp(self):
@@ -48,14 +64,16 @@ class AutomodeHookTests(unittest.TestCase):
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         gh = bin_dir / "gh"
-        gh.write_text("#!/bin/sh\necho 'gh is not available in this test' >&2\nexit 1\n")
+        gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
         gh.chmod(0o755)
+        self.github({"*": passed()})
         self.origin = self.tmp / "origin.git"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(self.origin)], check=True,
                        capture_output=True)
         (self.tmp / "gitconfig").write_text(f'[url "{self.origin}"]\n\tinsteadOf = https://github.com/o/r.git\n')
         self.state_dir = self.tmp / "state"
         self.env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                        FAKE_GH_DATA=str(self.tmp / "gh.json"), FAKE_GH_LOG=str(self.tmp / "gh.log"),
                         MATT_AUTOMODE_STATE_DIR=str(self.state_dir), CLAUDE_CONFIG_DIR=str(self.tmp / "claude"),
                         GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                         GIT_CEILING_DIRECTORIES=str(self.tmp),
@@ -76,6 +94,10 @@ class AutomodeHookTests(unittest.TestCase):
         self.git("checkout", "-q", "-b", "feature")
 
     # Helpers.
+
+    def github(self, commits: dict) -> None:
+        """Set the commit objects that the fake gh gives, by full SHA or "*" for each other SHA."""
+        (self.tmp / "gh.json").write_text(json.dumps({"graphql": {"nameWithOwner": "o/r", "commits": commits}}))
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, capture_output=True,
@@ -494,6 +516,95 @@ class AutomodeHookTests(unittest.TestCase):
 
                 self.assertIn(SETTINGS, result.stderr)
                 self.assertIn("Gates: cannot decide", self.status())
+
+    # The checks of the PR head (#793).
+
+    def test_a_pending_check_of_the_head_blocks_the_merge_in_every_mode(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        self.commit("change", "a.py")
+        self.github({"*": rollup("PENDING", check_run("tests (ubuntu)"),
+                                 check_run("tests (macos)", "IN_PROGRESS", None))})
+        for mode in ("off", "observe", "enforce"):
+            with self.subTest(mode=mode):
+                self.mode(mode)
+                head = self.git("rev-parse", "HEAD")
+
+                result = self.merge(head, code=2)
+
+                self.assertIn(f"a check of the head {head} is pending (PENDING): tests (macos)", result.stderr)
+                self.assertIn("Next: wait until each check of the head finishes", result.stderr)
+                self.assertIn("report the PR URL and the full head SHA", result.stderr)
+                self.assertEqual((self.checks()[-1]["decision"], self.checks()[-1]["gate"], self.checks()[-1]["head"]),
+                                 ("blocked", "checks", head))
+        call = json.loads((self.tmp / "gh.log").read_text().splitlines()[-1])
+        self.assertEqual(call[:2], ["api", "graphql"])
+        self.assertEqual(call[call.index("--hostname") + 1], "github.com")  # not GH_HOST or the default host of gh
+        for field in ("owner=o", "name=r", f"head={head}"):
+            self.assertIn(field, call)
+
+    def test_a_failed_check_of_the_head_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.github({head: rollup("FAILURE", check_run("tests"), check_run("lint", conclusion="FAILURE"),
+                                  check_run("docs", conclusion="CANCELLED"),
+                                  {"__typename": "StatusContext", "context": "ci/old", "state": "ERROR"})})
+
+        result = self.merge(head, code=2)
+
+        self.assertIn(f"a check of the head {head} failed (FAILURE): lint, docs, ci/old", result.stderr)
+        self.assertIn("Next: fix the failure on the PR branch", result.stderr)
+        self.assertEqual(self.checks()[-1]["gate"], "checks")
+        self.assertIn(f"PR #5 at {head}: blocked (checks)", self.status())
+
+    def test_a_head_that_the_hook_cannot_check_blocks_the_merge(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        answers = {"GitHub lacks the commit": {}, "not a commit": {"*": {}},
+                   "unknown state": {"*": rollup("SOMETHING")}, "no checks list": {"*": {"statusCheckRollup": {}}}}
+        for name, commits in answers.items():
+            with self.subTest(name=name):
+                self.github(commits)
+
+                result = self.merge(head, code=2)
+
+                self.assertIn(f"the hook cannot read the checks of the head {head}", result.stderr)
+                self.assertEqual(self.checks()[-1]["gate"], "checks")
+        (self.tmp / "gh.json").write_text(json.dumps({"fail": "HTTP 502: Bad Gateway"}))
+        self.assertIn("HTTP 502", self.merge(head, code=2).stderr)
+        gh, fake = self.tmp / "bin" / "gh", (self.tmp / "bin" / "gh").read_text()
+        answer = {"data": {"repository": {"object": {"statusCheckRollup": None}}}, "errors": [{"message": "busy"}]}
+        gh.write_text(f"#!/bin/sh\necho '{json.dumps(answer)}'\n")  # errors with exit status 0
+        self.assertIn("GitHub answered with errors", self.merge(head, code=2).stderr)
+        gh.write_text(fake)
+        self.github({"*": passed()})
+        self.git("remote", "set-url", "origin", str(self.origin))
+        self.assertIn("origin is not a GitHub repository", self.merge(head, code=2).stderr)
+
+    def test_a_head_without_checks_passes(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.github({head: {"statusCheckRollup": None}})
+
+        self.merge(head)
+
+        self.assertEqual([check["gate"] for check in self.checks()], ["verify"])
+        self.assertIn(f"head={head}", json.loads((self.tmp / "gh.log").read_text().splitlines()[-1]))
+
+    def test_the_t3_merge_tool_gets_the_check_of_the_head(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.github({"*": rollup("EXPECTED")})
+
+        result = self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
+                            "tool_input": {"expectedHeadSha": head}}, code=2)
+
+        self.assertIn(f"a check of the head {head} is pending (EXPECTED): GitHub names no check", result.stderr)
+        self.assertEqual((self.checks()[-1]["pr"], self.checks()[-1]["gate"]), (None, "checks"))
 
     # Merges that the hook cannot decide.
 

@@ -231,6 +231,9 @@ STEPS = {
     ),
     "start": (
         "Start coding #{ticket} only after the PR of each blocking ticket merges.",
+        "When this work tree made the PR of an earlier ticket of this run, start only after that PR merges, and "
+        "keep its branch: run git fetch origin and git reset --keep <default>, where <default> is the default "
+        "branch of origin, such as origin/master.",
         "Run the gate: {command} ticket start {ticket}, with --worktree <path> when the code is in another "
         "worktree. On exit status 1, do not start.",
         GATE_PATCH,
@@ -248,8 +251,13 @@ STEPS = {
         "merge.",
         "Close all blocking findings in one fix, commit, and pass the affected checks. Run no second review. Record "
         "the head that the review covers.",
-        "PR (phase 6). Load the skill mattpocock-skills:pr, and open the PR with Closes #{ticket}. After the "
-        "required checks pass, get the full head SHA: gh pr view <PR> --json headRefOid --jq .headRefOid.",
+        "PR (phase 6). Push the branch. When the branch on origin still holds the head of the merged PR of an "
+        "earlier ticket of this run, push with git push --force-with-lease=<branch>:<merged head SHA> origin "
+        "HEAD:<branch>, so that the push replaces only that head.",
+        "Load the skill mattpocock-skills:pr, and open the PR with Closes #{ticket}. After each check of the PR "
+        "head passes, get the full head SHA: gh pr view <PR> --json headRefOid --jq .headRefOid. When your host "
+        "gives you no PR monitoring mechanism, or your instructions forbid you to watch or poll a PR, report the "
+        "PR URL and the full head SHA, and end your turn; merge when the agent that delegated you resumes you.",
         "Post the review record for that head: gh pr review <PR> --comment --body-file <file>. Name the comparison "
         "commit, the head SHA, the Standards and Spec results, the fixes, and the test results. With the PR head "
         "checked out, run {command} status again, and copy the Verify: line of that view into the record.",

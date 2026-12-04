@@ -257,6 +257,23 @@ class MattAutomodeStateTests(unittest.TestCase):
         result = self.run_script("finish")
         self.assertEqual(self.steps(result), [])
 
+    def test_the_steps_keep_one_branch_and_wait_for_each_check_of_the_pr_head(self):
+        """#780: a later ticket keeps the branch of the work tree. #777: the merge waits for each check of the head,
+        and a session without a PR monitoring mechanism leaves the wait to the agent that delegated it."""
+        self.through_tickets()
+
+        start = "\n".join(self.steps(self.run_script("status")))
+        work = "\n".join(self.steps(self.run_script("ticket", "start", "10")))
+
+        self.assertIn("keep its branch: run git fetch origin and git reset --keep <default>, where <default> is the "
+                      "default branch of origin, such as origin/master", start)
+        self.assertLess(start.index("git reset --keep"), start.index(f"{COMMAND} ticket start 10"))
+        self.assertIn("git push --force-with-lease=<branch>:<merged head SHA> origin HEAD:<branch>", work)
+        self.assertIn("After each check of the PR head passes, get the full head SHA", work)
+        self.assertIn("report the PR URL and the full head SHA, and end your turn; merge when the agent that "
+                      "delegated you resumes you", work)
+        self.assertNotIn("required checks", start + work)
+
     def rules(self, result: subprocess.CompletedProcess[str]) -> list[str]:
         """Return the rule block of a view: the lines after its title line, up to the Current: line."""
         out = result.stdout.splitlines()

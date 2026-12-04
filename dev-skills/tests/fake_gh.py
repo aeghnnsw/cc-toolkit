@@ -1,4 +1,4 @@
-"""A fake gh for the repo-cleanup, retrospective cutoff, and phase gate tests.
+"""A fake gh for the repo-cleanup, retrospective cutoff, phase gate, and automode hook tests.
 
 The tests put a `gh` wrapper that runs this file first on PATH. It answers only
 the read commands that the scripts use, from the JSON file that FAKE_GH_DATA
@@ -22,7 +22,11 @@ The data file has these optional keys:
   "issues": {"12": issue}}. Each `issue(number: N)` field of the query, with
   an optional alias, gets the issue of N, whatever fields the query asks for.
   N can be a literal or `$number`, from `-F number=N`. A missing issue is null
-  with a NOT_FOUND error, and gh exits 1, as the real gh does.
+  with a NOT_FOUND error, and gh exits 1, as the real gh does. Its optional
+  "commits" key answers an `object(oid: $head)` field, with `-f head=<sha>`:
+  the commit object of that full SHA, or of the key "*" for each other SHA.
+  A SHA with no answer gets null, as GitHub answers for a commit that it
+  lacks.
 """
 
 from __future__ import annotations
@@ -49,6 +53,9 @@ def graphql(args: list[str], repository: dict) -> int:
         if answer[key] is None:
             errors.append({"type": "NOT_FOUND", "path": ["repository", key],
                            "message": f"Could not resolve to an Issue with the number of {number}."})
+    if re.search(r"object\(oid:\s*\$head\)", fields["query"]):
+        commits = repository.get("commits", {})
+        answer["object"] = commits.get(fields["head"], commits.get("*"))
     print(json.dumps({"data": {"repository": answer}, **({"errors": errors} if errors else {})}))
     if errors:
         print("gh: " + errors[0]["message"], file=sys.stderr)
