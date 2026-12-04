@@ -52,6 +52,7 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 GLOSSARY = "GLOSSARY.md"
 TERM = re.compile(r"\*\*([^*]+)\*\*")
@@ -106,14 +107,14 @@ def term_pattern(terms: dict[str, tuple[str, list[str]]]) -> re.Pattern:
     return re.compile(r"(?<!\w)(?:" + "|".join(phrases) + r")(?!\w)", re.IGNORECASE)
 
 
-def find_hits(text: str, lines: set[int] | None, pattern: re.Pattern,
-              terms: dict[str, tuple[str, list[str]]]) -> list[tuple[int, str, str]]:
-    """Return (line, avoided term, glossary terms) for each occurrence in the given lines.
+def prose_lines(text: str, lines: set[int] | None) -> list[tuple[int, str]]:
+    """Return (line number, text) for each given line outside a fenced code block.
 
-    With lines None, every line counts. The whole text is read so that the
-    lines of a fenced code block are known.
+    With lines None, every line counts. The text of a line has each inline code
+    span replaced by a space. The whole text is read so that the lines of a
+    fenced code block are known.
     """
-    hits, fence = [], ""
+    found, fence = [], ""
     # Git counts lines by newline only, so the text is not split at other line breaks.
     for number, line in enumerate(text.split("\n"), 1):
         mark = FENCE.match(line)
@@ -128,80 +129,104 @@ def find_hits(text: str, lines: set[int] | None, pattern: re.Pattern,
         if mark:
             fence = mark.group(1)
             continue
-        if lines is not None and number not in lines:
-            continue
-        for match in pattern.finditer(CODE_SPAN.sub(" ", line)):
+        if lines is None or number in lines:
+            found.append((number, CODE_SPAN.sub(" ", line)))
+    return found
+
+
+def find_hits(lines: list[tuple[int, str]], pattern: re.Pattern,
+              terms: dict[str, tuple[str, list[str]]]) -> list[tuple[int, str, str]]:
+    """Return (line, avoided term, glossary terms) for each occurrence in the lines."""
+    hits = []
+    for number, line in lines:
+        for match in pattern.finditer(line):
             spelling, glossary = terms[" ".join(match.group(0).lower().split())]
             hits.append((number, spelling, ", ".join(glossary)))
     return hits
 
 
-def added_lines(root: Path, base: str, skip: set[str]) -> dict[str, tuple[str, list] | None]:
-    """Map each changed Markdown path to its change, or None when every line counts.
+class Hunk(NamedTuple):
+    """The removed line numbers of the old file and the added line numbers of the new file."""
+    removed: list[int]
+    added: list[int]
 
-    A change is the path of the file at the merge base, or "" for a new file,
-    and the hunks: for each hunk, the removed line numbers of the old file and
-    the added line numbers of the new file.
-    """
-    added: dict[str, tuple[str, list] | None] = {}
+
+class Change(NamedTuple):
+    """A changed file: its path at the merge base, or "" for a new file, and its hunks."""
+    old: str
+    hunks: list[Hunk]
+
+
+def changed_files(root: Path, base: str, skip: set[str]) -> dict[str, Change | None]:
+    """Map each changed Markdown path to its change, or None when every line counts."""
+    changes: dict[str, Change | None] = {}
     path, old, removed_at, added_at, header = "", "", 0, 0, False
     diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U0",
                "--src-prefix=a/", "--dst-prefix=b/", base, "--", "*.md")
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
             path, old, header = "", "", True
-        elif header and line[:4] in ("--- ", "+++ "):
-            # Git ends the name with a tab when it has a space.
-            name = line[4:].rstrip("\t")
-            prefix = "a/" if line[0] == "-" else "b/"
-            name = name[2:] if name.startswith(prefix) else ""
-            if line[0] == "-":
-                old = name
-            else:
-                path = name
+        elif header and line.startswith("--- "):
+            old = file_name(line, "a/")
+        elif header and line.startswith("+++ "):
+            path = file_name(line, "b/")
         elif line.startswith("@@"):
             hunk = HUNK.match(line)
             removed_at, added_at = (int(hunk.group(1)), int(hunk.group(2))) if hunk else (0, 0)
             header = False
             if path and path not in skip:
-                added.setdefault(path, (old, []))[1].append(([], []))
-        elif not header and line[:1] in ("-", "+") and path and path not in skip:
-            removed, new = added[path][1][-1]
-            if line[0] == "-":
-                removed.append(removed_at)
+                changes.setdefault(path, Change(old, [])).hunks.append(Hunk([], []))
+        elif not header and path and path not in skip:
+            hunk = changes[path].hunks[-1]
+            if line.startswith("-"):
+                hunk.removed.append(removed_at)
                 removed_at += 1
-            else:
-                new.append(added_at)
+            elif line.startswith("+"):
+                hunk.added.append(added_at)
                 added_at += 1
     for name in git(root, "ls-files", "-z", "--others", "--exclude-standard",
                     "--", "*.md").split("\0"):
         if name and name not in skip:
-            added[name] = None
-    return added
+            changes[name] = None
+    return changes
 
 
-def hunk_hits(root: Path, base: str, change: tuple[str, list], text: str, pattern: re.Pattern,
+def file_name(line: str, prefix: str) -> str:
+    """Return the path of a "--- " or "+++ " diff line, or "" for /dev/null."""
+    # Git ends the name with a tab when it has a space.
+    name = line[4:].rstrip("\t")
+    return name[len(prefix):] if name.startswith(prefix) else ""
+
+
+def hunk_hits(root: Path, base: str, change: Change, text: str, pattern: re.Pattern,
               terms: dict[str, tuple[str, list[str]]]) -> list[tuple[int, str, str]]:
     """Return the hits of the added lines of each hunk, for the terms that the hunk adds.
 
     A hunk adds a term when its added lines hold the term more times than its
-    removed lines. The removed lines are read from the old file at the merge
-    base, so its fenced code blocks are known.
+    removed lines. Each side counts as one text, with a space for each line
+    break, so a phrase that a rewrap splits or joins counts the same on both
+    sides. The removed lines are read from the old file at the merge base, so
+    its fenced code blocks are known.
     """
-    old, hunks = change
-    new_hits = find_hits(text, {n for _, added in hunks for n in added}, pattern, terms)
-    removed_lines = {n for removed, _ in hunks for n in removed}
-    old_hits = []
-    if old and removed_lines:
-        old_text = git(root, "cat-file", "blob", f"{base}:{old}")
-        old_hits = find_hits(old_text, removed_lines, pattern, terms)
+    new_lines = dict(prose_lines(text, {n for hunk in change.hunks for n in hunk.added}))
+    removed = {n for hunk in change.hunks for n in hunk.removed}
+    old_lines = {}
+    if change.old and removed:
+        old_text = git(root, "cat-file", "blob", f"{base}:{change.old}")
+        old_lines = dict(prose_lines(old_text, removed))
     hits = []
-    for removed, added in hunks:
-        removed, added = set(removed), set(added)
-        gain = Counter(spelling for number, spelling, _ in new_hits if number in added)
-        gain.subtract(spelling for number, spelling, _ in old_hits if number in removed)
-        hits += [hit for hit in new_hits if hit[0] in added and gain[hit[1]] > 0]
+    for hunk in change.hunks:
+        added = [(n, new_lines[n]) for n in hunk.added if n in new_lines]
+        gain = (count_terms([line for _, line in added], pattern, terms)
+                - count_terms([old_lines[n] for n in hunk.removed if n in old_lines], pattern, terms))
+        hits += [hit for hit in find_hits(added, pattern, terms) if gain[hit[1]] > 0]
     return hits
+
+
+def count_terms(lines: list[str], pattern: re.Pattern,
+                terms: dict[str, tuple[str, list[str]]]) -> Counter:
+    """Count the occurrences of each avoided term in the lines, joined with spaces."""
+    return Counter(spelling for _, spelling, _ in find_hits([(0, " ".join(lines))], pattern, terms))
 
 
 def file_id(path: Path) -> tuple[int, int] | None:
@@ -261,11 +286,11 @@ def main() -> None:
     if not terms:
         print(f"No tracked {GLOSSARY} with _Avoid_ terms; nothing was checked.")
         return
-    checked: dict[str, tuple[str, list] | None] = {}
+    checked: dict[str, Change | None] = {}
     base = ""
     if args.base is not None:
         base = git(root, "merge-base", args.base, "HEAD").strip()
-        checked = added_lines(root, base, skip)
+        checked = changed_files(root, base, skip)
     # File identity, not path text, finds a named file among the changed and
     # glossary files, also through a link or a letter case that differs.
     known = {file_id(root / name): name for name in [*skip, *checked]}
@@ -284,7 +309,7 @@ def main() -> None:
                 text = (root / name).read_text(encoding="utf-8", errors="replace")
             except (FileNotFoundError, IsADirectoryError):
                 continue
-        found = (find_hits(text, None, pattern, terms) if change is None
+        found = (find_hits(prose_lines(text, None), pattern, terms) if change is None
                  else hunk_hits(root, base, change, text, pattern, terms))
         hits += [(name, *hit) for hit in found]
     # A line with a term more than once is listed once.

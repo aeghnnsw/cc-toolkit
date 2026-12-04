@@ -102,11 +102,14 @@ class AvoidTermsTests(unittest.TestCase):
     def test_a_term_that_a_rewrap_only_moves_does_not_hit(self):
         guide = "# Guide\n\nLine one.\nLine two.\n{}\nLine four.\nLine five.\n"
         self.base({"docs/wrap.md": "Intro.\nStart one subagent and one subagent for each brief.\nEnd.\n",
-                   "docs/old.md": guide.format("Start a subagent for each brief.")})
+                   "docs/old.md": guide.format("Start a subagent for each brief."),
+                   "docs/join.md": "Intro.\nPass the safety\nstop to the lead.\n"})
         self.git("mv", "docs/old.md", "docs/new.md")
-        # The rewrap splits a line with two hits; the other file is renamed and rewrapped.
+        # The rewrap splits a line with two hits, and joins a phrase that a line break split.
+        # The other file is renamed and rewrapped.
         self.commit({"docs/wrap.md": "Intro.\nStart one subagent and one\nsubagent for each brief.\nEnd.\n",
-                     "docs/new.md": guide.format("Start a\nsubagent for each brief.")})
+                     "docs/new.md": guide.format("Start a\nsubagent for each brief."),
+                     "docs/join.md": "Intro.\nPass the safety stop\nto the lead.\n"})
         result = self.run_script()
         self.assertEqual((result.returncode, result.stdout),
                          (0, "No added Markdown line has a glossary _Avoid_ term.\n"), result.stderr)
