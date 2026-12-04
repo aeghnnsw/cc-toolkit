@@ -190,6 +190,7 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertIn(f"Write the research file {research}: one section, a heading of level 2 or more, for each "
                       'question, with the finding, the source, and one line in the form "- Status: verified" or '
                       '"- Status: assumed".', block)
+        self.assertNotIn("Name the word status", block)  # #779: the word is prose outside a status line
         self.assertIn("Leave the phase when no meaningful unresolved decision remains and no pending research "
                       "could change one.", block)
         self.assertEqual(self.steps(self.run_script("status")), steps)
@@ -378,27 +379,47 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertIn("already passed", self.refused("pass", "grilling", "--evidence", str(missing)))
 
     def test_pass_grilling_refuses_each_status_that_it_cannot_read(self):
-        """The accept rule: a line that names a status has the one form "Status: <word>", outside code."""
+        """The accept rule: a line that starts with the label Status has the one form "Status: <word>", outside code."""
         self.run_script("init", "demo")
         cases = {
-            "Status words: verified, pending.\n": "line 13 names a status in a form that the script cannot read",
-            "| Q3 | Status | pending |\n": "line 13 names a status in a form",
-            "- Status - unresolved\n": "line 13 names a status in a form",
-            "Status:pending\n": "line 13 names a status in a form",
+            "Status words: verified, pending.\n": "line 13 starts with the label Status in a form that the script "
+                                                  "cannot read",
+            "- Status - unresolved\n": "line 13 starts with the label Status in a form",
+            "Status:pending\n": "line 13 starts with the label Status in a form",
+            "status - pending\n": "line 13 starts with the label Status in a form",
+            "*Status:* pending\n": "line 13 starts with the label Status in a form",
             "- Status: verified (code); the split is pending.\n": "line 13 names pending after its status",
             "1. Status: unresolved\n": "line 13 has the status unresolved",
-            "```\n- Status: verified\n```\n": "line 14 names a status inside a code block",
-            "<!-- Status: verified -->\n": "line 13 names a status in a form",
+            "```\n- Status: verified\n```\n": "line 14 starts with the label Status inside a code block",
             "## Q3\n\n- Finding: open.\n": "the section at line 13 (## Q3) has no status line",
-            "## Status\n": "line 13 names a status in a heading",
+            "## Q3\n\n| Q3 | Status | verified |\n": "the section at line 13 (## Q3) has no status line",
+            "## Status\n": "line 13 is a heading that starts with the label Status",
+            "### **Status:** pending\n": "line 13 is a heading that starts with the label Status",
         }
         for tail, problem in cases.items():
             with self.subTest(tail=tail):
                 path = self.research(RESEARCH + tail)
                 self.assertIn(problem, self.refused("pass", "grilling", "--evidence", str(path)))
         self.assertNotIn("grilling", self.state()["phases"])
-        path = self.research(RESEARCH + "## Q3\n\n### Q3a\n\n- STATUS: Verified, from the tests.\n")
-        self.assertIn("4 sections and 3 statuses", self.run_script("pass", "grilling", "--evidence", str(path)).stdout)
+        # The open point of #779: a status in a table cell or in an HTML comment is prose. Its section still needs a
+        # status line that the script reads.
+        path = self.research(RESEARCH + "| Q2 | Status | pending |\n<!-- Status: pending -->\n\n## Q3\n\n### Q3a\n\n"
+                             "- STATUS: Verified, from the tests.\n\n## Q4\n\n__Status__: assumed\n")
+        self.assertIn("5 sections and 4 statuses", self.run_script("pass", "grilling", "--evidence", str(path)).stdout)
+
+    def test_replay_779_pass_grilling_reads_the_word_status_in_prose(self):
+        """#779: only a line that starts with the label Status is a status line; the word elsewhere is prose."""
+        self.run_script("init", "demo")
+        path = self.research(
+            "# Research\n\nRun automode-status-guidance, 2026-12-03, at origin/master 7ce186a.\n\n"
+            "## Q1 The status command\n\n- Finding: it prints the steps (the rule names the word\n"
+            "outside a status line.)\n- Status: verified\n\n"
+            "## Q2 Git status\n\n```\nmatt_automode.py status\ngit status --short\n```\n\n"
+            "**Status:** assumed, after the status of the PR.\n")
+
+        result = self.run_script("pass", "grilling", "--evidence", str(path))
+
+        self.assertIn("Passed phase 1 grilling: 2 sections and 2 statuses, each verified or assumed.", result.stdout)
 
     def test_pass_spec_needs_grilling_and_an_open_labeled_issue(self):
         self.run_script("init", "demo")

@@ -124,9 +124,11 @@ PLANNED, IMPLEMENTING = "planned", "implementing"
 # The research file of grill-with-research: one section for each question, each with a status line.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s")
-STATUS_WORD = re.compile(r"\bstatus\b", re.IGNORECASE)
+# A status line starts with the label Status, in any case, after an optional list marker and emphasis marks (#779).
+# The word in another place of a line is prose. Each form of STATUS_FORM starts with this label.
+STATUS_LABEL = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*{1,2}|_{1,2})?status(?![a-z0-9])", re.IGNORECASE)
 # The one form of a status line that the script reads (an accept rule): a list marker, the label Status, plain
-# or bold, a colon, a space, and one word. A line that names a status in any other form cannot be read.
+# or bold, a colon, a space, and one word. A status line in any other form cannot be read.
 STATUS_FORM = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:Status:|\*\*Status:\*\*|\*\*Status\*\*:|__Status:__|"
                          r"__Status__:)[ \t]+([A-Za-z]+)(.*)$", re.IGNORECASE)
 DONE_WORDS = ("verified", "assumed")
@@ -182,8 +184,7 @@ STEPS = {
         "Load the skill dev-skills:grill-with-research. Answer its questions and confirmations yourself; do not "
         "ask the user. A decision that the task or the user already gave needs no new question: record it with "
         "its source.",
-        "Write the research file {research}: " + RESEARCH_FORM + ". Name the word status in no other line: pass "
-        "grilling refuses such a line, also in a heading or a code block.",
+        "Write the research file {research}: " + RESEARCH_FORM + ".",
         "Record the agreed domain terms in the glossary and each hard-to-reverse decision in an ADR, as the skill "
         "says.",
         "Leave the phase when no meaningful unresolved decision remains and no pending research could change one.",
@@ -972,8 +973,8 @@ def research_problems(lines: list[str]) -> tuple[int, int, list[str]]:
         if fence:
             if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
                 fence = ""
-            elif STATUS_WORD.search(line):
-                problems.append(f"line {number} names a status inside a code block")
+            elif STATUS_LABEL.match(line):
+                problems.append(f"line {number} starts with the label Status inside a code block")
             continue
         if mark:
             fence = mark.group(1)
@@ -983,17 +984,17 @@ def research_problems(lines: list[str]) -> tuple[int, int, list[str]]:
             current = [number, line.strip(), False, 0] if len(heading.group(1)) > 1 else None
             if current:
                 sections.append(current)
-            if STATUS_WORD.search(line):
-                problems.append(f"line {number} names a status in a heading")
+            if STATUS_LABEL.match(line[heading.end():]):
+                problems.append(f"line {number} is a heading that starts with the label Status")
             continue
         if line.strip() and current:
             current[2] = True
-        if not STATUS_WORD.search(line):
+        if not STATUS_LABEL.match(line):
             continue
         form = STATUS_FORM.match(line)
         if not form:
-            problems.append(f"line {number} names a status in a form that the script cannot read; write "
-                            "it as '- Status: verified'")
+            problems.append(f"line {number} starts with the label Status in a form that the script cannot read; "
+                            "write it as '- Status: verified'")
             continue
         word, rest = form.group(1).lower(), form.group(2)
         statuses += 1
