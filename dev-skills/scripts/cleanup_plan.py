@@ -70,12 +70,13 @@ config section, or the --ended path as given; and the reason. The rules:
   worktree, which deletes the folder. Remove a folder whose issue is closed
   as completed. Keep the folders of open or not-planned issues, and folders
   whose issue state cannot be read. Remove a dated folder, <YYYYMMDD>-<slug>,
-  whose matt-automode run state, automode.json, records a finish time in the
-  form that matt_automode.py writes (#792). Keep each other entry with no
-  issue key, such as a dated folder with no run state, with an open run
-  (finished is null or missing), with a run state that cannot be read or a
-  finish value that is no such time, or with a lead state. Keep each worktree
-  that holds a kept folder, or whose planning folder location cannot be read.
+  whose matt-automode run state, the regular file automode.json, records a
+  finish time in the exact form that matt_automode.py writes (#792). Keep
+  each other entry with no issue key, such as a dated entry that is a file or
+  a link, a dated folder with a lead state, with no run state, with an open
+  run (finished is null or missing), with a run state that cannot be read, or
+  with a finished value in another form. Keep each worktree that holds a kept
+  folder, or whose planning folder location cannot be read.
 - Keep the local and remote branch of each kept worktree, and the remote
   branch of each kept local branch: the remote branch with its name or its
   upstream. A branch's PRs are those whose head is its upstream branch, or
@@ -99,6 +100,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -281,30 +283,45 @@ class Planner:
         return KEEP, f"issue #{number} has state {state}"
 
 
-def dated_folder(path: str, key: str) -> tuple[str, str]:
+def dated_folder(path: str, date_reason: str) -> tuple[str, str]:
     """Return the action and reason for a dated planning folder from its matt-automode run state (#792).
 
-    key is the reason that names the date. The folder stays kept unless its run
-    state records a finish time.
+    date_reason is the reason that names the date. The folder stays kept
+    unless it is a folder, not a link, that holds no lead state and holds a
+    regular file automode.json whose finished value is a time in the exact
+    form that matt_automode.py writes. Each other case keeps it (fail closed).
     """
+    if os.path.islink(path) or not os.path.isdir(path):
+        return KEEP, f"{date_reason}, and it is not a folder"
     # A run with a slug that starts with lead- can share the folder of a lead state.
     if (LEAD_FOLDER.fullmatch(os.path.basename(path))
             and os.path.lexists(os.path.join(path, LEAD_STATE_FILE))):
-        return KEEP, f"{key}, and it holds a lead state"
-    if not os.path.lexists(os.path.join(path, RUN_STATE_FILE)):
-        return KEEP, f"{key}, and it holds no matt-automode run state"
-    unreadable = f"{key}, and its matt-automode run state cannot be read"
+        return KEEP, f"{date_reason}, and it holds a lead state"
+    state_file = os.path.join(path, RUN_STATE_FILE)
+    unreadable = f"{date_reason}, and its matt-automode run state cannot be read"
+    try:
+        mode = os.lstat(state_file).st_mode
+    except FileNotFoundError:
+        return KEEP, f"{date_reason}, and it holds no matt-automode run state"
+    except OSError as error:
+        return KEEP, f"{unreadable}: {one_line(str(error))}"
+    if not stat.S_ISREG(mode):
+        return KEEP, f"{unreadable}: {state_file} is not a regular file"
     try:
         finished = load_run_state(path).get("finished")
     except RunStateRefused as error:
         return KEEP, f"{unreadable}: {one_line(str(error))}"
     if finished is None:
-        return KEEP, f"{key}, and its matt-automode run is not finished"
+        return KEEP, f"{date_reason}, and its matt-automode run is not finished"
     try:
-        # matt_automode.py finish writes this form; any other value is not a finish time.
-        datetime.datetime.strptime(finished, FINISH_TIME)
+        # An accept rule: matt_automode.py finish writes this exact form. strptime alone also takes
+        # other forms, such as 2026-1-3T2:4:3Z, so the time must print back as the same text.
+        exact = datetime.datetime.strptime(finished, FINISH_TIME).strftime(FINISH_TIME) == finished
     except (TypeError, ValueError):
-        return KEEP, f"{unreadable}: finished is {one_line(json.dumps(finished))}, not a time"
+        exact = False
+    if not exact:
+        return KEEP, (f"{date_reason}, and the finished value of its matt-automode run state is "
+                      f"not a time in the form {FINISH_TIME}: {one_line(json.dumps(finished))}")
     return REMOVE, f"its matt-automode run finished at {finished}"
 
 
