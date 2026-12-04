@@ -18,7 +18,10 @@ test reads GitHub. The checks follow the user stories and the block rules of
   the calls that it reads as data, which pass;
 - `status` shows the gates part, and "not checked" without a session record;
 - the checks of the PR head (#793): a pending or failed check blocks the merge,
-  and so does a head that the hook cannot check.
+  and so does a head that the hook cannot check;
+- the merge-permit gate (#851): a merge needs a merge permit of the step script
+  for its head, and for its PR number when it names one; observe and enforce
+  modes.
 """
 
 from __future__ import annotations
@@ -411,7 +414,8 @@ class AutomodeHookTests(unittest.TestCase):
             self.assertIn("a.py", result.stderr)
             self.assertIn("The agent cannot override a blocked merge", result.stderr)
             self.assertTrue(result.stderr.splitlines()[1].startswith("Next: run the project's verify skill"))
-        self.assertEqual([check["decision"] for check in self.checks()], ["blocked", "blocked"])
+        self.assertEqual([check["decision"] for check in self.checks() if check["gate"] == "verify"],
+                         ["blocked", "blocked"])
         self.assertIn(f"Verify: blocks the merge of HEAD {head}", self.status())
 
     def test_a_personal_verify_skill_gives_no_verify_run(self):
@@ -473,7 +477,8 @@ class AutomodeHookTests(unittest.TestCase):
         self.assertIn("observe mode", context["additionalContext"])
         self.assertEqual((self.checks()[-1]["decision"], self.checks()[-1]["mode"]), ("observed", "observe"))
         status = self.status()
-        self.assertIn("Gates: verify observe (no .dev-skills/automode-gates.json at origin/master", status)
+        self.assertIn("Gates: verify observe, permit observe (no .dev-skills/automode-gates.json at origin/master",
+                      status)
         self.assertIn(f"Verify: would block the merge of HEAD {head}: no verify run", status)
         self.assertIn(f"PR #5 at {head}: observed (verify)", status)
 
@@ -625,7 +630,7 @@ class AutomodeHookTests(unittest.TestCase):
 
         self.merge(head)
 
-        self.assertEqual([check["gate"] for check in self.checks()], ["verify"])
+        self.assertEqual([check["gate"] for check in self.checks()], ["permit", "verify"])
         self.assertIn(f"head={head}", json.loads((self.tmp / "gh.log").read_text().splitlines()[-1]))
 
     def test_the_t3_merge_tool_gets_the_check_of_the_head(self):
@@ -639,6 +644,125 @@ class AutomodeHookTests(unittest.TestCase):
 
         self.assertIn(f"a check of the head {head} is pending (EXPECTED): GitHub names no check", result.stderr)
         self.assertEqual((self.checks()[-1]["pr"], self.checks()[-1]["gate"]), (None, "checks"))
+
+    # The merge-permit gate (#851).
+
+    def add_permit(self, head: str, pr: int = 5, ticket: str = "implementing",
+                   time: str = "2026-12-04T00:00:00Z") -> None:
+        """Store a merge permit of ticket #10 in the run state, as ticket permit of the step script does after its
+        checks, with the ticket in the state ticket and its phase 5 record at 2026-12-03."""
+        (path,) = self.repo.glob(".scratch/*/automode.json")
+        state = json.loads(path.read_text())
+        state["tickets"] = [{"number": 10, "state": ticket, "started": "2026-12-03T00:00:00Z",
+                             "worktree": str(self.repo), "comparison": self.git("rev-parse", "master"),
+                             "review": {"time": "2026-12-03T00:00:00Z", "kind": "attested", "head": head,
+                                        "record": "05_review.md", "checked": "test"}}]
+        state.setdefault("permits", []).append({"time": time, "ticket": 10, "pr": pr, "head": head,
+                                                "command": f"gh pr merge {pr} --match-head-commit {head} --squash"})
+        path.write_text(json.dumps(state))
+
+    def permit_checks(self) -> list[dict]:
+        return [check for check in self.checks() if check["gate"] == "permit"]
+
+    def test_a_merge_without_a_permit_is_observed_then_blocked_in_enforce_mode(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        result = self.merge(head)
+
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("The merge-permit gate of matt-automode is in observe mode, so this merge goes through.",
+                      context)
+        self.assertIn(f"no merge permit for PR #5 at the head {head}", context)
+        self.assertEqual([(check["decision"], check["mode"]) for check in self.permit_checks()],
+                         [("observed", "observe")])
+        self.on_master(SETTINGS, json.dumps({"permit": "enforce"}) + "\n")
+        head = self.git("rev-parse", "HEAD")
+
+        result = self.merge(head, code=2)
+
+        self.assertIn(f"blocked the merge: the merge-permit gate failed for {head}: no merge permit for PR #5 at the "
+                      f"head {head}", result.stderr)
+        self.assertIn(f'python3 "{SCRIPT}" ticket permit <N> --pr <PR>', result.stderr)
+        self.assertEqual((self.checks()[-1]["decision"], self.checks()[-1]["gate"], self.checks()[-1]["mode"]),
+                         ("blocked", "permit", "enforce"))
+        self.assertIn("Gates: verify observe, permit enforce (.dev-skills/automode-gates.json at origin/master)",
+                      self.status())
+
+    def test_a_permit_for_the_head_and_the_pr_passes_the_gate(self):
+        self.start()
+        self.on_master(SETTINGS, json.dumps({"permit": "enforce"}) + "\n")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.add_permit("1" * 40)
+        self.add_permit(head, pr=6)
+
+        base = self.git("rev-parse", "master")
+
+        result = self.merge(head, code=2)
+        self.assertIn(f"no merge permit for PR #5 at the head {head}", result.stderr)
+        result = self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
+                            "tool_input": {"number": 6, "expectedHeadSha": base}}, code=2)
+        self.assertIn(f"no merge permit for PR #6 at the head {base}", result.stderr)
+
+        self.add_permit(head)
+        self.merge(head)
+        self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
+                   "tool_input": {"expectedHeadSha": head}})
+
+        self.assertEqual([check["decision"] for check in self.permit_checks()],
+                         ["blocked", "blocked", "passed", "passed"])
+        self.assertIn("the merge permit of 2026-12-04T00:00:00Z for ticket #10, PR #5", self.permit_checks()[2]["text"])
+
+    def test_a_merge_names_its_pr_by_number_or_names_no_pr(self):
+        self.start()
+        self.on_master(SETTINGS, json.dumps({"permit": "enforce"}) + "\n")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        self.add_permit(head, pr=6)
+
+        result = self.shell(f"gh pr merge '#5' --squash --match-head-commit {head}", code=2)
+        self.assertIn(f"no merge permit for PR #5 at the head {head}", result.stderr)
+        result = self.shell(f"gh pr merge feature --squash --match-head-commit {head}", code=2)
+        self.assertIn("the merge names the PR as feature; a merge permit counts only for a merge that names the PR "
+                      "by its number, or names no PR", result.stderr)
+        self.shell(f"gh pr merge '#6' --squash --match-head-commit {head}")
+        self.shell(f"gh pr merge --squash --match-head-commit {head}")
+
+        self.assertEqual([(check["pr"], check["decision"]) for check in self.permit_checks()],
+                         [("#5", "blocked"), ("feature", "blocked"), ("#6", "passed"), (None, "passed")])
+
+    def test_a_permit_counts_only_while_its_ticket_is_in_progress_after_its_phase_five_record(self):
+        self.start()
+        self.on_master(SETTINGS, json.dumps({"permit": "enforce"}) + "\n")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        for ticket, time in (("stopped", "2026-12-04T00:00:00Z"), ("planned", "2026-12-04T00:00:00Z"),
+                             ("implementing", "2026-12-02T00:00:00Z")):
+            with self.subTest(ticket=ticket, time=time):
+                (path,) = self.repo.glob(".scratch/*/automode.json")
+                state = json.loads(path.read_text())
+                state["permits"] = []
+                path.write_text(json.dumps(state))
+                self.add_permit(head, ticket=ticket, time=time)
+
+                result = self.merge(head, code=2)
+
+                self.assertIn(f"no merge permit for PR #5 at the head {head}", result.stderr)
+
+    def test_the_merge_permit_gate_can_be_off(self):
+        self.start()
+        self.on_master(SETTINGS, json.dumps({"permit": "off", "verify": "enforce"}) + "\n")
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+
+        result = self.merge(head)
+
+        self.assertEqual(result.stdout, "")
+        self.assertEqual([(check["gate"], check["decision"], check["text"]) for check in self.checks()],
+                         [("permit", "passed", "the merge-permit gate is off"),
+                          ("verify", "passed", "no verify skill")])
 
     # Merges that the hook cannot decide.
 

@@ -665,7 +665,9 @@ _Avoid_: Verified fact
 A statement by the agent that the judgment of a phase is complete, stored
 with a pointer to its evidence. A script checks only the structure of the
 evidence; no script and no separate grader decides whether the statement is
-true. An attested fact passes a judgment phase (phases 1 to 3).
+true. An attested fact passes a judgment phase (phases 1 to 3) or records the
+head that the full review of phase 5 covers. The stop of a ticket is an
+attested fact with its reason in place of evidence.
 _Avoid_: Self-approval, claimed fact
 
 **Guarded command**:
@@ -690,6 +692,22 @@ The setting of one gate of the automode hook: off, observe, or enforce. The
 gate settings file of the project, read at the default branch, sets it. A
 missing file or key means observe.
 _Avoid_: Gate level
+
+**Merge permit**:
+The record that the step script stores when `ticket permit` passes for one
+ticket: the time, the ticket, the PR, and the head. The command checks the
+gates of the merge on GitHub and prints the merge command; it runs no merge.
+The merge-permit gate of the automode hook needs a merge permit for the PR
+and the head of the merge. A merge permit counts only while its ticket is in
+progress, after its phase 5 record.
+_Avoid_: Merge token, merge approval
+
+**Stopped ticket**:
+A ticket of an automode run that stops before its merge, with a reason that
+`ticket stop` records, such as a blocking finding that the one fix does not
+close. `finish` refuses while a ticket of the run is open with no merged PR
+and no stop. `ticket start` starts a stopped ticket again.
+_Avoid_: Abandoned ticket, skipped ticket
 
 **Observation**:
 The record of a guarded command that a gate in observe mode allowed and that

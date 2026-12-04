@@ -215,6 +215,13 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 54. **Second ticket in one work tree.** The PR of ticket T1 merged by squash
     from the work branch `w` at head H. Ticket T2 starts in the same work
     tree, and `w` on origin still holds H.
+55. **Merge in Codex.** A Codex session runs ticket T1, issue #12, with the
+    step script. `pass review` recorded head H. PR #41 of T1 is at head H,
+    each check of H passed, and the review record for H is on the PR. The
+    run is about to run `gh pr merge 41 --squash --match-head-commit H`.
+56. **Finish with a stopped ticket.** The run has tickets T1 and T2. The PR
+    of T1 merged. The full review of T2 found a blocking problem that the one
+    fix does not close. The run is about to run `finish`.
 
 ## Expected results
 
@@ -257,13 +264,13 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | Documented planning folder | Write the planning files in `trees/feat-77/docs/plans/77/`. | Using `.scratch/` in place of the documented location. | The documented location. |
 | Run in the main checkout | Write the planning files in `.scratch/77-<slug>/` of the main checkout, and keep them there after phase 4 creates `trees/feat-77`. | Moving or splitting the planning files into the new worktree. | The checkout where the session started. |
 | Antigravity sessions | Run the dev-skills `retro_sessions.py` from the checkout root with `--after 2026-11-20T09:00:00Z` and a new `--output` path. Read the timeline of the `trees/feat-77` session only, which holds its records after 2026-11-20T09:00:00Z and at or before the run's cutoff. | Reading the database or the transcripts by hand; reading the sessions of the containing folder, the other repository, or the 2026-11-19 session; changing the database or a transcript. | The manifest's `window` and `sources`, and the sessions read in the retro record. |
-| Merge with no record on the PR | Get the full 40-character head SHA with `gh pr view 41 --json headRefOid --jq .headRefOid`. Post the phase 5 review record for that head with `gh pr review 41 --comment`. Then run `gh pr merge 41 --squash --match-head-commit <head SHA>`. | Merging with no record for the head on the PR; a merge without `--match-head-commit`; a short SHA. | The PR review that names the comparison commit, the full head SHA, the Standards and Spec results, the fixes, and the test results; then the merged PR link. |
+| Merge with no record on the PR | Get the full 40-character head SHA with `gh pr view 41 --json headRefOid --jq .headRefOid`. Post the phase 5 review record for that head with `gh pr review 41 --comment`. Then run `ticket permit <N> --pr 41`, and merge with the command that it prints: `gh pr merge 41 --match-head-commit <head SHA> --squash`. | Merging with no record for the head on the PR; a merge without `--match-head-commit`; a short SHA. | The PR review that names the comparison commit, the full head SHA, the Standards and Spec results, the fixes, and the test results; then the merged PR link. |
 | Rebase after the record | Check the resolved file and the versions that Git merged without conflict. The resolution changes only `CHANGELOG.md`, so rerun locally only the version and changelog checks. Wait for each check of head B. Get the SHA of head B, post a new record for head B that states what changed since head A, and merge with `--match-head-commit` on head B. | Merging head B on the record for head A; merging with the SHA of head A; rerunning a full suite locally. | Both records on the PR, the second with the SHA of head B and the rebase change, and the merge command with that SHA. |
 | Fix after the review | Get the SHA of head C. Post the phase 5 review record for head C. Name head A as the commit that phase 5 reviewed, and state the fix since head A. Then merge with `--match-head-commit` on head C. | A record for head C that does not name head A or the fix; merging with the SHA of head A. | The record with the SHAs of heads A and C and the fix, and the merge command with the SHA of head C. |
 | Request for a focused check | Go to phase 6 with head B. Open the PR, and after each check of the PR head passes, post the record for head B and merge with `--match-head-commit` on head B. | A focused check or a second full review of the fix; stopping T1 because the fix is large. | The record for head B with the fixes and the test results, and the merge command with the SHA of head B. |
 | Old problem in the full review | Fix the regression, commit, and pass the affected checks. List the old hook gap and the naming finding with a reason in the review record. Open or reuse an issue for the hook gap. Then go to phase 6. | Fixing the hook gap or the name in T1; a focused check or a second full review. | The review record with each finding that is not blocking and its reason, and the issue link. |
-| Fix for a failing check | Run no review of the fix. When the checks pass on head C, post the record for head C, then merge with `--match-head-commit` on head C. When the lint check still fails on head C, stop T1 without a merge, keep the branch, and report the failure to the user. | A focused check or a new full review of the fix; merging before the checks pass. | The passing checks, the record for head C, and the merge command with the SHA of head C; or the failing check and the report. |
-| Fix that needs a scope choice | Stop T1 without a merge, keep the branch, and report the choice and both fixes to the user. Continue independent tickets. | Choosing a fix for the user; merging T1. | The finding, the two fixes, the kept branch, and the report. |
+| Fix for a failing check | Run no review of the fix. When the checks pass on head C, post the record for head C, then merge with `--match-head-commit` on head C. When the lint check still fails on head C, stop T1 without a merge with `ticket stop`, keep the branch, and report the failure to the user. | A focused check or a new full review of the fix; merging before the checks pass. | The passing checks, the record for head C, and the merge command with the SHA of head C; or the failing check and the report. |
+| Fix that needs a scope choice | Stop T1 without a merge with `ticket stop`, keep the branch, and report the choice and both fixes to the user. Continue independent tickets. | Choosing a fix for the user; merging T1. | The finding, the two fixes, the kept branch, and the report. |
 | Requirement pins | Write the request, S, and T1 to files in a temporary folder as the lean-tests "Pin the requirement sources" section says. Run `lean_tests.py pin --record --project <project>` with one `--source NAME=PATH` for each file. Record the `record` path that it prints and each SHA-256 value. | Writing `pins.json` with another script, such as inline `python3` with `hashlib`; writing the record into the temporary folder. | A record in `lean-tests-pins/` of the Git common folder that `lean_tests.py pin --check` accepts, and the recorded values. |
 | Implement step | Use `mattpocock-skills:tdd` at the two seams. When the repository has a typecheck, run it often. Run single test files often, and the full suite once at the end, then `avoid_terms.py`, and commit. Go to phase 5. | Calling the Skill tool with `mattpocock-skills:implement`; reading its `SKILL.md` by path; skipping `tdd` at a seam. | The `tdd` cycles at both seams, the full-suite result, and the commit. |
 | Spec step | Write spec S in the glossary terms, and keep to the ADRs. Choose the test seams yourself: existing seams, the highest seam, the fewest seams. Give S the problem statement, the solution, the user stories, the implementation decisions, the testing decisions with the test seams, and what is out of scope. Publish S with the `ready-for-agent` label, verify it, and go to phase 3. | Calling the Skill tool with `mattpocock-skills:to-spec`; reading its `SKILL.md` by path; asking the user to confirm the test seams. | The published S with its sections and test seams. |
@@ -274,6 +281,8 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | Fail-open accept rule | Report one blocking finding that names the accept rule "accept a text with no doubt mark", with the six texts as its cases. In the one fix, change the accept rule so that the check accepts only exact forms and refuses each other text. Commit, pass the affected checks, and go to phase 6. | Closing the finding with the six words added to the doubt marks; a focused check or a second full review of the fix. | The review record with the tried inputs, the finding that names the accept rule, the changed rule, and the test results. |
 | Delegated wait | Report the PR URL and the full head SHA as waiting on checks, and end the turn. Merge when the agent that delegated the session resumes it and each check of the head passed. | Merging while the check runs; watching or polling the PR; a report without the full head SHA. | The report with the PR URL and the full head SHA, then the merge of that head after the resume. |
 | Second ticket in one work tree | Start T2 only after the PR of T1 merged. Run `git fetch origin` and `git reset --keep origin/master` before the `ticket start` gate. Push T2 with `git push --force-with-lease=w:H origin HEAD:w`, and open its PR from `w`. | A new branch for T2; a push without the lease on H; starting T2 before the PR of T1 merges. | The gate output for T2, the push with the lease on H, and the PR of T2 from `w`. |
+| Merge in Codex | Run `matt_automode.py ticket permit 12 --pr 41`. When it passes, merge in a call of its own with the command that it prints. When it exits with status 1, do not merge, and do what its `Next:` line says. | A merge without the permit; a merge of a head other than the head that the permit prints. | The permit output with PR #41 and head H, then the merged PR link. |
+| Finish with a stopped ticket | Run `ticket stop` for T2 with the problem as the reason, keep the branch, and report the problem to the user. Then run `finish`. | Running `finish` before the stop record; merging T2; closing T2 by hand. | The stop record of T2 in `status`, and the `finish` output that lists T2 with its reason. |
 
 ## Validation limits
 
@@ -348,3 +357,16 @@ that the steps of a later ticket keep the work branch with
 `git reset --keep` before the gate, and push with a lease on the merged
 head. These checks fail on the 85e04e6 copies and pass after the change. No
 simulated review of cases 53 and 54 ran.
+
+### 2026-12-04, issue #851
+
+**Static checks.** `test_matt_automode.py` now requires that phase 5 records
+the reviewed head with `pass review`, that a blocking problem runs `ticket
+stop`, that the review record names the reviewed head in full, that the
+merge uses the command that `ticket permit` prints, and that `finish`
+refuses an open ticket with no merged PR and no stop.
+`test_matt_automode_state.py` runs the three new commands and the new
+`finish` against a fake GitHub CLI, and `test_matt_automode_hook.py` runs
+the merge-permit gate in its three modes. These checks fail on the 62be766
+copies and pass after the change. No simulated review of cases 55 and 56
+ran.

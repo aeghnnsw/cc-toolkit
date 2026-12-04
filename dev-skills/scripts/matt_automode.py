@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the run state of a matt-automode run, show its next step, and gate phase 4.
+"""Keep the run state of a matt-automode run, show its next step, and gate phases 4 and 6.
 
 Usage, from the checkout where the session started:
 
@@ -9,6 +9,9 @@ Usage, from the checkout where the session started:
     python3 dev-skills/scripts/matt_automode.py pass spec --issue N
     python3 dev-skills/scripts/matt_automode.py pass tickets
     python3 dev-skills/scripts/matt_automode.py ticket start N [--worktree PATH]
+    python3 dev-skills/scripts/matt_automode.py pass review N --head SHA --record FILE
+    python3 dev-skills/scripts/matt_automode.py ticket permit N --pr PR
+    python3 dev-skills/scripts/matt_automode.py ticket stop N --reason TEXT
     python3 dev-skills/scripts/matt_automode.py finish
     python3 dev-skills/scripts/matt_automode.py rules [PART ...]
 
@@ -71,8 +74,27 @@ T3CODE_THREAD_ID as the owner when the variable is set.
   the run. It runs the checks of phase_gate.py in the work tree (the working
   tree of --worktree, by default of the current folder) and prints their
   lines. When all pass, it records the full SHA of HEAD as the comparison
-  commit, and the ticket becomes implementing.
-- finish needs the records of phases 1 to 3 and closes the run.
+  commit, and the ticket becomes implementing. A stopped ticket can start
+  again: the start removes its stop and its phase 5 record (#851).
+- pass review records phase 5 of an implementing ticket (#851): the full SHA
+  of the reviewed head, and a review record file that names the comparison
+  commit and that head by full SHA. The head is a commit of the work tree
+  with the comparison commit as an ancestor, and is not the comparison
+  commit.
+- ticket permit stores the merge permit of ticket N (#851). It needs an
+  implementing ticket with a phase 5 record, and reads the PR of --pr on
+  GitHub: the PR is open and its body names #N, the last commit is its head,
+  the check rollup of the head passed or the head has no check, and a review
+  at the head names the comparison commit and the reviewed head by full SHA.
+  In the work tree of the ticket, the head does not change the gate settings
+  file since its merge base with the default branch, as Git compares the
+  files without renames. It stores the permit with the merge command, and
+  prints the command. It merges nothing; the agent merges in a call of its
+  own.
+- ticket stop records the reason that a ticket of the run stops before its
+  merge, such as a blocking problem of phase 5 (#851).
+- finish needs the records of phases 1 to 3, and each ticket done or
+  stopped, as GitHub reports it, and closes the run (#851).
 
 The first output line names this script, so that an agent can run it again.
 A refusal prints the reason and a Next: line with the command to run.
@@ -109,21 +131,23 @@ SCHEMA = 1
 THREAD_VARIABLE = "T3CODE_THREAD_ID"
 LABEL = "ready-for-agent"
 SETTINGS_FILE = ".dev-skills/automode-gates.json"
-GATES = ("verify",)
+GATES = ("verify", "permit")
 MODES = ("off", "observe", "enforce")
 DEFAULT_MODE = "observe"
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 # The lists of the run state that the automode hook adds (#754). A state without one reads as empty.
-RECORD_LISTS = ("sessions", "verify_runs", "merge_checks")
+RECORD_LISTS = ("sessions", "verify_runs", "merge_checks", "permits")
 DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt")
 DOC_FOLDERS = frozenset({"docs", "doc"})
 TEST_FOLDERS = frozenset({"tests", "test", "__tests__", "spec", "specs"})
 SHA = re.compile(r"[0-9a-f]{40}")
+# The PR of a merge, by number, as N or #N, which the merge-permit gate accepts (#851).
+PR_NUMBER = re.compile(r"#?([1-9][0-9]*)")
 DELETED = "deleted"
 PHASES = ("grilling", "spec", "tickets")
 PHASE_NUMBER = {phase: number for number, phase in enumerate(PHASES, 1)}
 TICKET_SECTIONS = ("Parent", "What to build", "Acceptance criteria", "Blocked by")
-PLANNED, IMPLEMENTING = "planned", "implementing"
+PLANNED, IMPLEMENTING, STOPPED = "planned", "implementing", "stopped"
 # The research file of grill-with-research: one section for each question, each with a status line.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s")
@@ -248,9 +272,10 @@ STEPS = {
         "Review (phase 5). Load the skill mattpocock-skills:code-review, and run one full review of the changes "
         "since the comparison commit {comparison} against #{ticket} and the spec. The rules of phase 5 above say "
         "which findings block, the added rules for a change to a safety check, and when a ticket stops without a "
-        "merge.",
+        "merge; record such a stop with {command} ticket stop {ticket} --reason <text>.",
         "Close all blocking findings in one fix, commit, and pass the affected checks. Run no second review. Record "
-        "the head that the review covers.",
+        "the head that the review covers: {command} pass review {ticket} --head <reviewed head SHA> --record "
+        "<review record file>, where the file names the comparison commit and that head by full SHA.",
         "PR (phase 6). Push the branch. When the branch on origin still holds the head of the merged PR of an "
         "earlier ticket of this run, push with git push --force-with-lease=<branch>:<merged head SHA> origin "
         "HEAD:<branch>, so that the push replaces only that head.",
@@ -259,10 +284,13 @@ STEPS = {
         "gives you no PR monitoring mechanism, or your instructions forbid you to watch or poll a PR, report the "
         "PR URL and the full head SHA, and end your turn; merge when the agent that delegated you resumes you.",
         "Post the review record for that head: gh pr review <PR> --comment --body-file <file>. Name the comparison "
-        "commit, the head SHA, the Standards and Spec results, the fixes, and the test results. With the PR head "
-        "checked out, run {command} status again, and copy the Verify: line of that view into the record.",
-        "Merge in a call of its own: gh pr merge <PR> --match-head-commit <head SHA>, with the merge method that "
-        "the repository requires, such as --squash. Write the 40-character head SHA as a literal, not a variable "
+        "commit and the reviewed head by full SHA, the head SHA, the Standards and Spec results, the fixes, and the "
+        "test results. With the PR head checked out, run {command} status again, and copy the Verify: line of that "
+        "view into the record.",
+        "Get the merge permit: {command} ticket permit {ticket} --pr <PR>. On exit status 1, do not merge: do what "
+        "its Next: line says. Then merge in a call of its own with the command that it prints: gh pr merge <PR> "
+        "--match-head-commit <head SHA>, with the merge method that the repository requires, such as --squash. "
+        "Write the 40-character head SHA as a literal, not a variable "
         "or a command substitution; give each option as a word of its own; use no --auto, no cd before the "
         "command, and no repository other than origin. When the head changes, wait for the checks on the new "
         "head, and post a new record that states what changed. When the automode hook blocks a merge, do not try "
@@ -296,6 +324,38 @@ ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }""" % (LABELS, LABELS)
+# The checks of a head commit (#793): GitHub's rollup state decides, as on the merge box of a PR. The hook reads
+# them at a merge, and the merge permit reads them before (#851); both decide with rollup_checks.
+ROLLUP = ("statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status "
+          "conclusion } ... on StatusContext { context state } } } }")
+PENDING_STATES = frozenset({"PENDING", "EXPECTED"})
+CHECK_STATES = PENDING_STATES | {"SUCCESS", "FAILURE", "ERROR"}
+PASSED_RUNS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+# The PR of a merge permit (#851): its state, body, head, changed files, reviews, and the checks of its last commit.
+PULL = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    squashMergeAllowed
+    mergeCommitAllowed
+    rebaseMergeAllowed
+    pullRequest(number: $number) {
+      number
+      state
+      body
+      headRefOid
+      reviews(last: 100) { totalCount nodes { body commit { oid } } }
+      commits(last: 1) { nodes { commit { oid %s } } }
+    }
+  }
+}""" % ROLLUP
+MERGE_METHODS = (("squashMergeAllowed", "--squash"), ("mergeCommitAllowed", "--merge"),
+                 ("rebaseMergeAllowed", "--rebase"))
+WAIT_TEXT = ("wait until each check of the head finishes. When your host gives you no PR monitoring mechanism, or "
+             "your instructions forbid you to watch or poll a PR, report the PR URL and the full head SHA as waiting "
+             "on checks, and end your turn")
+FIX_TEXT = ("fix the failure on the PR branch, or run a check again when it failed for a cause outside the PR. When "
+            "the failure stays, stop the ticket and report it")
+USER_MERGE = f"leave this merge to the user, report the PR as waiting for the user's merge, and run: {COMMAND} status"
 FACT = """
 fragment Fact on Issue {
   number
@@ -380,6 +440,34 @@ def github_facts(numbers: list[int]) -> dict[int, dict]:
     except (KeyError, TypeError, AttributeError) as error:
         raise phase_gate.CannotDecide(f"gh gave an answer without the field {error}") from None
     return facts
+
+
+def passed_check(node: dict) -> bool:
+    if node.get("__typename") == "StatusContext":
+        return node.get("state") == "SUCCESS"
+    return node.get("status") == "COMPLETED" and node.get("conclusion") in PASSED_RUNS
+
+
+def rollup_checks(rollup: dict | None) -> tuple[str | None, list[str]]:
+    """Return the check rollup state of a head commit, or None for a head without checks, and the names of its
+    checks that did not pass.
+
+    Raise KeyError or TypeError for an answer without its fields, and phase_gate.CannotDecide for a state that
+    the script does not know.
+    """
+    if rollup is None:
+        return None, []
+    state, nodes = rollup["state"], rollup["contexts"]["nodes"]
+    if state not in CHECK_STATES:
+        raise phase_gate.CannotDecide(f"GitHub gives the check state {state}, which matt-automode does not know")
+    return state, [node.get("name") or node.get("context") or "(no name)" for node in nodes if not passed_check(node)]
+
+
+def checks_text(head: str, state: str, names: list[str]) -> str:
+    """Return why the checks of a head commit stop its merge."""
+    pending = state in PENDING_STATES
+    return (f"a check of the head {head} {'is pending' if pending else 'failed'} ({state}): "
+            + (", ".join(names) or "GitHub names no check"))
 
 
 def ticket_text(fact: dict) -> str:
@@ -617,16 +705,14 @@ def position(folder: str, state: dict, facts: dict[int, dict] | None,
                 f"then run: {COMMAND} status", ())
     for ticket in state["tickets"]:
         number = ticket["number"]
-        if done(facts[number]):
+        if done(facts[number]) or ticket["state"] == STOPPED:
             continue
         if ticket["state"] == IMPLEMENTING:
             steps = step_block(f"phases 4 to 6 for ticket #{number}", "work", ticket=str(number), command=COMMAND,
                                comparison=ticket["comparison"], run_suite=script_command("run_suite.py"),
                                avoid_terms=script_command("avoid_terms.py"))
             return (f"phases 4 to 6 for ticket #{number}, started at {ticket['started']}, comparison "
-                    f"commit {ticket['comparison']}", steps,
-                    f"Do the steps above for #{number}. This script does not record phases 5 and 6 yet. After "
-                    f"the merge, run: {COMMAND} status", POSITION_PARTS["work"])
+                    f"commit {ticket['comparison']}", steps, work_next(state, ticket), POSITION_PARTS["work"])
         steps = step_block(f"phase 4 for ticket #{number}", "start", ticket=str(number), command=COMMAND,
                            folder=folder)
         return (f"phase 4 for ticket #{number}", steps, f"run: {COMMAND} ticket start {number}",
@@ -638,6 +724,31 @@ def position(folder: str, state: dict, facts: dict[int, dict] | None,
                        open_closing=script_command("open_closing_issues.py"),
                        pr_numbers=" ".join(map(str, prs)) or "<PR>...")
     return "phases 7 and 8", steps, f"Do the steps above, then run: {COMMAND} finish", POSITION_PARTS["close"]
+
+
+def work_next(state: dict, ticket: dict) -> str:
+    """Return the Next: text of a ticket in progress: the phase 5 record, then the merge permit, then the merge."""
+    number = ticket["number"]
+    if not ticket.get("review"):
+        return (f"Do the steps above for #{number}. After the full review and its fix, run: {COMMAND} pass review "
+                f"{number} --head <reviewed head SHA> --record <review record file>")
+    permits = ticket_permits(state, ticket)
+    if not permits:
+        return (f"Open the PR of #{number}, wait for each check of its head, and post the phase 5 review record for "
+                f"that head; then run: {COMMAND} ticket permit {number} --pr <PR>")
+    return f"Merge in a call of its own: {permits[-1]['command']}; then run: {COMMAND} status"
+
+
+def ticket_permits(state: dict, ticket: dict) -> list[dict]:
+    """Return the merge permits that count for a ticket: it is in progress, and each came after its phase 5 record.
+
+    A ticket stop and a new ticket start remove the phase 5 record, so they end the permits before them (#851).
+    """
+    review = ticket.get("review")
+    if ticket["state"] != IMPLEMENTING or not review:
+        return []
+    return [permit for permit in records(state, "permits") if permit.get("ticket") == ticket["number"]
+            and permit.get("time", "") >= review["time"] and permit.get("command")]
 
 
 def view_lines(folder: str, state: dict) -> list[str]:
@@ -659,6 +770,14 @@ def view_lines(folder: str, state: dict) -> list[str]:
         if ticket["state"] == IMPLEMENTING:
             line += (f" since {ticket['started']} in {ticket['worktree']}, comparison commit "
                      f"{ticket['comparison']}")
+        review, stop = ticket.get("review"), ticket.get("stop")
+        if stop:
+            line += f" at {stop['time']}: {stop['reason']}"
+        if review:
+            line += f"; phase 5 review of {review['head']} at {review['time']}"
+        for permit in records(state, "permits"):
+            if permit.get("ticket") == ticket["number"]:
+                line += f"; merge permit for PR #{permit.get('pr')} at {permit.get('head')} at {permit.get('time')}"
         lines.append(line + "; GitHub: " + (ticket_text(facts[ticket["number"]]) if facts
                                             else f"cannot read ({error})"))
     current, steps, following, parts = position(folder, state, facts, error)
@@ -876,6 +995,30 @@ def verify_check(top: str, default: str, head: str, state: dict) -> tuple[bool, 
                    + short([path for path in code if last[path] != want[path]]))
 
 
+def permit_for(state: dict, pr: str | None, head: str) -> tuple[bool, str]:
+    """Return whether the run state has a merge permit for a merge of head, and why.
+
+    The hook decides the merge-permit gate with it (#851). A permit counts only while its ticket is in progress
+    and after its phase 5 record. The merge names its PR by number, as N or #N, or names no PR; for another form,
+    such as a branch, no permit counts. When the merge names a PR number, the permit must name the same number.
+    """
+    permits = [permit for ticket in state["tickets"] for permit in ticket_permits(state, ticket)
+               if permit.get("head") == head]
+    if pr is not None:
+        number = PR_NUMBER.fullmatch(str(pr))
+        if number is None:
+            return False, (f"the merge names the PR as {pr}; a merge permit counts only for a merge that names "
+                           "the PR by its number, or names no PR")
+        permits = [permit for permit in permits if str(permit.get("pr")) == number.group(1)]
+        if not permits:
+            return False, f"no merge permit for PR #{number.group(1)} at the head {head}"
+    if not permits:
+        return False, f"no merge permit for the head {head}"
+    permit = permits[-1]
+    return True, (f"the merge permit of {permit.get('time')} for ticket #{permit.get('ticket')}, "
+                  f"PR #{permit.get('pr')}")
+
+
 def gate_tree(state: dict, facts: dict[int, dict] | None) -> str:
     """Return the work tree that status checks: the work tree of the ticket in progress, or the current one.
 
@@ -913,7 +1056,7 @@ def gate_lines(state: dict, facts: dict[int, dict] | None) -> list[str]:
     except (Refused, phase_gate.CannotDecide) as error:
         return [f"Gates: cannot decide: {error}", hook,
                 not_checked if not sessions else f"Verify: cannot decide: {error}"] + checks
-    lines = [f"Gates: verify {modes['verify']} ({source})", hook]
+    lines = ["Gates: " + ", ".join(f"{gate} {modes[gate]}" for gate in GATES) + f" ({source})", hook]
     if not sessions:
         lines.append(not_checked)
     elif modes["verify"] == "off":
@@ -1186,9 +1329,9 @@ def find_ticket(state: dict, number: int) -> dict:
 def require_planned(state: dict, number: int) -> None:
     require_records(state, "ticket start", PHASES)
     ticket = find_ticket(state, number)
-    if ticket["state"] != PLANNED:
+    if ticket["state"] not in (PLANNED, STOPPED):
         raise Refused(f"ticket #{number} is {ticket['state']} since {ticket['started']}; ticket start "
-                      f"needs a {PLANNED} ticket", f"run: {COMMAND} status")
+                      f"needs a {PLANNED} or a {STOPPED} ticket", f"run: {COMMAND} status")
 
 
 def cmd_ticket_start(top: str, folder: str, args) -> list[str]:
@@ -1221,6 +1364,9 @@ def cmd_ticket_start(top: str, folder: str, args) -> list[str]:
         comparison, time = git(tree, "rev-parse", "HEAD"), utc_now()
         ticket = find_ticket(state, number)
         ticket.update({"state": IMPLEMENTING, "started": time, "comparison": comparison, "worktree": tree})
+        # A stopped ticket starts again: it goes through phases 4 to 6 again, with a new full review.
+        ticket.pop("stop", None)
+        ticket.pop("review", None)
         save(folder, state)
         append_event(folder, {"time": time, "command": "ticket start", "ticket": number,
                               "comparison": comparison, "worktree": tree, "checks": len(results)})
@@ -1228,13 +1374,209 @@ def cmd_ticket_start(top: str, folder: str, args) -> list[str]:
             f"commit: {comparison}."] + view_lines(folder, state)
 
 
+def require_implementing(state: dict, number: int, command: str) -> dict:
+    """Return the ticket; refuse unless phases 1 to 3 have records and the ticket is in progress."""
+    require_records(state, command, PHASES)
+    ticket = find_ticket(state, number)
+    if ticket["state"] != IMPLEMENTING:
+        raise Refused(f"{command} needs a ticket in progress; ticket #{number} is {ticket['state']}",
+                      f"run: {COMMAND} ticket start {number}")
+    return ticket
+
+
+def no_review(ticket: dict) -> None:
+    """Refuse a second phase 5 record for a ticket: a ticket gets one full review."""
+    review = ticket.get("review")
+    if review:
+        raise Refused(f"phase 5 review of #{ticket['number']} already passed at {review['time']} for "
+                      f"{review['head']}; a ticket gets one full review, so run no second full review",
+                      f"run: {COMMAND} status")
+
+
+def review_check(tree: str, comparison: str, head: str, path: str, again: str) -> str:
+    """Return what the structure check of a phase 5 record found; refuse when it fails."""
+    if not SHA.fullmatch(head):
+        raise Refused(f"--head {head!r} is not a full SHA; give the full 40-character SHA of the head that the full "
+                      "review covers", again)
+    try:
+        gate_git(tree, "cat-file", "-e", f"{head}^{{commit}}")
+    except phase_gate.CannotDecide:
+        raise Refused(f"{head} is not a commit in the work tree {tree}", again) from None
+    if head == comparison:
+        raise Refused(f"the head {head} is the comparison commit, so the review covers no change; give the head "
+                      "that the full review covers", again)
+    try:
+        base = gate_git(tree, "merge-base", comparison, head).strip()
+    except phase_gate.CannotDecide:
+        base = ""
+    if base != comparison:
+        raise Refused(f"the comparison commit {comparison} is not an ancestor of {head}, so the review does not "
+                      "cover the changes since the comparison commit", again)
+    if not os.path.isfile(path):
+        raise Refused(f"the review record {path} is not a file; write the review record of phase 5 there", again)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError) as error:
+        raise Refused(f"cannot read the review record {path}: {error}", again) from None
+    missing = [f"{label} {sha}" for label, sha in (("the comparison commit", comparison), ("the head", head))
+               if sha not in text]
+    if missing:
+        raise Refused(f"the review record {path} does not name " + " or ".join(missing) + " by its full SHA", again)
+    return (f"{head} is a commit of {tree} after the comparison commit, and the record names both by full SHA")
+
+
+def cmd_pass_review(folder: str, args) -> list[str]:
+    number, head, path = args.number, args.head, os.path.abspath(args.record)
+    ticket = require_implementing(load(folder), number, "pass review")
+    no_review(ticket)
+    again = (f"fix the evidence, then run: {COMMAND} pass review {number} --head <full SHA> --record "
+             f"{shlex.quote(path)}")
+    checked = review_check(ticket["worktree"], ticket["comparison"], head, path, again)
+    record = {"kind": "attested", "head": head, "record": stored_path(folder, path), "checked": checked}
+
+    def update(state: dict) -> None:
+        ticket = require_implementing(state, number, "pass review")
+        no_review(ticket)
+        ticket["review"] = {"time": utc_now(), **record}
+
+    state = change(folder, "pass review", {"ticket": number, **record}, update)
+    return [f"Passed phase 5 review of #{number}: the full review covers {head}; {checked}."] + view_lines(
+        folder, state)
+
+
+def cmd_ticket_stop(folder: str, args) -> list[str]:
+    number, reason = args.number, args.reason.strip()
+    if not reason or "\n" in reason or "\r" in reason:
+        raise Refused("the reason needs text on one line",
+                      f"run: {COMMAND} ticket stop {number} --reason <text on one line>")
+
+    def update(state: dict) -> None:
+        require_records(state, "ticket stop", PHASES)
+        ticket = find_ticket(state, number)
+        if ticket["state"] not in (PLANNED, IMPLEMENTING):
+            raise Refused(f"ticket #{number} is {ticket['state']}; ticket stop needs a {PLANNED} ticket or a ticket "
+                          "in progress", f"run: {COMMAND} status")
+        ticket["state"] = STOPPED
+        ticket["stop"] = {"time": utc_now(), "reason": reason}
+
+    state = change(folder, "ticket stop", {"ticket": number, "reason": reason}, update)
+    return [f"Stopped ticket #{number}: {reason}"] + view_lines(folder, state)
+
+
+def stop_lines(state: dict) -> list[str]:
+    return [f"Stopped ticket #{ticket['number']} at {ticket['stop']['time']}: {ticket['stop']['reason']}"
+            for ticket in state["tickets"] if ticket["state"] == STOPPED]
+
+
+def require_reviewed(state: dict, number: int) -> dict:
+    """Return the ticket; refuse unless it is in progress and has its phase 5 record."""
+    ticket = require_implementing(state, number, "ticket permit")
+    if not ticket.get("review"):
+        raise Refused(f"ticket permit needs the phase 5 review record of #{number}",
+                      f"after the full review, run: {COMMAND} pass review {number} --head <reviewed head SHA> "
+                      "--record <review record file>")
+    return ticket
+
+
+def names_ticket(body: str, number: int, repository: str) -> bool:
+    """Return whether a PR body names the ticket as #N, or as owner/name#N of the repository of the PR.
+
+    An accept rule of exact forms: the reference starts the body or follows a space or an opening parenthesis, and
+    no letter, digit, or underscore follows it. So a reference to another repository, a fragment of a URL, and a
+    character reference such as &#10; do not name the ticket.
+    """
+    own = re.escape(repository)
+    return re.search(rf"(?<![^\s(])(?:(?i:{own}))?#{number}(?!\w)", body) is not None
+
+
+def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
+    """Return the head of PR pr and the merge methods that the repository allows; refuse a merge gate that fails.
+
+    The read fails closed: a fact that the script cannot read refuses.
+    """
+    number, review = ticket["number"], ticket["review"]
+    again = f"run: {COMMAND} ticket permit {number} --pr {pr}"
+    repository = read_github(PULL, "-F", f"number={pr}")
+    try:
+        pull = repository["pullRequest"]
+        if pull is None:
+            raise Refused(f"PR #{pr} does not exist in {repository['nameWithOwner']}",
+                          f"open the PR of #{number}, then {again}")
+        head = pull["headRefOid"]
+        if not isinstance(head, str) or not SHA.fullmatch(head):
+            raise TypeError(f"the head {head!r} of PR #{pr}")
+        if pull["state"] != "OPEN":
+            raise Refused(f"PR #{pr} is {pull['state'].lower()}; a merge permit needs an open PR",
+                          f"run: {COMMAND} status")
+        if not names_ticket(pull["body"] or "", number, repository["nameWithOwner"]):
+            raise Refused(f"the body of PR #{pr} does not name the ticket #{number}",
+                          f"add Closes #{number} to the PR body, then {again}")
+        last = pull["commits"]["nodes"]
+        if not last or last[-1]["commit"]["oid"] != head:
+            raise Refused(f"the last commit of PR #{pr} is not its head {head}, so the head changed during the read",
+                          again)
+        state, names = rollup_checks(last[-1]["commit"]["statusCheckRollup"])
+        if state not in (None, "SUCCESS"):
+            raise Refused(checks_text(head, state, names),
+                          (WAIT_TEXT if state in PENDING_STATES else FIX_TEXT) + f". Then {again}")
+        comparison, reviewed = ticket["comparison"], review["head"]
+        if not any((node["commit"] or {}).get("oid") == head and comparison in (node["body"] or "")
+                   and reviewed in (node["body"] or "") for node in pull["reviews"]["nodes"]):
+            raise Refused(f"no review of PR #{pr} at the head {head} names the comparison commit {comparison} and "
+                          f"the reviewed head {reviewed} by full SHA",
+                          "post the phase 5 review record for this head, with both SHAs in full, as a review of "
+                          f"the PR, then {again}")
+        # Git compares without renames, so a renamed settings file counts as a change, as in the hook.
+        tree = ticket["worktree"]
+        if SETTINGS_FILE in changed_files(tree, phase_gate.default_ref(tree), head):
+            raise Refused(f"PR #{pr} changes the gate settings file {SETTINGS_FILE}", USER_MERGE)
+        methods = [flag for key, flag in MERGE_METHODS if repository[key] is True]
+    except (KeyError, TypeError, AttributeError) as error:
+        raise Refused(f"cannot decide: gh gave an answer without the field {error}", again) from None
+    except phase_gate.CannotDecide as error:
+        raise Refused(f"cannot decide: {error}", again) from None
+    return head, methods
+
+
+def cmd_ticket_permit(folder: str, args) -> list[str]:
+    number, pr = args.number, args.pr
+    head, methods = permit_check(require_reviewed(load(folder), number), pr)
+    command = f"gh pr merge {pr} --match-head-commit {head}"
+    merge = (f"{command} {methods[0]}" if len(methods) == 1 else
+             f"{command}, with the merge method that the repository requires ({' or '.join(methods) or 'none'})")
+    record = {"ticket": number, "pr": pr, "head": head, "command": merge}
+
+    def update(state: dict) -> None:
+        require_reviewed(state, number)
+        state.setdefault("permits", []).append({"time": utc_now(), **record})
+
+    state = change(folder, "ticket permit", record, update)
+    return [f"PASS: merge permit for PR #{pr} at {head} (ticket #{number}).",
+            f"Merge in a call of its own: {merge}"] + view_lines(folder, state)
+
+
 def cmd_finish(folder: str, args) -> list[str]:
+    require_records(load(folder), "finish", PHASES)
+    numbers = [ticket["number"] for ticket in load(folder)["tickets"]]
+    try:
+        facts = github_facts(numbers) if numbers else {}
+    except phase_gate.CannotDecide as error:
+        raise Refused(f"finish cannot decide, because GitHub cannot be read: {error}",
+                      f"fix the GitHub CLI, then run: {COMMAND} finish") from None
+
     def update(state: dict) -> None:
         require_records(state, "finish", PHASES)
+        left = [f"#{ticket['number']}" for ticket in state["tickets"] if ticket["state"] != STOPPED
+                and not (ticket["number"] in facts and done(facts[ticket["number"]]))]
+        if left:
+            raise Refused("finish needs each ticket done or stopped; open with no merged PR: " + ", ".join(left),
+                          f"merge each of them, or record why it stops: {COMMAND} ticket stop <N> --reason <text>; "
+                          f"then run: {COMMAND} finish")
         state["finished"] = utc_now()
 
     state = change(folder, "finish", {}, update)
-    return [f"Finished run {state['slug']}."] + view_lines(folder, state)
+    return [f"Finished run {state['slug']}."] + stop_lines(state) + view_lines(folder, state)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1251,10 +1593,21 @@ def parser() -> argparse.ArgumentParser:
     phases.add_parser("spec", help="phase 2").add_argument(
         "--issue", type=int, required=True, metavar="N", help="the spec issue")
     phases.add_parser("tickets", help="phase 3: read the sub-issues of the spec")
+    review = phases.add_parser("review", help="phase 5: record the head that the full review of a ticket covers")
+    review.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
+    review.add_argument("--head", required=True, metavar="SHA", help="the full SHA of the head that the review covers")
+    review.add_argument("--record", required=True, metavar="FILE",
+                        help="the review record, which names the comparison commit and the head by full SHA")
     ticket = commands.add_parser("ticket", help="gate a ticket").add_subparsers(dest="action", required=True)
     start = ticket.add_parser("start", help="run the phase 4 gate and start a ticket")
     start.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
     start.add_argument("--worktree", metavar="PATH", help="the worktree that holds the code of the ticket")
+    permit = ticket.add_parser("permit", help="check the merge gates of a ticket and its PR, and store a permit")
+    permit.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
+    permit.add_argument("--pr", type=int, required=True, metavar="PR", help="the number of the PR of the ticket")
+    stop = ticket.add_parser("stop", help="record that a ticket stops without a merge")
+    stop.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
+    stop.add_argument("--reason", required=True, metavar="TEXT", help="why the ticket stops, on one line")
     commands.add_parser("finish", help="close the run")
     commands.add_parser("rules", help="print parts of the phase rules, without a run").add_argument(
         "parts", nargs="*", metavar="PART", help="a part key or a phase number; without one, list the parts")
@@ -1285,7 +1638,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.command == "init" and not planning_folder.SLUG.fullmatch(args.slug):
         parser().error("a slug has lowercase letters, digits, and hyphens, at most 60 characters")
-    for name in ("issue", "number"):
+    for name in ("issue", "number", "pr"):
         if getattr(args, name, 1) is not None and getattr(args, name, 1) < 1:
             parser().error(f"the {name} number is positive")
     unknown = [part for part in getattr(args, "parts", []) if part_key(part) is None]
@@ -1317,8 +1670,12 @@ def run_command(top: str, args) -> list[str]:
             f"No open automode run in {os.path.join(top, planning_folder.SCRATCH)}.",
             f"Next: run: {COMMAND} init <slug>"]
     if args.command == "pass":
-        return {"grilling": cmd_pass_grilling, "spec": cmd_pass_spec,
-                "tickets": cmd_pass_tickets}[args.phase](require_run(top), args)
+        return {"grilling": cmd_pass_grilling, "spec": cmd_pass_spec, "tickets": cmd_pass_tickets,
+                "review": cmd_pass_review}[args.phase](require_run(top), args)
+    if args.command == "ticket" and args.action == "stop":
+        return cmd_ticket_stop(require_run(top), args)
+    if args.command == "ticket" and args.action == "permit":
+        return cmd_ticket_permit(require_run(top), args)
     if args.command == "ticket":
         return cmd_ticket_start(top, require_run(top), args)
     return cmd_finish(require_run(top), args)

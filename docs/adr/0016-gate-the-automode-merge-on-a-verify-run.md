@@ -228,7 +228,8 @@ Decisions:
   run before the merge.
 - The later slices (the merge-permit gate, and the gates for `git commit`,
   `gh pr create`, and `gh issue close`) add their keys to the same file,
-  and each starts in observe mode.
+  and each starts in observe mode. Read
+  [The merge-permit gate](#the-merge-permit-gate).
 
 ## A line when the skill loads
 
@@ -325,3 +326,28 @@ merge.
   call that reads, such as `gh issue view`, or a loop word. So no command
   of the call can send a merge word that the shell builds from
   `merge-base`, as `curl` can with the token of `gh auth token`.
+
+## The merge-permit gate
+
+The user decided on 2026-12-04 that a merge in an automode run needs a
+merge permit of the step script ([#851](https://github.com/aeghnnsw/cc-toolkit/issues/851)): `ticket permit <N> --pr <PR>`
+checks the gates of the merge and stores a permit for the PR and its head
+([ADR 0015](0015-keep-the-automode-run-state-in-a-step-script.md#phase-5-the-merge-permit-and-stopped-tickets)).
+
+- The gate settings file has the key `permit`. A missing key means observe
+  mode (decision 5), as for `verify`.
+- After the check of the default branch, the settings file rule, and the
+  checks of the head, the hook looks for a permit with the PR number and
+  the head of the merge in the run state. Off passes; observe stores an
+  observation and lets the merge through; enforce blocks a merge without a
+  permit. The verify gate comes after it.
+- A permit of the right head for another PR, and a permit of the PR for
+  another head, do not count. A merge without a PR number needs a permit
+  for its head. The merge names its PR as `N` or `#N`, or names no PR; for
+  another form, such as a branch, no permit counts, because the hook cannot
+  tell the PR.
+- A permit counts only while its ticket is in progress and after its phase
+  5 record. A `ticket stop` or a new `ticket start` thus ends the permits of
+  the ticket.
+- `status` lists the permits, and its gates part gives the mode of both
+  gates.

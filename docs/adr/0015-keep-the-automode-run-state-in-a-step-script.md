@@ -13,6 +13,11 @@
 > skill copies for one phase rules file, which each view of the script prints,
 > and matt-automode serves a GitHub tracker only. Read
 > [Rules of each phase](#rules-of-each-phase).
+>
+> **Superseded in part (2026-12-04, issue #851).** Phase 5 has an attested
+> record, the merge needs a merge permit of the script on each host, and a
+> ticket can stop without a merge. Read
+> [Phase 5, the merge permit, and stopped tickets](#phase-5-the-merge-permit-and-stopped-tickets).
 
 matt-automode held its phase order, its gates, and its position only as text
 in three skill copies. In 35 recorded failures, runs started coding before
@@ -47,7 +52,10 @@ Decisions:
 3. **Checked and attested facts are different records.** A checked fact
    comes from a script. An attested fact is the agent's statement with a
    pointer to its evidence. An attested fact passes a judgment phase: the
-   script checks only the structure of its evidence.
+   script checks only the structure of its evidence. (Superseded in part on
+   2026-12-04 by #851: an attested fact also records the reviewed head of
+   phase 5 and the stop of a ticket. Read
+   [Phase 5, the merge permit, and stopped tickets](#phase-5-the-merge-permit-and-stopped-tickets).)
 4. **`status` computes the next action.** It prints each phase record, each
    ticket, the paths of the records, one `Current:` line, and one `Next:`
    line with the command to run. The lead script prints fixed step text;
@@ -182,3 +190,67 @@ words, so its end, with the retrospective and the finish rules, was lost.
 - The skill copies keep what the mode delegates, how to load the other
   skills, the GitHub-only rule, and the commands `init`, `status`, and
   `rules`.
+
+## Phase 5, the merge permit, and stopped tickets
+
+The user decided on 2026-12-04, through an approval relay, that the script
+gates phases 5 and 6 on each host ([#851](https://github.com/aeghnnsw/cc-toolkit/issues/851)). The automode hook runs in
+Claude Code only (ADR 0016), so in Codex a run had no gate after
+`ticket start`, and no check of the PR checks before a merge.
+
+1. **A command of the script gives the merge permit.** `ticket permit <N>
+   --pr <PR>` checks the gates of the merge of one ticket and prints
+   `gh pr merge <PR> --match-head-commit <full SHA>` with the merge method
+   of the repository. It runs no merge, so the hooks see the merge, and
+   decision 6 holds. It is the same command in Claude Code, Codex, and
+   Antigravity.
+2. **Phase 5 has an attested record.** `pass review <N> --head <SHA>
+   --record <file>` records the head that the full review covers and the
+   review record file. The script checks only the structure: the head is a
+   full SHA of a commit after the comparison commit, not the comparison
+   commit itself, and the file names the
+   comparison commit and the head by full SHA. A second `pass review` for
+   the ticket is refused. Attested facts now serve phase 5, not only phases
+   1 to 3.
+3. **The permit reads its facts on GitHub.** It is refused unless the
+   ticket has its `ticket start` record and its phase 5 record, the PR is
+   open and its body names the ticket, the last commit of the PR is the
+   head, the check rollup of the head passed or the head has no check, a
+   review of the PR at that head names the comparison commit and the
+   reviewed head by full SHA. In the work tree of the ticket, the head must
+   not change the gate settings file since its merge base with the default
+   branch; Git compares without renames, as in the hook, so a renamed
+   settings file counts as a change. The script stores each permit: the
+   time, ticket, PR, head, and merge command, and the `Next:` line gives that
+   command.
+4. **A ticket can stop without a merge.** `ticket stop <N> --reason <text>`
+   records the stop of a planned ticket or a ticket in progress, as an
+   attested fact. `finish` is refused while a ticket of the run is open, has
+   no merged PR, and has no stop record. `ticket start` on a stopped ticket
+   starts it again, with a new comparison commit, and removes the stop and
+   the phase 5 record. `status` and `finish` list each stopped ticket with
+   its reason. A ticket whose blocker stopped needs its own stop record.
+
+Considered options: the automode hook in Codex (it needs the owner model of
+#672, a live Codex test, and a second T3 merge tool name, and Codex has no
+event when a skill loads); the check of the PR checks in core-hooks;
+required status checks on `master`; and a script that runs the merge, which
+neither hook would see. The second and third can come later beside the
+permit.
+
+Consequences:
+
+- In Codex and Antigravity, the permit is a gate only when the agent runs
+  it, as `ticket start` is. A direct `gh pr merge` in Codex gets no check.
+- A Codex session that loads the skill and never runs `init` meets no gate,
+  and nothing tells it so. Codex 0.173 has no event when a skill loads.
+- `finish` reads GitHub, so without `gh` it cannot decide and refuses. A
+  stricter `finish` keeps more runs open; a run that never runs `finish` is
+  not affected.
+- The permit reads the files of the head in the local work tree, so the
+  head must be there. Like the hook, it compares the head with the default
+  branch, not with the base of the PR.
+- The permit accepts the ticket as `#N`, or as `owner/name#N` of the
+  repository of the PR, at the start of the body or after a space or an
+  opening parenthesis. A reference to another repository or a fragment of
+  a URL does not name the ticket.
