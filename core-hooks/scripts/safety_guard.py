@@ -224,10 +224,10 @@ VARIABLE_LISTING_MENTION_RE = re.compile(
     r"|(?:^|[\n;&|(`])[ \t]*(?:export|declare|typeset|set)[ \t]*(?:$|[\n;&|)`])"
 )
 # Whole-command forms whose quoted heredoc body is data (#445), or a Python
-# program (#671). The hidden command check also reads such a body as data
-# when safe lines follow the form (#731). The first line uses a strict
-# grammar, so the shell ends it in top-level state and reads each word as
-# one argument: words of plain characters, `'...'` strings, and `"..."`
+# program (#671). The checks also read such a body as data when safe lines
+# follow the form (#731, #878). The first line uses a strict grammar, so the
+# shell ends it in top-level state and reads each word as one argument:
+# words of plain characters, `'...'` strings, and `"..."`
 # strings without expansions other than `$NAME`; redirections with their
 # targets; `&&`; `;`; and one heredoc operator. A line outside this grammar
 # is not an allowed form.
@@ -293,11 +293,14 @@ GIT_SEGMENT_SUBCOMMANDS = {"add", "diff", "log", "show", "status"}
 # after the form.
 DataForm = namedtuple("DataForm", "lines kind rest")
 # Programs that may run on the lines after an allowed form, so that the
-# hidden command check still reads its body as data (#731). None of them
-# runs a program that its words name, or code from a file that the form can
-# write, such as a `gh` alias or a `git` hook. Python and `sed` can run a
-# shell command from their own program text, which the guard does not read,
-# as for the Python form (#671).
+# checks still read its body as data (#731). A later quoted heredoc of one
+# of them other than `sed` is data too (#878). Other than `sed`, none of
+# them runs a program that its words name, or code from a file that the form
+# can write, such as a `gh` alias or a `git` hook. `sed` and Python can run
+# a shell command from their program text, from their input, or from a file
+# that a form wrote, as GNU `sed e` does, and the guard reads neither
+# program (#671). So after a `sed` or Python line, only the hidden command
+# check reads the bodies as data (#878).
 LATER_LINE_PROGRAMS = {
     "[", "cat", "cd", "echo", "false", "grep", "head", "ls", "mkdir",
     "printf", "sed", "tail", "test", "true", "wc",
@@ -1383,21 +1386,6 @@ def _is_shared_segment(segment, before_form):
     return _git_subcommand(words) in GIT_SEGMENT_SUBCOMMANDS
 
 
-def _command_without_form_body(command):
-    """Return `command` without its body when it is one allowed form (#445).
-
-    A quoted heredoc body runs no substitution, but the guard reads its
-    backticks as commands. When the whole command is one form whose program
-    runs no shell substitution of its input (see `_data_form`), return the
-    command without the body lines. Otherwise return None, and the caller
-    scans the whole command.
-    """
-    form = _data_form(command)
-    if form is None or any(line.strip(" \t") for line in form.rest):
-        return None
-    return "\n".join(form.lines + form.rest)
-
-
 def _data_form(command):
     """Return the DataForm that starts `command`, or None (#445, #671).
 
@@ -1433,19 +1421,10 @@ def _data_form(command):
         # A later command can run a file that `cat` or Python writes.
         return None
 
-    end = next(
-        (index for index in range(1, len(lines)) if lines[index] == delimiter),
-        None,
-    )
+    end = _data_body_end(lines, 1, delimiter)
     if end is None:
         return None
     body = lines[1:end]
-    if any(
-        line.lstrip().startswith(delimiter) or DATA_BODY_CONTROL_RE.search(line)
-        for line in body
-    ):
-        # Bash 3.2 and ksh end a heredoc at a line such as `EOF)`.
-        return None
     after = end + 1
     if kind == "substitution":
         # Bash 3.2 reads `"$(cat <<'EOF'` to the first `)` of the body and
@@ -1461,47 +1440,111 @@ def _data_form(command):
     return DataForm([lines[0]] + lines[end:after], kind, lines[after:])
 
 
-def _hidden_check_text(command):
-    """Return the text that the hidden command check reads: `command`
-    without the body of its allowed form when only safe lines follow the
-    form, else `command` unchanged (#731).
+def _data_body_end(lines, start, delimiter):
+    """Return the index of the line that ends the quoted heredoc body that
+    starts at `lines[start]`, or None.
 
-    The form is a heredoc form of `_data_form`, not a `"$(cat <<'EOF'`
-    form: in a substitution, bash 3.2 reads a quote of the body and can go
-    on past the closing line. Each later line is blank, or fits the grammar
-    of `DATA_FORM_TOKEN_RE` with no heredoc operator, and each of its
-    programs is in `LATER_LINE_PROGRAMS` or is Python. So no later command
-    reads the body as shell code, and the check fails closed on any other
-    line, such as `bash f.sh`, `./f.sh`, `find -exec`, or a second form.
+    The body ends at a line equal to `delimiter`. A body line that starts
+    with the delimiter or holds a control character fails, because bash 3.2
+    and ksh end a heredoc at a line such as `EOF)`.
+    """
+    end = next(
+        (index for index in range(start, len(lines)) if lines[index] == delimiter),
+        None,
+    )
+    if end is None or any(
+        line.lstrip().startswith(delimiter) or DATA_BODY_CONTROL_RE.search(line)
+        for line in lines[start:end]
+    ):
+        return None
+    return end
+
+
+def _command_without_data_bodies(command, after_code):
+    """Return `command` without each quoted heredoc body that is data, or
+    None when the guard must read the whole command (#445, #731, #878).
+
+    The command starts with an allowed form (`_data_form`). A
+    `"$(cat <<'EOF'` form must end the command: in a substitution, bash 3.2
+    reads a quote of the body and can go on past the closing line. After a
+    heredoc form, `_later_line_delimiter` checks each later line that is not
+    blank, and passes a `sed` or Python line only when `after_code` is true.
+    A later line can start one quoted heredoc, whose body ends as a form
+    body ends. So no later command reads a body as shell code, and the guard
+    reads the whole command after any other line, such as `bash f.sh`,
+    `./f.sh`, `find -exec`, or a `git commit -e` heredoc.
     """
     form = _data_form(command)
-    if form is None or form.kind != "heredoc":
-        return command
-    for line in form.rest:
+    if form is None:
+        return None
+    lines = list(form.lines)
+    rest = form.rest
+    index = 0
+    while index < len(rest):
+        line = rest[index]
+        lines.append(line)
+        index += 1
         if not line.strip(" \t"):
             continue
-        segments = _data_form_segments(line)
-        if segments is None or not all(
-            _is_later_line_program(_segment_words(segment)[0])
-            and all(kind in ("word", "redirection") for kind, _, _ in segment)
-            for segment in segments
-        ):
-            return command
-    return "\n".join(form.lines + form.rest)
+        delimiter = (
+            _later_line_delimiter(line, after_code) if form.kind == "heredoc" else None
+        )
+        if delimiter is None:
+            return None
+        if delimiter:
+            end = _data_body_end(rest, index, delimiter)
+            if end is None:
+                return None
+            lines.append(rest[end])
+            index = end + 1
+    return "\n".join(lines)
 
 
-def _is_later_line_program(word):
-    return word in LATER_LINE_PROGRAMS or bool(PYTHON_PROGRAM_RE.fullmatch(word))
+def _later_line_delimiter(line, after_code):
+    """Return the delimiter of the quoted heredoc that a later line starts,
+    "" when it starts none, or None when the line can read a body as code.
+
+    The line fits the grammar of `DATA_FORM_TOKEN_RE`, and each of its
+    programs is in `LATER_LINE_PROGRAMS` or is Python, with words and
+    redirections only (#731). A `sed` or Python program passes only when
+    `after_code` is true, because it can run a file that a form wrote as
+    shell code. One segment of another program can hold a heredoc operator,
+    so that its body is data too (#878). A `sed`, Python, `git`, or `gh`
+    heredoc after a form fails: `sed` and Python can run their input, and a
+    form can write a file, such as `.git/config`, that makes `git` run it.
+    """
+    segments = _data_form_segments(line)
+    if segments is None:
+        return None
+    delimiters = []
+    for segment in segments:
+        program = _segment_words(segment)[0]
+        runs_code = program == "sed" or bool(PYTHON_PROGRAM_RE.fullmatch(program))
+        if runs_code and not after_code:
+            return None
+        if not runs_code and program not in LATER_LINE_PROGRAMS:
+            return None
+        for kind, _, delimiter in segment:
+            if kind == "heredoc" and not runs_code:
+                delimiters.append(delimiter)
+            elif kind not in ("word", "redirection"):
+                return None
+    if len(delimiters) > 1:
+        return None
+    return delimiters[0] if delimiters else ""
 
 
-def remove_data_heredoc_body(command):
-    """Return `command` without the quoted heredoc body of an allowed form.
+def remove_data_heredoc_bodies(command, after_code=False):
+    """Return `command` without each quoted heredoc body that is data; see
+    `_command_without_data_bodies`. The rm, environment, and hidden command
+    checks read the result (#878). The hidden command check also passes
+    `after_code` (#731).
 
     Any other command, and any command that the form check fails on, comes
     back unchanged, so the guard scans it in full.
     """
     try:
-        reduced = _command_without_form_body(command)
+        reduced = _command_without_data_bodies(command, after_code)
     except Exception:
         return command
     return command if reduced is None else reduced
@@ -3183,14 +3226,17 @@ def hidden_command_reason(command):
     expanded heredoc or here string, as in `bash <<< "$X"`. A command that
     does not split into words is unreadable. Each can run `rm` or print
     every variable, so the guard fails closed. A shell or `source` that
-    runs a named file stays allowed, as `./script.sh` does. A quoted heredoc
-    body that `_hidden_check_text` removes is data, also when a command
-    follows it (#731). This check runs after the rm and environment checks,
-    so that their reasons come first.
+    runs a named file stays allowed, as `./script.sh` does. A quoted
+    heredoc body that `remove_data_heredoc_bodies` removes is data, also
+    when a command, or a `sed` or Python line, follows it (#731, #878). This
+    check runs after the rm and environment checks, so that their reasons
+    come first.
     """
     try:
         return _hidden_reason(
-            _hidden_check_text(command), 0, HiddenInput(False, (PLACEHOLDER_RE,))
+            remove_data_heredoc_bodies(command, after_code=True),
+            0,
+            HiddenInput(False, (PLACEHOLDER_RE,)),
         )
     except Exception:
         return "shell command safety analysis failed"
@@ -3303,7 +3349,7 @@ def main():
 
         command = get_shell_command(input_data)
         if command:
-            command = remove_data_heredoc_body(command)
+            command = remove_data_heredoc_bodies(command)
 
         # Block dangerous rm commands while allowing explicit removals
         reason = dangerous_rm_reason(command) if command else None

@@ -75,6 +75,9 @@ ISSUE_479_CASES = (
 HIDDEN_CODE = "hidden code"
 HIDDEN_PROGRAM = "hidden program"
 UNREADABLE = "unreadable command"
+# Two quoted heredocs that write files; the second body holds `$#` in
+# backticks (#878).
+TWO_HEREDOCS = "cat > a <<'EOF'\n{}\nEOF\ncat > b <<'EOF'\nx = \"`$#`\"\nEOF"
 # Python text of #844 that a shell reads as a bare `set`.
 SET_UNION = "print(set([1]) | set([2]))"
 ISSUE_844_BODY = (
@@ -1350,10 +1353,53 @@ class SafetyGuardTests(unittest.TestCase):
             # A later line that the guard cannot read.
             ("cat <<'EOF'\na=\"`\"\nEOF\n$X -rf ~", UNREADABLE),
             ("cat <<'EOF'\na\nEOF\necho \"`", UNREADABLE),
+            # A later heredoc whose program can run its body or a file that a
+            # form wrote, or that the guard cannot end (#878).
+            (TWO_HEREDOCS.replace("> b", "> b.sh") + "\nbash b.sh", HIDDEN_PROGRAM),
+            ("cat > a <<'EOF'\n{}\nEOF\ncat <<'EOF' && bash a\n`$X`\nEOF", HIDDEN_PROGRAM),
+            ("cat > a <<'EOF'\n{}\nEOF\nbash <<'EOF'\n`$X`\nEOF", HIDDEN_PROGRAM),
+            ("cat > a <<'EOF'\n{}\nEOF\npython3 - <<'EOF'\n`$X`\nEOF", HIDDEN_PROGRAM),
+            ("cat > a <<'EOF'\n{}\nEOF\ncat > b <<EOF\n`$X`\nEOF", HIDDEN_PROGRAM),
+            ("cat > a <<'EOF'\n{}\nEOF\ncat > b <<'EOF'\n`$X`\nls", HIDDEN_PROGRAM),
+            ("cat > a <<'EOF'\n{}\nEOF\ncat > b <<'EOF'\nEOF)\n`$X`\nEOF", HIDDEN_PROGRAM),
+            ("cat > a <<'A'\n{}\nA\ncat <<'B' <<'C'\n`$X`\nB\nC", HIDDEN_PROGRAM),
+            (
+                "cat > a <<'EOF'\n{}\nEOF\ncat > b.sh <<'EOF'\n`rm -rf /tmp`\nEOF\nsh b.sh",
+                "temporary directory root",
+            ),
+            # Python and GNU `sed e` can run a file that a form wrote, or their
+            # input, as shell code, so the rm check reads the bodies, and a
+            # `sed` heredoc stays code (found by the review).
+            (
+                "cat > b.py <<'EOF'\nos.system(\"`rm -rf ~`\")\nEOF\npython3 b.py",
+                "home directory target",
+            ),
+            ("cat > b <<'EOF'\n`rm -rf ~`\nEOF\nsed e b", "home directory target"),
+            (
+                "cat > a <<'EOF'\n{}\nEOF\nsed e <<'EOF'\n`rm -rf ~`\nEOF",
+                "home directory target",
+            ),
+            ("cat > a <<'EOF'\n{}\nEOF\nsed e <<'EOF'\n`$X`\nEOF", HIDDEN_PROGRAM),
         )
         for command, reason in cases:
             with self.subTest(command=command):
                 self.assert_blocked(command, reason, tool_name="Bash")
+
+    # --- #878: a later quoted heredoc, and one rule for each check ---
+
+    def test_reads_a_later_heredoc_body_of_a_later_line_program_as_data(self):
+        commands = (
+            TWO_HEREDOCS,
+            TWO_HEREDOCS + "\npython3 b",
+            "cat > a <<'A'\n{}\nA\ncat > b <<'B'\nx = \"`$#`\"\nB",
+            # The rm and env checks remove the same bodies as the hidden
+            # program check.
+            "cat > b.json <<'EOF'\n`rm -rf /tmp`\nEOF\nwc -l b.json",
+            "cat > b.json <<'EOF'\n`env`\nEOF\nwc -l b.json",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
 
     # --- #844: a body in a data pipeline beside a shell command ---
 
