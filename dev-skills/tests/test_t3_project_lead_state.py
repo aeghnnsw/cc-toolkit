@@ -1472,6 +1472,50 @@ class LeadStateTests(unittest.TestCase):
                          f"worker {thread} with t3_thread_organize.")
         self.assertIn(f"[idle worker 1]({thread})", self.ok("dispatch"))
 
+    def reuse_waits(self, thread: str, earlier: str, waiting: str, numbers: str) -> None:
+        """Check that task start and task worker refuse `thread` while the items `waiting` wait on the user in it,
+        and that task start takes it after done of `numbers` (#868)."""
+        self.ok("task", "add", "c", "Task c")
+        self.ok("task", "add", "d", "Task d")
+        self.ok("task", "start", "d", WORKER.format("d"))
+        for command, name in (("start", "c"), ("worker", "d")):
+            self.refused("task", command, name, thread,
+                         reason=f"{thread} waits on the user for {waiting}; give {name} to an idle worker or a new "
+                                f"thread, or reuse the thread after done {numbers}")
+        # The refused task worker takes no thread, so the earlier task is not settled.
+        self.assertEqual(self.task(earlier)["state"], "verified")
+        self.ok("done", *numbers.split())
+        self.ok("task", "start", "c", thread)
+        self.assertEqual(self.task("c")["worker"], thread)
+
+    def test_a_worker_thread_is_not_reused_while_the_user_talks_with_it(self) -> None:
+        # task start gave a new task the thread of a talk task, and its brief replaced the user's talk (#868).
+        self.ok("init", "demo")
+        thread = WORKER.format("explain")
+        self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
+        self.ok("task", "start", "explain", thread)
+        self.ok("task", "verified", "explain", "--decisions", "0", "--no-pr")
+        self.reuse_waits(thread, "explain", "item 1", "1")
+
+    def test_a_worker_thread_is_not_reused_while_decisions_of_its_report_wait(self) -> None:
+        # task worker settled a verified task whose decisions still waited on the user in its thread (#868).
+        self.ok("init", "demo")
+        thread = WORKER.format("a")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", thread)
+        self.ok("task", "verified", "a", "--decisions", "2", "--no-pr")
+        self.reuse_waits(thread, "a", "item 1", "1")
+
+    def test_a_worker_thread_is_not_reused_while_an_answer_in_item_waits_in_it(self) -> None:
+        self.ok("init", "demo")
+        thread = WORKER.format("a")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", thread)
+        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("wait", "Delete the cache: rm -r /data/cache", "--answer-in", thread)
+        self.ok("wait", "Restart the server: launchctl kickstart gui/501/demo", "--answer-in", f"[a]({thread})")
+        self.reuse_waits(thread, "a", "items 1, 2", "1 2")
+
     def test_the_due_line_of_a_check_names_the_count_of_decisions(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
@@ -2566,10 +2610,12 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn(f"- {NO_WAKE}", words(self.ok("show")))
         self.ok("done", "1")
         self.assertNotIn(NO_WAKE, words(self.ok("show")), "a running task that does not wait")
-        # The report item of a verified task does not hold a new task on its thread: that turn end wakes you.
-        self.ok("task", "verified", "a", "--decisions", "1", "--no-pr")
+        # An item of an earlier task does not hold a new task on its thread: that turn end wakes you. The item comes
+        # after the reuse, because task start refuses a thread in which an item waits on the user (#868).
+        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", WORKER.format("a"))
+        self.ok("wait", "--task", "a", "--decisions", "1")
         self.assertNotIn(NO_WAKE, words(self.ok("show")), "an item of the earlier task on the thread of c")
 
     def test_the_no_wake_line_counts_only_a_planned_task_that_can_start(self) -> None:

@@ -70,7 +70,10 @@ worker, so it does not hold the close-out of its batch. A new thread, a link
 that no other task records in `task start` or `task worker`, closes the record
 once T3's start limit of 10 minutes passes without a failure. `task start`
 refuses a worker that a running, pr-open, or merged task uses, or a settled
-one.
+one. It also refuses a worker thread while an item waits on the user in it,
+such as a talk or decisions item of an earlier task or an `--answer-in` item,
+and names the items (issue #868): a new brief would replace the user's talk
+or answer there.
 
 `start` prints the fixed lead steps once in each thread (issue #603): without a
 lead state, on the owner's first start after `init` or `takeover`, and with
@@ -1247,9 +1250,14 @@ def waiting_items(state: dict, task: dict) -> list[dict]:
     --answer-in item in that thread. A pin belongs to the thread, which a later task can reuse (#602)."""
     names = {task["name"]} | {other["name"] for other in state["tasks"]
                               if task["worker"] and other["worker"] == task["worker"] and not other.get("cancelled")}
+    return thread_items(state, task["worker"], names)
+
+
+def thread_items(state: dict, worker: str | None, names: set[str]) -> list[dict]:
+    """Return the waiting items in the thread `worker`, other than a settle item: the items of the tasks `names`,
+    and each --answer-in item in the thread."""
     return [item for item in state["items"] if not item.get("settles")
-            and (item["task"] in names
-                 or (item.get("answer_in") and task["worker"] and item["link"] == task["worker"]))]
+            and (item["task"] in names or (item.get("answer_in") and worker and item["link"] == worker))]
 
 
 def worker_waits(state: dict, task: dict) -> bool:
@@ -1682,7 +1690,8 @@ def worker_flag(state: dict, worker: str) -> tuple[dict, int] | None:
 
 def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
     """Return why `task` cannot take `worker`, a thread that other tasks may record, or None (#602). A flagged
-    thread is never a worker again (#756)."""
+    thread is never a worker again (#756), and a thread in which an item waits on the user is no worker until done
+    of that item (#868)."""
     flagged = worker_flag(state, worker)
     if flagged is not None:
         return f"{worker} is a flagged worker of {flagged[0]['name']}; never reuse a flagged thread"
@@ -1697,6 +1706,11 @@ def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
     if item is not None:
         return (f"item {item['number']} gives the settle of {worker} to the user; never reuse a worker that "
                 "the user settles")
+    # A new brief replaces the user's talk or answer in the thread (#868).
+    waiting = thread_items(state, worker, {other["name"] for other in others if not other.get("cancelled")})
+    if waiting:
+        return (f"{worker} waits on the user for {waiting_numbers(waiting)}; give {task['name']} to an idle worker "
+                f"or a new thread, or reuse the thread after done {' '.join(str(item['number']) for item in waiting)}")
     return None
 
 
