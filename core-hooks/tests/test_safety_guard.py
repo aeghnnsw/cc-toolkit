@@ -113,8 +113,8 @@ ISSUE_844_ALLOWED = (
 # command changes the program that `cat` runs. `test_guard_harness.py`
 # runs them in bash and zsh. Each item: the command and the reason.
 ISSUE_844_SHELL_RUNS_BODY = (
-    # The guard can join a continued operator line to the next line, or
-    # end a body at a line that is the word apart from blanks.
+    # A loose reading joins a continued operator line to the next line, or
+    # ends a body at a line that is the word apart from blanks.
     ("bash <<'A' \\\n; cat <<'B'\nenv\nA\nB", ENV_REASON),
     ("bash <<'A' \\\n&& cat <<'B'\nenv\nA\nB", ENV_REASON),
     ("sh -s <<'A' \\\n; head <<'B'\nenv\nA\nB", ENV_REASON),
@@ -293,10 +293,31 @@ ISSUE_867_BLOCKED = (
     ("cat <<A $((1+\n2)); env\nA", ENV_REASON),
     ("cat <<A; ((1+\n2)); env\nA", ENV_REASON),
     ("cat <<A $'x\\'\ny'; env\nA", ENV_REASON),
-    # A line continuation after `$` or `<` joins the next line into an
-    # expansion or a here string.
+    # A line continuation joins the next line, as into an expansion, a here
+    # string, or an operator word, but not at the end of a comment.
     ("echo $\\\n{x:-<<EOF}\nenv\nEOF}", ENV_REASON),
     ("cat <\\\n<<EOF x\nenv\nEOF", ENV_REASON),
+    ("cat <<E\\\nOF\ncat <<'B'\nEOF\nenv\nB", ENV_REASON),
+    ("cat <<-\\\nA\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("cat <<'A' \\\n  >/dev/null\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("echo a # x\\\nenv", ENV_REASON),
+    ("echo hi # it's\nr\\\nm -rf ~", "home directory target"),
+    # Bash removes the tabs of a joined `<<-` body line, and zsh those of
+    # its first line only.
+    ("cat <<-A\n\t\\\n\tA\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("cat <<-A\n\\\n\tA\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    # The shell reads the operator word past `(`, a backtick, a `\r`, or a
+    # blank inside `${...}`.
+    ("cat <<$(echo A)\n$\ncat <<'B'\n$(echo A)\nenv\nB", ENV_REASON),
+    ("cat <<A$(x)\nA$\ncat <<'B'\nA$(x)\nenv\nB", ENV_REASON),
+    ("cat <<${x:-A B}\n${x:-A\ncat <<'C'\n${x:-A B}\nenv\nC", ENV_REASON),
+    ("cat <<EOF\r\nEOF\ncat <<'B'\nEOF\r\nenv\nB", ENV_REASON),
+    # zsh `=(...)` delays the bodies as `$(...)` does.
+    ("cat <<A =(echo\n); env\nA", ENV_REASON),
+    # Bash reads `$$` and then `'`, zsh reads `$` and then `$'...'`.
+    ("cat <<A $$'\\''\n'; env; cat <<'B'\nA\necho '\nB", ENV_REASON),
+    ("echo $$'\\'' #'; env\necho \\'", ENV_REASON),
+    ("echo $${x:- #}; env", ENV_REASON),
     # zsh runs the program that `=word` names.
     ("=bash <<'EOF'\nenv\nEOF", ENV_REASON),
     ("=env", ENV_REASON),

@@ -33,7 +33,9 @@ COMMAND_BOUNDARY_PUNCTUATION = ";&|()\n`"
 # `>`. The shells read a run of punctuation by longest match, so `;<` is `;`
 # then `<`, and `&&<<<` is `&&` then `<<<`, but `&>` is one operator (#867).
 # zsh reads `>&|`, `&>|`, `>>|`, `>>&`, `>>&|`, and `&>>|` as one
-# redirection; bash reads each of them as a syntax error.
+# redirection; bash reads each of them as a syntax error. The list leaves
+# out separators such as `;;` and `;&`: the split joins adjacent separator
+# pieces into one token.
 JOINED_OPERATORS = sorted(
     {
         "&&", "||", "|&", "<<<", "<<", ">>", "<>", "&>", "&>>", ">&", "<&",
@@ -159,6 +161,9 @@ PROCESS_WRAPPERS = {
 # GNU `xargs -i{}`, `-e<eof>`, and `-l<lines>`.
 ATTACHED_VALUE_LETTERS = {"parallel": "i", "xargs": "eil"}
 MAX_NESTED_SHELL_DEPTH = 8
+# The most lines with a `#` and a line continuation that the guard reads;
+# see `_continued_lines` (#867).
+MAX_COMMENT_CONTINUATIONS = 64
 # `<<WORD`, `<<-WORD`, and the quoted or escaped delimiter forms. The word
 # can mix quoted and plain parts, as in `<<'E'OF` (#479). It stops at
 # whitespace and at shell punctuation that cannot be part of a delimiter, so a
@@ -175,17 +180,20 @@ HeredocOperator = namedtuple("HeredocOperator", "quoted tabs")
 # The mark of a heredoc operator that the guard cannot place: (no delimiter
 # words, no flag, an empty span). The split of the text stops at its line,
 # and the rest of the text stays code (#867).
-UNREADABLE_OPERATOR = ([], None, (0, 0))
+UNREADABLE_OPERATOR = ((), None, (0, 0))
 # `${...}` and `$[...]`: bash and zsh read a `<<` inside them as part of the
 # expansion, and a `#` inside them starts no comment (#867).
 EXPANSION_OPENERS = ("${", "$[")
 # A `<<` that is not part of `<<<`.
 HEREDOC_MARK_RE = re.compile(r"(?<!<)<<(?!<)")
-# A line that ends in `$`, `<`, or `(` and a line continuation (#867).
-JOINING_CONTINUATION_RE = re.compile(r"[$<(]\\$")
 # The quotes in which a `"` and a `$` are plain characters. In `$'...'`, a
 # backslash escapes the next character, as in `$'it\'s'`.
 SINGLE_QUOTES = ("'", "$'")
+# `$$` before one of these characters: bash reads the process ID `$$` and
+# then the character, and zsh reads `$` and then `$'`, `${`, `$[`, or `$(`,
+# so the guard cannot read the text after it (#867).
+AMBIGUOUS_AFTER_PID = ("'", "{", "[", "(")
+AMBIGUOUS_PID_RE = re.compile(r"\$\$['{\[(]")
 HEREDOC_WORD_PART_RE = re.compile(r"'([^']*)'|\"([^\"]*)\"|\\(.)|([^'\"\\]+)")
 ANSI_C_STRING_RE = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
 # `<<< WORD`: a here string, whose word a shell reads as code (#479).
@@ -508,31 +516,56 @@ def _without_redirections(segment):
 
 
 def _remove_line_continuations(command):
-    result = []
-    quote = None
-    index = 0
-    while index < len(command):
-        character = command[index]
-        if (
-            character == "\\"
-            and quote != "'"
-            and index + 1 < len(command)
-        ):
-            escaped = command[index + 1]
-            if escaped == "\n":
-                index += 2
-                continue
-            result.extend((character, escaped))
-            index += 2
-            continue
-        if character in {"'", '"'}:
-            if quote is None:
-                quote = character
-            elif quote == character:
-                quote = None
-        result.append(character)
-        index += 1
-    return "".join(result)
+    """Remove each line continuation of `command`: a backslash before a
+    newline, outside a comment (see `_joins_next_line`). A comment ends at
+    its newline, also after a backslash, so the next line stays a command
+    line (#867)."""
+    lines = _continued_lines(command)
+    joined = lines[0]
+    for previous, line in zip(lines, lines[1:]):
+        if _joins_next_line(joined, previous):
+            joined = joined[:-1] + line
+        else:
+            joined += "\n" + line
+    return joined
+
+
+def _continued_lines(command):
+    """Return the lines of `command`. Raise ValueError when more than
+    MAX_COMMENT_CONTINUATIONS lines hold a `#` and end in a line
+    continuation, because each of them needs a scan of the text before it
+    (#867); the guard then blocks the command."""
+    lines = command.split("\n")
+    if sum(
+        "#" in line and _ends_in_backslash(line) for line in lines
+    ) > MAX_COMMENT_CONTINUATIONS:
+        raise ValueError("too many continued lines with a `#`")
+    return lines
+
+
+def _ends_in_backslash(line):
+    """Report whether `line` ends in an odd number of backslashes."""
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
+def _joins_next_line(code, line):
+    """Report whether the backslash at the end of `code` joins the next
+    line, as the shell joins it (#867). `code` holds the code lines so far
+    with their line continuations removed, and `line` is its last line as
+    the text has it.
+
+    The shell joins the lines unless the backslash is in a comment. A
+    comment that holds it starts on `line`, because a comment that starts
+    on an earlier line ends at the newline of that line, so only a `line`
+    with a `#` needs a scan of `code`. In single quotes the shell keeps the
+    backslash and the newline. The guard joins them there too, which only
+    removes the two characters from a string.
+    """
+    if not _ends_in_backslash(line):
+        return False
+    if "#" not in line:
+        return True
+    return _strip_shell_comments(code).endswith("\\")
 
 
 def _substitution_parts(command, index, quote):
@@ -565,7 +598,9 @@ def _strip_shell_comments(command):
     `$(...)` or backtick substitution is part of the same word (#479). The
     text of a substitution loses its own comments. A `#` inside `${...}` or
     `$[...]` starts no comment, as in `${x:- #}`, and a backslash escapes a
-    `'` in `$'...'` (#867).
+    `'` in `$'...'` (#867). The text from a `$$` before a character of
+    AMBIGUOUS_AFTER_PID keeps its comments, because bash and zsh read it in
+    other ways.
     """
     result = []
     quote = None
@@ -577,6 +612,14 @@ def _strip_shell_comments(command):
             result.append(character)
             if index + 1 < len(command):
                 result.append(command[index + 1])
+            can_start_comment = False
+            index += 2
+            continue
+        if quote not in SINGLE_QUOTES and command.startswith("$$", index):
+            if command[index + 2:index + 3] in AMBIGUOUS_AFTER_PID:
+                result.append(command[index:])
+                break
+            result.append("$$")
             can_start_comment = False
             index += 2
             continue
@@ -647,9 +690,13 @@ def _heredoc_operators(line, state):
     The guard cannot always tell where the shell reads a body (#867). Then
     the line gets an UNREADABLE_OPERATOR: for a `<<` inside `${...}` or
     `$[...]`, for such an expansion that is still open at the end of the
-    line, and for a quote, substitution, or `((` that opens after the last
-    operator and is still open at the end of the line, because the shell
-    reads the bodies only after it closes.
+    line, for an operator word that the shell reads past the end that the
+    guard finds (see `_whole_heredoc_word`), for a `$$` before a character
+    of AMBIGUOUS_AFTER_PID, and when the open quotes and
+    substitutions at the end of the line differ from those at the last
+    operator. A quote or a substitution that opens after the operator and
+    is still open delays the bodies until it closes, and one that closes
+    after the operator leaves the shells free to differ.
     """
     stack = list(state or ())
     operators = []
@@ -690,9 +737,14 @@ def _heredoc_operators(line, state):
                 stack.append('"')
             index += 1
             continue
+        if line.startswith("$$", index):
+            if line[index + 2:index + 3] in AMBIGUOUS_AFTER_PID:
+                return operators + [UNREADABLE_OPERATOR], tuple(stack) or None
+            index += 2
+            continue
         if line.startswith(EXPANSION_OPENERS, index):
-            end = _expansion_end(line, index)
-            if end is None or HEREDOC_MARK_RE.search(line, index, end):
+            end = _readable_expansion_end(line, index)
+            if end is None:
                 return operators + [UNREADABLE_OPERATOR], tuple(stack) or None
             index = end
             continue
@@ -747,6 +799,8 @@ def _heredoc_operators(line, state):
             if match is None or line[match.end():match.end() + 1] in (")", "]"):
                 index += 2
                 continue
+            if not _whole_heredoc_word(line, match):
+                return operators + [UNREADABLE_OPERATOR], tuple(stack) or None
             nested = any(item in ("$(", "`") for item in stack)
             operators.append(
                 (_heredoc_delimiter_words(match), nested, match.span())
@@ -767,7 +821,8 @@ def _expansion_end(text, index):
     Bash ends `${` at the first `}` outside a nested expansion, and zsh at
     the `}` that matches it when the braces inside are counted. The end here
     is the one of zsh, the later one. Both shells count the brackets of
-    `$[...]`. Quotes and command substitutions inside are skipped.
+    `$[...]`. Quotes and command substitutions inside are skipped. A `$$`
+    before a character of AMBIGUOUS_AFTER_PID also gives None.
     """
     stack = []
     while index < len(text):
@@ -789,6 +844,11 @@ def _expansion_end(text, index):
             else:
                 stack.append('"')
             index += 1
+            continue
+        if text.startswith("$$", index):
+            if text[index + 2:index + 3] in AMBIGUOUS_AFTER_PID:
+                return None
+            index += 2
             continue
         if text.startswith(EXPANSION_OPENERS, index):
             stack.append("}" if text[index + 1] == "{" else "]")
@@ -819,6 +879,46 @@ def _expansion_end(text, index):
     return None
 
 
+def _readable_expansion_end(line, index):
+    """Return the index after the `${...}` or `$[...]` that starts at
+    `line[index]`, or None when the guard cannot read it: it does not close
+    in `line`, or it holds a `<<`, which bash and zsh read in other ways
+    (#867)."""
+    end = _expansion_end(line, index)
+    if end is None or HEREDOC_MARK_RE.search(line, index, end):
+        return None
+    return end
+
+
+def _whole_heredoc_word(line, match):
+    """Report whether the HEREDOC_OPERATOR_RE `match` holds the whole word
+    of the operator, as the shell reads it (#867).
+
+    The word of the pattern stops at a `(`, a backtick, a quote that does
+    not close, or a `\\r`, and it stops at a blank inside `${...}`. The word
+    of the shell goes on there, as in `<<$(echo A)` or `<<${x:-A B}`, so its
+    body ends at another line than the guard would find.
+    """
+    following = line[match.end():match.end() + 1]
+    if following not in ("", " ", "\t") and following not in "<>|&;":
+        return False
+    word = match.group("word")
+    return all(
+        _expansion_end(word, index) is not None
+        for index in range(len(word))
+        if word.startswith(EXPANSION_OPENERS, index)
+    )
+
+
+def _opens_unclosed_part(line, index, quote):
+    """Report whether a `$(`, `$((`, `<(`, `>(`, zsh `=(`, or backtick part
+    starts at `line[index]` and does not close in `line` (#867)."""
+    if quote is None and line.startswith("=(", index):
+        return _find_substitution_end(line, index + 2) is None
+    parts = _substitution_parts(line, index, quote)
+    return parts is not None and not parts[2]
+
+
 def _heredoc_delimiter_candidates(line, quote):
     """Return the delimiter words of each heredoc that one command line
     opens, in the order the shell reads their bodies.
@@ -835,8 +935,15 @@ def _heredoc_delimiter_candidates(line, quote):
     a heredoc operator in a here string (`<<<`), in a comment, inside an
     arithmetic expansion (`$((1 << 3))`), inside double quotes, or where the
     delimiter it would name closes one. `_heredoc_operators` also finds an
-    operator in `"$(...)"`. The line gets an UNREADABLE_OPERATOR in the
-    cases that `_heredoc_operators` names (#867).
+    operator in `"$(...)"`.
+
+    The line gets an UNREADABLE_OPERATOR (#867) for a `<<` inside `${...}`
+    or `$[...]`, for such an expansion that is still open at the end of the
+    line, for an operator word that the shell reads past the end that the
+    guard finds, for a `$$` before a character of AMBIGUOUS_AFTER_PID, and
+    for a quote, a substitution, or a `((` that opens after
+    an operator and is still open at the end of the line, because the shell
+    reads the bodies only after it closes.
     """
     delimiters = []
     arithmetic_depth = 0
@@ -858,16 +965,19 @@ def _heredoc_delimiter_candidates(line, quote):
             quote = None if quote == '"' else '"'
             index += 1
             continue
+        if line.startswith("$$", index):
+            if line[index + 2:index + 3] in AMBIGUOUS_AFTER_PID:
+                return delimiters + [UNREADABLE_OPERATOR], quote
+            index += 2
+            continue
         if line.startswith(EXPANSION_OPENERS, index):
-            end = _expansion_end(line, index)
-            if end is None or HEREDOC_MARK_RE.search(line, index, end):
+            end = _readable_expansion_end(line, index)
+            if end is None:
                 return delimiters + [UNREADABLE_OPERATOR], quote
             index = end
             continue
-        if delimiters:
-            parts = _substitution_parts(line, index, quote)
-            if parts is not None and not parts[2]:
-                return delimiters + [UNREADABLE_OPERATOR], quote
+        if delimiters and _opens_unclosed_part(line, index, quote):
+            return delimiters + [UNREADABLE_OPERATOR], quote
         if quote is not None:
             index += 1
             continue
@@ -900,6 +1010,8 @@ def _heredoc_delimiter_candidates(line, quote):
             if match is None or line[match.end():match.end() + 1] in (")", "]"):
                 index += 2
                 continue
+            if not _whole_heredoc_word(line, match):
+                return delimiters + [UNREADABLE_OPERATOR], quote
             delimiters.append((
                 _heredoc_delimiter_words(match),
                 _heredoc_operator(match.group()),
@@ -978,77 +1090,100 @@ def _heredoc_body_end(lines, start, words, operator):
     `operator` is a HeredocOperator. The line must be the delimiter exactly,
     after the leading tabs for `<<-`. When the word has no quote or
     backslash, a line that ends in an odd number of backslashes joins the
-    next line, and the joined line must be the delimiter. When the candidate
-    words of `words` end the body at different lines, as for `<<$'A'`, the
-    shells can differ, so the result is None.
+    next line, and the joined line must be the delimiter. Bash removes the
+    leading tabs of the joined line, and zsh those of its first line only.
+    When the shells or the candidate words of `words` end the body at
+    different lines, as for `<<$'A'`, the result is None.
     """
-    ends = set()
-    for word in words:
-        line = ""
-        end = None
-        for index in range(start, len(lines)):
-            line += lines[index]
-            if not operator.quoted and (len(line) - len(line.rstrip("\\"))) % 2:
-                line = line[:-1]
-                continue
-            if (line.lstrip("\t") if operator.tabs else line) == word:
-                end = index
-                break
-            line = ""
-        ends.add(end)
+    ends = {
+        _body_end_line(lines, start, word, operator, first_line_tabs)
+        for word in words
+        for first_line_tabs in (False, True)
+    }
     return ends.pop() if len(ends) == 1 else None
 
 
-def _read_heredoc_lines(command, scan, body_end=None):
+def _body_end_line(lines, start, word, operator, first_line_tabs):
+    """Return the index of the first line from `lines[start]` that is
+    `word`, as `_heredoc_body_end` describes, or None. For `<<-`, remove
+    the leading tabs of the first line of each joined line when
+    `first_line_tabs` is true (zsh), else of the joined line (bash)."""
+    line = ""
+    first = True
+    for index in range(start, len(lines)):
+        part = lines[index]
+        if operator.tabs and first_line_tabs and first:
+            part = part.lstrip("\t")
+        line += part
+        first = False
+        if not operator.quoted and (len(line) - len(line.rstrip("\\"))) % 2:
+            line = line[:-1]
+            continue
+        if operator.tabs and not first_line_tabs:
+            line = line.lstrip("\t")
+        if line == word:
+            return index
+        line = ""
+        first = True
+    return None
+
+
+def _read_heredoc_lines(command, scan, body_end):
     """Split `command` into its command lines and heredoc bodies.
 
-    `scan(line, state)` returns the operators of one line, each as (words
-    that can end its body, a flag, its span in the line), and the state for
-    the next line. It runs once for each line of `code`, in order. Return
-    (code, bodies), with each body as (text, flag). A body ends at the line
-    that `_heredoc_body_end` returns. With `body_end(lines, start, words,
-    flag)`, it ends at the index that `body_end` returns for the body that
-    starts at `lines[start]`, or never when it returns None.
+    `scan(line, state)` returns the operators of one command line, each as
+    (words that can end its body, a flag, its span in the line), and the
+    state for the next line. It runs once for each command line, in order.
+    A line that ends in a line continuation outside a comment is joined
+    with the next line first, as the shell joins them (#867).
+    `body_end(lines, start, words, flag)` returns the index of the line that
+    ends the body that starts at `lines[start]`, or None when it never ends.
+    Return (code, bodies), with each body as (text, flag, span): `span` is
+    the start and end of the operator and its word in `code`, or None when
+    the operator line was joined from several lines.
 
     The split fails closed (#479, #867). When the guard cannot place the
     bodies of a line (an UNREADABLE_OPERATOR), or a body never ends, the
     rest of `command` stays code, and no later operator opens a body, so a
-    body that the shell does not read cannot hide a command line. The same
-    holds after a line that ends in `$`, `<`, or `(` and a line
-    continuation, because the shell joins it with the next line into an
-    expansion or an operator that the guard sees in neither line, as in
-    `$\\` and `{x:-<<EOF}`. An operator line that ends in a line
-    continuation opens no body here, because the shell reads the body only
-    after the next line.
+    body that the shell does not read cannot hide a command line.
     """
-    lines = command.split("\n")
+    lines = _continued_lines(command)
     kept = []
     bodies = []
     state = None
+    # The code lines so far with their line continuations removed, and the
+    # place in the result where the next code line starts.
+    code = None
+    offset = 0
     index = 0
     while index < len(lines):
         line = lines[index]
-        index += 1
+        line_offset = offset
+        code = line if code is None else code + "\n" + line
         kept.append(line)
+        offset += len(line) + 1
+        index += 1
+        joined = False
+        while index < len(lines) and _joins_next_line(code, lines[index - 1]):
+            line = line[:-1] + lines[index]
+            code = code[:-1] + lines[index]
+            kept.append(lines[index])
+            offset += len(lines[index]) + 1
+            index += 1
+            joined = True
         operators, state = scan(line, state)
-        if any(not words for words, _, _ in operators) or (
-            JOINING_CONTINUATION_RE.search(line)
-        ):
+        if any(not words for words, _, _ in operators):
             kept.extend(lines[index:])
             return "\n".join(kept), bodies
-        if (len(line) - len(line.rstrip("\\"))) % 2:
-            operators = []
         for words, flag, (start, stop) in operators:
-            if body_end is not None:
-                end = body_end(lines, index, words, flag)
-            else:
-                end = _heredoc_body_end(
-                    lines, index, words, _heredoc_operator(line[start:stop])
-                )
+            end = body_end(lines, index, words, flag)
             if end is None:
                 kept.extend(lines[index:])
                 return "\n".join(kept), bodies
-            bodies.append(("\n".join(lines[index:end]), flag))
+            span = None if joined else (
+                line_offset + start, line_offset + stop
+            )
+            bodies.append(("\n".join(lines[index:end]), flag, span))
             index = end + 1
     return "\n".join(kept), bodies
 
@@ -1074,10 +1209,14 @@ def split_heredoc_bodies(command, body_end=None):
 
     Return (code, bodies). `code` is `command` without the body lines, as
     `strip_heredoc_bodies` returns it. Each body is (text, operator), with a
-    HeredocOperator. `body_end` can replace the rule that ends a body; see
-    `_read_heredoc_lines`. A body that never ends stays code.
+    HeredocOperator. `body_end` can replace `_heredoc_body_end`, the rule
+    that ends a body; see `_read_heredoc_lines`. A body that never ends
+    stays code.
     """
-    return _read_heredoc_lines(command, _heredoc_delimiter_candidates, body_end)
+    code, bodies = _read_heredoc_lines(
+        command, _heredoc_delimiter_candidates, body_end or _heredoc_body_end
+    )
+    return code, [(text, operator) for text, operator, _ in bodies]
 
 
 def _placed_heredoc_bodies(command, scan):
@@ -1087,35 +1226,29 @@ def _placed_heredoc_bodies(command, scan):
     Return (code, bodies), with each body as (text, flag, span): `span` is
     the start and end of its operator and word in `code`. `span` is None
     when bash and zsh can end the body at another line than the guard (see
-    `_ends_body_exactly`).
+    `_ends_body_exactly`), or when the operator line was joined.
     """
-    offset = 0
-    inexact = set()
 
     def placed_scan(line, state):
-        nonlocal offset
         operators, state = scan(line, state)
-        placed = [
-            (words, (flag, (offset + start, offset + end), line[start:end]),
-             (start, end))
+        return [
+            (words, [flag, line[start:end], True], (start, end))
             for words, flag, (start, end) in operators
-        ]
-        offset += len(line) + 1
-        return placed, state
+        ], state
 
-    def placed_end(lines, start, words, placed_flag):
-        _, span, operator = placed_flag
+    def placed_end(lines, start, words, placed):
+        operator = placed[1]
         end = _heredoc_body_end(lines, start, words, _heredoc_operator(operator))
         if end is not None and not _ends_body_exactly(
             operator, lines[start:end + 1]
         ):
-            inexact.add(span)
+            placed[2] = False
         return end
 
     code, bodies = _read_heredoc_lines(command, placed_scan, placed_end)
     return code, [
-        (text, flag, None if span in inexact else span)
-        for text, (flag, span, _) in bodies
+        (text, flag, span if exact else None)
+        for text, (flag, _, exact), span in bodies
     ]
 
 
@@ -2494,11 +2627,16 @@ def _hidden_reason(command, depth, context):
     """Return the hidden program, hidden code, or unreadable command reason
     of `command`, or None; see `hidden_command_reason` (#710).
 
-    `context` is a HiddenInput. Text that does not split into words, and
-    nesting deeper than MAX_NESTED_SHELL_DEPTH, block, so the check fails
-    closed.
+    `context` is a HiddenInput. Text that does not split into words, a
+    `$$` before a character of AMBIGUOUS_AFTER_PID outside heredoc bodies,
+    and nesting deeper than MAX_NESTED_SHELL_DEPTH, block, so the check
+    fails closed.
     """
     if depth > MAX_NESTED_SHELL_DEPTH:
+        return UNREADABLE_REASON
+    # Bash and zsh read `$$'`, `$${`, `$$[`, and `$$(` in other ways, and a
+    # reading can change where a comment, a quote, or a line ends (#867).
+    if AMBIGUOUS_PID_RE.search(strip_heredoc_bodies(command)):
         return UNREADABLE_REASON
     reason = _expanded_input_reason(command)
     if reason:
