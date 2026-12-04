@@ -28,13 +28,14 @@ Current decisions:
 - [Gate the project lead with a session-checked plugin hook](../adr/0007-gate-the-project-lead-with-a-session-checked-hook.md)
 - [Keep the lead state in the step script](../adr/0008-keep-project-lead-state-in-a-cli.md)
 - [Bind the lead state to its T3 thread, and find it in any worktree](../adr/0009-bind-the-lead-state-to-its-t3-thread.md)
-- [Use entry files and a version script for parallel pull requests](../adr/0010-use-entry-files-and-a-version-script.md)
+- [Use a version script for parallel pull requests](../adr/0010-use-entry-files-and-a-version-script.md) (its entry files are superseded by ADR 0017)
 - [Give the merge-lock holder suite priority with a marker](../adr/0011-give-the-merge-lock-holder-suite-priority-with-a-marker.md)
 - [Write GTD changes through a shipped write function](../adr/0012-write-gtd-changes-through-a-shipped-function.md)
 - [Accept a relayed yes only from a checked user message](../adr/0013-accept-a-relayed-yes-only-from-a-checked-user-message.md)
 - [Relay the user's answer to any decision](../adr/0014-relay-the-users-answer-to-any-decision.md)
 - [Keep the state of an automode run in a step script](../adr/0015-keep-the-automode-run-state-in-a-step-script.md)
 - [Gate the automode merge on a verify run, with gate modes](../adr/0016-gate-the-automode-merge-on-a-verify-run.md)
+- [Use the squash commit subjects as the changelog](../adr/0017-use-squash-commit-subjects-as-the-changelog.md)
 
 ## Host compatibility
 

@@ -74,9 +74,8 @@ Before you add agent-generated files, apply the
   [Skills for more than one host](CONTRIBUTING.md#skills-for-more-than-one-host).
 - Set the versions with the version script. After a rebase, run the checks
   that [Versions and rebases](CONTRIBUTING.md#versions-and-rebases) names.
-- Record a substantive change in `changelog.d/<N>.md`, in the
-  [entry format](CONTRIBUTING.md#changelog-entries). Only the
-  [release step](CONTRIBUTING.md#release-step) edits `CHANGELOG.md`.
+- Write the PR title in the [changelog form](CONTRIBUTING.md#changelog):
+  the squash commit subject is the changelog. Do not edit `CHANGELOG.md`.
 
 ## Automation
 

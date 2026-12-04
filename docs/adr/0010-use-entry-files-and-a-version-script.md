@@ -1,5 +1,10 @@
 # Use entry files and a version script for parallel pull requests
 
+> **Superseded in part (2026-12-03, issue #799).** The squash commit
+> subjects are the changelog. Decisions 1 and 2, the bullet text of
+> decision 3, and the changelog entries of decision 4 and of the
+> consequences no longer apply. Read [ADR 0017](0017-use-squash-commit-subjects-as-the-changelog.md).
+
 > **Superseded in part (2026-12-03, issue #773).** The phase rules of
 > matt-automode, not its host copies, state the rule of decision 4 for
 > matt-automode. Read
@@ -41,7 +46,8 @@ Decisions:
    `CHANGELOG.md` nor an entry file at the merge base, so a bullet that the
    release step moves is not new. A new bullet in `CHANGELOG.md` fails. The
    validator does not check prose above the first `## ` heading of
-   `CHANGELOG.md`.
+   `CHANGELOG.md`. (Superseded on 2026-12-03 by #799: a pull request adds
+   no entry file, and the validator checks no bullet. Read [ADR 0017](0017-use-squash-commit-subjects-as-the-changelog.md).)
 2. **Release step.** `scripts/release_changelog.py` moves the bullets of
    each entry file into `## [Unreleased]` of `CHANGELOG.md`, under the same
    headings, and deletes the files. The file that the newest commit added
@@ -51,7 +57,9 @@ Decisions:
    pull request never runs it. The validator fails a branch that deletes an
    entry file of the merge base and changes another file, or that drops a
    bullet of a deleted entry file. The release changes only files that no
-   feature pull request edits, so it causes no conflict.
+   feature pull request edits, so it causes no conflict. (Superseded on
+   2026-12-03 by #799: the release step and `changelog.d/` are removed.
+   Read [ADR 0017](0017-use-squash-commit-subjects-as-the-changelog.md).)
 3. **Version script.** `scripts/next_versions.py --base origin/master`
    finds the plugins and skills that the branch changes with the validator's
    rules for affected hosts and changed skills. It sets each of their
@@ -65,7 +73,9 @@ Decisions:
    compares with the tip and not with the merge base, so a run before a
    rebase also takes a version above `master`. Most changes in this
    repository raise the minor number; the script cannot tell a fix from a
-   feature, so the author passes `--part patch`.
+   feature, so the author passes `--part patch`. (Superseded in part on
+   2026-12-03 by #799: the script reads and writes no bullet, so only an
+   affected path gives a host an increase. Read [ADR 0017](0017-use-squash-commit-subjects-as-the-changelog.md).)
 4. **Checks after a rebase.** When the resolution of a rebase changes no
    file other than versions and changelog entries, only the package
    validator runs locally, and CI runs the suites on the new head. A suite
@@ -75,6 +85,9 @@ Decisions:
    matt-automode, one file for the three hosts, state it in place of the
    host copies. Read
    [ADR 0015](0015-keep-the-automode-run-state-in-a-step-script.md#rules-of-each-phase).)
+   (Superseded in part on 2026-12-03 by #799: this repository has no
+   changelog entries, so the rule covers a resolution that changes only
+   versions.)
 
 Rejected alternatives:
 
@@ -102,3 +115,6 @@ Consequences:
   first lines name `changelog.d/`.
 - The validator fails each new or edited bullet in `CHANGELOG.md`, also the
   correction of an older bullet.
+- (Superseded on 2026-12-03 by #799: the consequences for entry files,
+  the release step, and bullets in `CHANGELOG.md` no longer apply. Read
+  [ADR 0017](0017-use-squash-commit-subjects-as-the-changelog.md).)

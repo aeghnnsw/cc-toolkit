@@ -29,13 +29,11 @@ cc-toolkit/
 ├── AGENTS.md                         # Symlink to CLAUDE.md
 ├── CONTRIBUTING.md                   # Repository boundaries and verification
 ├── GLOSSARY.md                       # Glossary of agreed domain terms
-├── CHANGELOG.md                      # Plugin and repository changes
-├── changelog.d/                      # Entry files of merged changes that wait for the release step
+├── CHANGELOG.md                      # Frozen record of the changes up to 2026-12-03
 ├── package-validation.json           # Package and release validation rules
 ├── scripts/validate_packages.py      # Package and release validator
 ├── scripts/next_versions.py          # Version script: next free versions above master
-├── scripts/release_changelog.py      # Release step: entry files into CHANGELOG.md
-├── tests/                            # Root tests: validator, release scripts, skill links, model pins, placeholders, agent fields
+├── tests/                            # Root tests: validator, version script, skill links, model pins, placeholders, agent fields
 ├── docs/
 │   ├── adr/                          # Accepted architecture decisions
 │   ├── agents/                       # Issue tracker, triage, domain, and retrospective conventions

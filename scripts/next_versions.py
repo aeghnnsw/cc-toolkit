@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Set the next free versions above the target branch for each plugin that the branch changes.
 
-For each affected host, and each host that a new plugin bullet of the branch names, the script sets the manifest
-version, and the version of each changed skill that has one, to the next version above the target branch tip. A version that is already above the tip stays. Then it writes
-the versions into the plugin bullets of the branch's changelog entry files. A second run changes nothing.
+For each affected host, the script sets the manifest version, and the version of each changed skill that has one, to
+the next version above the target branch tip. A version that is already above the tip stays, so a second run changes
+nothing.
 """
 import argparse
 from pathlib import Path
@@ -43,40 +43,6 @@ def set_skill_version(path, text, old, new):
     return header + ''.join(lines[end:])
 
 
-def host_text(versions):
-    """Write [(host, version)] in the entry form: 'Claude Code and Codex 1.2.0, Antigravity 1.0.1'."""
-    groups = []
-    for host, value in versions:
-        if groups and groups[-1][1] == value:
-            groups[-1][0].append(packages.HOST_LABELS[host])
-        else:
-            groups.append(([packages.HOST_LABELS[host]], value))
-    names = [labels[0] if len(labels) == 1 else ' and '.join(labels) if len(labels) == 2
-             else ', '.join(labels[:-1]) + ', and ' + labels[-1] for labels, _ in groups]
-    return ', '.join(f'{name} {value}' for name, (_, value) in zip(names, groups))
-
-
-def branch_bullets(root, changes):
-    """Return {entry file: (its text, the lines that it had at the merge base)} for the branch's entry files."""
-    folder = packages.ENTRY_FOLDER + '/'
-    return {path: (packages.read_text(root, path),
-                   set(packages.read_text(root, path, changes.base).splitlines())
-                   if path in changes.base_files else set())
-            for path in sorted(changes.current) if path.startswith(folder)}
-
-
-def named_hosts(entries):
-    """Map each plugin that a new bullet of the branch names to the hosts that the bullet names."""
-    named = {}
-    for text, earlier in entries.values():
-        for line in text.splitlines():
-            match = packages.CHANGELOG_BULLET.fullmatch(line)
-            if match and match['plugin'] and line not in earlier:
-                hosts = packages.changelog_hosts(match['hosts']) or []
-                named.setdefault(match['plugin'], set()).update(host for host, _ in hosts)
-    return named
-
-
 def plan(root, base_ref, part):
     """Return ({path: new text}, [report line]) without writing a file."""
     now = packages.load_packages(root)
@@ -88,17 +54,13 @@ def plan(root, base_ref, part):
     tip_files = set(packages.git(root, 'ls-tree', '-r', '--name-only', '-z', tip).decode().split('\0'))
     previous = packages.load_packages(root, changes.base)
     latest = packages.load_packages(root, tip)
-    entries = branch_bullets(root, changes)
-    # A host that a bullet of the branch names also keeps its increase, for example after a change only to
-    # tests, so that the bullet stays true after a rebase.
-    named = named_hosts(entries)
-    writes, report, skills = {}, [], {}
+    writes, report, skills = {}, [], set()
     for key, package in sorted(now.items()):
         old = previous.get(key)
         if old is None:
             continue  # A new registration needs no increase.
         affected = packages.package_changes(package, old, now, previous, rules, changes)
-        if not affected and package.host not in named.get(package.name, ()):
+        if not affected:
             continue
         floor = newest(old.manifest['version'], latest[key].manifest['version'] if key in latest else None)
         value = package.manifest['version']
@@ -125,27 +87,8 @@ def plan(root, base_ref, part):
             if packages.version(value, path) <= packages.version(floor):
                 new = raised(floor, part)
                 writes[path] = set_skill_version(path, packages.read_text(root, path), value, new)
-                skills[path] = (name, new)
+                skills.add(path)
                 report.append(f'{package.name} skill {name}: {value} -> {new} in {path}')
-    risen = packages.risen_hosts(now, previous)
-    for path, (text, earlier) in entries.items():
-        lines = text.splitlines(keepends=True)
-        for index, line in enumerate(lines):
-            body = line.rstrip('\r\n')
-            match = packages.CHANGELOG_BULLET.fullmatch(body)
-            if not match or match['plugin'] not in risen or body in earlier:
-                continue  # A bullet that the file had at the merge base belongs to an earlier change.
-            hosts = [(host, now[match['plugin'], host].manifest['version'])
-                     for host in packages.HOSTS if host in risen[match['plugin']]]
-            new = body[:match.start('hosts')] + host_text(hosts) + body[match.end('hosts'):]
-            for name, value in skills.values():
-                # Any version of the skill: the bullet can hold the version of either side of a conflict.
-                new = re.sub(rf'(?<![\w-]){re.escape(name)} \d+\.\d+\.\d+(?!\.?\d)', f'{name} {value}', new)
-            if new != body:
-                lines[index] = new + line[len(body):]
-                report.append(f'{path}:{index + 1}: {match["plugin"]} ({match["hosts"]}) -> ({host_text(hosts)})')
-        if ''.join(lines) != text:
-            writes[path] = ''.join(lines)
     return writes, report
 
 
