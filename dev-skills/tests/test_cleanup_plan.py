@@ -13,7 +13,8 @@ window. Cases 42 and 43 check that planning_folder.py lists the planning
 location and the lead folders for the plan. Cases 44-47 check the
 branch.<name> config sections that `git branch -D` leaves when it cannot
 write the config. Cases 49-56 check the dated planning folders that hold a
-matt-automode run state (#792). The checks named R1-1 to R1-14 are the
+matt-automode run state (#792), and cases 57-61 check the planning folders
+with an issue number that hold one (#846). The checks named R1-1 to R1-14 are the
 regression cases of the standalone cleanup design in issue #819, with the
 --ended option. Of these, R1-7 is case 17, R1-8 is cases 19, 29, 30, and
 43, R1-9 is cases 32-35, and R1-13 is tests/test_host_copies.py of the
@@ -1222,6 +1223,81 @@ class RunStateFolderCases(PlanTestCase):
             with self.subTest(entry=entry.name):
                 self.assertEqual(self.line("folder", entry), (
                     "KEEP", "no issue key: 20261201 is a date, and it is not a folder"))
+
+
+@NEEDS_LSOF_AND_GIT
+class IssueRunStateCases(PlanTestCase):
+    """Cases 57-61: the matt-automode run state in a planning folder with an issue number (#846).
+
+    A run names its folder with the issue number once the issue exists, so the
+    folder of a merged run that has not finished belongs to an issue closed as
+    completed. The session runs in the main checkout. Its folders of issues
+    closed as completed hold an open run, a finished run, a run state that
+    cannot be read, and a finished value in another form. Its folders of open
+    issues hold an open run and a finished run. The merged worktree waiting
+    holds the folder of an issue closed as completed with an open run. A folder
+    with no run state is cases 1, 12, 14, and 50: the issue state decides it.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        cls.waiting = repo.worktree("waiting")
+        repo.squash_merge("waiting", 770)
+        cls.waiting_run = run_state(repo.folder(cls.waiting, "900-waiting"), None)
+        cls.open_run = run_state(repo.folder(repo.path, "901-open-run"), None)
+        cls.finished = run_state(repo.folder(repo.path, "902-finished-run"), FINISHED)
+        elsewhere = run_state(repo.folder(repo.tmp, "20261201-elsewhere"), None)
+        cls.unreadable = {"not JSON": repo.folder(repo.path, "903-broken-run"),
+                          "a link": repo.folder(repo.path, "904-linked-state"),
+                          "a folder": repo.folder(repo.path, "905-state-folder")}
+        (cls.unreadable["not JSON"] / "automode.json").write_text('{"schema": 1, "finished": ')
+        (cls.unreadable["a link"] / "automode.json").symlink_to(elsewhere / "automode.json")
+        (cls.unreadable["a folder"] / "automode.json").mkdir()
+        cls.not_a_time = {value: run_state(repo.folder(repo.path, f"{906 + index}-not-a-time"), value)
+                          for index, value in enumerate(("yesterday", 1764792272, ""))}
+        for number in (900, 901, 902, 903, 904, 905, 906, 907, 908):
+            repo.issue(number, "CLOSED", "COMPLETED")
+        cls.open_issue_run = run_state(repo.folder(repo.path, "910-open-issue-run"), None)
+        cls.open_issue_finished = run_state(repo.folder(repo.path, "911-open-issue-finished"),
+                                            FINISHED)
+        repo.issue(910, "OPEN")
+        repo.issue(911, "OPEN")
+        cls.plan = repo.plan()
+
+    def test_case_57_an_open_run_keeps_the_folder_of_a_completed_issue_and_a_finished_run_does_not(self):
+        self.assertEqual(self.line("folder", self.open_run), (
+            "KEEP", "the state of issue #901 does not decide it, because its matt-automode run is "
+                    "not finished"))
+        self.assertEqual(self.line("folder", self.finished),
+                         ("REMOVE", "issue #902 is closed as completed"))
+
+    def test_case_58_keeps_the_folder_of_a_completed_issue_whose_run_state_cannot_be_read(self):
+        for kind, folder in self.unreadable.items():
+            with self.subTest(automode_json=kind):
+                self.assert_kept("folder", folder, "does not decide it, because its matt-automode "
+                                 "run state cannot be read", str(folder / "automode.json"))
+
+    def test_case_59_keeps_the_folder_of_a_completed_issue_whose_finished_value_is_in_another_form(self):
+        for value, folder in self.not_a_time.items():
+            with self.subTest(finished=value):
+                self.assert_kept("folder", folder, "does not decide it, because the finished value "
+                                 "of its matt-automode run state is not a time in the form "
+                                 f"%Y-%m-%dT%H:%M:%SZ: {json.dumps(value)}")
+
+    def test_case_60_a_completed_issue_folder_with_an_open_run_keeps_its_merged_worktree(self):
+        self.assert_kept("folder", self.waiting_run, "issue #900", "run is not finished")
+        self.assert_kept_with_branches(self.waiting, "holds the kept planning folder",
+                                       str(self.waiting_run), "run is not finished")
+
+    def test_case_61_the_run_state_is_read_before_the_issue_state(self):
+        # A folder that its run keeps needs no issue state, so a tracker failure cannot hide the run.
+        self.assert_kept("folder", self.open_issue_run, "issue #910 does not decide it",
+                         "run is not finished")
+        self.assertEqual(self.line("folder", self.open_issue_finished),
+                         ("KEEP", "issue #911 is open"))
+        self.assertNotIn("910", self.issues_read())
+        self.assertIn("911", self.issues_read())
 
 
 @NEEDS_LSOF_AND_GIT
