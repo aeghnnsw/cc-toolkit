@@ -32,10 +32,10 @@ LINES = {
     'dev-skills/codex-skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/codex-skills/lean-tests/scripts/lt_mutate.py': 1250,
     'dev-skills/scripts/cleanup_plan.py': 873,
-    'dev-skills/scripts/matt_automode.py': 1831,
+    'dev-skills/scripts/matt_automode.py': 1815,
     'dev-skills/scripts/matt_automode_hook.py': 1473,
-    'dev-skills/scripts/t3_project_lead.py': 3561,
-    'dev-skills/scripts/t3_project_lead_hook.py': 1708,
+    'dev-skills/scripts/t3_project_lead.py': 3529,
+    'dev-skills/scripts/t3_project_lead_hook.py': 1702,
     'dev-skills/skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/skills/lean-tests/scripts/lt_mutate.py': 1250,
 }
