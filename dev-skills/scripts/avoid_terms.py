@@ -14,8 +14,11 @@ terms that the glossary term replaces.
 
 With --base, the added lines are the lines of the Markdown files (*.md) that
 the diff adds from the merge base of <ref> and HEAD to the working tree, so
-committed and uncommitted changes both count. Every line of an untracked
-Markdown file that Git does not ignore also counts.
+committed and uncommitted changes both count. A term on the added lines of a
+diff hunk counts only when the hunk adds the term: its added lines hold the
+term more times than its removed lines. So a term that a rewrap only moves to
+another line does not count. Every line of an untracked Markdown file that
+Git does not ignore also counts.
 
 Each named file counts with every line, whatever its extension, for example
 a draft of an issue under .scratch/ that no diff holds. A file path is
@@ -47,12 +50,13 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 GLOSSARY = "GLOSSARY.md"
 TERM = re.compile(r"\*\*([^*]+)\*\*")
 AVOID = re.compile(r"_Avoid_:(.*)")
-HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 CODE_SPAN = re.compile(r"(`+).*?\1")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 
@@ -104,7 +108,7 @@ def term_pattern(terms: dict[str, tuple[str, list[str]]]) -> re.Pattern:
 
 def find_hits(text: str, lines: set[int] | None, pattern: re.Pattern,
               terms: dict[str, tuple[str, list[str]]]) -> list[tuple[int, str, str]]:
-    """Return (line, avoided term, glossary terms) for each hit in the given lines.
+    """Return (line, avoided term, glossary terms) for each occurrence in the given lines.
 
     With lines None, every line counts. The whole text is read so that the
     lines of a fenced code block are known.
@@ -126,39 +130,78 @@ def find_hits(text: str, lines: set[int] | None, pattern: re.Pattern,
             continue
         if lines is not None and number not in lines:
             continue
-        seen = set()
         for match in pattern.finditer(CODE_SPAN.sub(" ", line)):
             spelling, glossary = terms[" ".join(match.group(0).lower().split())]
-            if spelling not in seen:
-                seen.add(spelling)
-                hits.append((number, spelling, ", ".join(glossary)))
+            hits.append((number, spelling, ", ".join(glossary)))
     return hits
 
 
-def added_lines(root: Path, base: str, skip: set[str]) -> dict[str, set[int] | None]:
-    """Map each changed Markdown path to its added line numbers, or None for all."""
-    added: dict[str, set[int] | None] = {}
-    path, number, header = "", 0, False
+def added_lines(root: Path, base: str, skip: set[str]) -> dict[str, tuple[str, list] | None]:
+    """Map each changed Markdown path to its change, or None when every line counts.
+
+    A change is the path of the file at the merge base, or "" for a new file,
+    and the hunks: for each hunk, the removed line numbers of the old file and
+    the added line numbers of the new file.
+    """
+    added: dict[str, tuple[str, list] | None] = {}
+    path, old, removed_at, added_at, header = "", "", 0, 0, False
     diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U0",
                "--src-prefix=a/", "--dst-prefix=b/", base, "--", "*.md")
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
-            path, header = "", True
-        elif header and line.startswith("+++ "):
+            path, old, header = "", "", True
+        elif header and line[:4] in ("--- ", "+++ "):
             # Git ends the name with a tab when it has a space.
             name = line[4:].rstrip("\t")
-            path = name[2:] if name.startswith("b/") else ""
+            prefix = "a/" if line[0] == "-" else "b/"
+            name = name[2:] if name.startswith(prefix) else ""
+            if line[0] == "-":
+                old = name
+            else:
+                path = name
         elif line.startswith("@@"):
             hunk = HUNK.match(line)
-            number, header = (int(hunk.group(1)) if hunk else 0), False
-        elif not header and line.startswith("+") and path and path not in skip:
-            added.setdefault(path, set()).add(number)
-            number += 1
+            removed_at, added_at = (int(hunk.group(1)), int(hunk.group(2))) if hunk else (0, 0)
+            header = False
+            if path and path not in skip:
+                added.setdefault(path, (old, []))[1].append(([], []))
+        elif not header and line[:1] in ("-", "+") and path and path not in skip:
+            removed, new = added[path][1][-1]
+            if line[0] == "-":
+                removed.append(removed_at)
+                removed_at += 1
+            else:
+                new.append(added_at)
+                added_at += 1
     for name in git(root, "ls-files", "-z", "--others", "--exclude-standard",
                     "--", "*.md").split("\0"):
         if name and name not in skip:
             added[name] = None
     return added
+
+
+def hunk_hits(root: Path, base: str, change: tuple[str, list], text: str, pattern: re.Pattern,
+              terms: dict[str, tuple[str, list[str]]]) -> list[tuple[int, str, str]]:
+    """Return the hits of the added lines of each hunk, for the terms that the hunk adds.
+
+    A hunk adds a term when its added lines hold the term more times than its
+    removed lines. The removed lines are read from the old file at the merge
+    base, so its fenced code blocks are known.
+    """
+    old, hunks = change
+    new_hits = find_hits(text, {n for _, added in hunks for n in added}, pattern, terms)
+    removed_lines = {n for removed, _ in hunks for n in removed}
+    old_hits = []
+    if old and removed_lines:
+        old_text = git(root, "cat-file", "blob", f"{base}:{old}")
+        old_hits = find_hits(old_text, removed_lines, pattern, terms)
+    hits = []
+    for removed, added in hunks:
+        removed, added = set(removed), set(added)
+        gain = Counter(spelling for number, spelling, _ in new_hits if number in added)
+        gain.subtract(spelling for number, spelling, _ in old_hits if number in removed)
+        hits += [hit for hit in new_hits if hit[0] in added and gain[hit[1]] > 0]
+    return hits
 
 
 def file_id(path: Path) -> tuple[int, int] | None:
@@ -218,7 +261,8 @@ def main() -> None:
     if not terms:
         print(f"No tracked {GLOSSARY} with _Avoid_ terms; nothing was checked.")
         return
-    checked: dict[str, set[int] | None] = {}
+    checked: dict[str, tuple[str, list] | None] = {}
+    base = ""
     if args.base is not None:
         base = git(root, "merge-base", args.base, "HEAD").strip()
         checked = added_lines(root, base, skip)
@@ -233,15 +277,18 @@ def main() -> None:
             checked[name], texts[name] = None, text
     pattern = term_pattern(terms)
     hits = []
-    for name, lines in checked.items():
+    for name, change in checked.items():
         text = texts.get(name)
         if text is None:
             try:
                 text = (root / name).read_text(encoding="utf-8", errors="replace")
             except (FileNotFoundError, IsADirectoryError):
                 continue
-        hits += [(name, *hit) for hit in find_hits(text, lines, pattern, terms)]
-    for name, number, avoided, glossary in sorted(hits):
+        found = (find_hits(text, None, pattern, terms) if change is None
+                 else hunk_hits(root, base, change, text, pattern, terms))
+        hits += [(name, *hit) for hit in found]
+    # A line with a term more than once is listed once.
+    for name, number, avoided, glossary in sorted(set(hits)):
         print(f'{name}:{number}: "{avoided}" (glossary term: {glossary})')
     if hits:
         sys.exit(1)

@@ -303,7 +303,8 @@ class RunSuiteTests(GitRepoTestCase):
             *[f"  {line}" for line in denied[:3]],
             "A sandbox probably blocks the suite, so these failures may not come from the change.",
             "Run the same command again outside the sandbox (in Claude Code: the Bash tool "
-            "with dangerouslyDisableSandbox).",
+            "with dangerouslyDisableSandbox). Outside the sandbox, $TMPDIR names another folder: "
+            "send the output to an absolute path that the sandbox can read, not to $TMPDIR.",
             "Exit status: 1",
         ])
 
@@ -326,7 +327,9 @@ class RunSuiteTests(GitRepoTestCase):
                 self.assertEqual(blocked.stderr, (
                     "run_suite: a sandbox blocks ps (ps -o pid= -p 1 exited 1: no output), and the "
                     "dev-skills suite needs it, so no test ran. Run the same command again outside "
-                    "the sandbox (in Claude Code: the Bash tool with dangerouslyDisableSandbox).\n"))
+                    "the sandbox (in Claude Code: the Bash tool with dangerouslyDisableSandbox). "
+                    "Outside the sandbox, $TMPDIR names another folder: send the output to an "
+                    "absolute path that the sandbox can read, not to $TMPDIR.\n"))
                 self.assertEqual(self.log_lines(), [])
 
         other = self.run_suite("--", *write, "tests")
