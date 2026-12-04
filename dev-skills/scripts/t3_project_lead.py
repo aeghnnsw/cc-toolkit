@@ -251,8 +251,8 @@ from dev_skills_lib import gitx, jsonstate, mdparts
 
 # The step text is in this file of the plugin, one part for each step name and each name of BRIEF_PARTS. Only
 # print_step reads it, so that the hook can import this script when the file is missing.
-STEPS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references",
-                          "t3-project-lead-steps.md")
+HERE = os.path.dirname(os.path.abspath(__file__))
+STEPS_FILE = os.path.join(os.path.dirname(HERE), "references", "t3-project-lead-steps.md")
 STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
 # The part that a step prints after its own part: the brief of the discovery worker and the rule of the close-out
 # brief, which the lead copies exactly.
@@ -364,9 +364,8 @@ DECISION_LABEL = re.compile(r"D(\d+)(?:[\s:;,.)-]+|$)")
 RECOMMENDED = re.compile(r"\s*[*_]*recommended:[*_]*\s*", re.IGNORECASE)
 # An item number at the start of a waiting item's text, such as "Item 36: " (#783).
 ITEM_LABEL = re.compile(r"item\s+\d+\s*:", re.IGNORECASE)
-# What the check of a lead's final message reads past (#796): the opening fence of a code block, an HTML comment or
-# HTML element, which the user does not read as text, and the emphasis marks and bullet around a line of the list.
-CODE_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+# What the check of a lead's final message reads past (#796): an HTML comment or HTML element, which the user does
+# not read as text, and the emphasis marks and bullet around a line of the list.
 HIDDEN_HTML = re.compile(r"<!--.*?(?:-->|\Z)|<([A-Za-z][\w-]*)\b[^>]*>.*?</\1\s*>", re.DOTALL)
 LIST_MARKS = re.compile(r"[*_`]")
 BULLET = re.compile(r"^[-+]\s+")
@@ -2090,7 +2089,7 @@ def read_text_lines(message: str) -> list[str]:
     which a closing fence or the end of the message ends, and no HTML comment or HTML element."""
     lines, fence = [], None
     for line in message.splitlines():
-        opening = CODE_FENCE.match(line)
+        opening = mdparts.FENCE.match(line)
         if fence is None and opening:
             fence = opening.group(1)
         elif fence is not None:
@@ -2586,7 +2585,7 @@ def version_line() -> str:
     Each installed copy holds the manifests of all three hosts, and `start`
     stays a three-word command, so the line names every host and detects none.
     """
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = os.path.dirname(HERE)
     versions = []
     for host, folder in (("Claude Code", ".claude-plugin"), ("Codex", ".codex-plugin"),
                          ("Antigravity", ".antigravity-plugin")):
@@ -2612,9 +2611,8 @@ def steps_due(state: dict | None) -> bool:
 def with_relay_path(text: str) -> str:
     """Return the text with the absolute paths of approval_relay.py (#693) and matt_automode.py (#773), next to
     this script, for their marks."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    return (text.replace(RELAY_MARK, shlex.quote(os.path.join(here, "approval_relay.py")))
-            .replace(AUTOMODE_MARK, shlex.quote(os.path.join(here, "matt_automode.py"))))
+    return (text.replace(RELAY_MARK, shlex.quote(os.path.join(HERE, "approval_relay.py")))
+            .replace(AUTOMODE_MARK, shlex.quote(os.path.join(HERE, "matt_automode.py"))))
 
 
 def write_hook_stamp(folder: str) -> None:

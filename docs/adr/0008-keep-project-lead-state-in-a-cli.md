@@ -914,7 +914,9 @@ without asking each merged worktree and branch of a finished task, also of
 the batch's verified tasks; ask first only for an item with work that the
 default branch lacks, or that a running task or an unsettled T3 thread
 outside the batch uses. The rule keeps the brief's lines on questions and
-approvals (#607, #635).
+approvals (#607, #635). It names a comment with evidence on an existing issue
+next to the proposal issues, and asks for the yes to both in one message: the
+auto-mode classifier refuses an action that the rule does not name.
 
 This changes the #575 rule of
 [The worktrees of lead tasks](#the-worktrees-of-lead-tasks). The cleanup plan

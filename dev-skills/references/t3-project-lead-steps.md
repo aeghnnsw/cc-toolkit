@@ -4,8 +4,9 @@ These are the step texts of t3-project-lead, one copy for Claude Code, Codex,
 and Antigravity. The step script `scripts/t3_project_lead.py` prints them:
 each step command prints the part of its name. The `discover` step then
 prints the DISCOVERY_BRIEF part, the brief of the discovery worker, and the
-`closeout` step prints the CLOSEOUT_RULE part, the rule on questions and
-approvals of the close-out brief. The lead copies both parts exactly. Each
+`closeout` step prints the CLOSEOUT_RULE part, the rule on questions,
+approvals, and cleanup of the close-out brief. The lead copies both parts
+exactly. Each
 level 2 heading starts a part, and the script knows each one by its heading.
 The script replaces each `{relay}` with the path of
 `scripts/approval_relay.py` and each `{automode}` with the path of

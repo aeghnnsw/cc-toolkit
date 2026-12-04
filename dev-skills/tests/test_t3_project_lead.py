@@ -1211,14 +1211,15 @@ class StepFileTests(unittest.TestCase):
             with self.subTest(command=args):
                 result = self.run_copy(str(self.script), *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
-        # The hook and cleanup_plan.py import the script: an import opens no file in the references folder.
-        shutil.copytree(STEP_FILE.parent, self.step_file.parent)
+        # The hook gate imports the script and reads the lead threads; it opens no file in the references folder.
         probe = ("import sys\nopened = []\n"
                  "sys.addaudithook(lambda event, args: opened.append(str(args[0])) if event == 'open' else None)\n"
-                 "import t3_project_lead\n"
-                 "sys.stdout.write('\\n'.join(path for path in opened if path.startswith(sys.argv[1])))")
-        result = self.run_copy("-c", probe, str(self.step_file.parent), cwd=self.script.parent)
-        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                 "import t3_project_lead_hook\n"
+                 "print(*sorted(t3_project_lead_hook.lead_threads(sys.argv[2])))\n"
+                 "print(*(path for path in opened if path.startswith(sys.argv[1])))")
+        result = self.run_copy("-c", probe, str(self.step_file.parent), str(self.folder), cwd=self.script.parent)
+        self.assertEqual((result.returncode, result.stdout), (0, "thread-lead\n\n"), result.stderr)
+        shutil.copytree(STEP_FILE.parent, self.step_file.parent)
         self.assertEqual(self.run_copy(str(self.script), "discover").returncode, 0)
 
     def test_a_step_file_with_a_wrong_part_stops_each_step(self) -> None:

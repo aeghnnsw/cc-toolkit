@@ -9,8 +9,8 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 def read_parts(path: str, titles: dict[str, str], label: str) -> dict[str, str]:
     """Return the text of each part of the file by its key, without the empty lines at its ends.
 
-    `titles` maps each key to the heading of its part, and `label`, such as "the phase rules", names the file in
-    the messages. Raise ValueError when the file cannot be read, or when its level 2 headings are not each title
+    `titles` maps each key to the heading of its part, and `label`, a plural name such as "the phase rules", names
+    the file in the messages. Raise ValueError when the file cannot be read, or when its level 2 headings are not each title
     once. The text before the first heading is no part.
     """
     try:
