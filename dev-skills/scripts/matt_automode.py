@@ -29,15 +29,23 @@ T3CODE_THREAD_ID as the owner when the variable is set.
 
 - init makes or reuses the planning folder and starts a run. It refuses
   while the working tree has an open run.
-- status changes nothing. It prints each phase record with its evidence, the
-  spec and each ticket with their state, label, and merged PRs as GitHub
-  reports them at this call, the gates part, one Current: line, the steps of
-  the current position, and one Next: line with the command to run, which is
-  the last line. The value that GitHub reports wins over a stored value. When
-  gh fails, the Next: line says that the script cannot decide. The gates part
-  (#754) gives the mode of each gate, the session records of the Claude Code
-  hook, a Verify: line for HEAD, the verify runs, and each merge check of
-  matt_automode_hook.py.
+- status changes no run state. It prints each phase record with its
+  evidence, the spec and each ticket with their state, label, and merged PRs
+  as GitHub reports them at this call, the gates part, one Current: line,
+  the steps of the current position, and one Next: line with the command to
+  run, which is the last line. The value that GitHub reports wins over a
+  stored value. When gh fails, the Next: line says that the script cannot
+  decide. The gates part (#754) gives the mode of each gate, the session
+  records of the Claude Code hook, a Verify: line for HEAD, the verify runs,
+  and each merge check of matt_automode_hook.py.
+- The sandbox probes (#874) run at init and status: one write of a file in
+  the Git common folder, which the probe then removes, and one GitHub read
+  that times out after 10 s. A failure or a timeout counts as "cannot".
+  When a probe fails, the view prints one Sandbox: block before the rules.
+  It names each command of the current and later phases that writes Git or
+  uses the network, as the probe blocks it, with its phase and "each" for a
+  repeated command, from the table SANDBOX_COMMANDS beside the steps. When
+  the GitHub probe fails, status reads no other GitHub fact.
 - The steps (#766) are the fixed steps of the current position: phase 1, 2,
   or 3, phase 4 of a planned ticket, phases 4 to 6 of a ticket in
   implementation, or phases 7 and 8. Each says what to do, the skill to load,
@@ -311,6 +319,59 @@ STEPS = {
         "report the merged PR links.",
     ),
 }
+# The commands of each position that write Git or use the network (#874): the phase, what each needs, and the
+# command, with the values of STEPS in braces. A sandbox can block both, so each such command then needs a run
+# outside the sandbox. A test checks that each Git write and each network use of STEPS has an entry here.
+WRITES_GIT, USES_NETWORK = "writes Git", "uses the network"
+NEEDS_GIT, NEEDS_NETWORK, NEEDS_BOTH = (WRITES_GIT,), (USES_NETWORK,), (WRITES_GIT, USES_NETWORK)
+SANDBOX_COMMANDS = {
+    "grilling": (),
+    "spec": (
+        ("Phase 2", NEEDS_NETWORK, "gh issue create for the spec, and gh issue view to read it back"),
+        ("Phase 2", NEEDS_NETWORK, "{command} pass spec --issue <N>"),
+    ),
+    "tickets": (
+        ("Phase 3", NEEDS_NETWORK, "gh issue create for each ticket"),
+        ("Phase 3", NEEDS_NETWORK, "gh api for each ticket: its issue id, and its sub-issue link to the spec"),
+        ("Phase 3", NEEDS_GIT, "lean_tests.py pin --record, which writes its record in the Git common folder"),
+        ("Phase 3", NEEDS_NETWORK, "{command} pass tickets"),
+    ),
+    "start": (
+        ("Phase 4", NEEDS_BOTH, "each git fetch origin"),
+        ("Phase 4", NEEDS_GIT, "each git reset --keep <default>, after the merged PR of an earlier ticket of this work "
+                               "tree"),
+        ("Phase 4", NEEDS_NETWORK, "each {command} ticket start <N>"),
+        ("Phase 4", NEEDS_GIT, "each git reset --hard <ref> and git apply --3way <patch>, when the worktree or commits "
+                               "line of the gate fails"),
+        ("Phase 4", NEEDS_NETWORK, "each {command} status"),
+    ),
+    "work": (
+        ("Phase 4", NEEDS_GIT, "each run of {run_suite} -- <suite command>, whose suite lock is in the Git common "
+                               "folder"),
+        ("Phase 4", NEEDS_GIT, "each git commit, also git commit --amend"),
+        ("Phase 6", NEEDS_BOTH, "each git push of the branch, or git push --force-with-lease=<branch>:<head SHA on "
+                                "origin> origin HEAD:<branch>"),
+        ("Phase 6", NEEDS_GIT, "each git rebase <default>, when the PR must take a newer default branch before its "
+                               "merge"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr create"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr view <PR> --json headRefOid --jq .headRefOid"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr review <PR> --comment --body-file <file>"),
+        ("Phase 6", NEEDS_NETWORK, "each {command} status"),
+        ("Phase 6", NEEDS_NETWORK, "each {command} ticket permit <N> --pr <PR>"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr merge <PR> --match-head-commit <head SHA>"),
+    ),
+    "close": (
+        ("Phase 7", NEEDS_BOTH, "the skill dev-skills:repo-cleanup: its Git cleanup writes Git, and its issue steps "
+                                "use gh"),
+        ("Phase 7", NEEDS_NETWORK, "each gh issue close, for a ticket or the spec that the tracker did not close"),
+        ("Phase 7", NEEDS_NETWORK, "{open_closing} <PR>..."),
+        ("Phase 8", NEEDS_NETWORK, "gh pr comment with the retrospective record"),
+        ("Finish", NEEDS_NETWORK, "{command} finish"),
+    ),
+}
+POSITIONS = tuple(SANDBOX_COMMANDS)
+PROBE_SECONDS = 10
+PROBE = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner } }"
 
 LABELS = "labels(first: 100) { nodes { name } }"
 ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
@@ -754,15 +815,18 @@ def ticket_permits(state: dict, ticket: dict) -> list[dict]:
             and permit.get("time", "") >= review["time"] and permit.get("command")]
 
 
-def view_lines(folder: str, state: dict) -> list[str]:
+def view_lines(folder: str, state: dict, probe: bool = False) -> list[str]:
+    """Return the view of a run. With probe, as init and status call it, run the sandbox probes first."""
     owner = state.get("owner") or "none"
     lines = [f"Run: {state['slug']}   Folder: {folder}   Owner: {owner}   Now: {utc_now()}"]
+    blocked = sandbox_probes(folder) if probe else {}
     numbers = [ticket["number"] for ticket in state["tickets"]]
     spec = (state["phases"].get("spec") or {}).get("issue")
     if spec and spec not in numbers:
         numbers.append(spec)
-    facts, error = None, ""
-    if numbers:
+    # A read without a timeout can hang where the probe timed out.
+    facts, error = None, blocked.get(USES_NETWORK, "")
+    if numbers and not error:
         try:
             facts = github_facts(numbers)
         except phase_gate.CannotDecide as problem:
@@ -784,8 +848,86 @@ def view_lines(folder: str, state: dict) -> list[str]:
         lines.append(line + "; GitHub: " + (ticket_text(facts[ticket["number"]]) if facts
                                             else f"cannot read ({error})"))
     current, steps, following, parts = position(folder, state, facts, error)
-    return (lines + gate_lines(state, facts) + rule_block(parts) + [f"Current: {current}"] + steps
-            + [f"Next: {following}"])
+    return (lines + gate_lines(state, facts) + sandbox_block(state, facts, blocked) + rule_block(parts)
+            + [f"Current: {current}"] + steps + [f"Next: {following}"])
+
+
+def git_write_problem(folder: str) -> str | None:
+    """Return why this session cannot write the Git common folder, or None when it can make a file there."""
+    try:
+        common = git_output(folder, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n")
+    except Refused as error:
+        return f"cannot find the Git common folder ({error})"
+    # A sandbox can deny a write that the mode bits allow, so only a write shows it.
+    try:
+        descriptor, path = tempfile.mkstemp(dir=common, prefix=".matt-automode-probe.")
+    except OSError as error:
+        return f"cannot write the Git common folder {common} ({error.strerror or error})"
+    os.close(descriptor)
+    with contextlib.suppress(OSError):
+        os.unlink(path)
+    return None
+
+
+def github_problem(seconds: float = PROBE_SECONDS) -> str | None:
+    """Return why one GitHub read of the repository fails or takes longer than seconds, or None when it answers."""
+    try:
+        repository = phase_gate.graphql(PROBE, timeout=seconds)
+    except phase_gate.CannotDecide as error:
+        return str(error)
+    if not isinstance(repository.get("nameWithOwner"), str):
+        return "gh api graphql gave an answer without the repository name"
+    return None
+
+
+def sandbox_probes(folder: str) -> dict[str, str]:
+    """Return the problem of each sandbox probe that fails, by what it checks: WRITES_GIT or USES_NETWORK."""
+    problems = {WRITES_GIT: git_write_problem(folder), USES_NETWORK: github_problem()}
+    return {need: problem for need, problem in problems.items() if problem}
+
+
+def sandbox_positions(state: dict, facts: dict[int, dict] | None) -> tuple[str, ...]:
+    """Return the current position of a run and each later one, in the order that the run reaches them.
+
+    Without the facts of GitHub, the script does not know the position in phases 4 to 6, so it gives each of them.
+    """
+    if state.get("finished"):
+        return ()
+    missing = first_missing(state)
+    if missing:
+        return POSITIONS[POSITIONS.index(missing):]
+    if facts is None:
+        return ("start", "work", "close")
+    left = [ticket for ticket in state["tickets"] if not done(facts[ticket["number"]]) and ticket["state"] != STOPPED]
+    if not left:
+        return ("close",)
+    if left[0]["state"] != IMPLEMENTING:
+        return ("start", "work", "close")
+    return ("work",) + (("start",) if any(ticket["state"] == PLANNED for ticket in left[1:]) else ()) + ("close",)
+
+
+def sandbox_block(state: dict, facts: dict[int, dict] | None, blocked: dict[str, str]) -> list[str]:
+    """Return the sandbox block, or no line when no probe failed.
+
+    The block gives what the failed probes found, then each command of the current and later positions that needs
+    what they block, with its phase. A command of two positions shows once.
+    """
+    if not blocked:
+        return []
+    needs = [need for need in NEEDS_BOTH if need in blocked]
+    reasons = {WRITES_GIT: "this session {}", USES_NETWORK: "this session cannot read GitHub ({})"}
+    values = {"command": COMMAND, "run_suite": script_command("run_suite.py"),
+              "open_closing": script_command("open_closing_issues.py")}
+    commands: dict[str, str] = {}
+    for key in sandbox_positions(state, facts):
+        for phase, entry_needs, command in SANDBOX_COMMANDS[key]:
+            text = command.format(**values)
+            if text not in commands and set(entry_needs) & set(needs):
+                commands[text] = f"- {phase}: {text} ({' and '.join(entry_needs)})"
+    found = ", and ".join(reasons[need].format(blocked[need]) for need in needs)
+    return [f"Sandbox: {found}. Each command below {' or '.join(needs)}, so it needs a run outside the sandbox. Ask "
+            "for all of them now, in one numbered decision with the exact command of each. \"each\" marks a command "
+            "that runs more than once:"] + (list(commands.values()) or ["- none"])
 
 
 # Gates (#754). The automode hook, a Claude Code hook, records each session that runs
@@ -1127,7 +1269,8 @@ def cmd_init(top: str, args) -> list[str]:
         with locked(folder):
             save(folder, state)
             append_event(folder, {"time": time, "command": "init", "slug": args.slug, "owner": owner})
-    return [ignore, f"Planning folder: {folder} ({made})", f"Started run {args.slug}."] + view_lines(folder, state)
+    return [ignore, f"Planning folder: {folder} ({made})", f"Started run {args.slug}."] + view_lines(
+        folder, state, probe=True)
 
 
 def is_status_line(text: str) -> bool:
@@ -1669,7 +1812,7 @@ def run_command(top: str, args) -> list[str]:
     """Return the output lines of a command of a run: status, pass, ticket, or finish."""
     if args.command == "status":
         folder = find_run(top)
-        return view_lines(folder, load(folder)) if folder else [
+        return view_lines(folder, load(folder), probe=True) if folder else [
             f"No open automode run in {os.path.join(top, planning_folder.SCRATCH)}.",
             f"Next: run: {COMMAND} init <slug>"]
     if args.command == "pass":

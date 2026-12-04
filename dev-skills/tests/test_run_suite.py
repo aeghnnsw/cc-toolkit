@@ -361,6 +361,37 @@ class RunSuiteTests(GitRepoTestCase):
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
         self.assertEqual(self.log_lines(), ["ran", "ran"])
 
+    @unittest.skipIf(os.geteuid() == 0, "root writes a read-only folder")
+    def test_a_read_only_git_common_folder_gives_one_error_line_that_names_the_lock_file(self):
+        """#874: a sandbox, such as the Codex profile, can make the Git common folder read-only."""
+        common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        lock = RUN_SUITE.suite_lock_path(common, {"command": ["true"], "folder": "."})
+        common.chmod(0o555)
+        self.addCleanup(common.chmod, 0o755)
+
+        result = self.run_suite("--", "true")
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assertTrue(result.stderr.startswith(f"run_suite: cannot open the suite lock file {lock}: "
+                                                 "Permission denied."), result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes a read-only folder")
+    def test_a_read_only_git_common_folder_with_a_lock_file_gives_one_error_line_for_the_pass_records(self):
+        common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        self.assertEqual(self.run_suite("--", "true").returncode, 0)
+        common.chmod(0o555)
+        self.addCleanup(common.chmod, 0o755)
+
+        result = self.run_suite("--rerun", "--", "true")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "run_suite: did not record the pass: cannot write "
+                                        f"{common / 'run-suite-passes.json.tmp'}: Permission denied\n")
+        self.assertTrue(result.stdout.endswith("Exit status: 0\n"), result.stdout)
+
     def test_ps_check_blocks_a_ps_that_cannot_start_and_passes_a_missing_ps(self):
         denied = PermissionError(1, "Operation not permitted", "/bin/ps")
         with mock.patch.object(RUN_SUITE.subprocess, "run", side_effect=denied):
