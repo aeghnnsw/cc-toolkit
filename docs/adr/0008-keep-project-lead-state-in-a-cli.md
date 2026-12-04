@@ -172,6 +172,11 @@
 > close-out does not end an idle worker. The `closeout` step names the
 > worktrees that only `settled` tasks record, for repo-cleanup `--ended`.
 > Read [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md).
+>
+> **Superseded in part (2026-12-04, issue #828).** The flag route takes the
+> kind of an instance from its driver in the T3 settings file, and the step
+> waits up to about 25 seconds for the Codex usage reads. Read
+> [The driver of a route target](#the-driver-of-a-route-target).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -1238,7 +1243,8 @@ seconds. Only these two steps read usage: `tiers` prints the file as it is.
 (Superseded in part by #784: the Codex step of the `task flag` route reads
 it too; read
 [The Codex step of the flag route](#the-codex-step-of-the-flag-route).)
-(Superseded in part by #828: the reads end within about 25 seconds; read
+(Superseded in part by #828: the step waits up to about 25 seconds for the
+reads; read
 [The driver of a route target](#the-driver-of-a-route-target).)
 
 Inside each tier, the Codex targets with a weekly window take the places that
@@ -1305,7 +1311,7 @@ script read, so a tiers file that changes during the read cannot mix two
 files in one route. The instance and model of a flag name the worker that
 the read saw, so when the lead replaced that worker during the read, the
 change refuses the flag; it never flags the new worker. (Superseded in part
-by #828: a read can take about 25 seconds; read
+by #828: the read can take about 25 seconds; read
 [The driver of a route target](#the-driver-of-a-route-target).)
 
 `dev-skills/tests/test_codex_usage.py` checks these rules.
@@ -1326,18 +1332,21 @@ flag stores no driver: a worker on a linked machine
 ([#763](https://github.com/aeghnnsw/cc-toolkit/issues/763)) can later take
 its kind from another source. Without the file, without a record of the
 instance, or with a driver that is not text, the kind comes from the start
-of the ID, without regard to case, as before. The Sonnet step stays used by
-a flag on claude-sonnet-5-5.
+of the ID, as before; for both steps, the start of the ID now matches without
+regard to case. The Sonnet step stays used by a flag on claude-sonnet-5-5.
 
-The same issue fixed two more gaps. The close-out rule now has the sentence
-of the worker brief on a run outside the sandbox or a process restart
-([#789](https://github.com/aeghnnsw/cc-toolkit/issues/789)). A usage read
-waits 20 seconds for the replies of its app server, then the step waits up
-to 5 seconds more for the app servers to stop, so the reads of a step end
-within about 25 seconds. A reply that arrived now counts also when its app
-server stops later than that: the read keeps it before the stop. A read that
-failed is kept only when its stop ends in time; otherwise its line says that
-no reply came.
+The close-out rule puts each run outside the sandbox or process restart that
+needs a yes in its own numbered decision, with its exact command, as the
+worker brief does: a yes to a message without that command did not satisfy
+the auto-mode classifier
+([#789](https://github.com/aeghnnsw/cc-toolkit/issues/789)).
+
+A usage read waits 20 seconds for the replies of its app server, and the
+step waits up to 5 seconds more for the app servers to stop. So the step
+waits up to about 25 seconds for its reads; a read whose app server stops
+later ends after the step. A reply that arrived counts also then, because
+the read keeps it before the stop. A read that failed is kept only when its
+stop ends in time; otherwise its line says that no reply came.
 
 `dev-skills/tests/test_codex_usage.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.

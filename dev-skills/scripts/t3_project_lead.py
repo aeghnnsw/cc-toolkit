@@ -639,8 +639,9 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # the rule names it next to the proposal issues, and its approvals sentence asks for both in one message (#733).
 # The close-out acts only on the plan's REMOVE lines (#819): the plan keeps the worktrees of the batch's verified
 # tasks, and the old rule let the worker remove them by hand. It skips the REMOVE lines that the cleanup line keeps
-# for an unsettled T3 thread (#820). It has the #789 sentence of the worker brief on a run outside the sandbox or a
-# process restart (#828).
+# for an unsettled T3 thread (#820). It puts each run outside the sandbox or process restart that needs a yes in its
+# own decision, as the worker brief does (#789, #828): a yes to a message without the exact command did not satisfy
+# the auto-mode classifier.
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
@@ -1805,10 +1806,10 @@ def checked_flag(state: dict, args) -> tuple[dict, str, str]:
 def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | None:
     """Return the worker of the flag, the tiers, the Codex usage of their instances, and the lines on the reads for
     the Codex step of the flag route. Return None when the change would refuse the flag, or its route has no Codex
-    step or no tiers (#784). A read takes up to about 25 seconds, 20 for the replies and 5 for the stop of the app
-    servers (#828), and the hook waits on the state lock, so the read runs before the lock. The state file is replaced in one step, so a read of it without the lock sees a whole file;
-    the locked change checks the flag again, refuses it when the worker changed, and uses the tiers that were
-    read."""
+    step or no tiers (#784). The read takes up to about 25 seconds, 20 for the replies and 5 for the stop of the
+    app servers (#828), and the hook waits on the state lock, so the read runs before the lock. The state file is
+    replaced in one step, so a read of it without the lock sees a whole file; the locked change checks the flag
+    again, refuses it when the worker changed, and uses the tiers that were read."""
     try:
         state = load(folder)
         check_owner(state)

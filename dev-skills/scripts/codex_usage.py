@@ -39,8 +39,8 @@ WEEK_MINUTES = 7 * 24 * 60
 WEEK_TOLERANCE = 0.05
 # Each read waits this many seconds for the replies of its app server.
 TIME_LIMIT = 20.0
-# The step waits this many seconds more for the app servers to stop, so all reads of one step end within about
-# 25 seconds. A read keeps a reply that arrived also when its server stops later (#828).
+# The step waits up to this many seconds more for the app servers to stop, so it waits up to about 25 seconds for
+# its reads; a read whose server stops later ends after the step. Such a read keeps a reply that arrived (#828).
 STOP_LIMIT = 5.0
 # Codex refreshes an access token that expires within 5 minutes; the read keeps well clear of that.
 TOKEN_MARGIN = 3600
