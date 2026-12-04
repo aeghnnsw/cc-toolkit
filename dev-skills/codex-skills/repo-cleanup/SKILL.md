@@ -20,12 +20,12 @@ python3 "<plugin-root>/scripts/cleanup_plan.py"
 ```
 
 The command prints the cleanup plan and removes nothing. Each line has four
-tab-separated fields: `KEEP` or `REMOVE`; the kind (`folder`, `worktree`,
-`branch`, `config-section`, `remote-branch`, or `ended`); the path, branch
+tab-separated fields: `KEEP`, `REMOVE`, or `FAST-FORWARD`; the kind (`folder`,
+`worktree`, `branch`, `config-section`, `remote-branch`, or `ended`); the path, branch
 name, or config section; and the reason. The plan prints each tab and line
 break of a field as an escape, such as `\t` or `\n`, and keeps each item
-whose path or name holds one. So the path or name of a `REMOVE` line is
-exact. The plan covers every worktree, local branch, and remote branch,
+whose path or name holds one. So the path or name of a `REMOVE` or
+`FAST-FORWARD` line is exact. The plan covers every worktree, local branch, and remote branch,
 including those that a calling workflow did not name. A user request can
 limit this scope.
 
@@ -84,6 +84,14 @@ The plan removes each `branch.<name>` section of the Git config whose local
 branch does not exist. `git branch -D` deletes a branch and exits 0 also when
 it cannot lock the Git config, for example in a sandbox. It then prints
 `could not lock config file`, and the section `branch.<name>` stays.
+The plan compares the local Default Branch with its remote branch,
+`<remote>/<name>`. When the branch is behind and has no commit of its own,
+the plan prints a `FAST-FORWARD` line for it. Its reason names the checkout
+that holds the branch, or says that no worktree has it checked out. The plan
+keeps the branch, with the reason, when the branch has commits of its own,
+when more than one checkout holds it, or when its checkout has uncommitted
+changes to tracked files. An untracked or ignored file keeps nothing,
+because the merge command of step 6 refuses to overwrite one.
 
 Before deleting anything, record the merged PRs that the plan names,
 including the PR of the current worktree, their linked tickets, and parent
@@ -130,8 +138,8 @@ complete while a required closure is unverified or the command exits nonzero.
 ## Clean Git state
 
 Run the plan command again with the same options, because closures change
-the issue states that the plan reads. Act only on its `REMOVE` lines, in this
-order:
+the issue states that the plan reads. Act only on its `REMOVE` lines and its
+`FAST-FORWARD` line, in this order:
 
 1. Delete each `folder` by its exact path.
 2. Remove each `worktree` with `git worktree remove <path>`.
@@ -149,13 +157,22 @@ order:
       Git config. Then go on with step 5.
 5. Delete each `remote-branch` `<remote>/<name>` from the upstream remote
    with `git push <remote> --delete <name>`.
+6. Fast-forward the Default Branch `<name>` of the `FAST-FORWARD` line.
+   When the reason names a checkout, run
+   `git -C <checkout> merge --ff-only --no-overwrite-ignore refs/remotes/<remote>/<name>`.
+   When the reason says that no worktree has the branch checked out, run
+   `git fetch . refs/remotes/<remote>/<name>:refs/heads/<name>`, which
+   moves the branch only by a fast-forward. Git refuses the merge when it
+   would overwrite an untracked or ignored file, and the fetch when a
+   worktree uses the branch, also for a rebase. When the command fails,
+   report its error, and leave the branch.
 
 - When only session logs and Antigravity conversations keep a worktree,
   report the time when their window ends, and leave the worktree: a later
   run removes it. Do not wait, and do not ask the user to remove it. The same
   holds for an item that the plan keeps because its branch was created less
   than 60 minutes ago.
-- Fast-forward a clean Default Branch when it is behind. Preserve repository data
-  whenever cleanup or branch state is unsafe or uncertain.
+- Preserve repository data whenever cleanup or branch state is unsafe or
+  uncertain.
 - Report what was cleaned and retained: each `KEEP` line with its reason.
   Include issue and PR links, verified closures, and issues left open.

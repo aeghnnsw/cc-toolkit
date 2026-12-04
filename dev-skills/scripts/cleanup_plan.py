@@ -1,19 +1,33 @@
 #!/usr/bin/env python3
-"""Print the repo-cleanup plan: KEEP or REMOVE, with the reason, for each item.
+"""Print the repo-cleanup plan: KEEP, REMOVE, or FAST-FORWARD, with the reason, for each item.
 
-repo-cleanup acts only on the REMOVE lines. This script removes nothing: it
-runs git, read-only gh commands, and live_worktrees.py, which is next to it.
+repo-cleanup acts only on the REMOVE lines and the FAST-FORWARD line. This
+script removes nothing: it runs git, read-only gh commands, and
+live_worktrees.py, which is next to it.
 
-Each line has four tab-separated fields: KEEP or REMOVE; the kind (folder,
-worktree, branch, config-section, remote-branch, or ended); the folder path,
-the worktree path as `git worktree list` prints it, the branch name, the
-config section, or the --ended path as given; and the reason. Each tab and
-line break of a field prints as its escape, such as \\t or \\n, so that no
-field adds a field or a line (#831). A line break is each line boundary of
-str.splitlines. The item of a REMOVE line is never escaped. The rules:
+Each line has four tab-separated fields: KEEP, REMOVE, or FAST-FORWARD; the
+kind (folder, worktree, branch, config-section, remote-branch, or ended); the
+folder path, the worktree path as `git worktree list` prints it, the branch
+name, the config section, or the --ended path as given; and the reason. Each
+tab and line break of a field prints as its escape, such as \\t or \\n, so
+that no field adds a field or a line (#831). A line break is each line
+boundary of str.splitlines. The item of a REMOVE or FAST-FORWARD line is
+never escaped. The rules:
 
 - Keep the main checkout, the Default Branch, and the worktree that the
   current session runs in: the top level of --repo.
+- Compare the local Default Branch with its remote branch <remote>/<name>
+  (#847). When the branch is behind and has no commit of its own, print a
+  FAST-FORWARD line for it. Its reason names the checkout that holds the
+  branch, or says that no worktree has it checked out. Keep the branch when
+  it has commits of its own, when more than one checkout holds it, when its
+  checkout has uncommitted changes to tracked files, or when its checkout
+  path holds a tab or a line break. An untracked or ignored file keeps
+  nothing: repo-cleanup runs git merge --ff-only --no-overwrite-ignore, which
+  refuses to overwrite one. When the commit counts or the status cannot be
+  read, keep the branch with the error.
+  Without the remote branch, or when the branch is up to date, the line is
+  KEEP with the reason "the Default Branch", as before.
 - Keep each worktree that holds a lead state of t3-project-lead:
   .scratch/<YYYYMMDD>-lead-<slug>/state.json at its top, whatever
   --planning-location names, also with --main-only. Keep a worktree whose
@@ -134,7 +148,7 @@ LIVE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_wor
 ISSUE_KEY = re.compile(r"(\d+)-")
 # `git reflog show --date=unix --format=%gd` prints <name>@{<seconds since the epoch>}.
 REFLOG_TIME = re.compile(r"@\{(\d+)\}$")
-KEEP, REMOVE = "KEEP", "REMOVE"
+KEEP, REMOVE, FAST_FORWARD = "KEEP", "REMOVE", "FAST-FORWARD"
 # The finish time of a matt-automode run state, in UTC.
 FINISH_TIME = "%Y-%m-%dT%H:%M:%SZ"
 # A tab ends a field of a plan line, and each line boundary of str.splitlines ends the line.
@@ -159,28 +173,35 @@ def print_plan(lines: list[tuple[str, str, str, str]]) -> None:
     """Print each line as four tab-separated fields; a field adds no field and no line (#831).
 
     Each tab and line break of a field prints as its escape, such as \\t or \\n. An
-    escaped item names another item, so a REMOVE line with such an item prints as
-    a KEEP line.
+    escaped item names another item, so a REMOVE or FAST-FORWARD line with such an
+    item prints as a KEEP line.
     """
     for action, kind, item, reason in lines:
-        if action == REMOVE and BREAKS.search(item):
-            action, reason = KEEP, f"{CANNOT_HOLD}; the plan would remove it: {reason}"
+        if action != KEEP and BREAKS.search(item):
+            verb = "fast-forward" if action == FAST_FORWARD else "remove"
+            action, reason = KEEP, f"{CANNOT_HOLD}; the plan would {verb} it: {reason}"
         print("\t".join(BREAKS.sub(lambda match: match.group().encode("unicode_escape").decode(),
                                    field) for field in (action, kind, item, reason)))
 
 
-def git(repo: str, *args: str, check: bool = True) -> str | None:
-    """Return the output of a git command; on failure, exit or return None."""
+def run_git(repo: str, *args: str) -> tuple[str | None, str]:
+    """Return (the output, "") of a git command, or (None, its error)."""
     try:
         # Bytes, not text mode, which would read a carriage return in a name as a line feed.
         result = subprocess.run(["git", "-C", repo, *args], capture_output=True)
     except FileNotFoundError:
         fail("git is not installed")
     if result.returncode == 0:
-        return result.stdout.decode()
-    if check:
-        fail(one_line(result.stderr.decode(errors="replace")) or f"git {args[0]} failed")
-    return None
+        return result.stdout.decode(), ""
+    return None, one_line(result.stderr.decode(errors="replace")) or f"git {args[0]} failed"
+
+
+def git(repo: str, *args: str, check: bool = True) -> str | None:
+    """Return the output of a git command; on failure, exit or return None."""
+    output, error = run_git(repo, *args)
+    if output is None and check:
+        fail(error)
+    return output
 
 
 class GitHub:
@@ -383,6 +404,59 @@ def dated_folder(path: str, date_reason: str) -> tuple[str, str]:
     if finished is None:
         return KEEP, f"{date_reason}, and it holds no matt-automode run state"
     return REMOVE, f"its matt-automode run finished at {finished}"
+
+
+def commit_count_text(count: int) -> str:
+    return f"{count} commit" if count == 1 else f"{count} commits"
+
+
+def default_branch_line(repo: str, name: str, default_ref: str, remote: str,
+                        holders: list[str]) -> tuple[str, str]:
+    """Return the action and reason for the local Default Branch (#847).
+
+    holders are the paths of the checkouts that `git worktree list` names for
+    the branch. The branch gets a FAST-FORWARD line only when it is behind its
+    remote branch <remote>/<name>, has no commit of its own, and either no
+    checkout or one clean checkout holds it. Each other case keeps it.
+    """
+    keep = "the Default Branch"
+    if default_ref != f"refs/remotes/{remote}/{name}":
+        return KEEP, keep
+    remote_branch = f"{remote}/{name}"
+    counts, error = run_git(repo, "rev-list", "--left-right", "--count",
+                            f"refs/heads/{name}...{default_ref}", "--")
+    if counts is None:
+        return KEEP, (f"{keep}; the commits that it and {remote_branch} do not share cannot be "
+                      f"read: {error}")
+    own, behind = map(int, counts.split())
+    if own:
+        behind_too = f", and is behind {remote_branch} by {commit_count_text(behind)}" if behind else ""
+        return KEEP, (f"{keep} has {commit_count_text(own)} of its own that {remote_branch} does "
+                      f"not have{behind_too}")
+    if not behind:
+        return KEEP, keep
+    behind_text = (f"{keep} is behind {remote_branch} by {commit_count_text(behind)} and has no commit "
+                   "of its own")
+    if not holders:
+        # repo-cleanup then runs git fetch, which refuses a branch that a worktree uses, also
+        # for a rebase.
+        return FAST_FORWARD, f"{behind_text}; no worktree has it checked out"
+    if len(holders) > 1:
+        # git worktree add -f checks out a branch twice; a merge in one would move it under the other.
+        return KEEP, f"{behind_text}, but more than one checkout holds it: {', '.join(holders)}"
+    holder = holders[0]
+    if BREAKS.search(holder):
+        # repo-cleanup runs its command in the checkout that the reason names, and an
+        # escaped path names another folder.
+        return KEEP, (f"{behind_text}, but the path of the checkout that holds it holds a tab or a "
+                      "line break, which a plan line cannot hold")
+    status, error = run_git(holder, "status", "--porcelain", "--untracked-files=no")
+    if status is None:
+        return KEEP, (f"{behind_text}, but the status of the checkout {holder} that holds it "
+                      f"cannot be read: {error}")
+    if status.strip():
+        return KEEP, f"{behind_text}, but the checkout {holder} that holds it has uncommitted changes"
+    return FAST_FORWARD, f"{behind_text}; the checkout {holder} holds it"
 
 
 def find_lead_folders(root: str) -> tuple[list[str], str | None]:
@@ -766,7 +840,8 @@ def main() -> None:
     locals_of: dict[str, list[str]] = {}
     for name, (tip, _) in local.items():
         if name == default:
-            branches[name] = (KEEP, "the Default Branch")
+            holders = [tree["path"] for tree in worktrees if tree.get("branch") == name]
+            branches[name] = default_branch_line(args.repo, name, default_ref, args.remote, holders)
         elif BREAKS.search(name):
             # A kept branch keeps its remote branch.
             branches[name] = (KEEP, CANNOT_HOLD)
@@ -781,7 +856,8 @@ def main() -> None:
     for name, (tip, _) in refs(args.repo, remote_prefix).items():
         if name in ("HEAD", default):
             continue
-        kept = [owner for owner in locals_of.get(name, []) if branches[owner][0] == KEEP]
+        # A FAST-FORWARD line keeps its branch too (#847).
+        kept = [owner for owner in locals_of.get(name, []) if branches[owner][0] != REMOVE]
         if not kept:
             action, reason = planner.branch(name, tip, f"{remote_prefix}{name}")
         elif kept[0] == name:
