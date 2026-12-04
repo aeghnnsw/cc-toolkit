@@ -131,6 +131,7 @@ import unicodedata
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import phase_gate
 import planning_folder
+from dev_skills_lib import jsonstate
 
 SCRIPT = os.path.abspath(__file__)
 COMMAND = f'python3 "{SCRIPT}"'
@@ -565,16 +566,7 @@ def load(folder: str) -> dict:
 
 def save(folder: str, state: dict) -> None:
     """Replace the state file in one step."""
-    descriptor, temporary = tempfile.mkstemp(dir=folder, prefix=".automode.", suffix=".tmp")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(state, handle, indent=1)
-            handle.write("\n")
-        os.replace(temporary, os.path.join(folder, STATE_FILE))
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary)
-        raise
+    jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
 
 
 def append_event(folder: str, event: dict) -> None:
@@ -582,16 +574,8 @@ def append_event(folder: str, event: dict) -> None:
         handle.write(json.dumps(event, sort_keys=True) + "\n")
 
 
-@contextlib.contextmanager
 def locked(folder: str):
-    import fcntl
-
-    with open(os.path.join(folder, LOCK_FILE), "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    return jsonstate.locked(folder, LOCK_FILE)
 
 
 @contextlib.contextmanager

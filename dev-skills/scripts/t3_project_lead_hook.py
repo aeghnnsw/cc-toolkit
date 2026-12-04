@@ -641,11 +641,16 @@ def check_unmark(cwd, session_cwd, folder, session, host):
         pass
 
 
-def step_module():
-    """Import and return the step script, this hook's sibling, which finds and reads the lead state."""
+def add_script_folder():
+    """Put the folder of this hook on sys.path, so that its siblings import also when a test loads the hook by path."""
     here = os.path.dirname(os.path.abspath(__file__))
     if here not in sys.path:
         sys.path.insert(0, here)
+
+
+def step_module():
+    """Import and return the step script, this hook's sibling, which finds and reads the lead state."""
+    add_script_folder()
     import t3_project_lead
 
     return t3_project_lead
@@ -911,11 +916,7 @@ def lead_threads(cwd):
     """
     if cwd is None:
         raise ValueError("the call has no absolute cwd")
-    here = os.path.dirname(os.path.abspath(__file__))
-    if here not in sys.path:
-        sys.path.insert(0, here)
-    import t3_project_lead
-
+    t3_project_lead = step_module()
     threads = {t3_project_lead.current_thread()}
     folder = t3_project_lead.find_lead(git_top(cwd) or cwd)
     if folder is not None:
@@ -1116,18 +1117,11 @@ def patch_file(command):
 
 
 def git_run(cwd, *args):
-    """Run a git command in `cwd` and return the completed process.
+    """Run a git command in `cwd` and return the completed process, as dev_skills_lib.gitx.run does."""
+    add_script_folder()
+    from dev_skills_lib import gitx
 
-    The caller's Git variables are removed, and the C locale keeps Git's
-    messages in English.
-    """
-    import subprocess
-
-    env = {key: value for key, value in os.environ.items()
-           if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
-    env["LC_ALL"] = "C"
-    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, env=env,
-                          timeout=10, check=False)
+    return gitx.run(cwd, *args)
 
 
 def git(cwd, *args):

@@ -241,12 +241,14 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import urllib.parse
 
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import codex_usage
 import planning_folder
+from dev_skills_lib import jsonstate
+from dev_skills_lib.gitx import run as git
+from dev_skills_lib.jsonstate import write_json
 
 STEPS = {
     "start": """
@@ -912,15 +914,6 @@ def parse_time(value: str) -> datetime.datetime:
     return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
 
 
-def git(cwd: str, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run git in `cwd` for the working tree there, not for one that the environment names."""
-    env = {key: value for key, value in os.environ.items()
-           if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
-    env["LC_ALL"] = "C"  # Git's messages in English, for outside_work_trees.
-    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, env=env, timeout=10,
-                          check=False)
-
-
 def working_tree_top() -> str:
     """Return the top of the Git working tree that holds the current folder, or the folder."""
     cwd = os.getcwd()
@@ -1050,36 +1043,13 @@ def save(folder: str, state: dict) -> None:
     write_json(os.path.join(folder, STATE_FILE), state)
 
 
-def write_json(path: str, data: dict) -> None:
-    """Replace the JSON file at `path` in one step."""
-    folder, name = os.path.split(path)
-    descriptor, temporary = tempfile.mkstemp(dir=folder, prefix=f".{os.path.splitext(name)[0]}.", suffix=".tmp")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=1)
-            handle.write("\n")
-        os.replace(temporary, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary)
-        raise
-
-
 def append_event(folder: str, event: dict) -> None:
     with open(os.path.join(folder, EVENTS_FILE), "a", encoding="utf-8") as handle:
         handle.write(json.dumps(event, sort_keys=True) + "\n")
 
 
-@contextlib.contextmanager
 def locked(folder: str):
-    import fcntl
-
-    with open(os.path.join(folder, LOCK_FILE), "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    return jsonstate.locked(folder, LOCK_FILE)
 
 
 # Checks of input.
