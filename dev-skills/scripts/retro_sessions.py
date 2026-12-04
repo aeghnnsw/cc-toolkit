@@ -285,7 +285,7 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
     counts = {"records": 0, "foreign_records": 0, "outside_window_records": 0,
               "unattributed_records": 0, "ignored_records": 0, "unsupported_items": 0}
     selected = False
-    removed_worktrees = {}
+    added_worktrees = {}
     time_field = "created_at" if host == "antigravity" else "timestamp"
     for line, raw in enumerate(stream, 1):
         counts["records"] += 1
@@ -342,7 +342,7 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
             continue
         selected = True
         if worktree is not None:
-            removed_worktrees[worktree] = None
+            added_worktrees[worktree] = None
         if instant is None:
             diagnose("invalid_timestamp", line)
             continue
@@ -372,7 +372,7 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
                   clipped_characters=sum(event["omitted_characters"] for event in events))
     return {"selected": selected, "events": events, "timeline": timeline, "counts": counts,
             "diagnostics": diagnostics, "ignored_types": ignored_types,
-            "removed_worktrees": list(removed_worktrees)}
+            "added_worktrees": list(added_worktrees)}
 
 
 def bound_event(event, max_text):
@@ -507,10 +507,12 @@ def main(argv=None):
         "roots. When that cwd is in a missing folder in the same parent folder as "
         "a linked worktree that Git lists, the source gets a removed_worktree "
         "diagnostic. Its worktree field names the folder to pass with --worktree. "
-        "With --removed-worktrees, the script reads that folder in the same run, "
-        "as if --worktree named it, and gives no diagnostic for it. A parent "
-        "folder that other projects share can hold a removed worktree of another "
-        "project, so check repository.added_worktrees in the manifest. "
+        "With --removed-worktrees, the script selects the Claude Code and Codex "
+        "records of that folder in the same run, and gives no diagnostic for it. "
+        "It selects no Antigravity conversation there; pass the folder with "
+        "--worktree for those. A parent folder that other projects share can "
+        "hold a removed worktree of another project, so check "
+        "repository.added_worktrees in the manifest. "
         f"With --after, a source modified {MTIME_STEP_SECONDS} s or more before that "
         "cutoff is not copied or read; counts.unchanged_sources counts it. "
         "Each selected source has a digest and a timeline: one tab-separated "
@@ -532,9 +534,9 @@ def main(argv=None):
         "worktree path that Git no longer lists, such as one that T3 Code removed; repeatable; "
         "adds the path to the repository roots"))
     parser.add_argument("--removed-worktrees", action="store_true", help=(
-        "also read each removed worktree that a removed_worktree diagnostic would name, in the same run, "
-        "as if --worktree named it; the manifest lists each one that holds a selected record in "
-        "repository.added_worktrees"))
+        "also select the Claude Code and Codex records whose cwd is in a removed worktree: a missing "
+        "folder in the same parent folder as a linked worktree that Git lists; the manifest lists each "
+        "such folder that holds a selected record in repository.added_worktrees and repository.roots"))
     parser.add_argument("--max-events", type=int, default=60, help="head/tail events per digest (default: 60)")
     parser.add_argument("--max-text", type=int, default=300, help="characters per displayed text field (default: 300)")
     parser.add_argument("--claude-root", action="append", type=Path, default=[],
@@ -669,7 +671,7 @@ def main(argv=None):
                     extracted = extract(stream, host, repository_roots, after, through,
                                         args.max_events, args.max_text, workspace, linked_parents,
                                         args.removed_worktrees)
-                added_worktrees.update(dict.fromkeys(extracted["removed_worktrees"]))
+                added_worktrees.update(dict.fromkeys(extracted["added_worktrees"]))
                 extracted["diagnostics"] = copy_diagnostics + extracted["diagnostics"]
                 for key in totals:
                     totals[key] += extracted["counts"][key]
