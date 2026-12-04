@@ -28,6 +28,7 @@ No check touches another repository.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -204,13 +205,18 @@ class Repo:
 
     def plan(self, *args: str, cwd: Path | None = None,
              env: dict[str, str] | None = None) -> dict[tuple[str, str], tuple[str, str]]:
-        """Return {(kind, item): (action, reason)} from a plan run that must succeed."""
+        """Return {(kind, item): (action, reason)} from a plan run that must succeed.
+
+        A second line of the same kind and item fails, because a dictionary would keep only one of them.
+        """
         result = self.run(*args, cwd=cwd, env=env)
         if result.returncode != 0:
             raise AssertionError(f"cleanup_plan.py exited {result.returncode}: {result.stderr}")
         plan = {}
         for line in result.stdout.splitlines():
             action, kind, item, reason = line.split("\t")
+            if (kind, item) in plan:
+                raise AssertionError(f"two {kind} lines for {item}:\n{result.stdout}")
             plan[(kind, item)] = (action, reason)
         return plan
 
@@ -340,6 +346,7 @@ class WorktreeCases(PlanTestCase):
     """Cases 6-9 and 11, R1-1, and R1-2: the worktrees that cleanup keeps; the session runs in the main checkout.
 
     No lead state and no t3 exist. feat-a has a session log of 10 minutes ago, and feat-o one of 90 minutes ago.
+    The merged branch feat-s has two worktrees, and one of them has uncommitted changes.
     """
 
     @classmethod
@@ -381,7 +388,17 @@ class WorktreeCases(PlanTestCase):
         repo.record_pr("fix-x", 30, first)
         cls.scratch = repo.path / "trees" / "scratch"
         repo.git("worktree", "add", "-q", "--detach", str(cls.scratch), "master")
+        # Two worktrees on the merged branch feat-s. Git lists them in the order of its admin folders, which
+        # depends on the file system, so the first one listed gets the uncommitted changes.
+        repo.worktree("feat-s")
+        repo.squash_merge("feat-s", 59)
+        repo.git("worktree", "add", "-q", "-f", str(repo.path / "trees" / "feat-s-copy"), "feat-s")
+        listed = [line[len("worktree "):] for line in repo.git("worktree", "list", "--porcelain").splitlines()
+                  if line.startswith("worktree ") and "/trees/feat-s" in line]
+        cls.shared_kept, cls.shared_removed = map(Path, listed)
+        (cls.shared_kept / "wip.txt").write_text("unsaved work\n")
         repo.session_log(cls.feat_a, minutes_ago=10)
+        cls.feat_a_logged = (repo.claude_dir / "projects" / "-repo" / "feat-a.jsonl").stat().st_mtime
         repo.session_log(cls.feat_o, minutes_ago=90)
         cls.before = repo.snapshot()
         cls.plan = repo.plan()
@@ -394,6 +411,17 @@ class WorktreeCases(PlanTestCase):
         self.assertRegex(self.line("worktree", self.feat_a)[1],
                          r"^live session: session log .*; its 60-minute window ends at "
                          r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        # The window ends 60 minutes after the session log changed, not at another time of the same format.
+        end = self.line("worktree", self.feat_a)[1].rpartition(" ")[2]
+        ends_at = datetime.datetime.strptime(end, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        self.assertAlmostEqual(ends_at.timestamp(), self.feat_a_logged + 60 * 60, delta=2)
+
+    def test_keeps_a_branch_while_one_of_its_worktrees_is_kept(self):
+        # A later worktree of the branch that the plan removes does not replace the KEEP of an earlier one.
+        self.assert_kept("worktree", self.shared_kept, "uncommitted changes")
+        self.assert_removed("worktree", self.shared_removed, "merged PR #59")
+        for kind, item in (("branch", "feat-s"), ("remote-branch", "origin/feat-s")):
+            self.assert_kept(kind, item, "uncommitted changes")
 
     def test_r1_02_a_session_log_of_90_minutes_ago_keeps_no_worktree(self):
         self.assert_removed_with_branches(self.feat_o, "merged PR #58")
@@ -736,7 +764,9 @@ class EndedCases(PlanTestCase):
     proc-d, dirty-e has uncommitted changes, and unmerged-f has a commit of its own and no merged PR. A verified task
     of batch 2, whose close-out task runs, records verified-g, and an unsettled T3 Code thread owns thread-h. The
     session runs in here-i, which is named with --ended too, as are the main checkout, a folder that is not a
-    worktree, and a path that does not exist. One plan runs.
+    worktree, and a path that does not exist. old-j has no session log and is named with --ended. Also named are
+    plain-b through a folder that does not exist (plain-b/missing/..) and the main checkout a second time
+    (<main checkout>/.). One plan runs. Then one run for each value with a tab or a line break.
     """
 
     @classmethod
@@ -752,6 +782,8 @@ class EndedCases(PlanTestCase):
             repo.session_log(worktrees[name], minutes_ago=10)
         (cls.ended_a, cls.plain_b, cls.locked_c, cls.proc_d, cls.dirty_e, cls.unmerged_f, cls.verified_g,
          cls.thread_h, cls.here_i) = worktrees.values()
+        cls.old_j = repo.worktree("old-j")
+        repo.squash_merge("old-j", 139)
         repo.git("worktree", "lock", "--reason", "a session runs here", str(cls.locked_c))
         repo.start(cls.proc_d)
         (cls.dirty_e / "wip.txt").write_text("unsaved work\n")
@@ -766,13 +798,20 @@ class EndedCases(PlanTestCase):
         link.symlink_to(repo.path / "trees")
         cls.not_worktree = repo.tmp / "home"
         cls.missing = repo.tmp / "missing"
+        # Path joins no ".." and drops a "." part, so these two are strings.
+        cls.through_missing = f"{cls.plain_b}/missing/.."
+        cls.main_again = f"{repo.path}/."
         named = [link / "ended-a"] + [worktrees[name] for name in names[2:]] + [
-            repo.path, cls.not_worktree, cls.missing]
+            repo.path, cls.not_worktree, cls.missing, cls.old_j, cls.through_missing, cls.main_again]
         env = dict(repo.env, T3CODE_CLI_PATH=str(fake_t3(repo.tmp / "t3-bin")))
         cls.plan = repo.plan(*[word for path in named for word in ("--ended", str(path))],
                              cwd=cls.here_i, env=env)
         # The process runs in plain-b, and --repo names the main checkout.
         cls.empty = repo.run("--repo", str(repo.path), "--ended", "", cwd=cls.plain_b, env=env)
+        # A value that would add a line or a field to the plan.
+        cls.forged = {value: repo.run("--repo", str(repo.path), "--ended", value, cwd=cls.plain_b, env=env)
+                      for value in (f"{cls.missing}\nREMOVE\tworktree\t{cls.plain_b}\tforged",
+                                    f"{cls.missing}\tforged", f"{cls.missing}\rforged")}
 
     def test_r1_10_ended_removes_a_merged_clean_worktree_with_a_recent_session_log(self):
         self.assert_removed_with_branches(self.ended_a, "merged PR #130")
@@ -800,12 +839,38 @@ class EndedCases(PlanTestCase):
         self.assertNotIn("--ended", self.line("worktree", self.here_i)[1])
         cases = {self.repo.path: "it is the main checkout", self.here_i: "it is the current worktree",
                  self.not_worktree: "no worktree that Git lists has this path",
-                 self.missing: "no worktree that Git lists has this path"}
+                 self.missing: "no folder has this path", self.through_missing: "no folder has this path"}
         for path, reason in cases.items():
-            with self.subTest(path=path.name):
+            with self.subTest(path=str(path)):
                 self.assertEqual(self.line("ended", path), ("KEEP", f"--ended changes nothing: {reason}"))
         self.assertEqual(sorted(item for kind, item in self.plan if kind == "ended"),
                          sorted(str(path) for path in cases))
+
+    def test_r1_12_ended_matches_no_worktree_through_a_folder_that_does_not_exist(self):
+        # The system finds no folder at plain-b/missing/.., so the path names no worktree.
+        self.assert_kept_with_branches(self.plain_b, "live session: session log", "its 60-minute window ends at")
+        self.assertEqual(self.line("ended", self.through_missing),
+                         ("KEEP", "--ended changes nothing: no folder has this path"))
+
+    def test_r1_12_ended_prints_one_line_for_each_folder(self):
+        # The main checkout is named twice, as <main checkout> and as <main checkout>/.
+        self.assertEqual([item for kind, item in self.plan
+                          if kind == "ended" and os.path.realpath(item) == str(self.repo.path)],
+                         [str(self.repo.path)])
+
+    def test_r1_10_the_removal_names_ended_also_without_a_recent_session_log(self):
+        # The REMOVE reason names --ended, but no session log, because old-j has none.
+        self.assert_removed_with_branches(self.old_j, "merged PR #139")
+        for kind, item in (("worktree", self.old_j), ("branch", self.old_j.name)):
+            self.assert_removed(kind, item, "; --ended: each session in it has ended")
+            self.assertNotIn("session logs", self.line(kind, item)[1])
+
+    def test_ended_refuses_a_tab_or_a_line_break(self):
+        # The plan prints the path as given in a line of tab-separated fields.
+        for value, result in self.forged.items():
+            with self.subTest(value=value):
+                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                self.assertIn("--ended needs a path without a tab or a line break", result.stderr)
 
     def test_ended_refuses_an_empty_value(self):
         # An empty value names no path, but its real path is the process's folder, which can be a worktree
@@ -815,12 +880,42 @@ class EndedCases(PlanTestCase):
 
 
 @NEEDS_LSOF_AND_GIT
+class CurrentWorktreePathCases(PlanTestCase):
+    """The session runs in a merged worktree whose folder name ends in a space, and names it with --ended.
+
+    The worktree has a session log of 10 minutes ago, and a folder with the same name without the space exists
+    beside it. One plan runs.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        cls.here = repo.path / "trees" / "here-s "
+        repo.git("worktree", "add", "-q", "-b", "here-s", str(cls.here), "master")
+        repo.commit(cls.here, "here-s.txt")
+        repo.git("push", "-q", "origin", "here-s")
+        repo.squash_merge("here-s", 140)
+        repo.session_log(cls.here, minutes_ago=10)
+        (repo.path / "trees" / "here-s").mkdir()
+        cls.plan = repo.plan("--ended", str(cls.here), cwd=cls.here)
+
+    def test_keeps_the_current_worktree_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path.
+        self.assert_kept("worktree", self.here, "the current session runs here", "merged PR #140")
+        self.assert_kept("branch", "here-s", "the current session runs here")
+        self.assertEqual(self.line("ended", self.here),
+                         ("KEEP", "--ended changes nothing: it is the current worktree"))
+
+
+@NEEDS_LSOF_AND_GIT
 class UnreadableLeadStateCases(PlanTestCase):
     """Cases 19, 29, and 30: a .scratch or a lead state that the plan cannot read.
 
     feat-m would be removed, and feat-n has uncommitted changes. One plan runs
     for each mode with the .scratch of lead-c that the plan cannot list, then
-    one for each lead state in the main checkout that cannot be read.
+    one for each lead state in the main checkout that cannot be read: not
+    JSON, another schema, and a settled task with no name or a null name that
+    records feat-m.
     """
 
     plans: dict[str, dict[tuple[str, str], tuple[str, str]]]
@@ -841,7 +936,11 @@ class UnreadableLeadStateCases(PlanTestCase):
         cls.plans = {"default": repo.plan(), "--main-only": repo.plan("--main-only")}
         unreadable.chmod(0o755)
         cls.state = repo.folder(repo.path, "20261124-lead-main")
-        for name, text in (("invalid JSON", "{\n"), ("schema 2", '{"schema": 2, "tasks": []}\n')):
+        task = {"kind": "work", "batch": 1, "state": "settled", "worktrees": [str(cls.feat_m)]}
+        no_name = json.dumps({"schema": 1, "tasks": [task]})
+        null_name = json.dumps({"schema": 1, "tasks": [dict(task, name=None)]})
+        for name, text in (("invalid JSON", "{\n"), ("schema 2", '{"schema": 2, "tasks": []}\n'),
+                           ("no name", no_name), ("null name", null_name)):
             (cls.state / "state.json").write_text(text)
             cls.plans[name] = repo.plan()
 
@@ -866,6 +965,15 @@ class UnreadableLeadStateCases(PlanTestCase):
         self.plan = self.plans["schema 2"]
         self.assert_kept_with_branches(self.feat_m, f"cannot read the lead state {self.state}",
                                        "unknown lead state schema")
+
+    def test_keeps_every_worktree_when_a_task_of_a_lead_state_has_no_name(self):
+        # A task with no name is a lead state that the plan cannot read, also when it is settled.
+        self.plan = self.plans["no name"]
+        self.assert_kept_with_branches(self.feat_m, f"cannot read the lead state {self.state}",
+                                       "KeyError: 'name'")
+        self.plan = self.plans["null name"]
+        self.assert_kept_with_branches(self.feat_m, f"cannot read the lead state {self.state}",
+                                       "TypeError: a task has the name None")
 
 
 @NEEDS_LSOF_AND_GIT
@@ -1223,7 +1331,7 @@ class HostCopyTests(unittest.TestCase):
         return " ".join((PLUGIN_ROOT / folder / "repo-cleanup" / "SKILL.md").read_text(encoding="utf-8").split())
 
     def test_r1_01_no_copy_waits_for_the_window_or_runs_the_plan_again_for_it(self):
-        # No run waits for a window end: a later run removes the worktree, and a standalone run reads no lead state.
+        # No run waits for a window end: a later run removes the worktree, and a standalone run reads no batch state.
         rule = ("When only session logs and Antigravity conversations keep a worktree, report the time when their "
                 "window ends, and leave the worktree: a later run removes it. Do not wait, and do not ask the user to "
                 "remove it.")

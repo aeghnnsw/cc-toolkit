@@ -89,11 +89,10 @@ is the next ID, and refuses another label (issue #614). `task add --kind
 closeout` refuses a batch with a task that is not verified or cancelled, as
 `task start` does (issue #644). Once the close-out of a batch starts, the
 worker of its verified task is no idle worker (issue #639), and `task start`
-and `task worker` do not reuse it. The `closeout`
-step prints the close-out rule after its text. `wait <text> --answer-in
-<worker link>` adds an item that the user answers in a worker's thread (issue
-#611). The waiting list prints it in the section "Type in that thread", with
-its number (issue #783).
+and `task worker` do not reuse it. The `closeout` step prints the close-out
+rule after its text. `wait <text> --answer-in <worker link>` adds an item that
+the user answers in a worker's thread (issue #611). The waiting list prints it
+in the section "Type in that thread", with its number (issue #783).
 
 The t3-project-lead hook records a session as the lead at `init`, at
 `takeover`, and at a `start` of the thread that owns the lead state (issue
