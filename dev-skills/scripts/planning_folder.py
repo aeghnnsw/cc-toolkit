@@ -78,7 +78,8 @@ def checkout_top() -> str:
     result = git(os.getcwd(), "rev-parse", "--show-toplevel")
     if result.returncode:
         raise Failed(f"not in a Git working tree: {result.stderr.strip()}")
-    return result.stdout.strip()
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    return result.stdout.rstrip("\n")
 
 
 def ignore_rule(top: str) -> str | None:

@@ -212,7 +212,8 @@ class Project:
         top = git(self.dir, "rev-parse", "--show-toplevel")
         if top.returncode != 0:
             raise UsageError("the gate needs a Git work tree", log_tail=tail(top.stderr, 5))
-        self.root = Path(top.stdout.strip()).resolve()
+        # git ends the path with a line break; the path itself can end in a space (#838).
+        self.root = Path(top.stdout.rstrip("\n")).resolve()
         self.prefix = rel(self.dir, self.root)
         self.fixture_names: dict[str, frozenset] = {}
         self.packages: dict[str, frozenset] = {}

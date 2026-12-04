@@ -242,6 +242,23 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertNotIn('Settings files', result.stdout)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_reads_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838). Beside
+        # it, <tmp>/repo is a repository with no origin.
+        spaced = self.tmp / 'repo '
+        self.repo.rename(spaced)
+        self.repo = spaced
+        subprocess.run(['git', 'init', '-q', '-b', 'master', str(self.tmp / 'repo')], env=self.env, check=True,
+                       capture_output=True)
+        master = subprocess.run(['git', 'rev-parse', 'master'], cwd=self.repo, env=self.env, text=True,
+                                capture_output=True, check=True).stdout.strip()
+
+        result = self.run_script('--dry-run')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'\nVersions now: installed / origin/master {master[:12]}.\n', result.stdout)
+        self.assertIn(f'| hooked | {OLD} / {NEW} | {OLD} / {NEW} | {NEW} / {NEW} |', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

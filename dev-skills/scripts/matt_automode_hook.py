@@ -345,7 +345,7 @@ def record_session(payload: dict, folder: str, session: str) -> bool:
     for words, cwd in lead.command_list(command, payload_cwd(payload)) or []:
         if (len(words) >= 3 and None not in words[:3] and words[0] in ("python3", "python")
                 and words[2] in STEPS and lead.resolve(words[1], cwd) == script):
-            top = lead.git(cwd, "rev-parse", "--show-toplevel")
+            top = lead.git_top(cwd)
             if top:
                 write_record(folder, session, os.path.realpath(top))
             return True

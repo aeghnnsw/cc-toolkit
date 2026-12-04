@@ -99,7 +99,8 @@ def main():
                         help='Version part to raise above the target: minor (default), patch for a fix, or major')
     args = parser.parse_args()
     try:
-        root = Path(packages.git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().strip())
+        # git ends the path with a line break; the path itself can end in a space (#838).
+        root = Path(packages.git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().rstrip('\n'))
         writes, report = plan(root, args.base, args.part)
         for path, text in writes.items():
             (root / path).write_text(text, encoding='utf-8')

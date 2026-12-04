@@ -27,6 +27,11 @@ from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN_ROOT / "skills" / "lean-tests" / "scripts" / "lean_tests.py"
+# The entry of each host copy of lean-tests.
+HOST_SCRIPTS = {
+    host: PLUGIN_ROOT / host / "lean-tests" / "scripts" / "lean_tests.py"
+    for host in ("skills", "codex-skills", "antigravity-skills")
+}
 UV_COMMAND = (
     "uv run --no-project --python '>=3.11' --with pytest --with pytest-cov "
     "python -m unittest discover -s dev-skills/tests -p 'test_lean_tests*.py'"
@@ -271,10 +276,12 @@ def line_of(text: str, snippet: str) -> int:
     return lines[0]
 
 
-def run_cli(*args: str, cwd: Path | None = None, env: dict | None = None) -> tuple[int, dict, str]:
-    """Run lean_tests.py; return the exit code, the parsed stdout JSON, and stderr."""
+def run_cli(
+    *args: str, cwd: Path | None = None, env: dict | None = None, script: Path = SCRIPT
+) -> tuple[int, dict, str]:
+    """Run lean_tests.py, or `script`; return the exit code, the parsed stdout JSON, and stderr."""
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), *args],
+        [sys.executable, str(script), *args],
         capture_output=True,
         text=True,
         cwd=cwd,
@@ -1063,6 +1070,50 @@ class CoverageParseTest(unittest.TestCase):
         self.assertTrue(entry["reason"].startswith(f"syntax error at line 2 under Python {version}: "), entry)
         self.assertEqual(data["summary"]["diff"]["unparsed"], 1)
         self.assertEqual(data["diff"]["files"][0]["missed"], [2])
+
+
+class DiffCoverageCheckoutTest(unittest.TestCase):
+    """Diff coverage reads the changed lines of the Git work tree of the project."""
+
+    def test_finds_the_changed_lines_of_a_checkout_whose_path_ends_in_a_space(self) -> None:
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#838). Beside it, <tmp>/repo is a repository with the same product file, which
+        # the coverage JSON does not measure.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = git_env(tmp)
+            work = tmp / "repo "
+            for root in (tmp / "repo", work):
+                module = root / "src" / "pkg" / "mod.py"
+                module.parent.mkdir(parents=True)
+                module.write_text("x = 1\n", encoding="utf-8")
+                git(tmp, env, "init", "-q", str(root))
+                git(root, env, "add", "src/pkg/mod.py")
+                git(root, env, "commit", "-q", "-m", "base")
+            (work / "src" / "pkg" / "mod.py").write_text("x = 1\ny = 2\nz = 3\n", encoding="utf-8")
+            contexts = tmp / "contexts.json"
+            contexts.write_text(json.dumps({
+                "meta": {"show_contexts": True},
+                "files": {"src/pkg/mod.py": {
+                    "executed_lines": [1, 2], "missing_lines": [3], "contexts": {"1": [""], "2": [""]},
+                }},
+            }), encoding="utf-8")
+            suite = tmp / "suite.json"
+            suite.write_text(json.dumps({
+                "summary": {}, "project": str(work), "rootdir": str(work),
+                "collected": ["tests/test_mod.py::test_x"], "tests": [],
+            }), encoding="utf-8")
+            for host, script in HOST_SCRIPTS.items():
+                with self.subTest(host=host):
+                    code, data, stderr = run_cli(
+                        "coverage", "--contexts", str(contexts), "--suite", str(suite), "--base", "HEAD",
+                        env=env, script=script,
+                    )
+                    self.assertEqual(code, 0, stderr)
+                    self.assertEqual((data["diff"]["files"], data["diff"]["unmeasured_files"]), ([{
+                        "path": "src/pkg/mod.py", "executed": [2], "missed": [3],
+                        "raise": {"executed": [], "missed": []}, "except": {"executed": [], "missed": []},
+                    }], []))
 
 
 class WithoutCovTest(unittest.TestCase):
@@ -2405,6 +2456,42 @@ class GateStaticTest(unittest.TestCase):
         code, data, _ = self.repo.gate("skip")
         self.assertEqual(code, 2)
         self.assertIn("--static-only", data["error"])
+
+    def test_reads_the_work_tree_of_a_checkout_whose_path_ends_in_a_space(self) -> None:
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#838). Beside it, <tmp>/repo is a repository whose HEAD is its base commit, so a
+        # gate that reads it finds no change.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = git_env(tmp)
+            work = tmp / "repo "
+            steps = {
+                tmp / "repo": [{"README.md": "# other\n"}],
+                work: [GATE_FILES, {**PRODUCT_EDIT, "tests/test_core.py": GATE_CASES["removed"]}],
+            }
+            for root, commits in steps.items():
+                git(tmp, env, "init", "-q", str(root))
+                for number, files in enumerate(commits):
+                    for name, text in files.items():
+                        path = root / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(text, encoding="utf-8")
+                    git(root, env, "add", *files)
+                    git(root, env, "commit", "-q", "-m", f"commit {number}")
+                    if number == 0:
+                        git(root, env, "tag", "base")
+            head = git(work, env, "rev-parse", "HEAD").strip()
+            for host, script in HOST_SCRIPTS.items():
+                with self.subTest(host=host):
+                    code, data, stderr = run_cli(
+                        "gate", "--project", str(work), "--base", "base", "--head", "HEAD", "--static-only",
+                        env=env, script=script,
+                    )
+                    self.assertEqual(
+                        (code, data["summary"]["head_sha"], gate_items(data)),
+                        (1, head, [("WEAKENING", "removed-test", GATE + "test_classify_negative")]),
+                        stderr,
+                    )
 
 
 @needs_pytest

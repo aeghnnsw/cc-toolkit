@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,21 @@ class SelectionTests(unittest.TestCase):
 
     def test_all_selects_every_suite_for_a_push(self):
         self.assertEqual(self.selected('--all'), EVERY)
+
+    def test_reads_the_changes_of_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838). Beside
+        # it, <tmp>/repo is a copy of the repository that changes a Core Hooks file.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        tmp = Path(temp.name)
+        for name in ('repo', 'repo '):
+            shutil.copytree(self.root, tmp / name)
+        (tmp / 'repo' / 'core-hooks' / 'scripts' / 'hook.py').write_text('y\n')
+        self.root = tmp / 'repo '
+        self.write('dev-skills/scripts/step.py', 'y\n')
+        self.write('dev-skills/scripts/new.py')
+
+        self.assertEqual(self.selected(), ['Dev Skills tests'] + ALWAYS)
 
 
 class RepositoryTests(unittest.TestCase):

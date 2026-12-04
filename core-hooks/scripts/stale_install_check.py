@@ -148,7 +148,8 @@ def default_branch(cwd):
     top = git(cwd, "rev-parse", "--show-toplevel")
     if not top:
         return None
-    root = Path(top.strip())
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    root = Path(top.rstrip("\n"))
     marketplace = load_json(read_file(root / CLAUDE[0]))
     if not isinstance(marketplace, dict) or marketplace.get("name") != MARKETPLACE:
         return None

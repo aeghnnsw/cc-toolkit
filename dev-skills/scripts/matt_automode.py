@@ -322,18 +322,24 @@ def utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def git(cwd: str, *args: str) -> str:
-    """Return the output of a read-only git command in cwd; refuse when git fails."""
+def git_output(cwd: str, *args: str) -> str:
+    """Return the output of a read-only git command in cwd as Git prints it; refuse when git fails."""
     if not os.path.isdir(cwd):
         raise Refused(f"{cwd} is not a folder")
     try:
-        return phase_gate.git(*args, cwd=cwd).strip()
+        return phase_gate.git(*args, cwd=cwd)
     except phase_gate.CannotDecide as error:
         raise Refused(str(error)) from None
 
 
+def git(cwd: str, *args: str) -> str:
+    """Return the stripped output of a read-only git command in cwd; refuse when git fails."""
+    return git_output(cwd, *args).strip()
+
+
 def working_tree(folder: str) -> str:
-    return git(folder, "rev-parse", "--show-toplevel")
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    return git_output(folder, "rev-parse", "--show-toplevel").rstrip("\n")
 
 
 def read_github(query: str, *fields: str) -> dict:

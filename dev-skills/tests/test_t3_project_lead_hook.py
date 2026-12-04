@@ -1167,6 +1167,15 @@ class SettleTests(HookCase):
             self.check_settles(({"action": "settle", "threadId": OWNER_THREAD},), allowed=False, cwd=self.tree,
                                thread=thread)
 
+    def test_reads_the_owner_of_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838).
+        # Beside it, <tmp>/repo is a repository without a lead state.
+        spaced = self.tree / "repo "
+        for repo in (spaced, self.tree / "repo"):
+            subprocess.run([*GIT, "init", "-q", str(repo)], check=True, env=CLEAN_ENV)
+        write_lead_state(spaced, OWNER_THREAD)
+        self.check_settles(({"action": "settle", "threadId": OWNER_THREAD},), allowed=False, cwd=spaced)
+
     def test_a_settle_of_a_worker_thread_passes(self):
         inputs = ({"action": "settle", "threadId": WORKER_THREAD},
                   {"action": "settle", "threadId": WORKER_THREAD, "environmentId": "env-1"})
@@ -1401,6 +1410,17 @@ class FlaggedSendTests(HookCase):
         # A second lead state that cannot be read blocks each send.
         second.write_text("{not json", encoding="utf-8")
         self.check_sends(({"threadId": CURRENT_WORKER, "message": "Continue."},), allowed=False)
+
+    def test_reads_the_flags_of_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838).
+        # Beside it, <tmp>/repo is a repository without a lead state.
+        spaced = self.tree / "repo "
+        for repo in (spaced, self.tree / "repo"):
+            subprocess.run([*GIT, "init", "-q", str(repo)], check=True, env=CLEAN_ENV)
+        state = spaced / ".scratch" / "20261203-lead-y" / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps(flagged_state()), encoding="utf-8")
+        self.check_sends(({"threadId": FLAGGED_ID, "message": "Try again, rephrased."},), allowed=False, cwd=spaced)
 
     def test_a_state_from_before_flags_passes_its_sends(self):
         self.lead_state.write_text(json.dumps(flagged_state(tasks=[{"name": "a", "worker": "t3-thread://v2/e/x"}])),

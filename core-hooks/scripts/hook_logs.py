@@ -20,7 +20,8 @@ def _git_toplevel(cwd=None):
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    toplevel = result.stdout.strip()
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    toplevel = result.stdout.rstrip("\n")
     if result.returncode != 0 or not toplevel:
         return None
     return Path(toplevel)

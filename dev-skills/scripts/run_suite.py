@@ -161,13 +161,19 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime(TIME_FORMAT)
 
 
-def git(*args: str) -> str | None:
-    """Return the stripped output of a git command, or None when it fails."""
+def git_output(*args: str) -> str | None:
+    """Return the output of a git command as Git prints it, or None when it fails."""
     try:
         result = subprocess.run(["git", *args], capture_output=True, text=True)
     except OSError:
         return None
-    return result.stdout.strip() if result.returncode == 0 else None
+    return result.stdout if result.returncode == 0 else None
+
+
+def git(*args: str) -> str | None:
+    """Return the stripped output of a git command, or None when it fails."""
+    output = git_output(*args)
+    return None if output is None else output.strip()
 
 
 def clean_tree() -> str | None:
@@ -441,7 +447,8 @@ def main() -> None:
     if not command:
         parser.error("give a command after --")
     common_dir = git("rev-parse", "--path-format=absolute", "--git-common-dir")
-    top = git("rev-parse", "--show-toplevel")
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    top = (git_output("rev-parse", "--show-toplevel") or "").rstrip("\n")
     if not common_dir or not top:
         print("run_suite: not inside a Git checkout", file=sys.stderr)
         sys.exit(2)
