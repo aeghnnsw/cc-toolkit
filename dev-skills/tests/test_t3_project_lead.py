@@ -82,9 +82,9 @@ STEP_WORD_LIMIT = 540
 # cleanup command, the scope of an approval, the options, a "not found" result, a file of an earlier task, a live
 # system, a settings file, and the merge after a worker's own commands took it to 679. The order of the skill's
 # phases on the wait line took it to 686. The rule for a run outside the sandbox or a restart that needs a yes took
-# it to 708. The sentence that a test run outside the sandbox needs no yes took it to 726. The snapshot only of
-# each settings file whose changed keys the command does not report took it to 734 (#876).
-BRIEF_WORD_LIMIT = 734
+# it to 708. The sentence that a test run outside the sandbox needs no yes took it to 726. The clause that skips
+# the snapshot of a file whose changed keys the command reports, and the use of that report, took it to 744.
+BRIEF_WORD_LIMIT = 744
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -399,11 +399,12 @@ REQUIRED = {
               'document names one, ask the user for the path in one question before you offer options."',
               # A plugin install update rewrote a user settings file, and no saved copy showed what changed.
               # Install workers also took a snapshot of each file whose changed keys the update script reports
-              # (#876).
+              # (#876). The worker decides before the run, so the snapshot stays unless the command's help names
+              # the report, and the worker passes on the command's report.
               "For a command that can write a user or host settings file, such as a plugin install update, name "
               'each such file, not "change no user settings", and add: "Before the command, save a hash and the '
-              "key names of each such file whose changed keys the command does not report. After it, compare "
-              'them, and report each changed key."',
+              "key names of each such file, unless the command's help says that it reports the changed keys of "
+              "the file. After it, report each changed key, from your comparison or the command's report.\"",
               # A worker merged after a notification of its own background command, before the lead's resume. A
               # PR that raises a package version merges in the lead's merge order.
               "For a PR that raises a package version, such as a plugin's, add: \"A notification of your own "

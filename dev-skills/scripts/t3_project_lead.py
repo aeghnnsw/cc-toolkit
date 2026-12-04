@@ -416,9 +416,9 @@ AGENTS.md, or CLAUDE.md, and name its source. When no document names one, ask
 the user for the path in one question before you offer options."
 For a command that can write a user or host settings file, such as a plugin
 install update, name each such file, not "change no user settings", and add:
-"Before the command, save a hash and the key names of each such file whose
-changed keys the command does not report. After it, compare them, and report
-each changed key."
+"Before the command, save a hash and the key names of each such file, unless
+the command's help says that it reports the changed keys of the file. After
+it, report each changed key, from your comparison or the command's report."
 For a code change: one full review and one fix of any size, then merge. Only
 a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
 PR waits on checks, report its URL and full head SHA, and end your turn. Do
