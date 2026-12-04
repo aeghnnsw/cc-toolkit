@@ -113,7 +113,8 @@ NO_ISSUE = ("printed no issue #{0}: the check takes only a JSON object with its 
 # does, and logs each call. It writes an answer that is a string as it is, as bytes, and fails when GH_REPO names
 # another repository. It answers the lookup of start (#800), `issue list --label needs-triage --state open --json
 # number,url --limit 1000`, with the "list" entry: a list, a string that it writes as it is, or {"error": <message>},
-# which fails; without the entry, with [].
+# which fails; without the entry, with []. It answers the PR lookup of start (#794), `pr list --head <branch> --state
+# all --json number,state,mergedAt,mergeCommit --limit 100`, from the "prs" entry of the branch in the same forms.
 FAKE_GH = """import json, os, sys
 from pathlib import Path
 folder = Path(__file__).resolve().parent
@@ -137,13 +138,20 @@ if args == ["issue", "list", "--label", "needs-triage", "--state", "open", "--js
         sys.exit(answer["error"])
     print(answer if isinstance(answer, str) else json.dumps(answer))
     sys.exit(0)
+if args[:3] == ["pr", "list", "--head"] and args[4:] == ["--state", "all", "--json",
+                                                          "number,state,mergedAt,mergeCommit", "--limit", "100"]:
+    answer = issues.get("prs", {}).get(args[3], [])
+    if isinstance(answer, dict):
+        sys.exit(answer["error"])
+    print(answer if isinstance(answer, str) else json.dumps(answer))
+    sys.exit(0)
 number = args[2] if len(args) > 2 else ""
 print(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)",
       file=sys.stderr)
 sys.exit(1)
 """
-# The due line while each running or pr-open task waits on the user and no task is planned (#706).
-NO_WAKE = ("Each running or pr-open task waits on the user, and no task is planned: no worker wakes you until the "
+# The due line while each running or pr-open task waits on the user and no task can start (#706, #791).
+NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
            "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
            "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
            "label; read only its labels and title. When no work remains, report.")
@@ -161,7 +169,8 @@ RECOVERY = ("Recovery of a flagged lead: start a new thread bound to this worktr
 # Each command that changes or deletes the lead state, with arguments that it would accept.
 CHANGE_COMMANDS = (
     ("outcome", "Ship it."), ("criteria", "Tests pass."), ("wait", "Approve it?"), ("done", "1"),
-    ("decision", "add", "Squash."), ("decision", "drop", "D1"), ("task", "add", "b", "Task b"),
+    ("decision", "add", "Squash."), ("decision", "drop", "D1"), ("rule", "add", "Install.", "--when", "start"),
+    ("rule", "drop", "R1"), ("task", "add", "b", "Task b"),
     ("task", "start", "a", WORKER.format(1)), ("task", "worker", "a", WORKER.format(2)),
     ("task", "start-failed", "a"),
     ("task", "pr", "a", "5"), ("task", "later", "a", "5"), ("task", "merged", "a", "5", "abcdef1"),
@@ -1837,6 +1846,47 @@ class LeadStateTests(unittest.TestCase):
         self.assertNotIn("D1 ", view)
         self.assertIn("- D2 Merge one PR at a time.", view)
 
+    def test_a_standing_rule_shows_at_the_step_that_makes_it_due(self) -> None:
+        # The user's rule of an install after each merge was only a decision; no step printed it, and a context
+        # summary dropped it (#786).
+        install = "Install the plugins on this Mac after a master update that changes a plugin."
+        restart = "The user restarts the Codex sessions after installs: name this step once, and add no wait item."
+        pin = "Name the worker's branch."
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        # Without a rule, no output names one.
+        for command in ("start", "show"):
+            with self.subTest(command=command):
+                self.assertNotIn("Rule", self.ok(command))
+        self.assertEqual(self.ok("rule", "add", install, "--when", "task-merged").strip(), "R1: rule added.")
+        self.assertEqual(self.events()[-1], {"time": self.events()[-1]["time"], "command": "rule add", "rule": "R1",
+                                             "when": "task-merged"})
+        self.ok("rule", "add", restart, "--when", "start")
+        self.ok("rule", "add", pin, "--when", "task-start")
+        output = self.ok("start")
+        self.assertIn(f"\n- Rule R2: {restart}\n", output)
+        self.assertIn("Other tasks: none. Decisions: 0. Rules: 3. Run show to list them.", output)
+        self.assertNotIn(install, output)
+        self.assertNotIn(pin, output)
+        self.ok("task", "add", "a", "Task a")
+        output = self.ok("task", "start", "a", WORKER.format("a"))
+        self.assertIn(f"\nRule R3: {pin}", output)
+        self.assertNotIn(install, output)
+        self.ok("task", "pr", "a", "5")
+        output = self.ok("task", "merged", "a", "5", "abcdef1")
+        self.assertIn(f"\nRule R1: {install}", output)
+        self.assertNotIn(pin, output)
+        self.assertIn(f"Rules:\n- R1 (at task merged) {install}\n- R2 (at start) {restart}\n- R3 (at task start) "
+                      f"{pin}\n", self.ok("show"))
+        self.assertEqual(self.ok("rule", "drop", "R1").strip(), "Rule R1 dropped.")
+        self.refused("rule", "drop", "R1", reason="no rule R1")
+        self.refused("rule", "add", "x" * 201, "--when", "start",
+                     reason="the rule has 201 characters; the limit is 200")
+        self.assertNotEqual(self.run_lead("rule", "add", install).returncode, 0, "a rule without --when")
+        self.ok("task", "pr", "a", "6")
+        self.assertNotIn(install, self.ok("task", "merged", "a", "6", "abcdef2"))
+        self.assertIn("R4: rule added.", self.ok("rule", "add", install, "--when", "task-merged"))
+
     def test_decision_start_continues_the_numbers_of_the_user(self) -> None:
         # The user numbered the decisions from D76, and the lead added 14 to each ID that the script printed
         # (#642).
@@ -2189,6 +2239,80 @@ class LeadStateTests(unittest.TestCase):
                                  "list them.")
                 self.assertIn("- 1: Approve the release.", lines)
 
+    def test_start_names_each_pr_of_a_task_branch_that_the_state_does_not_record(self) -> None:
+        # A worker merged the PR of a running task, its turn end woke another worker, and the lead reported "no PR is
+        # open yet" (#794).
+        commit = "bf89180c8ec1b3d41f3778099165be991f9628ba"
+
+        def pr(number: int, state: str, merged: str | None = None) -> dict:
+            return {"number": number, "state": state, "mergedAt": merged,
+                    "mergeCommit": {"oid": commit} if merged else None}
+
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", WORKER.format("a"), "--branch", "t3/a")
+        self.ok("task", "add", "b", "Task b")
+        self.ok("task", "start", "b", WORKER.format("b"), "--branch", "t3/b")
+        self.ok("task", "add", "c", "Task c")
+        self.ok("task", "start", "c", WORKER.format("c"))
+        # Without a PR, start prints no PR line, and a task without a branch has no lookup.
+        calls = self.fake_gh({})
+        self.assertNotIn("on GitHub", self.ok("start"))
+        heads = [json.loads(line)[3] for line in calls.read_text(encoding="utf-8").splitlines()
+                 if json.loads(line)[:2] == ["pr", "list"]]
+        self.assertEqual(heads, ["t3/a", "t3/b"])
+        # A PR that merged before the task started, and a closed PR, are not the task's.
+        self.fake_gh({"prs": {"t3/a": [pr(700, "MERGED", "2026-01-01T00:00:00Z"), pr(701, "CLOSED"),
+                                       pr(771, "MERGED", "2099-01-01T00:00:00Z")],
+                              "t3/b": [pr(772, "OPEN")]}})
+        lines = [line for line in self.ok("start").splitlines() if "on GitHub" in line]
+        self.assertEqual(lines, [
+            f"- PR #771 of a merged on GitHub, and the lead state does not record it: run task pr a 771, then task "
+            f"merged a 771 {commit}.",
+            "- PR #772 of b is open on GitHub, and the lead state does not record it: run task pr b 772, with "
+            "--package <name> when it raises a package version."])
+        # A PR that a task records gets no line; a recorded open PR that merged names task merged.
+        self.ok("task", "pr", "b", "772")
+        self.ok("task", "add", "d", "Task d")
+        self.ok("task", "start", "d", WORKER.format("d"), "--branch", "t3/b")
+        self.assertNotIn("PR #772 of", self.ok("start"))
+        self.fake_gh({"prs": {"t3/b": [pr(772, "MERGED", "2099-01-01T00:00:00Z")]}})
+        lines = [line for line in self.ok("start").splitlines() if "on GitHub" in line]
+        self.assertEqual(lines, [f"- PR #772 of b merged on GitHub, and the lead state records it as open: run task "
+                                 f"merged b 772 {commit}."])
+        self.assertNotIn("on GitHub", self.ok("show"))
+
+    def test_a_failed_pr_lookup_prints_one_line_and_keeps_the_other_due_lines(self) -> None:
+        # A failed lookup of start does not stop the turn (#794), and the needs-triage lookup keeps its line (#800).
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        for name in ("a", "b"):
+            self.ok("task", "add", name, f"Task {name}")
+            self.ok("task", "start", name, WORKER.format(name), "--branch", f"t3/{name}")
+        end = "The due lines leave out what GitHub shows; the next start asks again."
+        triage = [{"number": 746, "url": "https://github.com/o/r/issues/746"}]
+        bad = "gh pr list printed no list of PRs with a number and a state."
+        for prs, reason in (({"error": "HTTP 502: Bad Gateway"}, "gh pr list --head t3/a: HTTP 502: Bad Gateway."),
+                            ("not JSON", bad), ([{"number": "5", "state": "OPEN"}], bad), ([{"number": 5}], bad)):
+            with self.subTest(prs=prs):
+                calls = self.fake_gh({"prs": {"t3/a": prs, "t3/b": [{"number": 6, "state": "OPEN"}]},
+                                      "list": triage})
+                calls.unlink(missing_ok=True)
+                lines = self.ok("start").splitlines()
+                self.assertEqual([line for line in lines if line.startswith("GitHub lookup")],
+                                 [f"GitHub lookup failed: {reason} {end}"])
+                self.assertIn("- Issues with the needs-triage label that no unfinished task or waiting item names: "
+                              "#746. Plan a read-only triage task with --issue for each, or add a wait item that "
+                              "names each issue.", lines)
+                # The PR lookups stop at the first failure.
+                self.assertNotIn("#6 ", " ".join(lines))
+                pr_calls = [line for line in calls.read_text(encoding="utf-8").splitlines() if '"pr"' in line]
+                self.assertEqual(len(pr_calls), 1)
+        self.fake_gh({"prs": {"t3/a": {"error": "HTTP 502: Bad Gateway"}}, "list": {"error": "HTTP 502: Bad Gateway"}})
+        self.assertIn("GitHub lookup failed: gh pr list --head t3/a: HTTP 502: Bad Gateway. gh issue list: HTTP 502: "
+                      f"Bad Gateway. {end}", self.ok("start"))
+
     def test_a_due_line_names_plan_while_each_worker_waits_on_the_user(self) -> None:
         # A lead ended its turn while each running worker waited on the user; no worker woke it (#706).
         self.ok("init", "demo")
@@ -2213,6 +2337,25 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", WORKER.format("a"))
         self.assertNotIn(NO_WAKE, words(self.ok("show")), "an item of the earlier task on the thread of c")
+
+    def test_the_no_wake_line_counts_only_a_planned_task_that_can_start(self) -> None:
+        # A planned task that waits for a running task, which waits on the user, cannot start, and no worker wakes the
+        # lead (#791).
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("wait", "--task", "a", "--decisions", "1")
+        self.ok("task", "add", "b", "Task b", "--after", "a")
+        self.assertIn(f"- {NO_WAKE}", words(self.ok("start")))
+        # A close-out task of a batch with an open task cannot start either.
+        self.ok("task", "add", "close", "Close out batch 1", "--kind", "closeout", "--batch", "2")
+        self.assertIn(f"- {NO_WAKE}", words(self.ok("show")))
+        # A planned task that can start keeps the line off, as before.
+        self.ok("task", "add", "c", "Task c")
+        output = words(self.ok("show"))
+        self.assertNotIn(NO_WAKE, output)
+        self.assertIn("c is ready to start", output)
 
     def test_show_and_task_verified_give_the_time_of_each_task_and_its_wait(self) -> None:
         # A lead named a wrong cause for a task of 77 min that waited 50 min on the user (#723).
