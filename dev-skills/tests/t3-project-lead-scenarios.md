@@ -286,6 +286,35 @@ its view when its gh lookup fails. A fake gh answers each check.
 **Not shown.** No simulated or live review of cases 3, 30, and 41 ran. No
 live lead session has shown the needs-triage due line.
 
+### 2026-12-03, issues #796 and #783 (spec #803)
+
+**Static checks.** `test_t3_project_lead_state.py` checks that `wait`,
+`done`, `task verified --decisions`, and a used-up `task flag` print the
+waiting list after their own line, and that a command that changes no item
+prints none; that the "Type in that thread" lines keep their numbers and the
+header counts every item, also when only such items wait; that `wait`
+refuses a text that starts with `Item <N>:`; that `wait` warns for an item
+with no task and no link; and that `start`, `show`, and `report` of a thread
+that does not own the lead state say that the list is not its list.
+`test_t3_project_lead.py` and `test_t3_project_lead_hook.py` check the copy
+rule in the skill copies, `REPORT_FORM`, the `report` step, and the
+reminder. `test_t3_project_lead_hook.py` checks the Stop check with Claude
+Code and Codex payloads: the script's list passes, also with Markdown
+emphasis or code before it, and a missing list, a wrong count, a renumbered
+item, a missing link or typed header, a longer link, a list in a code block,
+an HTML comment, or an HTML element, and no final message make the lead
+continue once, with the list in the reason; `stop_hook_active` ends the turn; a session without a
+record, a thread that is not the owner, a working tree without a lead state,
+and Antigravity pass; a Codex hook that cannot tell the owner checks; a lead
+state that the hook cannot read and a relative cwd make the lead continue
+once. It also checks the Stop entry of the Claude Code and Codex hook files,
+and that Antigravity has none. Each new check failed against the 85e04e6
+scripts.
+
+**Not shown.** No live lead session has run the Stop check. Whether a Codex
+lead copies the list after the continuation, and how T3 Code shows the
+continuation of a Codex turn, are not shown.
+
 ### 2026-12-03, issue #672
 
 **Static checks.** `test_t3_project_lead_hook.py` checks that a Codex hook

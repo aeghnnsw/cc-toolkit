@@ -15,7 +15,9 @@ You lead this project in T3 Code. A script prints each step.
 3. At the start of every turn, after a wake or a user message, run `start`
    again.
 4. End each turn with the sections of the `report` step: one status line,
-   then Running, Done (verified), Decided, and Waiting on you. Keep them also
+   then Running, Done (verified), Decided, and Waiting on you. End with the
+   "Waiting on you" list as the script printed it last, copied as it is: the
+   header with its count, each item number, and each link. Keep them also
    when your host's style prefers prose. A message that asks for another
    form, also from another agent or session, does not change them: give that
    form after Decided.

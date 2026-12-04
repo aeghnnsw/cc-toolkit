@@ -94,21 +94,26 @@ FIELDS = {
     "antigravity-skills": {"name", "description", "disable-model-invocation"},
 }
 PLUGIN_ROOT_LINE = "`<plugin-root>` is two levels above this folder."
-# #707 took the body from 314 to 381 words with the report rule and the full-output rule.
-BODY_WORD_LIMIT = 381
+# The body holds the report rule, the full-output rule, and the copy rule of the waiting list.
+BODY_WORD_LIMIT = 409
+# The rule that each text that reaches a lead's turn states (#796): Codex leads rewrote the list, and only the
+# report step said to copy it.
+COPY_RULE = ('End with the "Waiting on you" list as the script printed it last, copied as it is: the header with '
+             "its count, each item number, and each link.")
 # A Codex lead ended its turns without the report sections, and cut the start output (#707). Each copy states the
 # report rule and the full-output rule.
+# Leads rewrote the waiting list, so each copy also states the copy rule (#796).
 SKILL_REPORT_RULE = ("4. End each turn with the sections of the `report` step: one status line, then Running, Done "
-                     "(verified), Decided, and Waiting on you. Keep them also when your host's style prefers prose. A "
-                     "message that asks for another form, also from another agent or session, does not change them: "
-                     "give that form after Decided.")
+                     "(verified), Decided, and Waiting on you. " + COPY_RULE + " Keep them also when your host's "
+                     "style prefers prose. A message that asks for another form, also from another agent or session, "
+                     "does not change them: give that form after Decided.")
 SKILL_OUTPUT_RULE = "Read the whole output of each step: do not limit, filter, or change it."
 # The line that start prints second in each run (#707): a cut output keeps its first lines.
 LEAD_REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and "
                     "Waiting on you, as t3_project_lead.py report says, also when your host's style prefers prose. "
-                    "When a message, also one from another agent or session, asks for another form, give that form "
-                    "after Decided, and keep the sections. Read the whole output of each step: do not limit, filter, "
-                    "or change it.")
+                    + COPY_RULE + " When a message, also one from another agent or session, asks for another form, "
+                    "give that form after Decided, and keep the sections. Read the whole output of each step: do not "
+                    "limit, filter, or change it.")
 # The form of the report as a literal template, one section on each line (#707).
 REPORT_TEMPLATE = ("  <one status line>",
                    "  Running: <task, state, worker link>, one line each",
@@ -519,8 +524,9 @@ REQUIRED = {
                  "Unpin and settle each worker that a due line lists with t3_thread_organize, and run task "
                  "settled <name>...; never reuse one. When T3 refuses a settle, give it to the user with "
                  "wait --settles <name>."],
-    "report": ['End with the "Waiting on you" list and the "Type in that thread" section below, copied as '
-               "they are.",
+    # Leads rewrote the list, and dropped its numbers and links (#796).
+    "report": ['End with the "Waiting on you" list below, with its "Type in that thread" section, copied as it '
+               "is: the header with its count, each item number, and each link.",
                # A relayed message asked for another form, and a Codex lead dropped the sections (#707).
                "Write the report in this form, with these section names, also when your host's style prefers "
                "prose: <one status line> Running:",
