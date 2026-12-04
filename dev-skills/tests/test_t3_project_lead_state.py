@@ -162,6 +162,9 @@ NO_WAKE = ("Each running or pr-open task waits on the user, and no task can star
            "label; read only its labels and title. When no work remains, report.")
 # The time of a task that task verified prints (#723), here for a task that ran for less than a minute.
 NO_TIME = "Time: 0 min, 0 min of it waiting on the user."
+# What task verified tells the lead to send a worker whose matt-automode run can finish and has no finish time.
+FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
+              'matt_automode.py finish." Then run task verified again.')
 # The cleanup line of the close-out brief (#820). The cleanup plan sees only top-level T3 threads, so the close-out
 # worker keeps each worktree of an unsettled T3 thread, also of a delegate_task thread. repo-cleanup --ended drops
 # the session-log protection of each worktree on the list: each task that records it is settled.
@@ -211,6 +214,16 @@ ROUTE_END = ("Start the next worker on the first target of step 1. When that tar
              "the next target of the step that has not; when none is free, wait for the reset that its message "
              "names. Take the next step only when orchestrator_capabilities lists no target of a step. Then run "
              "task worker {name} <new link> --worktree <path>.")
+
+
+def run_state(owner: str | None, phases: int = 3, finished: str | None = None) -> dict:
+    """Return a matt-automode run state in the form that matt_automode.py writes, with the records of its first
+    `phases` phases."""
+    records = {"grilling": {"time": "2026-12-04T10:00:00Z", "kind": "attested", "evidence": "01_research.md"},
+               "spec": {"time": "2026-12-04T10:01:00Z", "kind": "attested", "issue": 1},
+               "tickets": {"time": "2026-12-04T10:02:00Z", "kind": "attested", "tickets": [1]}}
+    return {"schema": 1, "slug": "fix-1", "created": "2026-12-04T10:00:00Z", "owner": owner, "finished": finished,
+            "phases": dict(list(records.items())[:phases]), "tickets": []}
 
 
 def words(text: str) -> str:
@@ -909,6 +922,83 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "verified", "a", "--decisions", "0")
         self.assertEqual(self.task("a")["state"], "verified")
         self.assertNotIn("no_pr", self.events()[-1])
+
+    def task_with_run(self, name: str, pr: str, run: dict | str | None, worker: str | None = None) -> Path:
+        """Take task `name` to merged through PR `pr`, with its worker in a new linked worktree that holds the
+        matt-automode run state `run`: a dict as JSON, text as it is, or None for no run state. Return the path
+        of the run state file."""
+        worktree = self.worktree(f"wt-{name}")
+        self.ok("task", "add", name, f"Title of {name}")
+        self.ok("task", "start", name, worker or WORKER.format(name), "--worktree", str(worktree))
+        self.ok("task", "pr", name, pr)
+        self.ok("task", "merged", name, pr, "abcdef1")
+        path = worktree / ".scratch" / f"20261204-{name}" / "automode.json"
+        if run is not None:
+            path.parent.mkdir(parents=True)
+            path.write_text(run if isinstance(run, str) else json.dumps(run), encoding="utf-8")
+        return path
+
+    def test_task_verified_refuses_an_open_run_of_its_worker(self) -> None:
+        # Workers ended their turn after the merge without matt_automode.py finish, and task verified accepted each.
+        self.ok("init", "demo")
+        worker = LONG_WORKER.format(1)
+        # matt_automode.py records T3CODE_THREAD_ID as the owner: the thread ID of the worker link.
+        owner = worker.rsplit("/", 1)[1]
+        path = self.task_with_run("a", "5", run_state(owner), worker=worker)
+        reason = self.refused("task", "verified", "a", "--decisions", "0",
+                              reason=f"a: the matt-automode run {path} of its worker [a thread]({worker}) has no "
+                                     "finish time.")
+        self.assertIn(FINISH_RUN, reason)
+        path.write_text(json.dumps(run_state(owner, finished="2026-12-04T11:00:00Z")), encoding="utf-8")
+        self.assertNotIn("matt-automode", self.ok("task", "verified", "a", "--decisions", "0"))
+        self.assertEqual(self.task("a")["state"], "verified")
+
+    def test_task_verified_refuses_only_the_open_run_of_the_worker_and_saves_no_task(self) -> None:
+        self.ok("init", "demo")
+        # T3 removed the worktree of a worker before it ran finish: the run state went with it.
+        gone = self.task_with_run("gone", "5", run_state("thread-gone"))
+        shutil.rmtree(gone.parents[2])
+        self.task_with_run("none", "6", None)
+        # A worktree that another thread used first can hold that thread's run, also one without an owner.
+        other = self.task_with_run("other", "7", run_state(OTHER))
+        (other.parents[1] / "20261203-old").mkdir()
+        (other.parents[1] / "20261203-old" / "automode.json").write_text(json.dumps(run_state(None)), encoding="utf-8")
+        self.task_with_run("done", "8", run_state("thread-done", finished="2026-12-04T11:00:00Z"))
+        path = self.task_with_run("open", "9", run_state("thread-open"))
+        names = ("gone", "none", "other", "done", "open")
+        self.refused("task", "verified", *names, "--decisions", "0",
+                     reason=f"open: the matt-automode run {path} of its worker")
+        self.assertEqual({self.task(name)["state"] for name in names}, {"merged"})
+        self.assertNotIn("matt-automode", self.ok("task", "verified", *names[:4], "--decisions", "0"))
+        self.assertEqual([self.task(name)["state"] for name in names], ["verified"] * 4 + ["merged"])
+
+    def test_task_verified_names_an_open_run_of_its_worker_that_cannot_finish(self) -> None:
+        # finish needs the records of phases 1 to 3, and matt-automode has no command that stops a run.
+        self.ok("init", "demo")
+        path = self.task_with_run("a", "5", run_state("thread-a", phases=1))
+        output = words(self.ok("task", "verified", "a", "--decisions", "0"))
+        self.assertIn(f"The matt-automode run {path} of its worker has no finish time and no record of phase 2 "
+                      "spec, so finish cannot end it.", output)
+        self.assertEqual(self.task("a")["state"], "verified")
+
+    def test_task_verified_refuses_a_run_state_that_cannot_be_read(self) -> None:
+        self.ok("init", "demo")
+        # A folder that cannot be searched can hide an open run of the worker.
+        cases = (("text", "5", "{", None),
+                 ("schema", "6", json.dumps({**run_state("thread-schema"), "schema": 2}), None),
+                 ("folder", "7", json.dumps(run_state("thread-folder")), "folder"),
+                 ("scratch", "8", json.dumps(run_state("thread-scratch")), "scratch"))
+        for name, pr, run, locked in cases:
+            with self.subTest(name=name):
+                path = self.task_with_run(name, pr, run)
+                if locked:
+                    folder = path.parent if locked == "folder" else path.parents[1]
+                    folder.chmod(0)
+                    self.addCleanup(folder.chmod, 0o755)
+                reason = self.refused("task", "verified", name, "--decisions", "0", reason=f"{name}: ")
+                self.assertIn(str(path.parents[1] if locked == "scratch" else path), reason)
+                self.assertIn(f"Ask its worker [{name} thread]({WORKER.format(name)}) to fix it, then run task "
+                              "verified again.", reason)
 
     def test_a_task_that_takes_a_thread_with_task_worker_settles_its_earlier_task(self) -> None:
         # After task worker gave the thread of a verified task to a running one, start still said "Settle
