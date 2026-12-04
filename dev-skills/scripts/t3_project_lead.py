@@ -116,7 +116,10 @@ pin a waiting worker that T3 settled. While an item of a task waits on the user,
 its worker keeps its pin, and no settle accepts it (issue #679): `task verified`
 tells the lead to unpin the worker only when no item of the task waits, `done`
 of the last waiting item of a finished task tells it to unpin the worker, and
-`wait --task` on a finished task tells it to pin the worker again. The `flag`
+`wait --task` on a finished task tells it to pin the worker again. `task add
+--talk` marks a task whose worker the user talks with after its report (issue
+#854): `task verified` adds an item that only the user ends, so the worker
+keeps its pin until `done` of that item. The `flag`
 step moves a worker at a Claude Code usage limit, which is no flag, to another
 provider instance (issue #680). A worker link is the T3 link that `delegate_task` returns,
 `t3-thread://v2/<environmentId>/<threadId>`, or the Markdown link around it
@@ -314,7 +317,7 @@ is at most 200 characters; quote it with single quotes.
 init <slug>, once, on the first start; add --also only after the user
 confirms a second lead state; outcome <text>, after the user names the work;
 criteria <text>; task add <name> <title> [--batch N] [--after NAME]
-[--kind work|check|closeout] [--of NAME] [--issue N] [--scientific];
+[--kind work|check|closeout] [--of NAME] [--issue N] [--scientific] [--talk];
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
 D7: the script prints its ID; cite that ID. Record a user rule with rule add
@@ -325,6 +328,9 @@ with --issue N: task add shows its title and state with gh, and refuses an
 issue that gh does not show.
 Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
 scientific detail, and you keep only links.
+Mark with --talk each task whose worker the user talks with after its report,
+such as an explainer: task verified then keeps its worker pinned until the user
+ends the talk.
 Next: t3_project_lead.py dispatch.
 """,
     "dispatch": """
@@ -812,6 +818,9 @@ PR_LIMIT = 100
 # An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
 # names an issue only when it is the URL that gh gives.
 ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")
+# The item that task verified adds for a talk task (#854). The user still talks with its worker, so only the user
+# ends the item, and the worker keeps its pin until done.
+TALK_ITEM = "Talk with the worker in its thread; tell me when you are done"
 CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you start "
                 "a worker.")
 ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
@@ -1463,9 +1472,13 @@ def change_task_add(state, args, time):
             "after": list(dict.fromkeys(args.after)), "issues": issues,
             "scientific": args.scientific, "state": PLANNED, "worker": None, "branch": None,
             "worktrees": [], "started": None, "prs": [], "changed": time}
+    event = {"task": name, "to": PLANNED, "batch": batch, "kind": args.kind}
+    if args.talk:
+        # The user talks with the worker after its report (#854); an older state has no mark.
+        task["talk"] = event["talk"] = True
     state["tasks"].append(task)
     message = " ".join([f"Task {name} added to batch {batch}.", *shown] + ([CHECK_TITLES] if shown else []))
-    return message, {"task": name, "to": PLANNED, "batch": batch, "kind": args.kind}
+    return message, event
 
 
 def run_gh(*args: str, timeout: int = GH_TIMEOUT):
@@ -2014,8 +2027,10 @@ def change_task_verified(state, args, time):
     times = task_times(args.folder, state, parse_time(time)).get(name)
     if times:
         message += f" Time: {time_text(times)}."
+    # The user still talks with the worker of a talk task after its report (#854).
+    talk = bool(task.get("talk") and task["worker"])
     # T3 settles an unpinned worker, also while an item of its task waits on the user (#679).
-    waits = bool(args.decisions or waiting_items(state, task))
+    waits = bool(args.decisions or talk or waiting_items(state, task))
     if task["worker"] and not waits:
         # The worker waits on the user no more, so T3 may settle it (#668).
         message += f" Unpin its worker {task['worker']} with t3_thread_organize."
@@ -2030,6 +2045,11 @@ def change_task_verified(state, args, time):
         # The report's numbered decisions wait on the user until the lead runs done (#567).
         item = add_item(state, time, task=task, decisions=args.decisions, recommend_lines=recommend_lines)
         event["item"] = item["number"]
+        message += f" Item {item['number']} added: {item_text(item)}"
+    if talk:
+        # Only the user ends the talk, so the item keeps the worker pinned until done.
+        item = add_item(state, time, body=TALK_ITEM, task=task)
+        event["talk_item"] = item["number"]
         message += f" Item {item['number']} added: {item_text(item)}"
     if task["worker"] and waits:
         waiting = waiting_items(state, task)
@@ -2172,9 +2192,9 @@ def add_item(state: dict, time: str, body: str | None = None, task: dict | None 
     Recommended lines (#800). They go in a field of their own: an older script reads "recommend" as one text.
 
     An item for a task that is verified, closed out, cancelled, or settled holds decisions of the
-    worker's final report (#567): no due line offers done for it, because only the user ends it. A settle
-    item gives the settle of the task's worker to the user (#633); only the user ends it too. An --answer-in
-    item waits for the user's answer in a worker's thread (#611).
+    worker's final report (#567), or the talk of a talk task (#854): no due line offers done for it, because
+    only the user ends it. A settle item gives the settle of the task's worker to the user (#633); only the user
+    ends it too. An --answer-in item waits for the user's answer in a worker's thread (#611).
     """
     if body is None:
         body = plural(decisions, "decision") if decisions else "waits on you"
@@ -2579,6 +2599,8 @@ def task_line(task: dict, times: dict[str, tuple[int, int]], compact: bool = Fal
     line += "." if compact else f": {with_period(task['title'])}"
     if task["scientific"] and not compact:
         line += " Scientific."
+    if task.get("talk") and not compact:
+        line += " The user talks with its worker."
     if task["issues"]:
         line += " Issues: " + " ".join(f"#{issue}" for issue in task["issues"]) + "."
     if task["after"] and not compact:
@@ -3363,6 +3385,9 @@ def parser() -> argparse.ArgumentParser:
                      help="an issue of the task; task add shows its title and state with gh issue view, and refuses "
                           "a number that gh does not show as an issue")
     add.add_argument("--scientific", action="store_true")
+    add.add_argument("--talk", action="store_true",
+                     help="the user talks with the worker after its report: task verified keeps the worker pinned "
+                          "until the user ends the talk")
     start = task.add_parser("start", help="record the worker of a planned task, which then runs")
     start.add_argument("name")
     start.add_argument("worker")

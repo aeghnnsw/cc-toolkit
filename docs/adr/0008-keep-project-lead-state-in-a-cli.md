@@ -1091,7 +1091,12 @@ waiting item of a verified, closed-out, or settled task tells the lead to
 unpin the worker, or to unpin and settle it again, unless a running, pr-open,
 or merged task uses it. `wait --task` on such a task tells the lead to pin the
 worker again, and to unsettle it first when it is settled. A cancel ends the
-wait: a cancelled task gets neither line.
+wait: a cancelled task gets neither line. A worker that the user still talks
+with after its report, such as an explainer, is not finished either: after
+the unpin, T3 settles its thread at each turn end while the user still asks
+questions in it ([#854](https://github.com/aeghnnsw/cc-toolkit/issues/854)). `task add
+--talk` marks such a task, and `task verified` adds an item for it that only
+the user ends, so its worker keeps its pin until `done` of that item.
 
 A worker and its lead ran on one provider instance. At its 5-hour usage limit,
 both failed, and the work stopped for 2 h 46 min. A usage limit is no flag:
