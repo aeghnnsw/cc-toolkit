@@ -74,7 +74,8 @@ class UpdateScriptTests(unittest.TestCase):
     Claude Code only. Claude Code has hooked and plain at OLD (user scope; plain is disabled) and claude-only at OLD
     in a project. The default Codex home has hooked and plain at OLD (plain is disabled), and its upgrade installs
     NEW. The Codex home codex-2 has hooked at NEW and a stale install of plain at OLD: its upgrade changes nothing,
-    and only `codex plugin add` installs NEW. The project update of claude-only changes nothing.
+    and only `codex plugin add` installs NEW. Its marketplace clone is a Git clone of origin; the other marketplace
+    clones are plain folders. The project update of claude-only changes nothing.
     """
 
     def setUp(self):
@@ -121,7 +122,9 @@ class UpdateScriptTests(unittest.TestCase):
         files.update(codex_copy(self.codex / 'plugins' / 'cache' / 'cc-toolkit', 'hooked', OLD))
         files.update(codex_copy(self.codex / 'plugins' / 'cache' / 'cc-toolkit', 'plain', OLD))
         files[self.codex / 'config.toml'] = '[plugins."plain@cc-toolkit"]\nenabled = false\n'
-        files.update(manifests(self.codex2 / '.tmp' / 'marketplaces' / 'cc-toolkit', master))
+        subprocess.run(['git', 'clone', '-q', str(self.tmp / 'origin.git'),
+                        str(self.codex2 / '.tmp' / 'marketplaces' / 'cc-toolkit')],
+                       env=self.env, check=True, capture_output=True)
         files.update(codex_copy(self.codex2 / 'plugins' / 'cache' / 'cc-toolkit', 'hooked', NEW))
         files.update(codex_copy(self.codex2 / 'plugins' / 'cache' / 'cc-toolkit', 'plain', OLD))
         files[self.codex2 / 'config.toml'] = 'model = "fixture"\n'
@@ -194,6 +197,16 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertIn(table, result.stdout)
         self.assertIn('Result: 1 installed copy differs from origin/master.', result.stdout)
         self.assertEqual(result.returncode, 1)
+
+    def test_reports_the_commit_of_each_marketplace_clone(self):
+        result = self.run_script()
+        master = subprocess.run(['git', 'rev-parse', 'master'], cwd=self.repo, env=self.env, text=True,
+                                capture_output=True, check=True).stdout.strip()
+        self.assertIn('\n'.join([
+            '- Claude Code ~/.claude/plugins/marketplaces/cc-toolkit: not a Git checkout.',
+            '- Codex ~/.codex/.tmp/marketplaces/cc-toolkit: not a Git checkout.',
+            f'- Codex ~/.codex-t3/codex-2/.tmp/marketplaces/cc-toolkit: {master[:12]}, the commit of origin/master.',
+        ]), result.stdout)
 
     def test_reports_the_changed_settings_keys(self):
         result = self.run_script()
