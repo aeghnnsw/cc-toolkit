@@ -2648,6 +2648,19 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn("2. Sonnet: claude-sonnet-5-5 on a provider instance of driverKind claudeAgent", output)
         self.assertIn("Tiers: the tiers file", output)
 
+    def test_the_flag_route_takes_the_targets_of_the_project_tiers(self) -> None:
+        # The project's own tiers file replaces the default file as a whole (#850).
+        self.flag_home()
+        self.ok("tiers", "set", json.dumps([[{"providerInstanceId": "codex_2", "model": "gpt-6.2-astra-mini"}]]))
+        self.tiers(USER_TIERS)
+        self.started()
+        lines = self.ok("task", "flag", "a", "claudeAgent_3", "claude-opus-5-5").strip().splitlines()
+        self.assertEqual(lines[2:4], [
+            '1. Codex: {"providerInstanceId": "codex_2", "model": "gpt-6.2-astra-mini"}, with line 1 in the Codex '
+            "form, $dev-skills:<skill>.",
+            "2. Sonnet: claude-sonnet-5-5 on a provider instance of driverKind claudeAgent in "
+            "orchestrator_capabilities, with line 1 in the Claude Code form, /dev-skills:<skill>."])
+
     def test_a_flagged_thread_is_never_a_worker_again(self) -> None:
         self.started()
         self.ok("task", "flag", "a", "claudeAgent_3", "claude-opus-5-5")
