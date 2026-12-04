@@ -21,7 +21,8 @@ config section, or the --ended path as given; and the reason. The rules:
   worktree by its branch: T3 Code renames a branch after the task starts.
   When a .scratch, a lead folder, or a lead state cannot be read, keep every
   worktree that the plan would otherwise remove, with the error. A lead state
-  with a task that has no name or no state cannot be read.
+  with a task that has no name, a name that is not a string, or no state
+  cannot be read.
 - Keep each worktree that a T3 Code thread owns while the thread is not
   settled (#578). The t3 CLI is T3CODE_CLI_PATH when it is set, else t3 on
   PATH. Run `t3 thread list --json --project <main checkout>` once, then
@@ -299,6 +300,8 @@ def lead_task_worktrees(folders: list[str]) -> tuple[dict[str, str], str | None]
             for task in load_lead_state(folder)["tasks"]:
                 # A task with no name or no state is an error, also when it records no worktree.
                 name, state = task["name"], task["state"]
+                if not isinstance(name, str):
+                    raise TypeError(f"a task has the name {name!r}")
                 paths = task.get("worktrees") or []
                 if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
                     raise TypeError(f"task {name} has the worktrees {paths!r}")
@@ -373,7 +376,7 @@ def unsettled_thread_worktrees(project: str) -> tuple[dict[str, str], str | None
 
 def ended_worktrees(given: list[str], real: dict[str, str], main: str,
                     current: str) -> tuple[set[str], list[tuple[str, str, str, str]]]:
-    """Return the real paths of the --ended worktrees, and a KEEP line for each other path (#819).
+    """Return the real paths of the --ended worktrees, and the KEEP lines of the other paths (#819).
 
     real maps each worktree path that Git lists to its real path; main and
     current are the real paths of the main checkout and the current worktree.
@@ -387,12 +390,12 @@ def ended_worktrees(given: list[str], real: dict[str, str], main: str,
     seen: set[str] = set()
     for path in given:
         # os.path.realpath drops missing/.. without a check that missing exists; the system does not.
-        folder = os.path.isdir(path)
-        target = os.path.realpath(path) if folder else path
+        is_folder = os.path.isdir(path)
+        target = os.path.realpath(path) if is_folder else path
         if target in seen:
             continue
         seen.add(target)
-        if not folder:
+        if not is_folder:
             why = "no folder has this path"
         elif target == main:
             why = "it is the main checkout"
@@ -587,11 +590,14 @@ def main() -> None:
                     plan[path] = (KEEP, "uncommitted changes")
                 else:
                     plan[path] = planner.branch(pr_head(branch), head, f"refs/heads/{branch}")
-            # #819 item 4: "The REMOVE reason names `--ended`.", also with no recent session log.
-            if path in ignored or (plan[path][0] == REMOVE and real[path] in ended):
-                action, reason = plan[path]
+            # The REMOVE reason of a worktree that --ended names names --ended, also with no
+            # recent session log.
+            action, reason = plan[path]
+            if path in ignored:
                 plan[path] = (action, f"{reason}; --ended: each session in it has ended, so its "
                                       "session logs and Antigravity conversations do not keep it")
+            elif action == REMOVE and real[path] in ended:
+                plan[path] = (action, f"{reason}; --ended: each session in it has ended")
 
     # A lead state or a T3 Code thread that cannot be read may own any worktree.
     if lead_error is not None or thread_error is not None:
@@ -633,8 +639,9 @@ def main() -> None:
         action, reason = plan[tree["path"]]
         lines.append((action, "worktree", tree["path"], reason))
         # A branch with two worktrees is kept when the plan keeps one of them.
-        if tree.get("branch") and worktree_branches.get(tree["branch"], (REMOVE,))[0] != KEEP:
-            worktree_branches[tree["branch"]] = (action, reason)
+        branch = tree.get("branch")
+        if branch and (branch not in worktree_branches or worktree_branches[branch][0] != KEEP):
+            worktree_branches[branch] = (action, reason)
     branches = {}
     # The local branches of each remote branch: the same name, or an upstream.
     locals_of: dict[str, list[str]] = {}

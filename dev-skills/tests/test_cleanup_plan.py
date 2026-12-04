@@ -847,7 +847,7 @@ class EndedCases(PlanTestCase):
                          sorted(str(path) for path in cases))
 
     def test_r1_12_ended_matches_no_worktree_through_a_folder_that_does_not_exist(self):
-        # os.path.realpath drops missing/.. without a check that missing exists; the system does not.
+        # The system finds no folder at plain-b/missing/.., so the path names no worktree.
         self.assert_kept_with_branches(self.plain_b, "live session: session log", "its 60-minute window ends at")
         self.assertEqual(self.line("ended", self.through_missing),
                          ("KEEP", "--ended changes nothing: no folder has this path"))
@@ -859,10 +859,11 @@ class EndedCases(PlanTestCase):
                          [str(self.repo.path)])
 
     def test_r1_10_the_removal_names_ended_also_without_a_recent_session_log(self):
-        # #819 item 4: "The REMOVE reason names `--ended`."
+        # The REMOVE reason names --ended, but no session log, because old-j has none.
         self.assert_removed_with_branches(self.old_j, "merged PR #139")
         for kind, item in (("worktree", self.old_j), ("branch", self.old_j.name)):
-            self.assert_removed(kind, item, "--ended")
+            self.assert_removed(kind, item, "; --ended: each session in it has ended")
+            self.assertNotIn("session logs", self.line(kind, item)[1])
 
     def test_ended_refuses_a_tab_or_a_line_break(self):
         # The plan prints the path as given in a line of tab-separated fields.
@@ -913,7 +914,8 @@ class UnreadableLeadStateCases(PlanTestCase):
     feat-m would be removed, and feat-n has uncommitted changes. One plan runs
     for each mode with the .scratch of lead-c that the plan cannot list, then
     one for each lead state in the main checkout that cannot be read: not
-    JSON, another schema, and a settled task with no name that records feat-m.
+    JSON, another schema, and a settled task with no name or a null name that
+    records feat-m.
     """
 
     plans: dict[str, dict[tuple[str, str], tuple[str, str]]]
@@ -934,10 +936,11 @@ class UnreadableLeadStateCases(PlanTestCase):
         cls.plans = {"default": repo.plan(), "--main-only": repo.plan("--main-only")}
         unreadable.chmod(0o755)
         cls.state = repo.folder(repo.path, "20261124-lead-main")
-        no_name = json.dumps({"schema": 1, "tasks": [{"kind": "work", "batch": 1, "state": "settled",
-                                                       "worktrees": [str(cls.feat_m)]}]})
+        task = {"kind": "work", "batch": 1, "state": "settled", "worktrees": [str(cls.feat_m)]}
+        no_name = json.dumps({"schema": 1, "tasks": [task]})
+        null_name = json.dumps({"schema": 1, "tasks": [dict(task, name=None)]})
         for name, text in (("invalid JSON", "{\n"), ("schema 2", '{"schema": 2, "tasks": []}\n'),
-                           ("no name", no_name)):
+                           ("no name", no_name), ("null name", null_name)):
             (cls.state / "state.json").write_text(text)
             cls.plans[name] = repo.plan()
 
@@ -964,10 +967,13 @@ class UnreadableLeadStateCases(PlanTestCase):
                                        "unknown lead state schema")
 
     def test_keeps_every_worktree_when_a_task_of_a_lead_state_has_no_name(self):
-        # As before #819: a task with no name is a lead state that the plan cannot read, also when it is settled.
+        # A task with no name is a lead state that the plan cannot read, also when it is settled.
         self.plan = self.plans["no name"]
         self.assert_kept_with_branches(self.feat_m, f"cannot read the lead state {self.state}",
                                        "KeyError: 'name'")
+        self.plan = self.plans["null name"]
+        self.assert_kept_with_branches(self.feat_m, f"cannot read the lead state {self.state}",
+                                       "TypeError: a task has the name None")
 
 
 @NEEDS_LSOF_AND_GIT
