@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import difflib
 import importlib.util
@@ -245,6 +246,39 @@ EQUALS_SAFE = [
 # no corrected command.
 EQUALS_FOUND = ["echo =sh", "echo =/bin/sh"]
 
+# zsh runs `echo ==x` in each command, because it ends each heredoc body
+# at another line than a bash reading or a blank-tolerant reading (#872).
+HEREDOC_END_TRAPS = [
+    # zsh removes the leading tabs of the first line of a joined line only.
+    "cat <<-A\n\t\\\n\tA\ncat <<B\nA\necho ==x\nB\n",
+    # zsh ends the body of `<<B` only at a line that is exactly `B`.
+    "cat <<A\n$(cat <<B\n B\n)\nB\necho ==x)\nA\n",
+    "cat <<A\n$(cat <<B\n\tB\n)\nB\necho ==x)\nA\n",
+    "cat <<A\n$(cat <<B\nB \n)\nB\necho ==x)\nA\n",
+    # The `)` after a heredoc ends the substitution.
+    "echo $(cat <<'EOF'\nmsg\nEOF\n) && echo ==x",
+    "cat <(cat <<'EOF'\nmsg\nEOF\n) && echo ==x",
+]
+
+# The hook cannot tell where each substitution ends, because a heredoc
+# operator line holds a part that it cannot read, or because a later line
+# is the end word again. zsh runs `echo ==x`, so the hook denies each
+# command whose unread text holds an `=` (#872).
+UNREAD_SUBSTITUTION_TRAPS = [
+    "x=$(cat <<A; echo $[1<<2]\nit's\nA\n); echo ==x",
+    "x=$(cat <<A; echo $${HOME}\nit's\nA\n); echo ==x",
+    "echo $(cat <<A ${x:-<<}\nit's\nA\n) ; echo ==x",
+    "cat <(cat <<A ${x:-<<}\n(\nA\n) ; echo ==x",
+    "echo \"$(cat <<A ${x:-<<}\nit's\nA\n)\" ; echo ==x # '",
+    "echo \"$(cat <<A\na\nA\ncat <<B ${x:-<<}\n(\nB\n)\" ; echo ==x",
+    "echo $(cat <<A $$'x'\nit's\nA\n) ; echo ==x # '",
+    "echo $(cat <<A; echo \"x\ny\"\nit's\nA\n) ; echo ==x # '",
+    "echo $(cat <<'EOF'\nmsg\nEOF\n)\nEOF\necho ==x",
+    "echo $(cat <<-'EOF'\nmsg\n\tEOF\n)\n\tEOF\necho ==x",
+]
+# Without an `=` in the unread text, nothing can start an `=word`.
+UNREAD_SUBSTITUTION_SAFE = ["echo $(cat <<A; echo $[1<<2]\nit's\nA\n); echo x"]
+
 # Each denied command and its corrected command, which has a backslash
 # before the `=` of each word that names no command.
 CORRECTED_COMMANDS = {
@@ -475,6 +509,17 @@ def glob_directory(temp_dir):
     return temp_dir
 
 
+def heredoc_commands():
+    """Return each string literal of this file that opens a heredoc: the
+    commands of the lists and of the tests."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    return [
+        node.value for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        and "<<" in node.value.replace("<<<", "")
+    ]
+
+
 def run_zsh(command, cwd, equals=True):
     """Run `command` with zsh's default options, or with NO_EQUALS."""
     return subprocess.run(
@@ -525,6 +570,53 @@ class ZshTrapTests(unittest.TestCase):
                 self.assertEqual([trap.blocks for trap in traps], [True], traps)
                 self.assertIn(f"`{word}` starts with `=`", traps[0].message)
                 self.assertIn(f"`'{word}'`", traps[0].message)
+
+    def test_denies_an_equals_word_after_a_heredoc_body_where_zsh_ends_it(self):
+        for command in HEREDOC_END_TRAPS:
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn("`==x` starts with `=`", traps[0].message)
+                if ZSH:
+                    with tempfile.TemporaryDirectory() as temp_dir:
+                        result = run_zsh(command, temp_dir)
+                    self.assertIn("=x not found", result.stderr)
+
+    def test_denies_a_substitution_whose_end_it_cannot_find(self):
+        for command in UNREAD_SUBSTITUTION_TRAPS:
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn("cannot tell where a command substitution ends", traps[0].message)
+                if ZSH:
+                    with tempfile.TemporaryDirectory() as temp_dir:
+                        result = run_zsh(command, temp_dir)
+                    self.assertIn("=x not found", result.stderr)
+        for command in UNREAD_SUBSTITUTION_SAFE:
+            with self.subTest(command=command):
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
+
+    def test_substitution_end_skips_the_heredoc_lines_of_the_zsh_split(self):
+        # The search for the `)` of a substitution blanks heredoc bodies; it
+        # keeps the code lines that the zsh split keeps (#872).
+        for command in heredoc_commands():
+            with self.subTest(command=command):
+                code, _ = zsh_traps.split_heredoc_bodies(
+                    command, zsh_traps._zsh_body_end
+                )
+                blanked = zsh_traps._blank_heredoc_bodies(command)
+                if blanked is None:
+                    # The split stops at an operator that it cannot read.
+                    self.assertIn(
+                        command, UNREAD_SUBSTITUTION_TRAPS + UNREAD_SUBSTITUTION_SAFE
+                    )
+                    continue
+                kept = blanked.split("\n")
+                self.assertEqual(len(blanked), len(command))
+                self.assertEqual(
+                    [line for line in kept if line.strip()],
+                    [line for line in code.split("\n") if line.strip()],
+                )
 
     def test_corrects_each_equals_word_that_names_no_command(self):
         for command, expected in CORRECTED_COMMANDS.items():

@@ -1025,15 +1025,6 @@ def _heredoc_delimiter_candidates(line, quote):
     return delimiters, quote
 
 
-def _heredoc_delimiters(line, quote):
-    """Return the delimiter of each heredoc that one command line opens, and
-    the quote state for the next line. See `_heredoc_delimiter_candidates`.
-    An operator that the guard cannot read has no delimiter and is left out.
-    """
-    candidates, quote = _heredoc_delimiter_candidates(line, quote)
-    return [words[0] for words, _, _ in candidates if words], quote
-
-
 def _can_start_comment(line, index):
     if index == 0:
         return True

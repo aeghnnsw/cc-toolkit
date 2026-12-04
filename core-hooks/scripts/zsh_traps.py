@@ -50,8 +50,11 @@ the corrected command, which has a backslash before the `=` of each such
 word. The hook gives it only for a command with no heredoc and at most 1500
 characters, and only when the hook does not block the corrected command.
 Where the check cannot read a command, it fails closed: it denies a command
-with substitutions nested deeper than it reads when the unread text holds an
-`=`, and a command that the hook fails to read because of an error.
+with substitutions nested deeper than it reads, or with a command
+substitution whose end it cannot find, when the unread text holds an `=`,
+and a command that the hook fails to read because of an error. It cannot
+find the end when a heredoc operator line after the `$(` holds a part that
+it cannot read, such as a quote that stays open into the next line.
 With `--host claude`, it denies a
 parameter flag, so that the agent reads how to replace it. For each other
 trap, it gives the agent a warning as `additionalContext`. A warning sends
@@ -97,9 +100,11 @@ from safety_guard import (
     CONTROL_PREFIXES,
     MAX_NESTED_SHELL_DEPTH,
     TURN_OFF_PLUGIN_STEPS,
+    _body_end_line,
     _find_backtick_end,
     _find_substitution_end,
-    _heredoc_delimiters,
+    _heredoc_delimiter_candidates,
+    _read_heredoc_lines,
     split_heredoc_bodies,
 )
 
@@ -174,6 +179,15 @@ NESTING_DENIAL = (
     "can start a word that zsh replaces with the path of a command, so the "
     "hook blocked the command. Use fewer nested substitutions, for example "
     "by setting a variable first."
+)
+UNREAD_DENIAL = (
+    "zsh trap: the hook cannot tell where a command substitution ends, "
+    "because a heredoc operator line holds a part that the hook cannot read, "
+    "or because it finds no `)` after the heredoc bodies. The unread text "
+    "holds an `=`, which can start a word that zsh replaces with the path of "
+    "a command, so the hook blocked the command. Close each quote, `$(`, "
+    "`${`, and `$[` on the line of its heredoc operator, or write the "
+    "heredoc text to a file first."
 )
 READ_ERROR_DENIAL = (
     "zsh trap: the hook failed to read the command ({error}), so it cannot "
@@ -342,6 +356,9 @@ class Findings:
         # True when substitutions nest deeper than the analysis reads, and
         # the unread text holds an `=`.
         self.too_deep = False
+        # True when the analysis cannot tell where a command substitution
+        # ends, and the text after its start holds an `=` (#872).
+        self.unread = False
 
 
 def _double_quote_end(text, index, bodies):
@@ -384,10 +401,11 @@ def _substitution_end(text, index, bodies, command=True):
     """Skip a backtick, `$(`, `$((`, `=(`, `<(`, or `>(` part of a word.
 
     Adds (start, text) of each command to `bodies`, so that it can be read
-    as a command; `start` is the index of the text in `text`. `$((`
-    arithmetic is not a command, but a command substitution in it is. With
-    `command` false, the part is the elements of an array assignment, which
-    `_record_array` reads.
+    as a command; `start` is the index of the text in `text`. When
+    `_command_end` finds no end, it adds (start, None) instead: the text
+    from `start` is unread (#872). `$((` arithmetic is not a command, but
+    a command substitution in it is. With `command` false, the part is the
+    elements of an array assignment, which `_record_array` reads.
     """
     if text[index] == "`":
         end = _find_backtick_end(text, index + 1)
@@ -405,6 +423,7 @@ def _substitution_end(text, index, bodies, command=True):
             return end
     end = _command_end(text, index + 2)
     if end is None:
+        bodies.append((index + 2, None))
         return len(text)
     bodies.append((index + 2, text[index + 2:end]))
     return end + 1
@@ -448,9 +467,13 @@ def _command_end(text, start):
     `start`, as in `$(...)`, or None.
 
     A `)` that ends a `case` pattern does not end the commands, and neither
-    does a `)` in a heredoc body, which is data.
+    does a `)` in a heredoc body, which is data. Also returns None when the
+    text holds a heredoc operator that the split cannot read, because the
+    search then cannot tell which lines are body data (#872).
     """
     blanked = _blank_heredoc_bodies(text[start:])
+    if blanked is None:
+        return None
     depth = 0
     # The state of each open `case`: "word", "in", "pattern", or "body".
     cases = []
@@ -493,24 +516,35 @@ def _command_end(text, start):
 
 
 def _blank_heredoc_bodies(text):
-    """Replace each heredoc body line of `text` with spaces.
+    """Replace each heredoc body line of `text`, and the line that ends the
+    body, with spaces.
 
-    Unlike `strip_heredoc_bodies`, this keeps every index of `text`.
+    The bodies are those that `split_heredoc_bodies(text, _zsh_body_end)`
+    removes, so a body that never ends stays code (#872). So when the split
+    of `_analyze` has already removed a body, its operator finds no end
+    line here, and the text after the operator stays code. Unlike the
+    split, this keeps every index of `text`. Returns None when the split
+    stops at an operator that it cannot read.
     """
     lines = text.split("\n")
-    quote = None
-    index = 0
-    while index < len(lines):
-        delimiters, quote = _heredoc_delimiters(lines[index], quote)
-        index += 1
-        for delimiter in delimiters:
-            while index < len(lines):
-                body_line = lines[index]
-                lines[index] = " " * len(body_line)
-                index += 1
-                if body_line.strip() == delimiter:
-                    break
-    return "\n".join(lines)
+    unreadable = []
+
+    def scan(line, quote):
+        operators, quote = _heredoc_delimiter_candidates(line, quote)
+        unreadable.extend(words for words, _, _ in operators if not words)
+        return operators, quote
+
+    def body_end(split_lines, start, words, operator):
+        end = _zsh_body_end(split_lines, start, words, operator)
+        if end is not None:
+            for index in range(start, end + 1):
+                lines[index] = " " * len(lines[index])
+        return end
+
+    # The scan and the end rule of `split_heredoc_bodies(text,
+    # _zsh_body_end)`, which does not report an unreadable operator.
+    _read_heredoc_lines(text, scan, body_end)
+    return None if unreadable else "\n".join(lines)
 
 
 def _single_quote_end(text, index):
@@ -887,8 +921,7 @@ def _record_array(text, start, base, findings, depth, equals_words):
             token.text, base + body_start + token_start,
             key.end() if key else 0, colon=True,
         ))
-    for command_index, command in bodies:
-        _analyze(command, findings, depth + 1, base + body_start + command_index)
+    _analyze_bodies(body, bodies, findings, depth, base + body_start)
 
 
 def _record_condition(words, findings):
@@ -1191,32 +1224,36 @@ def _analyze(text, findings, depth, offset=0):
         if _variable_name(word) and command_word != "eval":
             findings.variable_words.append(word)
     _end_command(words, None, piped_test, findings)
-    for body_start, body in bodies:
-        _analyze(body, findings, depth + 1, offset + body_start)
+    _analyze_bodies(code, bodies, findings, depth, offset)
     for body, operator in heredocs:
         if not operator.quoted:
             _record_heredoc_body(body, findings, depth)
+
+
+def _analyze_bodies(text, bodies, findings, depth, offset=0):
+    """Read each command that `_substitution_end` added to `bodies` from
+    `text`, whose index in the whole command is `offset`.
+
+    A None command marks text from its start that the analysis cannot
+    read. An `=` in that text can start an `=word`, so the check fails
+    closed (#872).
+    """
+    for start, body in bodies:
+        if body is None:
+            findings.unread = findings.unread or "=" in text[start:]
+        else:
+            _analyze(body, findings, depth + 1, offset + start)
 
 
 def _zsh_body_end(lines, start, words, operator):
     """Return the index of the line that ends a heredoc body that starts at
     `lines[start]`, as zsh reads it, or None.
 
-    The line must be the end word exactly, after the leading tabs for
-    `<<-`. When the end word has no quote or backslash, a line that ends in
-    an odd number of backslashes joins the next line, and the joined line
-    must be the end word.
+    The zsh rule of `_body_end_line` decides it, with the end word after
+    quote removal: for `<<-`, zsh removes the leading tabs of the first
+    line of a joined line only (#872).
     """
-    line = ""
-    for end in range(start, len(lines)):
-        line += lines[end]
-        if not operator.quoted and (len(line) - len(line.rstrip("\\"))) % 2:
-            line = line[:-1]
-            continue
-        if (line.lstrip("\t") if operator.tabs else line) == words[0]:
-            return end
-        line = ""
-    return None
+    return _body_end_line(lines, start, words[0], operator, first_line_tabs=True)
 
 
 def _record_heredoc_body(body, findings, depth):
@@ -1234,11 +1271,11 @@ def _record_heredoc_body(body, findings, depth):
     )
     commands = []
     _nested_bodies(body, 0, len(body), commands, quotes=False)
-    for _, command in commands:
-        body_findings = Findings()
-        _analyze(command, body_findings, depth + 1)
-        findings.equals_words.extend(body_findings.equals_words)
-        findings.too_deep = findings.too_deep or body_findings.too_deep
+    body_findings = Findings()
+    _analyze_bodies(body, commands, body_findings, depth)
+    findings.equals_words.extend(body_findings.equals_words)
+    findings.too_deep = findings.too_deep or body_findings.too_deep
+    findings.unread = findings.unread or body_findings.unread
 
 
 def _names_no_command(word):
@@ -1415,6 +1452,8 @@ def zsh_traps(command, cwd=None, host=None):
         traps.append(Trap(EQUALS_COMMAND_DENIAL.format(word=word, name=word[1:]), True))
     elif findings.too_deep:
         traps.append(Trap(NESTING_DENIAL.format(depth=MAX_NESTED_SHELL_DEPTH), True))
+    elif findings.unread:
+        traps.append(Trap(UNREAD_DENIAL, True))
     if unsplit:
         traps.append(Trap(SPLIT_WARNING.format(word=unsplit[0]), False))
     if unmatched:
