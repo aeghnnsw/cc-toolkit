@@ -131,6 +131,40 @@ class AvoidTermsTests(unittest.TestCase):
             'docs/more.md:3: "Subagent" (glossary term: Worker)',
         ])
 
+    def test_a_file_name_that_git_quotes_hits(self):
+        # Git quotes a name with a double quote or a control character, as in
+        # +++ "b/q\"x.md" and +++ "b/c\001\t.md", and puts a tab after a name with a
+        # space. In docs/w "x.md, the first hunk only moves a term, and the second adds one.
+        self.base({'q"x.md': "Intro.\n", "c\x01\t.md": "Intro.\n",
+                   'docs/w "x.md': "Intro.\nStart one subagent for each brief.\nEnd.\n"})
+        self.write('q"x.md', "Intro.\nA subagent ran.\n")
+        self.write("c\x01\t.md", "Intro.\nA block.\n")
+        self.write('docs/w "x.md', "Intro.\nStart one\nsubagent for each brief.\nEnd.\nA subagent.\n")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.split("\n"), [
+            'c\x01\t.md:2: "block" (glossary term: Flag)',
+            'docs/w "x.md:5: "Subagent" (glossary term: Worker)',
+            'q"x.md:2: "Subagent" (glossary term: Worker)',
+            "",
+        ])
+
+    def test_a_lone_carriage_return_does_not_end_a_line(self):
+        # Git ends a line at "\n" only. cr.md adds a hit as line 3, fp.md adds "Four." below an
+        # old hit on line 2, and the rewrap of wrap.md only moves a term.
+        self.base({"cr.md": "One\rtwo.\nThree.\n", "fp.md": "One\rtwo.\nA subagent.\n",
+                   "wrap.md": "One\rtwo.\nStart one subagent for each brief.\nEnd.\n"})
+        self.write("cr.md", "One\rtwo.\nThree.\nA subagent ran.\n")
+        self.write("fp.md", "One\rtwo.\nA subagent.\nFour.\n")
+        self.write("wrap.md", "One\rtwo.\nStart one\nsubagent for each brief.\nEnd.\n")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, 'cr.md:3: "Subagent" (glossary term: Worker)\n')
+        # A named file counts its lines the same way.
+        named = self.run_args("fp.md")
+        self.assertEqual((named.returncode, named.stdout),
+                         (1, 'fp.md:2: "Subagent" (glossary term: Worker)\n'), named.stderr)
+
     def test_no_glossary_checks_nothing_and_exits_0(self):
         self.commit({"README.md": "Intro.\n"}, tag="base")
         self.write("notes.md", "A subagent ran.\n")

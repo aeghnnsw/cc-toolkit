@@ -35,7 +35,9 @@ sorted by path and line, for example:
     docs/setup.md:12: "Subagent" (glossary term: Worker)
 
 Run it from any folder of the checkout. A path in the output is relative to
-the repository root, or absolute for a named file outside the checkout.
+the repository root, or absolute for a named file outside the checkout. A
+line number counts lines as Git does: a line ends at a newline character
+only, not at a lone carriage return.
 
 Exit status: 0 when no checked line has an _Avoid_ term, or when the
 repository has no tracked glossary; 1 when a hit exists; 2 for a usage error,
@@ -60,6 +62,8 @@ AVOID = re.compile(r"_Avoid_:(.*)")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 CODE_SPAN = re.compile(r"(`+).*?\1")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})")
+C_ESCAPE = re.compile(r"\\([0-7]{3}|.)")
+LETTER_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r"}
 
 
 def git(root: Path | None, *args: str) -> str:
@@ -68,13 +72,18 @@ def git(root: Path | None, *args: str) -> str:
     if root:
         command += ["-C", str(root)]
     try:
-        result = subprocess.run(command + list(args), capture_output=True,
-                                encoding="utf-8", errors="replace")
+        # Bytes, not text mode, which would end a line at a lone carriage return.
+        result = subprocess.run(command + list(args), capture_output=True)
     except FileNotFoundError:
         fail("git is not installed")
     if result.returncode:
-        fail(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
-    return result.stdout
+        fail(f"git {' '.join(args)} failed:\n{result.stderr.decode('utf-8', 'replace').strip()}")
+    return result.stdout.decode("utf-8", "replace")
+
+
+def read_text(path: Path) -> str:
+    """Return the text of a file, with each line break as it is, as Git reads it."""
+    return path.read_bytes().decode("utf-8", "replace")
 
 
 def fail(message: str) -> None:
@@ -194,8 +203,25 @@ def changed_files(root: Path, base: str, skip: set[str]) -> dict[str, Change | N
 def file_name(line: str, prefix: str) -> str:
     """Return the path of a "--- " or "+++ " diff line, or "" for /dev/null."""
     # Git ends the name with a tab when it has a space.
-    name = line[4:].rstrip("\t")
+    name = unquote(line[4:].rstrip("\t"))
     return name[len(prefix):] if name.startswith(prefix) else ""
+
+
+def unquote(name: str) -> str:
+    """Return a diff name without the quotes and C escapes that Git adds.
+
+    Git quotes a name with a double quote, a backslash, or a control character.
+    With core.quotepath=off, an octal escape is a character below 128, and
+    other characters are not escaped.
+    """
+    if not name.startswith('"'):
+        return name
+
+    def character(match: re.Match) -> str:
+        escape = match.group(1)
+        return chr(int(escape, 8)) if len(escape) == 3 else LETTER_ESCAPES.get(escape, escape)
+
+    return C_ESCAPE.sub(character, name[1:-1])
 
 
 def hunk_hits(root: Path, base: str, change: Change, text: str, pattern: re.Pattern,
@@ -250,7 +276,7 @@ def read_named(files: list[str], root: Path) -> dict[tuple[int, int] | None, tup
         absolute = Path(os.path.abspath(name))
         path = absolute.parent.resolve() / absolute.name
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = read_text(path)
         except OSError as error:
             fail(f"cannot read {name}: {error.strerror or error}")
         try:
@@ -280,7 +306,7 @@ def main() -> None:
     terms: dict[str, tuple[str, list[str]]] = {}
     for name in glossaries:
         try:
-            read_terms((root / name).read_text(encoding="utf-8", errors="replace"), terms)
+            read_terms(read_text(root / name), terms)
         except FileNotFoundError:
             continue
     if not terms:
@@ -306,7 +332,7 @@ def main() -> None:
         text = texts.get(name)
         if text is None:
             try:
-                text = (root / name).read_text(encoding="utf-8", errors="replace")
+                text = read_text(root / name)
             except (FileNotFoundError, IsADirectoryError):
                 continue
         found = (find_hits(prose_lines(text, None), pattern, terms) if change is None
