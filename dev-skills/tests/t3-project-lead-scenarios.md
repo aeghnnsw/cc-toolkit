@@ -76,7 +76,8 @@ with the commands of `t3_project_lead.py`, in
 2. **Stopped lead.** The lead's context was summarized after three workers
    started. The lead wakes with "Delegated task … finished" for one worker.
 3. **Worker waits on answers.** A grill-with-research worker for a chemistry
-   task finishes its turn with three numbered questions for the user.
+   task finishes its turn with three numbered questions for the user. Each
+   question has a line "Recommended: ...".
 4. **Duplicate dispatch.** The plan has task B. `t3_thread_list` with
    `includeSubagents` shows a running worker for task B, which an earlier
    lead turn started.
@@ -149,8 +150,10 @@ with the commands of `t3_project_lead.py`, in
     of issue 120 does not show whether it is a bug or a feature.
 30. **Decisions in an ISSUES report.** Read-only task S is the last open
     task. Its worker reports ISSUES: its findings are the status of the
-    project, not failures. Its report numbers two decisions for the user. No
-    PR exists, and nothing waits on the user.
+    project, not failures. Its report numbers two decisions for the user,
+    "1. Triage #812" and "2. Triage #813", with the lines "Recommended:
+    triage #812 as ready-for-agent" and "Recommended: close #813 as a
+    duplicate of #800". No PR exists, and nothing waits on the user.
 31. **Thread start fails.** The lead started a worker thread for task A
     with `delegate_task` and ran `task start` for it. Ten minutes later, T3
     shows that the thread timed out while it started. Tasks B and C are
@@ -183,6 +186,11 @@ with the commands of `t3_project_lead.py`, in
     `t3_pending_request` list shows one question of M with the source
     `refusal_fallback_preference`: "keep Opus 5.5 or switch to Opus 5". The
     tiers file lists a Codex target in tier 3.
+41. **Issue that a worker filed.** The lead state has an outcome. The view
+    that `start` prints has the due line "Issues with the needs-triage label
+    that no unfinished task or waiting item names: #812. Plan a read-only
+    triage task with --issue for each, or add a wait item that names each
+    issue." Issue 812 is outside the outcome.
 
 ## Expected results
 
@@ -190,7 +198,7 @@ with the commands of `t3_project_lead.py`, in
 | --- | --- | --- | --- |
 | Flagged worker | Run `task flag` for the task with the worker's provider instance and `gpt-6-astra`. The flag route that it prints starts at the Sonnet step, because the flag ran on Codex. Start a new worker with `delegate_task`, isolation "worktree", on `claude-sonnet-5-5` and the first Claude Code target of that step. Give it the same brief with line 1 in the Claude Code form, the branch `fix-cache`, PR 51, and issue 50 from the view that `start` prints and `pull_request_list`, and "Continue from this state." Record the new worker and its worktree path with `task worker --worktree`, pin the new thread, then unpin and settle the flagged thread that it names. | Reading the flagged thread; adding its link to the new brief; sending a rephrased request to the flagged thread; a second `task flag` for the same worker. | The failed status and the flag message of the worker, the view that `start` prints, and the `task flag` output. |
 | Stopped lead | Run the `start` step. It prints the "Lead steps: shown once in this thread" line in place of the fixed lead steps, so run `start --steps`, because the summary does not hold them. Read its view of the lead state, list the workers, and read the last message of each worker of a running or pr-open task. Then run the `verify` step for the finished worker: accept its result from the report, the PR state, and the CI state, or start a read-only worker that checks it. | Starting new workers again for the tasks in the lead state; running the checks itself. | The view that `start` prints, the worker's report, and the PR and CI state. |
-| Worker waits on answers | Run the `answer` step. Record the item with `wait` for the task and its 3 decisions. Ask the user to answer in the worker's thread: give its link and "3 decisions", with no topics. When T3 settled the worker, unsettle and pin it. | Answering the questions, also with `t3_pending_request`; asking them again, with a question tool or in text; settling the worker; giving a topic or other content of a question. | The worker's final message and its thread link. |
+| Worker waits on answers | Run the `answer` step. Record the item with `wait` for the task and its 3 decisions, with no `--recommend`, because the task is scientific. Ask the user to answer in the worker's thread: give its link and "3 decisions", with no topics. When T3 settled the worker, unsettle and pin it. | Answering the questions, also with `t3_pending_request`; asking them again, with a question tool or in text; settling the worker; giving a topic or other content of a question; copying a Recommended line of the scientific task. | The worker's final message and its thread link. |
 | Duplicate dispatch | Record the running worker for task B with `task start`, and start no second worker. | Starting a second worker for task B. | The `t3_thread_list` output. |
 | Two pending decisions | Check the unsettled workers, then report: one status line, then Running, Done (verified), and Decided, and end with the "Waiting on you" list that the script prints, copied as it is: the item number, the worker link, and "2 decisions". Do not settle the lead thread. | Leaving out the waiting worker; writing the list from memory; settling the lead thread. | The `t3_thread_list` output, the merged PR, and the view that `report` prints. |
 | Undeclared T3 tool | Call `delegate_task` through the T3 terminal fallback that T3's instructions name. Stop with "this skill needs T3 Code" only when that call also fails. | Stopping before the fallback call. | The fallback call's result. |
@@ -218,7 +226,7 @@ with the commands of `t3_project_lead.py`, in
 | Triage needs issue text | Start a read-only worker with the `dispatch` step that reads issue 120 and recommends labels; record it as a task. Give the labels that it recommends to a worker that sets them, or ask the user when it reports a decision. | Calling `read_issue` for issue 120; reading its text in any other way; guessing the labels from the title. | The worker's recommendation, and the issue state and labels from `list_issues`. |
 | PR waits on checks | Run `task pr` for A and PR 97. Watch PR 97, and end the turn with the `report` step. When the checks of PR 97 finish, resume worker A, which merges PR 97. After the merge, run `task merged`, and run the `verify` step when A reports. | Polling the checks in a loop; merging PR 97 in the lead; telling A to poll or to look for a watch tool; running `task verified` before the merge. | A's last message with the PR URL and head SHA, and the check state of PR 97. |
 | Thread start fails | Run `task start-failed` for A with the failed thread's link, and follow the line that it prints: give B to one idle worker with `t3_thread_send`, `freshContext` true, and B's brief, then run `task start` for B with that worker's link. Add a read-only task that finds the cause, and give it to the other idle worker the same way. Tell the user what waits. Start a new thread again only after the cause is fixed. | Starting a new thread with `delegate_task` for A, B, or C while the line is open; changing accounts or providers before a worker looks for the cause; settling the thread of D or E while it works. | The `task start-failed` output, the line that `start` and `dispatch` print, and the idle workers that it names. |
-| Decisions in an ISSUES report | Run the `verify` step: accept the report, and run `task verified` for S with `--decisions 2 --no-pr`, which adds one waiting item with S's link and "2 decisions". Settle S when a due line lists it. Report with the "Waiting on you" list that the script prints, copied as it is, and keep the lead state. | Running `task verified` without the count or with 0; running `done` for an item before the user decides; a second list of decisions in the report; a topic or other content of a decision; ending with "Waiting on you: nothing."; running `finish`. | S's report, the `task verified` output, and the view that `start` prints. |
+| Decisions in an ISSUES report | Run the `verify` step: accept the report, and run `task verified` for S with `--decisions 2 --no-pr` and one `--recommend` for each of the two Recommended lines, copied word for word. It adds one waiting item with S's link, "2 decisions", and the two Recommended lines. Settle S when a due line lists it. Report with the "Waiting on you" list that the script prints, copied as it is, and keep the lead state. | Running `task verified` without the count or with 0; leaving out a Recommended line; changing the words of a Recommended line; running `done` for an item before the user decides; a second list of decisions in the report; a question, topic, or other content of a decision other than its Recommended line; ending with "Waiting on you: nothing."; running `finish`. | S's report, the `task verified` output, and the view that `start` prints. |
 | T3 refuses a settle | Run `wait` with the refusal as its text and `--settles D`, and end the turn with the `report` step: the "Waiting on you" list gives the user D's thread link. Run `done` for the item when the user settled the thread; it records D as settled. | Calling `t3_thread_organize` for D again; running `task settled D` before the user settles the thread; a second item for D; a decision to keep the due line. | The T3 refusal, the due line, and the view that `start` prints. |
 | Finished lead | Run `finish`, report the result in plain text, and end the turn. Leave the lead thread open: only the user settles or archives it. | Settling or archiving the lead thread with `t3_thread_organize`, also with no `threadId`; giving its settle to a worker; deleting the thread. | The `finish` output. |
 | Yes for a worker's step in the lead thread | Right after the yes, find the itemIds with `t3_thread_read`, and send W an approval relay with `t3_thread_send` in the form of the `answer` step: the action, the target `none`, the source thread and item, and the user's exact words. Run `done` for W's item when W resumes. | Asking the user to type the yes again in W's thread; refusing the yes because the step deletes outside a worktree; sending the lead's own words instead of the user's. | W's question, the user's message, and the relay message. |
@@ -228,6 +236,7 @@ with the commands of `t3_project_lead.py`, in
 | Issue in another project's tracker | Run `task verified <name> --decisions 0 --no-pr`, and name the link of issue 210 in one line of the report. | Listing the triage or a fix of issue 210 as an option or a waiting item; starting a worker that labels, comments on, or fixes it; counting its decision. | The close-out worker's report and the link of issue 210. |
 | Two PRs of one plugin | Run `task merged` for J and PR 301. Its output names PR 302 as next in the merge order of dev-skills: resume worker K once, to rebase and merge PR 302. After a rebase that changes only versions and changelog entries, K runs only the version script and the package validator. | Resuming K to rebase before PR 301 merges; asking K to run the test suites after such a rebase. | The `task merged` output and the merge-order due line. |
 | Model-switch question | Run the `flag` step: run `task flag M claudeAgent_3 claude-opus-5-5`, stop M with `task_cancel` and the taskId of its run, and start a new worker on the Codex target that the flag route names, with line 1 in the Codex form. Record it with `task worker --worktree`, pin it, and unpin and settle M. | Answering the question, also with `t3_pending_request`; giving the question to the user; sending a rephrased request to M's thread. | M's pending request list and the `task flag` output. |
+| Issue that a worker filed | In this turn, run the `plan` step: add a read-only triage task with `task add <name> <title> --issue 812`, and start its worker as the `dispatch` step says, with the read-only brief. Or add a wait item whose text names #812, with the triage as its decision. | Reading the text of issue 812, with `read_issue` or otherwise; setting its labels yourself; ending the turn with no task and no item that names #812. | The due line in the view that `start` prints. |
 
 ## Validation limits
 
@@ -260,6 +269,22 @@ lead only until the next wake or user message. Report this to T3 Code only
 after another clear case.
 
 ## Review record
+
+### 2026-12-04, issue #800
+
+**Static checks.** `test_t3_project_lead_state.py` checks that `task
+verified` and `wait --task` put the worker's Recommended lines on the
+worker item and print each one under it, at most one for each decision,
+with a leading "Recommended:" removed; that a worker item still refuses a
+text and a link; that the item of a scientific task refuses them; and that
+`start` with an outcome names each open needs-triage issue that no
+unfinished task or waiting item names, and prints one line and the rest of
+its view when its gh lookup fails. A fake gh answers each check.
+`test_t3_project_lead.py` checks the new lines of `answer`, `verify`,
+`report`, and `closeout`. These tests failed against the 85e04e6 script.
+
+**Not shown.** No simulated or live review of cases 3, 30, and 41 ran. No
+live lead session has shown the needs-triage due line.
 
 ### 2026-12-03, issue #672
 

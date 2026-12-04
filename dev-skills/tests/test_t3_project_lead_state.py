@@ -107,7 +107,9 @@ NO_ISSUE = ("printed no issue #{0}: the check takes only a JSON object with its 
             "state OPEN or CLOSED, and its issue URL.")
 # A fake gh that answers `issue view N --json number,title,state,url` from issues.json next to it, as gh 2.105.0
 # does, and logs each call. It writes an answer that is a string as it is, as bytes, and fails when GH_REPO names
-# another repository.
+# another repository. It answers the lookup of start (#800), `issue list --label needs-triage --state open --json
+# number,url --limit 1000`, with the "list" entry: a list, a string that it writes as it is, or {"error": <message>},
+# which fails; without the entry, with [].
 FAKE_GH = """import json, os, sys
 from pathlib import Path
 folder = Path(__file__).resolve().parent
@@ -124,6 +126,13 @@ if args[:2] == ["issue", "view"] and args[3:] == ["--json", "number,title,state,
     else:
         print(json.dumps(answer))
     sys.exit(0)
+if args == ["issue", "list", "--label", "needs-triage", "--state", "open", "--json", "number,url", "--limit",
+            "1000"]:
+    answer = issues.get("list", [])
+    if isinstance(answer, dict):
+        sys.exit(answer["error"])
+    print(answer if isinstance(answer, str) else json.dumps(answer))
+    sys.exit(0)
 number = args[2] if len(args) > 2 else ""
 print(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)",
       file=sys.stderr)
@@ -132,8 +141,8 @@ sys.exit(1)
 # The due line while each running or pr-open task waits on the user and no task is planned (#706).
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task is planned: no worker wakes you until the "
            "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
-           "such as an open issue with the ready-for-agent label; read only its labels and title. When no work "
-           "remains, report.")
+           "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
+           "label; read only its labels and title. When no work remains, report.")
 # The time of a task that task verified prints (#723), here for a task that ran for less than a minute.
 NO_TIME = "Time: 0 min, 0 min of it waiting on the user."
 # What the script says about a lead state in another worktree, and how a flagged lead recovers.
@@ -199,6 +208,8 @@ class LeadStateTests(unittest.TestCase):
                         # has none, so no test starts codex app-server with a user's login (#694).
                         T3CODE_HOME=str(self.tmp / "t3"))
         subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
+        # start asks gh for the needs-triage issues (#800): no check reaches GitHub.
+        self.fake_gh({})
 
     def run_lead(self, *args: str, cwd: Path | None = None, thread: str | None = OWNER,
                  path: str | None = None, process: bool = False,
@@ -1201,16 +1212,66 @@ class LeadStateTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(line + "\n", view)
 
-    def test_a_worker_item_holds_no_detail_of_the_decisions(self) -> None:
+    def test_a_worker_item_holds_no_text_of_the_decisions(self) -> None:
+        # The lead does not restate a worker's question (#554); it copies only the worker's Recommended lines (#800).
         self.ok("init", "demo")
         self.ok("task", "add", "grill", "Design the cache")
         self.refused("wait", "--task", "grill", "--decisions", "2",
                      reason="grill has no worker; add the item without --task")
         self.ok("task", "start", "grill", WORKER.format(1))
-        for extra in (["Choose JSON or SQLite"], ["--recommend", "SQLite"], ["--link", "https://x"]):
+        for extra in (["Choose JSON or SQLite"], ["--link", "https://x"]):
             with self.subTest(extra=extra):
                 self.refused("wait", "--task", "grill", "--decisions", "2", *extra,
-                             reason="a worker item takes only --decisions")
+                             reason="a worker item takes only --decisions and --recommend")
+
+    def test_a_worker_item_carries_the_recommended_lines_of_the_worker(self) -> None:
+        # A lead's item 116 said only "[lead-waiting-list] 1 decision.", so the user did not see "triage #796" (#800).
+        self.ok("init", "demo")
+        for name in ("survey", "grill"):
+            self.ok("task", "add", name, f"Title of {name}")
+            self.ok("task", "start", name, WORKER.format(name))
+        line = "Recommended: triage #796 as `ready-for-agent` for proposals 1 and 2."
+        self.refused("task", "verified", "survey", "--decisions", "1", "--no-pr", "--recommend", line,
+                     "--recommend", "recommended: merge PR #5", reason="a worker item takes at most one --recommend "
+                     "for each decision: 2 for 1 decision")
+        self.refused("task", "verified", "survey", "--decisions", "0", "--no-pr", "--recommend", line,
+                     reason="a worker item takes at most one --recommend for each decision: 1 for 0 decisions")
+        self.refused("task", "verified", "survey", "--decisions", "1", "--no-pr", "--recommend", "Recommended: ",
+                     reason="the Recommended line is empty")
+        # The lead pastes the worker's whole line; the script removes "Recommended:" once, in any case and with
+        # Markdown emphasis.
+        self.assertIn(f"Item 1 added: [survey] 2 decisions. Recommended: triage #796 as `ready-for-agent` for "
+                      f"proposals 1 and 2. Recommended: merge PR #5. [survey thread]({WORKER.format('survey')})",
+                      self.ok("task", "verified", "survey", "--decisions", "2", "--no-pr", "--recommend", line,
+                              "--recommend", "recommended: merge PR #5"))
+        # A waiting worker's item takes them too, also fewer lines than decisions.
+        self.ok("wait", "--task", "grill", "--decisions", "2", "--recommend", "**Recommended:** choose SQLite")
+        self.refused("wait", "--task", "grill", "--recommend", "choose SQLite",
+                     reason="a worker item takes at most one --recommend for each decision: 1 for 0 decisions")
+        # Only a worker item takes several lines.
+        self.refused("wait", "Approve the release.", "--recommend", "yes", "--recommend", "no",
+                     reason="an item without --task takes one --recommend")
+        self.refused("wait", "Approve the live run.", "--answer-in", WORKER.format("grill"), "--recommend", "yes",
+                     "--recommend", "no", reason="an --answer-in item takes one --recommend")
+        self.ok("wait", "Approve the release.", "--recommend", "Ship it")
+        self.assertIn(f"- 1: [survey] 2 decisions. [survey thread]({WORKER.format('survey')})\n"
+                      "  Recommended: triage #796 as `ready-for-agent` for proposals 1 and 2.\n"
+                      "  Recommended: merge PR #5.\n"
+                      f"- 2: [grill] 2 decisions. [grill thread]({WORKER.format('grill')})\n"
+                      "  Recommended: choose SQLite.\n"
+                      "- 3: Approve the release.\n  Recommended: Ship it.\n", self.ok("waiting"))
+        # The worker of a scientific task keeps the scientific detail; the lead keeps only its link.
+        self.ok("task", "add", "dock", "Dock the ligands", "--scientific")
+        self.ok("task", "start", "dock", WORKER.format("dock"))
+        for args in (("wait", "--task", "dock"), ("task", "verified", "dock", "--no-pr")):
+            with self.subTest(args=args):
+                self.refused(*args, "--decisions", "1", "--recommend", "run the docking",
+                             reason="dock is scientific: its worker item takes no --recommend")
+        # An older script reads "recommend" as one text: a worker item keeps its lines in a field of its own.
+        items = json.loads(self.state_text())["items"]
+        self.assertEqual([(item["recommend"], item.get("recommend_lines")) for item in items],
+                         [(None, ["triage #796 as `ready-for-agent` for proposals 1 and 2.", "merge PR #5"]),
+                          (None, ["choose SQLite"]), ("Ship it", None)])
 
     def test_task_verified_records_the_decisions_of_the_report(self) -> None:
         # The script cannot read a report, so the lead gives the count of its numbered decisions (#567).
@@ -1989,6 +2050,69 @@ class LeadStateTests(unittest.TestCase):
         self.env["PATH"] = str(no_gh)
         self.refused("task", "add", "a", "Fix it", "--issue", "725", reason="gh issue view 725 failed: ")
         self.assertEqual(json.loads(self.state_text())["tasks"], [])
+
+    def test_start_names_each_needs_triage_issue_that_no_task_or_item_names(self) -> None:
+        # Workers filed 17 needs-triage issues that no task, waiting item, or decision named (#800).
+        calls = self.fake_gh({"list": [{"number": number, "url": f"https://github.com/o/r/issues/{number}"}
+                                       for number in (746, 747, 748, 749, 750, 751, 752, 7530)],
+                              748: gh_issue(748, "Fix the cache")})
+        self.ok("init", "demo")
+        # Before an outcome, the discovery task lists the open work.
+        self.assertNotIn("needs-triage", self.ok("start"))
+        self.assertFalse(calls.exists(), "a start without an outcome called gh")
+        self.ok("outcome", "Ship it.")
+        self.ok("task", "add", "triage", "Triage #747")
+        self.ok("task", "add", "fix", "Fix the cache", "--issue", "748")
+        self.ok("wait", "Triage #749?")
+        self.ok("wait", "Approve it.", "--link", "https://github.com/o/r/issues/751")
+        self.ok("task", "add", "grill", "Design the cache")
+        self.ok("task", "start", "grill", WORKER.format("grill"))
+        self.ok("wait", "--task", "grill", "--decisions", "1", "--recommend", "Recommended: triage #750")
+        # A finished task no longer covers an issue that still needs triage.
+        self.ok("task", "add", "old", "Triage #752 and #753")
+        self.ok("task", "start", "old", WORKER.format("old"))
+        self.ok("task", "verified", "old", "--decisions", "0", "--no-pr")
+        # "owner/repo#N" and a URL of another repository name an issue of that repository.
+        self.ok("task", "add", "port", "Port other/repo#746")
+        self.ok("wait", "Read https://github.com/other/repo/issues/746 first.")
+        due = ("- Issues with the needs-triage label that no unfinished task or waiting item names: #746 #752 #7530. "
+               "Plan a read-only triage task with --issue for each, or add a wait item that names each issue.")
+        output = self.ok("start")
+        self.assertIn(due + "\n", output)
+        self.assertLess(output.index(due), output.index("\nWaiting on you ("))
+        self.assertEqual(json.loads(calls.read_text(encoding="utf-8").splitlines()[-1]),
+                         ["issue", "list", "--label", "needs-triage", "--state", "open", "--json", "number,url",
+                          "--limit", "1000"])
+        # Only start asks GitHub; show prints the state alone.
+        self.assertNotIn("needs-triage label", self.ok("show"))
+        self.fake_gh({"list": [{"number": 747, "url": "https://github.com/o/r/issues/747"}]})
+        self.assertNotIn("needs-triage label", self.ok("start"))
+
+    def test_start_prints_one_line_when_gh_fails_and_goes_on(self) -> None:
+        # The lookup of start must not stop a turn (#800, as #794 proposes).
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        self.ok("wait", "Approve the release.")
+        no_gh = self.tmp / "no-gh"
+        no_gh.mkdir()
+        (no_gh / "git").symlink_to(shutil.which("git"))
+        end = "The due lines leave out what GitHub shows; the next start asks again."
+        bad = "gh issue list printed no list of issues with a number and a URL."
+        for answer, reason in (({"error": "HTTP 502: Bad Gateway"}, "gh issue list: HTTP 502: Bad Gateway."),
+                               ("not JSON", bad), ([{"number": "746", "url": "https://github.com/o/r/issues/746"}], bad),
+                               ([{"number": 746}], bad),
+                               (None, "gh issue list: [Errno 2] No such file or directory: 'gh'.")):
+            with self.subTest(answer=answer):
+                if answer is None:
+                    self.env["PATH"] = str(no_gh)
+                else:
+                    self.fake_gh({"list": answer})
+                lines = self.ok("start").splitlines()
+                failed = [line for line in lines if line.startswith("GitHub lookup")]
+                self.assertEqual(failed, [f"GitHub lookup failed: {reason} {end}"])
+                self.assertEqual(lines[lines.index(failed[0]) - 1], "Other tasks: none. Decisions: 0. Run show to "
+                                 "list them.")
+                self.assertIn("- 1: Approve the release.", lines)
 
     def test_a_due_line_names_plan_while_each_worker_waits_on_the_user(self) -> None:
         # A lead ended its turn while each running worker waited on the user; no worker woke it (#706).

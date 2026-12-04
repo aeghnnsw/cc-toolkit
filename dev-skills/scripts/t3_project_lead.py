@@ -172,6 +172,15 @@ then tells the lead to plan the next work before it ends its turn. `show`,
 `start`, and `task verified` give the minutes of each started task and the
 minutes in which an item of the task waited on the user, from events.jsonl
 (issue #723).
+
+A lead did not turn new work into a task or a waiting item by itself (issue
+#800). So a worker item takes the worker's Recommended lines, copied word for
+word, at most one for each decision: `task verified --recommend` and `wait
+--task --recommend`. It still takes no text of a decision (#554). When the lead
+state has an outcome, `start` asks gh for the open issues with the
+needs-triage label, and a due line names each one that no unfinished task and
+no waiting item names; a failed lookup prints one line, and `start` goes on.
+`task add --issue` and this lookup share one gh runner.
 """
 
 from __future__ import annotations
@@ -377,10 +386,13 @@ is a flag: run flag. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says. Only when the
 user cancels its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
-not ask them again, with a question tool or in text. Keep no detail of them:
-give the user the worker's thread link.
-In this turn, run wait --task <name> --decisions <N>. The script adds the
-worker's link. When the worker resumes or finishes, run done <number>...
+not ask them again, with a question tool or in text. Keep no detail of them
+other than the worker's Recommended lines: give the user the worker's thread
+link.
+In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
+for each line "Recommended: ..." of the worker, copied word for word, unless
+the task is scientific. The script adds the worker's link. When the worker
+resumes or finishes, run done <number>...
 Ask the user to answer in the worker's thread and, when this thread does not
 continue after the worker finishes, to write here.
 The user's answer to any decision of a worker can reach the worker from any
@@ -480,7 +492,9 @@ A finding of another project gets no follow-up worker and no wait item:
 follow lead action 9 of start.
 Record merged PRs (task pr, task merged), then run task verified <name>
 --decisions <N>, with N the number of decisions of this project that the
-report numbers for the user, or 0. The script adds them as one waiting item.
+report numbers for the user, or 0. Add --recommend '<line>' for each line
+"Recommended: ..." of those decisions, copied word for word, unless the task
+is scientific. The script adds them as one waiting item.
 Add --no-pr only for a task that makes no PR, such as a read-only check.
 Then unpin its worker only when the output says so: while an item of the task
 waits on the user, the worker keeps its pin, and done of the last item tells
@@ -512,7 +526,9 @@ in one line, with links."
 When it reports, run task verified <name> --decisions <N> --no-pr, as verify
 says; the batch's verified tasks are then closed out. An issue that the
 retrospective files in another project's tracker belongs to that project:
-name its link, and do not triage it or count it as a decision. Unpin and
+name its link, and do not triage it or count it as a decision. When the
+close-out files issues in this project after the user's yes, plan one
+read-only triage task for them, with --issue for each. Unpin and
 settle each worker that a due line lists with t3_thread_organize, and run task
 settled <name>...; never reuse one. When T3 refuses a settle, give it to the
 user with wait --settles <name>.
@@ -542,13 +558,15 @@ middle of a worker's run. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.
 End with the "Waiting on you" list and the "Type in that thread" section
 below, copied as they are. Before that, add each new decision that only the
-user can make, such as an approval, access, or a step that cannot be undone:
+user can make, such as an approval, access, a triage, or a step that cannot
+be undone:
 wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
 decision for the user: after it is reported or filed there, name its link in
 one line, and add no wait item for it. For a direct-only step of a worker,
 run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
 The discovery list is not a waiting item. Write no other list of decisions for
-the user. Name no detail of a worker's decisions.
+the user. Name no detail of a worker's decisions other than the Recommended
+lines of its item.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
 When a due line says to run finish, first add each such decision. Run finish
@@ -632,7 +650,8 @@ DISCOVERY_TASK = "discover"
 STATE_FILE = "state.json"
 EVENTS_FILE = "events.jsonl"
 LOCK_FILE = ".lock"
-# Schema 1 gained the optional fields "owner" and "takeover_due" in #544, and "owner_sessions" in #672, so older
+# Schema 1 gained the optional fields "owner" and "takeover_due" in #544, "owner_sessions" in #672, and the
+# "recommend_lines" of an item in #800, so older
 # code still reads it.
 SCHEMA = 1
 THREAD_VARIABLE = "T3CODE_THREAD_ID"
@@ -675,6 +694,8 @@ MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\((.*)\)")
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
 # A decision label of the lead at the start of a decision's text, such as "D189: " (#614).
 DECISION_LABEL = re.compile(r"D(\d+)(?:[\s:;,.)-]+|$)")
+# The start of a worker's Recommended line, which the lead may paste with the line (#800).
+RECOMMENDED = re.compile(r"\s*[*_]*recommended:[*_]*\s*", re.IGNORECASE)
 # What the next PR of a merge order runs after its rebase (#660), as matt-automode and CONTRIBUTING say.
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
@@ -688,6 +709,14 @@ ISSUE_URL = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)")
 # gh runs for the working tree, not for a repository that one of these variables names.
 GH_REPOSITORY_VARIABLES = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
 GH_TIMEOUT = 60
+# start asks gh for the open issues with the needs-triage label (#800), and names each one that no unfinished task
+# and no waiting item names. A turn waits for start, so its call ends sooner than the check of task add.
+TRIAGE_LABEL = "needs-triage"
+TRIAGE_LIMIT = 1000
+START_GH_TIMEOUT = 20
+# An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
+# names an issue only when it is the URL that gh gives.
+ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")
 CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you start "
                 "a worker.")
 ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
@@ -695,8 +724,8 @@ ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number 
 # A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706).
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task is planned: no worker wakes you until the "
            "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
-           "such as an open issue with the ready-for-agent label; read only its labels and title. When no work "
-           "remains, report.")
+           "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
+           "label; read only its labels and title. When no work remains, report.")
 KINDS = ("work", "check", "closeout")
 # The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
 # delegate_task targets in the user's order; dispatch and flag put its Codex targets in order of weekly headroom
@@ -748,6 +777,10 @@ OTHER_STATES = (PLANNED, PAUSED, MERGED, VERIFIED, CLOSED_OUT, CANCELLED, SETTLE
 
 class Refused(Exception):
     """The command is not allowed in the current lead state."""
+
+
+class GhFailed(Exception):
+    """gh failed: it is missing, did not end in time, or exited with an error. The message is the reason."""
 
 
 # Time and files.
@@ -1311,6 +1344,24 @@ def change_task_add(state, args, time):
     return message, {"task": name, "to": PLANNED, "batch": batch, "kind": args.kind}
 
 
+def run_gh(*args: str, timeout: int = GH_TIMEOUT):
+    """Run gh with `args` for the repository of the working tree, and return its JSON output, or None for output
+    that is not JSON. Raise GhFailed with the reason when gh is missing, does not end in `timeout` seconds, or
+    fails. task add (#725) and start (#800) use it; #794 can add its lookup of a task's PRs to start with it."""
+    env = {key: value for key, value in os.environ.items() if key not in GH_REPOSITORY_VARIABLES}
+    try:
+        result = subprocess.run(["gh", *args], capture_output=True, env=env, timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GhFailed(with_period(str(error))) from None
+    if result.returncode:
+        reason = " ".join(result.stderr.decode("utf-8", "replace").split()) or f"exit status {result.returncode}"
+        raise GhFailed(with_period(reason))
+    try:
+        return json.loads(result.stdout.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+
+
 def show_issue(number: int) -> str:
     """Return the title and state of issue `number` from gh issue view in the working tree (#725).
 
@@ -1318,19 +1369,10 @@ def show_issue(number: int) -> str:
     state OPEN or CLOSED, and the URL of issue `number`. So a missing or failed gh, a pull request (gh 2.105.0
     shows one for its number, with the URL /pull/N), and any other output raise Refused.
     """
-    env = {key: value for key, value in os.environ.items() if key not in GH_REPOSITORY_VARIABLES}
     try:
-        result = subprocess.run(["gh", "issue", "view", str(number), "--json", ISSUE_FIELDS], capture_output=True,
-                                env=env, timeout=GH_TIMEOUT, check=False)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise Refused(f"gh issue view {number} failed: {with_period(str(error))} {ISSUE_REFUSAL}") from None
-    if result.returncode:
-        reason = " ".join(result.stderr.decode("utf-8", "replace").split()) or f"exit status {result.returncode}"
-        raise Refused(f"gh issue view {number} failed: {with_period(reason)} {ISSUE_REFUSAL}")
-    try:
-        issue = json.loads(result.stdout.decode("utf-8"))
-    except (ValueError, RecursionError):
-        issue = None
+        issue = run_gh("issue", "view", str(number), "--json", ISSUE_FIELDS)
+    except GhFailed as failed:
+        raise Refused(f"gh issue view {number} failed: {failed} {ISSUE_REFUSAL}") from None
     if not isinstance(issue, dict):
         issue = {}
     url, title = issue.get("url"), issue.get("title")
@@ -1773,6 +1815,7 @@ def change_task_verified(state, args, time):
         raise Refused(f"{name} is running with no recorded PR. Record each PR with task pr {name} <n>, "
                       f"and its merge with task merged {name} <n> <commit>, then verify it. For a task that "
                       "makes no PR, such as a read-only check, add --no-pr.")
+    recommend_lines = worker_recommendations(task, args.recommend, args.decisions)
     event = move(task, VERIFIED, time, decisions=args.decisions)
     if args.no_pr:
         event["no_pr"] = True
@@ -1794,7 +1837,7 @@ def change_task_verified(state, args, time):
         message += f" Batch {task['batch']} is closed out: {', '.join(event['closed_out']) or 'no task'}."
     if args.decisions:
         # The report's numbered decisions wait on the user until the lead runs done (#567).
-        item = add_item(state, time, task=task, decisions=args.decisions)
+        item = add_item(state, time, task=task, decisions=args.decisions, recommend_lines=recommend_lines)
         event["item"] = item["number"]
         message += f" Item {item['number']} added: {item_text(item)}"
     if task["worker"] and waits:
@@ -1885,7 +1928,7 @@ def change_wait_answer_in(state, args, time):
     if args.text is None:
         raise Refused("an --answer-in item needs a text: the step and its exact commands")
     item = add_item(state, time, body=text(args.text, "item text"), item_link=worker_link(args.answer_in),
-                    recommend=text(args.recommend, "recommendation") if args.recommend else None, answer_in=True)
+                    recommend=lead_recommendation(args, "an --answer-in item"), answer_in=True)
     number = item["number"]
     return (f"Item {number} added: {item_text(item)} Ask the user to type the answer in that thread. Run done "
             f"{number} when the worker resumes."), {"item": number, "to": "open", "answer_in": item["link"]}
@@ -1897,12 +1940,16 @@ def change_wait(state, args, time):
     if args.settles is not None:
         return change_wait_settles(state, args, time)
     task = find_task(state, args.task) if args.task else None
+    recommend_lines = []
     if task is not None:
-        if args.text is not None or args.recommend or args.link:
-            raise Refused("a worker item takes only --decisions: it holds no detail of the "
-                          "worker's decisions, and it points to the worker's thread")
+        if args.text is not None or args.link:
+            # The lead does not restate a worker's question (#554): it copies only the worker's Recommended lines.
+            raise Refused("a worker item takes only --decisions and --recommend: it holds no text of the "
+                          "worker's decisions, only the worker's Recommended lines, and it points to the "
+                          "worker's thread")
         if not task["worker"]:
             raise Refused(f"{task['name']} has no worker; add the item without --task")
+        recommend_lines = worker_recommendations(task, args.recommend, args.decisions)
     if args.text is None and task is None:
         raise Refused("give the item's text, or --task for a worker that waits")
     if args.decisions is not None and args.decisions < 1:
@@ -1915,15 +1962,18 @@ def change_wait(state, args, time):
     item = add_item(state, time, body=text(args.text, "item text") if args.text is not None else None,
                     task=task, decisions=args.decisions,
                     item_link=link(args.link, "link") if args.link else None,
-                    recommend=text(args.recommend, "recommendation") if args.recommend else None)
+                    recommend=lead_recommendation(args, "an item without --task") if task is None else None,
+                    recommend_lines=recommend_lines)
     return f"Item {item['number']} added: {item_text(item)}{pin}", {"item": item["number"], "to": "open",
                                                                    "task": item["task"]}
 
 
 def add_item(state: dict, time: str, body: str | None = None, task: dict | None = None,
              decisions: int | None = None, item_link: str | None = None,
-             recommend: str | None = None, settles: bool = False, answer_in: bool = False) -> dict:
-    """Add a waiting item. A worker item points to the worker's thread.
+             recommend: str | None = None, settles: bool = False, answer_in: bool = False,
+             recommend_lines: list[str] | None = None) -> dict:
+    """Add a waiting item. A worker item points to the worker's thread, and `recommend_lines` are the worker's
+    Recommended lines (#800). They go in a field of their own: an older script reads "recommend" as one text.
 
     An item for a task that is verified, closed out, cancelled, or settled holds decisions of the
     worker's final report (#567): no due line offers done for it, because only the user ends it. A settle
@@ -1935,6 +1985,8 @@ def add_item(state: dict, time: str, body: str | None = None, task: dict | None 
     item = {"number": state["next_item"], "text": body, "task": task["name"] if task else None,
             "link": item_link or (task["worker"] if task else None), "decisions": decisions,
             "recommend": recommend, "opened": time}
+    if recommend_lines:
+        item["recommend_lines"] = recommend_lines
     if settles:
         item["settles"] = True
     elif answer_in:
@@ -1944,6 +1996,35 @@ def add_item(state: dict, time: str, body: str | None = None, task: dict | None 
     state["items"].append(item)
     state["next_item"] += 1
     return item
+
+
+def worker_recommendations(task: dict, given: list[str] | None, decisions: int | None) -> list[str]:
+    """Return the worker's Recommended lines of a worker item (#800): at most one for each decision, each
+    copied word for word from the worker's report. A leading "Recommended:", in any case and with Markdown
+    emphasis, is removed. The worker of a scientific task keeps the scientific detail, so its item takes none."""
+    lines = given or []
+    if lines and task["scientific"]:
+        raise Refused(f"{task['name']} is scientific: its worker item takes no --recommend. The worker keeps the "
+                      "scientific detail, and the item points to its thread")
+    if len(lines) > (decisions or 0):
+        raise Refused(f"a worker item takes at most one --recommend for each decision: {len(lines)} for "
+                      f"{plural(decisions or 0, 'decision')}")
+    return [text(line[match.end():] if (match := RECOMMENDED.match(line)) else line, "Recommended line")
+            for line in lines]
+
+
+def lead_recommendation(args, what: str) -> str | None:
+    """Return the one --recommend of an item of the lead, or None. Only a worker item takes several (#800)."""
+    if not args.recommend:
+        return None
+    if len(args.recommend) > 1:
+        raise Refused(f"{what} takes one --recommend")
+    return text(args.recommend[0], "recommendation")
+
+
+def recommendations(item: dict) -> list[str]:
+    """Return the Recommended lines of an item: the worker's lines of a worker item (#800), or the lead's one."""
+    return item.get("recommend_lines") or ([item["recommend"]] if item["recommend"] else [])
 
 
 def change_done(state, args, time):
@@ -2094,8 +2175,8 @@ def item_text(item: dict, recommend: bool = True) -> str:
     line += with_period(item["text"])
     if item["decisions"] and not item["text"].endswith(("decision", "decisions")):
         line += f" Decisions: {item['decisions']}."
-    if item["recommend"] and recommend:
-        line += f" Recommended: {with_period(item['recommend'])}"
+    if recommend:
+        line += "".join(f" Recommended: {with_period(value)}" for value in recommendations(item))
     if item["link"] and not answer_in:
         label = f"{item['task']} thread" if item["task"] else "thread"
         line += f" {thread_link(item['link'], label)}"
@@ -2124,12 +2205,11 @@ def waiting_lines(state: dict) -> list[str]:
 
 
 def waiting_item_lines(bullet: str, item: dict) -> list[str]:
-    """Return the bullet line of a waiting item and, for a recommendation, a Recommended line below it: the
-    user can answer "go with recommended", and an approval relay cites the answer (#693)."""
-    lines = [bullet + item_text(item, recommend=False)]
-    if item["recommend"]:
-        lines.append(f"  Recommended: {with_period(item['recommend'])}")
-    return lines
+    """Return the bullet line of a waiting item and, for each recommendation, a Recommended line below it: the
+    user can answer "go with recommended", and an approval relay cites the answer (#693). A worker item has
+    one line for each decision that the worker's report recommends (#800)."""
+    return [bullet + item_text(item, recommend=False)] + [f"  Recommended: {with_period(value)}"
+                                                          for value in recommendations(item)]
 
 
 def read_history(folder: str) -> list[dict]:
@@ -2366,9 +2446,9 @@ def header_lines(state: dict, folder: str, time: str) -> list[str]:
                     f"Criteria: {state['criteria'] or '(none)'}"]
 
 
-def end_lines(state: dict, compact: bool = False) -> list[str]:
-    """Return the due lines and the waiting list, which each view prints last."""
-    due = due_lines(state, compact)
+def end_lines(state: dict, compact: bool = False, more_due: list[str] | None = None) -> list[str]:
+    """Return the due lines, then `more_due`, and the waiting list, which each view prints last."""
+    due = due_lines(state, compact) + (more_due or [])
     lines = ["Due:", *(f"- {line}" for line in due)] if due else []
     # The empty line ends the list above, so that Markdown does not join the waiting list to it.
     return lines + [""] + waiting_lines(state)
@@ -2390,10 +2470,58 @@ def view_lines(state: dict, folder: str) -> list[str]:
     return lines + end_lines(state)
 
 
+def named_issues(state: dict, issues: list[dict]) -> set[int]:
+    """Return the numbers of `issues`, gh's list of numbers and URLs, that an unfinished task or a waiting item
+    names (#800): an issue of the task, or "#N" in its title; "#N" or the issue's URL in an item's text,
+    Recommended lines, or link. A finished task does not count: when its issue still waits for triage, the triage
+    fell through."""
+    unfinished = [task for task in state["tasks"] if task["state"] not in DONE]
+    texts = [task["title"] for task in unfinished]
+    for item in state["items"]:
+        texts += [item["text"], item["link"] or "", *recommendations(item)]
+    numbers = {int(number) for value in texts for number in ISSUE_NUMBER.findall(value)}
+    numbers |= {issue for task in unfinished for issue in task["issues"]}
+    urls = {match.group(0) for value in texts for match in ISSUE_URL.finditer(value)}
+    return {issue["number"] for issue in issues if issue["number"] in numbers or issue["url"] in urls}
+
+
+def github_lines(state: dict) -> tuple[list[str], list[str]]:
+    """Return the due lines that start adds from GitHub, and at most one line when a lookup fails (#800). Each
+    lookup of start runs here and shares that line, so that #794 can add its lookup of a task's PRs. A failed lookup
+    stops no start."""
+    try:
+        return triage_lines(state), []
+    except GhFailed as failed:
+        return [], [f"GitHub lookup failed: {failed} The due lines leave out what GitHub shows; the next start asks "
+                    "again."]
+
+
+def triage_lines(state: dict) -> list[str]:
+    """Return the due line that names each open needs-triage issue that no unfinished task or waiting item names
+    (#800): workers filed such issues, and no step of the lead planned their triage. Without an outcome, no lookup
+    runs: the discovery task lists the open work (#545)."""
+    if not state["outcome"]:
+        return []
+    try:
+        issues = run_gh("issue", "list", "--label", TRIAGE_LABEL, "--state", "open", "--json", "number,url",
+                        "--limit", str(TRIAGE_LIMIT), timeout=START_GH_TIMEOUT)
+    except GhFailed as failed:
+        raise GhFailed(f"gh issue list: {failed}") from None
+    if not (isinstance(issues, list) and all(isinstance(issue, dict) and type(issue.get("number")) is int
+                                             and isinstance(issue.get("url"), str) for issue in issues)):
+        raise GhFailed("gh issue list printed no list of issues with a number and a URL.")
+    numbers = sorted({issue["number"] for issue in issues} - named_issues(state, issues))
+    if not numbers:
+        return []
+    return [f"Issues with the {TRIAGE_LABEL} label that no unfinished task or waiting item names: "
+            f"{' '.join(f'#{number}' for number in numbers)}. Plan a read-only triage task with --issue for each, "
+            "or add a wait item that names each issue."]
+
+
 def compact_lines(state: dict, folder: str) -> list[str]:
     """Return the compact view that `start` prints (#555): the running and pr-open tasks, and one
     line that counts the other tasks by state and the decisions, so that it does not grow with
-    them."""
+    them. The due lines end with the needs-triage issues that nothing names (#800)."""
     time = utc_now()
     times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Running and pr-open tasks:"]
@@ -2402,7 +2530,8 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     counts = ", ".join(f"{others.count(name)} {name}" for name in OTHER_STATES if name in others)
     lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}. Run show to list "
                  "them.")
-    return lines + end_lines(state, compact=True)
+    due, failed = github_lines(state)
+    return lines + failed + end_lines(state, compact=True, more_due=due)
 
 
 def closeout_lines(state: dict, folder: str) -> list[str]:
@@ -2747,7 +2876,9 @@ def parser() -> argparse.ArgumentParser:
     wait.add_argument("--task")
     wait.add_argument("--decisions", type=int)
     wait.add_argument("--link")
-    wait.add_argument("--recommend")
+    wait.add_argument("--recommend", action="append",
+                      help="the recommended option; for --task, the worker's Recommended line of each decision, "
+                           "copied word for word")
     wait.add_argument("--settles", metavar="TASK",
                       help="give the settle of the task's worker to the user, when T3 refused it")
     wait.add_argument("--answer-in", metavar="WORKER_LINK",
@@ -2803,6 +2934,9 @@ def parser() -> argparse.ArgumentParser:
         task.add_parser(name, help=about).add_argument("name", nargs="+")
     task.choices["verified"].add_argument("--decisions", type=int,
                                           help="the number of decisions that the report numbers for the user")
+    task.choices["verified"].add_argument("--recommend", action="append",
+                                          help="the worker's Recommended line of a decision, copied word for "
+                                               "word; once for each decision")
     task.choices["verified"].add_argument("--no-pr", action="store_true",
                                           help="verify a running task that makes no PR, such as a check")
     task.add_parser("cancel", help="cancel a task").add_argument("name")
