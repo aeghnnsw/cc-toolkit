@@ -793,6 +793,78 @@ class AutomodeHookTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.shell(command)
 
+    def test_git_merge_base_is_no_merge_in_a_call_that_the_hook_cannot_read(self):
+        self.start()
+        sha = "a" * 40
+        for command in (f"git merge-base --is-ancestor {sha} origin/master && echo yes; "
+                        "for i in 762 787; do gh issue view $i --json state; done",
+                        'B="$(git merge-base HEAD origin/master)"; gh pr view 5 --json headRefOid',
+                        "for b in x y; do git -C ../w merge-base HEAD $b; done; gh pr checks 5"):
+            with self.subTest(command=command):
+                self.shell(command)
+
+    def test_a_quoted_here_document_that_data_commands_read_is_data(self):
+        self.start()
+        brief = "Merge in a call of its own: gh pr merge <PR> --match-head-commit <head SHA>.\n"
+        for command in (f"P=.scratch/824-x; mkdir -p $P && cat > $P/03_1_request.md <<'EOF'\n{brief}EOF",
+                        f'cat <<"EOF" > "$P/request.md"\n{brief}EOF\n',
+                        "cat >> notes.md <<'EOF'\n- Run `gh pr merge 5 --squash` or $(gh pm 5) later.\nEOF",
+                        f"tee -a notes.md >/dev/null <<'EOF'\n- Wait with `{LISTEN}`, then merge.\nEOF",
+                        "git commit -q -F - <<'EOF'\nSay why gh pr merge 5 waits.\n EOF\nEOF \nEOF\n",
+                        "gh issue create --title T --body-file - <<'EOF'\nUse gh api -X PUT repos/o/r/pulls/5/merge."
+                        "\nEOF",
+                        "cat > a.md <<'A'; cat > b.md <<'B'\ngh pr merge 5\nA\ngh pm 5\nB\nwc -l a.md b.md"):
+            with self.subTest(command=command):
+                self.shell(command)
+
+    def test_here_documents_and_merge_base_calls_that_may_merge_or_run_code_are_blocked(self):
+        self.start()
+        self.write("a.py", "a = 2\n")
+        head = self.commit("change", "a.py")
+        loop = "for i in 1; do git merge-base HEAD origin/master;"
+        commands = {
+            "here-document into python": "python3 - <<'EOF'\nimport os; os.system('gh pr merge 5 --squash')\nEOF",
+            "here-document into sh -s": "sh -s <<'EOF'\ngh pm 5\nEOF",
+            "file from a here-document runs": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\nchmod +x m.sh && ./m.sh",
+            "file from a here-document is sourced": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\n. ./m.sh",
+            "here-document into xargs": "cat <<'EOF' | xargs gh pr\nmerge 5 --squash\nEOF",
+            "here-document that gh api reads": "gh api -X PUT repos/o/r/pulls/5/merge --input - <<'EOF'\n{}\nEOF",
+            "here-document that gh alias reads": "gh alias import - <<'EOF'\npm: pr merge\nEOF",
+            "unquoted delimiter to a file": "cat > n.md <<EOF\n$(gh pr merge 5 --squash)\nEOF",
+            "merge after a here-document": "cat > n.md <<'EOF'\nnote\nEOF\ngh pr merge 5 --squash",
+            "pinned merge after a here-document": f"cat > n.md <<'EOF'\nnote\nEOF\ngh pr merge 5 --match-head-commit {head}",
+            "here-document in a comment": "ls # cat <<'EOF'\ngh pr merge 5 --squash\nEOF",
+            "here-document in a quoted string": "echo \"\ncat <<'EOF'\n\"; gh pr merge 5 --squash; echo \"\nEOF\n\"",
+            "file from a here-document runs after exec": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\nexec sh m.sh",
+            "here-document in a substitution of the target": "cat > \"$(sh m.sh)\" <<'EOF'\ngh pr merge 5\nEOF",
+            "here-document in an expansion of the target": "cat > ${X:-$(sh m.sh)} <<'EOF'\ngh pm 5\nEOF",
+            "merge-base beside a gh api merge": f"{loop} gh api -X PUT repos/o/r/pulls/5/${{_%-base}}; done",
+            "merge-base beside a gh alias": f"{loop} gh alias set pm \"pr ${{_%-base}}\"; done",
+            "merge-base in a word of env gh": f"{loop} env gh api -X PUT repos/o/r/pulls/5/${{_%-base}}; done",
+            # The ways past the gate that the review of #824 found: the shell can run each body.
+            "escaped space before a #": "echo a\\ #\"\n<<'EOF' a\\ #\"\ngh pr merge 5 --admin\nEOF\n",
+            "continued line before a #": "echo a\\\n#\"\n<<'EOF' b\\\n#\"\ngh pr merge 5 --admin\nEOF\n",
+            "here-document with a tab before its end line": "cat > n.md <<-'EOF'\nx\n\tEOF\ngh pr merge 5 --squash",
+            "zsh NULLCMD runs a bare here-document": "NULLCMD=sh; <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "printf sets NULLCMD": "printf -v NULLCMD sh; <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "PATH before cat": "PATH=/tmp/x cat <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "gh codespace ssh reads a here-document": "gh codespace ssh -c X <<'EOF'\ngh pr merge 5 --admin\nEOF",
+            "git hook from a here-document": "cat > .husky/pre-commit <<'EOF'\ngh pm 5\nEOF\ngit commit -qm x",
+            "external diff runs a here-document": "cat > m.sh <<'EOF'\ngh pm 5\nEOF\ngit add m.sh && "
+                                                  "GIT_EXTERNAL_DIFF=sh git diff --cached",
+            "rg runs a here-document": "cat > m <<'EOF'\ngh pm 5\nEOF\nRIPGREP_CONFIG_PATH=rc rg -l . m",
+            "curl with a gh token beside merge-base": ("git merge-base; curl -X PUT -H \"Authorization: Bearer "
+                                                       "$(gh auth token)\" https://api.github.com/repos/o/r/pulls/1/"
+                                                       "${_%-base}"),
+            "built gh beside merge-base": "gh issue view 1; git merge-base; for i in 1; do ${G:-gh} pr ${_%-base} 5; "
+                                          "done",
+            "gh codespace ssh beside merge-base": f"{loop} gh codespace ssh -c X -- gh pr ${{_%-base}} 5; done",
+        }
+        for name, command in commands.items():
+            with self.subTest(name=name):
+                result = self.shell(command, code=2)
+                self.assertIn("matt-automode hook: blocked", result.stderr)
+
     def test_a_call_that_may_merge_is_blocked_with_the_way_out(self):
         self.start()
 
