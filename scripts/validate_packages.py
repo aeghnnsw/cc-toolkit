@@ -662,7 +662,8 @@ def main():
     args = parser.parse_args()
     start = time.monotonic()
     try:
-        root = Path(git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().strip())
+        # git ends the path with a line break; the path itself can end in a space (#838).
+        root = Path(git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().rstrip('\n'))
         packages = load_packages(root)
         files = set(git(root, 'ls-files', '--cached', '--others', '--exclude-standard', '-z').decode().split('\0')) - {''}
         validate_packages(root, packages, files)

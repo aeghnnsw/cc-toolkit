@@ -331,6 +331,23 @@ class StaleInstallCheckTests(unittest.TestCase):
         self.assertIn("1.0.2", context)
         self.assertNotIn("1.0.3", context)
 
+    def test_reads_the_default_branch_of_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space
+        # of the path (#838). Beside it, <tmp>/repo is a cc-toolkit checkout with
+        # core-hooks 1.9.0.
+        self.env["CORE_HOOKS_STALE_CHECK"] = "1"
+        self.make_repo({"core-hooks": "1.9.0"})
+        self.repo = self.tmp / "repo "
+        self.repo.mkdir()
+        self.make_repo({"core-hooks": "1.0.27"})
+        self.install_claude(self.home / ".claude" / "plugins", [("core-hooks", "1.0.26", "user")])
+
+        context = self.report()
+
+        self.assertIn("core-hooks (Claude Code, scope user): installed copy 1.0.26, "
+                      "default branch 1.0.27.", context)
+        self.assertNotIn("1.9.0", context)
+
     def test_non_cc_toolkit_repo_prints_nothing(self):
         # Even with the opt-in, another repository is no default branch.
         self.env["CORE_HOOKS_STALE_CHECK"] = "1"

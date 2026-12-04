@@ -249,6 +249,26 @@ class RunSuiteTests(GitRepoTestCase):
         self.assertEqual(self.log_lines().count("start a"), 3)
         self.assertEqual(self.log_lines()[-2:], ["start other", "end other"])
 
+    def test_records_the_pass_of_a_checkout_whose_path_ends_in_a_space_for_its_top_folder(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#838). Beside it, <tmp>/repo of setUp is another repository.
+        self.repo = self.tmp / "repo "
+        self.repo.mkdir()
+        (self.repo / "file.txt").write_text("one\n")
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-qm", "one")
+        self.release.touch()
+
+        result = self.run_suite("--", *self.hold())
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        passes = json.loads((self.repo / ".git" / "run-suite-passes.json").read_text())
+        self.assertEqual([{name: entry[name] for name in ("tree", "command", "folder", "commit")}
+                          for entry in passes],
+                         [{"tree": self.git("rev-parse", "HEAD^{tree}"), "command": self.hold(),
+                           "folder": ".", "commit": self.git("rev-parse", "HEAD")}])
+
     def test_summary_lists_failing_tests_and_totals_and_passes_the_exit_status(self):
         tests = self.tmp / "demo"
         tests.mkdir()

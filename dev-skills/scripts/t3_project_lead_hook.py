@@ -655,8 +655,9 @@ def tree_top(cwd):
     """Return the top of the Git working tree of `cwd`, or `cwd` outside every work tree; raise an error
     when Git fails otherwise."""
     result = git_run(cwd, "rev-parse", "--show-toplevel")
-    if result.returncode == 0 and result.stdout.strip():
-        return result.stdout.strip()
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    if result.returncode == 0 and result.stdout.rstrip("\n"):
+        return result.stdout.rstrip("\n")
     if "not a git repository" in result.stderr:
         return cwd
     raise OSError(result.stderr.strip() or f"git exited {result.returncode}")
@@ -916,7 +917,7 @@ def lead_threads(cwd):
     import t3_project_lead
 
     threads = {t3_project_lead.current_thread()}
-    folder = t3_project_lead.find_lead(git(cwd, "rev-parse", "--show-toplevel") or cwd)
+    folder = t3_project_lead.find_lead(git_top(cwd) or cwd)
     if folder is not None:
         owner = t3_project_lead.load(folder).get("owner")
         threads.add(owner.strip() if isinstance(owner, str) else "")
@@ -1133,6 +1134,15 @@ def git(cwd, *args):
     """Return the stripped stdout of a git command in `cwd`, or "" on failure."""
     result = git_run(cwd, *args)
     return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def git_top(cwd):
+    """Return the top of the Git working tree of `cwd`, or "" on failure.
+
+    Git ends the path with a line break; the path itself can end in a space (#838).
+    """
+    result = git_run(cwd, "rev-parse", "--show-toplevel")
+    return result.stdout.rstrip("\n") if result.returncode == 0 else ""
 
 
 # Records.

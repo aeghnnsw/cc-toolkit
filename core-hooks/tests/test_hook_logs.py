@@ -52,8 +52,8 @@ class HookLogTests(unittest.TestCase):
             check=False,
         )
 
-    def make_repo(self):
-        repo = self.temp / "repo"
+    def make_repo(self, name="repo"):
+        repo = self.temp / name
         subdir = repo / "plugin" / "skills"
         subdir.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -80,6 +80,16 @@ class HookLogTests(unittest.TestCase):
         repo, subdir = self.make_repo()
 
         self.assert_logs_in(repo, subdir)
+
+    def test_git_top_level_holds_logs_of_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space
+        # of the path (#838). Beside it, <tmp>/repo is a repository with no logs.
+        repo, subdir = self.make_repo("repo ")
+        other = self.temp / "repo"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+
+        self.assert_logs_in(repo, subdir)
+        self.assertEqual(sorted(path.name for path in other.iterdir()), [".git"])
 
     def test_git_top_level_holds_logs_when_the_project_dir_is_missing(self):
         repo, subdir = self.make_repo()

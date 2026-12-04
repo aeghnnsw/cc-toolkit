@@ -1,6 +1,7 @@
 """The version script at its command interface."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -119,6 +120,28 @@ class VersionScriptTests(VersionScriptFixture):
                           for host in ('claude', 'codex', 'antigravity')], ['1.0.0', '1.0.1', '1.0.0'])
         result = self.validate()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_raises_the_versions_of_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838). Beside
+        # it, <tmp>/repo is a copy of the repository that changes a Claude Code skill file.
+        self.git('switch', '-q', '-c', 'fix')
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        tmp = Path(temp.name)
+        for name in ('repo', 'repo '):
+            shutil.copytree(self.root, tmp / name)
+        (tmp / 'repo' / 'demo' / 'skills' / 'greet' / 'notes.md').write_text('Notes.\n')
+        self.root = tmp / 'repo '
+        self.write('demo/codex-skills/greet/SKILL.md', '---\nname: greet\ndescription: Hello.\n---\nFixed.\n')
+
+        result = self.run_script('next_versions.py', '--base', 'master', '--part', 'patch')
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('demo [codex]: 1.0.0 -> 1.0.1 in demo/.codex-plugin/plugin.json', result.stdout)
+        for root, versions in ((tmp / 'repo ', ['1.0.0', '1.0.1', '1.0.0']), (tmp / 'repo', ['1.0.0'] * 3)):
+            with self.subTest(root=root.name):
+                self.assertEqual([json.loads((root / f'demo/.{host}-plugin/plugin.json').read_text())['version']
+                                  for host in ('claude', 'codex', 'antigravity')], versions)
 
     def raise_claude(self, value, notes):
         """Change a Claude Code skill file, and raise Claude Code and the skill to value."""

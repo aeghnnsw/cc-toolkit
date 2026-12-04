@@ -181,7 +181,8 @@ def changed_lines(project: Path, base: str) -> tuple[str, dict]:
     top = git(project, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
         raise UsageError("diff coverage needs a Git work tree", log_tail=tail(top.stderr, GIT_TAIL))
-    root = Path(top.stdout.strip()).resolve()
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    root = Path(top.stdout.rstrip("\n")).resolve()
     found = git(project, "merge-base", base, "HEAD")
     if found.returncode != 0:
         raise UsageError(f"cannot find the merge base of {base} and HEAD", log_tail=tail(found.stderr, GIT_TAIL))

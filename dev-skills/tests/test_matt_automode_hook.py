@@ -315,6 +315,40 @@ class AutomodeHookTests(unittest.TestCase):
 
         self.assertIn("gate settings file", blocked.stderr)
 
+    # A work tree whose path ends in a space (#838).
+
+    def move_to_a_path_that_ends_in_a_space(self) -> Path:
+        """Move the work repository to <tmp>/repo , make another repository at <tmp>/repo, and return the move."""
+        spaced = self.repo.with_name("repo ")
+        self.repo.rename(spaced)
+        self.git("init", "-q", "-b", "master", str(self.repo), cwd=self.tmp)
+        self.repo = spaced
+        return spaced
+
+    def test_init_and_status_use_a_work_tree_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#838). Beside it, <tmp>/repo is a repository with no run.
+        spaced = self.move_to_a_path_that_ends_in_a_space()
+
+        init = self.run_script("init", "demo", "--issue", "7")
+        status = self.run_script("status")
+
+        folder = f"{spaced.parent}/repo /.scratch/7-demo"
+        self.assertEqual(init.stdout.splitlines()[1:3], ["Ignore: Git ignores .scratch/ (.gitignore:1:.scratch/)",
+                                                         f"Planning folder: {folder} (created)"])
+        self.assertTrue(status.stdout.splitlines()[1].startswith(f"Run: demo   Folder: {folder}   Owner: none   "),
+                        status.stdout)
+
+    def test_a_step_in_a_work_tree_whose_path_ends_in_a_space_records_that_work_tree(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#838). Beside it, <tmp>/repo is another repository.
+        spaced = self.move_to_a_path_that_ends_in_a_space()
+
+        self.shell(f'python3 "{SCRIPT}" status')
+
+        record = json.loads((self.state_dir / SESSION).read_text())
+        self.assertEqual(record, {"session": SESSION, "tops": [f"{spaced.parent}/repo "]})
+
     # The verify gate.
 
     def test_no_verify_skill_passes_and_the_record_says_so(self):

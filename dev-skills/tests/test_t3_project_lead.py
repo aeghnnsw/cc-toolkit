@@ -1158,6 +1158,27 @@ class CloseoutPathTests(unittest.TestCase):
         self.assertIn("Lead state: demo", self.lead("start"))
 
 
+class WorkingTreeTests(unittest.TestCase):
+    """The lead state is in .scratch/ of the Git working tree that holds the current folder."""
+
+    def test_init_writes_the_lead_state_in_a_checkout_whose_path_ends_in_a_space(self) -> None:
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838).
+        # Beside it, <tmp>/repo is a repository without a lead state.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        tmp = Path(temp.name).resolve()
+        env = dict(os.environ, T3CODE_THREAD_ID="thread-lead", GIT_CEILING_DIRECTORIES=str(tmp))
+        for name in ("repo", "repo "):
+            subprocess.run(["git", "init", "-q", name], cwd=tmp, env=env, check=True)
+        spaced = tmp / "repo "
+        result = subprocess.run([sys.executable, str(SCRIPT), "init", "demo"], capture_output=True, text=True,
+                                cwd=spaced, env=env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (folder,) = tmp.glob("*/.scratch/*-lead-demo")
+        self.assertEqual(folder.parents[1], spaced)
+        self.assertEqual(result.stdout.splitlines()[-1], f"Lead state created: {folder}")
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class TiersTests(unittest.TestCase):
     """The provider tiers that dispatch and flag print (#682): one tiers file for each project, and a default file

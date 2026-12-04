@@ -77,7 +77,8 @@ def checkout_root():
     top = stale_check.git(Path.cwd(), 'rev-parse', '--show-toplevel')
     if not top:
         sys.exit('update_plugins.py: run the script from a cc-toolkit checkout')
-    root = Path(top.strip())
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    root = Path(top.rstrip('\n'))
     fetch = subprocess.run(['git', '-C', str(root), 'fetch', '-q', 'origin', 'master'], capture_output=True, text=True)
     if fetch.returncode:
         sys.exit(f'update_plugins.py: git fetch origin master failed: {fetch.stderr.strip()}')

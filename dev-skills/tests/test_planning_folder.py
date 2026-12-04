@@ -85,6 +85,22 @@ class PlanningFolderTests(unittest.TestCase):
         self.assertTrue(self.ignored())
         self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all").stdout, "")
 
+    def test_makes_the_folder_in_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#838). Beside it, <tmp>/repo of setUp is another repository.
+        self.repo = self.tmp / "repo "
+        self.git("init", "-q", "-b", "master", str(self.repo), cwd=self.tmp)
+
+        result = self.run_script("cache-layer", "--issue", "42")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"Ignore: Git did not ignore .scratch/; added /.scratch/ to {self.tmp}/repo /.git/info/exclude",
+            f"Planning folder: {self.tmp}/repo /.scratch/42-cache-layer (created)",
+            "Next step prefix: 01_",
+        ])
+        self.assertFalse((self.tmp / "repo" / ".scratch").exists())
+
     def test_exclude_file_without_a_final_newline_keeps_its_last_line(self):
         self.exclude.write_text("*.log")
 

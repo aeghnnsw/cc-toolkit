@@ -51,7 +51,8 @@ def git(root, *args):
 
 def changed_paths(base_ref):
     """Return each path that differs between the merge base with base_ref and the working tree."""
-    root = git(Path.cwd(), 'rev-parse', '--show-toplevel').strip()
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    root = git(Path.cwd(), 'rev-parse', '--show-toplevel').rstrip('\n')
     base = git(root, 'merge-base', 'HEAD', base_ref).strip()
     paths = set(git(root, 'diff', '--name-only', '-z', '--no-renames', base, '--').split('\0'))
     paths.update(git(root, 'ls-files', '--others', '--exclude-standard', '-z').split('\0'))

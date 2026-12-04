@@ -909,7 +909,8 @@ def working_tree_top() -> str:
         result = git(cwd, "rev-parse", "--show-toplevel")
     except (OSError, subprocess.SubprocessError):
         return cwd
-    top = result.stdout.strip()
+    # git ends the path with a line break; the path itself can end in a space (#838).
+    top = result.stdout.rstrip("\n")
     return top if result.returncode == 0 and top else cwd
 
 

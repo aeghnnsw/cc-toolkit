@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -309,6 +310,24 @@ class PackageValidationTests(unittest.TestCase):
         self.write('demo/skills/greet/SKILL.md', '---\nname: greet\ndescription: Changed again.\n---\n')
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_checks_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838). Beside
+        # it, <tmp>/repo is a copy of the repository that registers a missing plugin folder.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        tmp = Path(temp.name)
+        for name in ('repo', 'repo '):
+            shutil.copytree(self.root, tmp / name)
+        self.root = tmp / 'repo'
+        self.write('.claude-plugin/marketplace.json', {
+            'name': 'fixture', 'plugins': [{'name': 'demo', 'source': './missing'}],
+        })
+        self.root = tmp / 'repo '
+        self.write('demo/skills/greet/SKILL.md', '---\nname: greet\ndescription: Changed.\n---\n')
+
+        self.assert_failure('FAIL: demo [claude]: version must increase above 1.0.0; '
+                            'changed demo/skills/greet/SKILL.md')
 
     def test_host_specific_change_requires_only_that_host(self):
         self.add_codex()
