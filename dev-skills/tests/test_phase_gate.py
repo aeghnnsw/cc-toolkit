@@ -230,6 +230,25 @@ class PhaseGateTests(unittest.TestCase):
             "FAIL: do not start coding ticket #12; 1 of 5 checks failed",
         ])
 
+    def test_reads_the_flags_of_a_checkout_whose_path_ends_in_a_space(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#831). Beside it, <tmp>/repo is a repository with no flagged file.
+        spaced = self.tmp / "repo "
+        self.repo.rename(spaced)
+        self.repo = spaced
+        self.git("init", "-q", "-b", "master", str(self.tmp / "repo"), cwd=self.tmp)
+        self.git("update-index", "--assume-unchanged", "a.py")
+        self.write("a.py", "a = 2\n")
+
+        result = self.gate(issue(12, parent=10))
+
+        self.assert_gate(result, 1, [
+            *READY,
+            "FAIL worktree: tracked files differ from HEAD: a.py",
+            "PASS commits: HEAD has no commit that origin/master lacks",
+            "FAIL: do not start coding ticket #12; 1 of 5 checks failed",
+        ])
+
     def test_fails_when_a_submodule_that_git_status_ignores_changed(self):
         sub = self.tmp / "sub"
         self.git("init", "-q", "-b", "master", str(sub), cwd=self.tmp)
