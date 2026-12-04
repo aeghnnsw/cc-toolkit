@@ -188,7 +188,9 @@ DISCOVERY_BRIEF_WORD_LIMIT = 120
 # and approvals, and the cleanup rule.
 # #693 and #690 took it to 180 words with the approval relay, filing, decision text, and Recommended lines.
 # Evidence added to an existing issue as a comment took it to 186.
-CLOSEOUT_RULE_WORD_LIMIT = 186
+# The limit leaves room for the brief's sentence on a run outside the sandbox or a process restart, which a
+# close-out needs as a worker does.
+CLOSEOUT_RULE_WORD_LIMIT = 190
 # A worker asks for all approvals of a task at once (#635): a worker that asked for each one at its step
 # waited across four one-hour sign-ins. matt-automode has the same sentence.
 WORKER_APPROVALS = ("When a task needs several approvals, ask for all of them in one numbered message as soon "
