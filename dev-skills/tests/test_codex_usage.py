@@ -1,7 +1,8 @@
 """Tests of the Codex usage read in the provider tiers of t3-project-lead.
 
-`dispatch` and `flag` order the Codex targets of each tier by weekly headroom (#694). The tests run the lead script
-with a temporary home folder, a fake T3 settings file, and a fake `codex` first on PATH. The fake answers
+`dispatch`, `flag`, and the Codex step of the `task flag` route order the Codex targets of each tier by weekly
+headroom (#694, #784). The tests run the lead script with a temporary home folder, a fake T3 settings file, and a
+fake `codex` first on PATH. The fake answers
 `account/rateLimits/read` with the reply file of its Codex home, so no test reads a real login or calls the network.
 """
 
@@ -73,7 +74,7 @@ def target(instance: str) -> dict:
 
 
 class CodexUsageTests(unittest.TestCase):
-    """dispatch and flag read the usage of each Codex target with the fake app server."""
+    """dispatch, flag, and task flag read the usage of each Codex target with the fake app server."""
 
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -223,6 +224,83 @@ class CodexUsageTests(unittest.TestCase):
         # The token guard stops the read before the app server starts.
         for name in ("codex_expiring", "codex_nologin"):
             self.assertFalse((home(name) / "started.json").exists(), name)
+
+    # task flag lists the Codex step of the flag route by the same rules (#784).
+
+    def lead_in_repo(self, *args: str) -> list[str]:
+        """Run the lead script in a Git repository of the test, and return the lines that it prints."""
+        repo = self.home / "repo"
+        if not repo.exists():
+            repo.mkdir()
+            self.env.update(T3CODE_THREAD_ID="thread-lead", T3_PROJECT_LEAD_STATE_DIR=str(self.home / "sessions"),
+                            GIT_CONFIG_GLOBAL=str(self.home / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
+                            GIT_CEILING_DIRECTORIES=str(self.home))
+            subprocess.run(["git", "init", "-q"], cwd=repo, env=self.env, check=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, cwd=repo,
+                                env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def flag_route(self, instance: str = "claudeAgent_3", worker: int = 1) -> list[str]:
+        """Start task a, or give it worker `worker`, flag that worker on `instance`, and return the route lines."""
+        link = f"t3-thread://v2/env/thread-{worker}"
+        if worker == 1:
+            for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("task", "start", "a", link)):
+                self.lead_in_repo(*args)
+        else:
+            self.lead_in_repo("task", "worker", "a", link)
+        return self.lead_in_repo("task", "flag", "a", instance, "m")[1:]
+
+    def codex_step(self, *entries: str) -> str:
+        return f"1. Codex: {'; '.join(entries)}, with line 1 in the Codex form, $dev-skills:<skill>."
+
+    def test_task_flag_lists_the_codex_targets_in_order_of_weekly_headroom(self) -> None:
+        busy, idle = window(40, 3.5), window(20, 3.5)
+        self.instance("codex_a", limits(busy))
+        self.instance("claudeAgent_2", driver="claudeAgent")
+        self.instance("codex_b", limits(idle))
+        self.set_tiers(["claudeAgent_3"], ["codex_a", "claudeAgent_2", "codex_b"])
+        lines = self.flag_route()
+        self.assertEqual(lines[1:3], [
+            self.codex_step(self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
+                            self.entry("codex_a", f"weekly headroom 10%: 40% used, resets {when(busy)}")),
+            # The Sonnet step does not change.
+            '2. Sonnet: {"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5"}; '
+            '{"providerInstanceId": "claudeAgent_2", "model": "claude-sonnet-5-5"}, with line 1 in the Claude Code '
+            'form, /dev-skills:<skill>.'])
+        self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
+        # A route without a Codex step reads no usage: a flag of the next worker, on Codex, goes to Sonnet.
+        for instance in ("codex_a", "codex_b"):
+            (self.codex_home(instance) / "started.json").unlink()
+        lines = self.flag_route("codex_b", worker=2)
+        self.assertTrue(lines[1].startswith("1. Sonnet: "), lines)
+        self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
+        for instance in ("codex_a", "codex_b"):
+            self.assertFalse((self.codex_home(instance) / "started.json").exists(), instance)
+
+    def test_task_flag_marks_a_codex_target_at_its_usage_limit_until_its_reset(self) -> None:
+        weekly, idle = window(100, 1), window(20, 3.5)
+        self.instance("codex", limits(weekly))
+        self.instance("codex_2", limits(idle))
+        self.set_tiers(["codex", "codex_2"])
+        note = f"weekly headroom -14%: 100% used, resets {when(weekly)}; at its usage limit until {when(weekly)}"
+        self.assertEqual(self.flag_route()[1], self.codex_step(
+            self.entry("codex_2", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
+            self.entry("codex", note)))
+
+    def test_task_flag_keeps_the_place_of_a_failed_read_and_names_its_reason(self) -> None:
+        busy, idle = window(40, 3.5), window(20, 3.5)
+        self.instance("codex_a", limits(busy))
+        self.instance("codex_b", limits(idle))
+        self.set_tiers(["codex_norecord", "codex_a", "codex_b"])
+        lines = self.flag_route()
+        self.assertEqual(lines[1], self.codex_step(
+            self.entry("codex_norecord"),
+            self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
+            self.entry("codex_a", f"weekly headroom 10%: 40% used, resets {when(busy)}")))
+        self.assertEqual([line for line in lines if line.startswith("Codex usage")], [
+            f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
+            "codex_norecord. Its place in the tier order stays."])
 
     def test_without_a_t3_settings_file_one_line_says_so_and_the_order_stays(self) -> None:
         self.set_tiers(["codex_b", "codex_a"])

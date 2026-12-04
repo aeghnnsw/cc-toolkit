@@ -133,7 +133,9 @@ the script cannot read, keep their places, and one line names each failed read.
 
 `task flag` records a flag of a task's worker and prints the flag route of its
 next worker (issue #756): the Codex targets of the tiers, then
-claude-sonnet-5-5 on the Claude Code targets, then the user. A step that a
+claude-sonnet-5-5 on the Claude Code targets, then the user. Its Codex step
+lists the Codex targets as `dispatch` does (issue #784), with a usage read
+before the script takes the state lock. A step that a
 flag of the task ran on drops out, and a used-up route adds a waiting item.
 A worker is flagged once, a flagged thread is never a worker again, and the
 hook blocks `t3_thread_send` to it.
@@ -362,8 +364,10 @@ panel-review.
 Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
-delete outside your worktree or change user or host settings, and name the
-exact commands. You need no yes for such a command when the project's
+delete outside your worktree, change user or host settings, run a command
+outside the sandbox, or restart a process, and name the exact commands. Give
+each run outside the sandbox and each restart its own numbered decision.
+You need no yes for such a command when the project's
 AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
 task made in the temporary folder. The user's answer in an approval relay counts when
 python3 {relay} accepts it; its --help says how. When a task needs several
@@ -784,8 +788,8 @@ KINDS = ("work", "check", "closeout")
 # The step that makes a user rule due (#786), with the name of the command that shows it.
 RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task merged"}
 # The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
-# delegate_task targets in the user's order; dispatch and flag put its Codex targets in order of weekly headroom
-# (#694).
+# delegate_task targets in the user's order; dispatch, flag, and task flag put its Codex targets in order of
+# weekly headroom (#694, #784).
 TIERS_FILE = os.path.join(".config", "cc-toolkit", "t3-project-lead", "tiers.json")
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
@@ -797,8 +801,8 @@ NO_TIERS = ("dispatch starts each worker on your own provider instance and model
 # step says, not by this order.
 TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage limit, on the first instance in "
               "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. In "
-              "dispatch and flag, the Codex instances of a tier come in order of weekly headroom, and an instance "
-              "at its usage limit says until when: skip it. Your own thread runs outside tier 1: read its "
+              "dispatch, flag, and task flag, the Codex instances of a tier come in order of weekly headroom, and "
+              "an instance at its usage limit says until when: skip it. Your own thread runs outside tier 1: read its "
               "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
               "for a task, its worker starts on that instance, as dispatch says.")
@@ -1723,9 +1727,35 @@ def one_word(value: str, what: str) -> str:
     return value
 
 
-def route_step(kind: str, tiers: list | None) -> str:
+def route_left(flags: list) -> list[str]:
+    """Return the steps of the flag route that no flag of `flags` ran on (#756)."""
+    used = {CODEX_KIND for flag in flags if flag["instance"].casefold().startswith(CODEX_KIND)}
+    used |= {CLAUDE_KIND for flag in flags if flag["model"].casefold().startswith(SONNET)}
+    return [kind for kind in ROUTE_LABELS if kind not in used]
+
+
+def flag_usage(folder: str, args) -> tuple[dict, list[str]] | None:
+    """Read the Codex usage of the tiers for the Codex step of the flag route of `task flag`, or return None when
+    the route has no Codex step or no tiers (#784). The read takes up to 25 seconds, and the hook waits on the
+    state lock, so it runs before the lock. The state file is replaced in one step, so a read without the lock
+    sees a whole file; the locked change checks the route again."""
+    try:
+        task = find_task(load(folder), args.name)
+        tiers = load_tiers()
+    except (OSError, ValueError, Refused):
+        return None
+    flags = (task.get("flags") or []) + [{"instance": args.instance, "model": args.model}]
+    if tiers is None or CODEX_KIND not in route_left(flags):
+        return None
+    return codex_usage.read_tiers(tiers)
+
+
+def route_step(kind: str, tiers: list | None, usage: dict | None = None) -> str:
     """Return a step of the flag route: its tier targets in tier order, or without one, the driverKind to find in
-    orchestrator_capabilities (#756)."""
+    orchestrator_capabilities (#756). With `usage`, the Codex targets of each tier come in order of weekly
+    headroom, each with its usage note, as in dispatch (#784)."""
+    if kind == CODEX_KIND and usage is not None:
+        tiers = [codex_usage.order(tier, usage) for tier in tiers or []]
     targets = []
     for target in (target for tier in tiers or [] for target in tier):
         if not target["providerInstanceId"].startswith(kind):
@@ -1734,7 +1764,7 @@ def route_step(kind: str, tiers: list | None) -> str:
             options = {key: value for key, value in target.get("options", {}).items() if key in SONNET_OPTIONS}
             target = {"providerInstanceId": target["providerInstanceId"], "model": SONNET,
                       **({"options": options} if options else {})}
-        targets.append(json.dumps(target))
+        targets.append(tier_entry(target, usage if kind == CODEX_KIND else None))
     if targets:
         where = "; ".join(targets)
     elif kind == CODEX_KIND:
@@ -1765,20 +1795,22 @@ def change_task_flag(state, args, time):
         tiers, note = load_tiers(), None
     except Refused as error:
         tiers, note = None, f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
+    # run_change reads the Codex usage before it takes the lock (#784).
+    usage, usage_lines = getattr(args, "usage", None) or (None, [])
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
-    used = {CODEX_KIND for flag in task["flags"] if flag["instance"].casefold().startswith(CODEX_KIND)}
-    used |= {CLAUDE_KIND for flag in task["flags"] if flag["model"].casefold().startswith(SONNET)}
-    steps = [kind for kind in ROUTE_LABELS if kind not in used]
+    steps = route_left(task["flags"])
     event = {"task": name, "from": task["state"], "to": task["state"], "flag": len(task["flags"]),
              "worker": worker, "instance": instance, "model": model, "next": steps[0] if steps else "user"}
     lines = [f"{name}: flag {len(task['flags'])} recorded: {model} on {instance}, worker {worker}. Send nothing "
              "more to that thread."]
     if steps:
         lines.append(f"Flag route of {name}, from its next step:")
-        lines += [f"{number}. {route_step(kind, tiers)}" for number, kind in enumerate(steps, 1)]
+        lines += [f"{number}. {route_step(kind, tiers, usage)}" for number, kind in enumerate(steps, 1)]
         lines += [f"{len(steps) + 1}. The user: run wait --task {name}.", ROUTE_END.format(name=name)]
         if note:
             lines.append(note)
+        if CODEX_KIND in steps:
+            lines += usage_lines
     else:
         item = add_item(state, time, body=ROUTE_USED_UP, task=task)
         event["item"] = item["number"]
@@ -2213,6 +2245,8 @@ def run_change(args) -> str:
         check_decisions(args)
         # task verified gives the time of each task from events.jsonl (#723).
         args.folder = folder
+    if args.label == "task flag":
+        args.usage = flag_usage(folder, args)
     key = SEVERAL.get(args.label)
     calls = ([argparse.Namespace(**{**vars(args), key: value}) for value in dict.fromkeys(getattr(args, key))]
              if key else [args])
@@ -3026,18 +3060,20 @@ def load_tiers() -> list | None:
         raise Refused(f"the tiers file {path} is not valid: {error}") from None
 
 
+def tier_entry(target: dict, usage: dict | None) -> str:
+    """Return a tier target as JSON, followed by the note on its Codex usage when `usage` has one (#694)."""
+    found = (usage or {}).get(target["providerInstanceId"])
+    note = codex_usage.describe(found) if found is not None else ""
+    return json.dumps(target) + (f" ({note})" if note else "")
+
+
 def tiers_lines(tiers: list | None, usage: dict | None = None) -> list[str]:
     """Return the tiers lines that tiers, dispatch, and flag print. `usage` gives the Codex usage of each instance
     that dispatch and flag read, which follows its target."""
     if tiers is None:
         return [f"No tiers file at {tiers_file()}: {NO_TIERS}."]
-
-    def entry(target: dict) -> str:
-        found = (usage or {}).get(target["providerInstanceId"])
-        note = codex_usage.describe(found) if found is not None else ""
-        return json.dumps(target) + (f" ({note})" if note else "")
     return ([f"Tiers file: {tiers_file()}"]
-            + [f"Tier {number}: {'; '.join(entry(target) for target in tier)}"
+            + [f"Tier {number}: {'; '.join(tier_entry(target, usage) for target in tier)}"
                for number, tier in enumerate(tiers, 1)]
             + [TIERS_RULE])
 

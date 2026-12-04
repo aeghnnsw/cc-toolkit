@@ -79,8 +79,9 @@ STEP_WORD_LIMIT = 540
 # The lead reads `brief` only when it writes a brief, and copies its quoted lines into each brief. The rules for a
 # cleanup command, the scope of an approval, the options, a "not found" result, a file of an earlier task, a live
 # system, a settings file, and the merge after a worker's own commands took it to 679. The order of the skill's
-# phases on the wait line took it to 686.
-BRIEF_WORD_LIMIT = 686
+# phases on the wait line took it to 686. The rule for a run outside the sandbox and a restart took it to 708
+# (#789).
+BRIEF_WORD_LIMIT = 708
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -215,9 +216,13 @@ APPROVAL_SCOPE = ("An approval covers only the actions and the number of runs th
 # A worker offered the user an option that it expected to fail, because the brief named it.
 OPTIONS_RULE = ("Number only the options that you expect to work. Name an option that you expect to fail, with the "
                 "reason, outside the numbered options.")
+# A user's yes to a numbered message that named no exact command for a run outside the sandbox, or for a restart,
+# did not satisfy the auto-mode classifier, and the worker asked again (#789).
+OWN_DECISION = "Give each run outside the sandbox and each restart its own numbered decision."
 WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
                     'Then end your turn to wait for the reply. Ask also before you delete outside your '
-                    f'worktree or change user or host settings, and name the exact commands. {CLEANUP_EXCEPTION} '
+                    'worktree, change user or host settings, run a command outside the sandbox, or restart a '
+                    f'process, and name the exact commands. {OWN_DECISION} {CLEANUP_EXCEPTION} '
                     f'{RELAY_RULE} {BRIEF_APPROVALS} {APPROVAL_SCOPE} {OPTIONS_RULE}"')
 # A worker searched for a module only in a folder that did not exist, and the lead accepted a close on that
 # result.

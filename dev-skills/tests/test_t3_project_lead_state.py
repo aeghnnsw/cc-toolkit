@@ -2442,7 +2442,10 @@ class LeadStateTests(unittest.TestCase):
             f"1. {CODEX_STEP}",
             f"2. {SONNET_STEP}",
             "3. The user: run wait --task a.",
-            ROUTE_END.format(name="a")])
+            ROUTE_END.format(name="a"),
+            # The Codex step reads the usage as dispatch does (#784): the T3 folder of the test has no settings file.
+            f"Codex usage not read: no T3 settings file at {self.tmp / 't3' / 'userdata' / 'settings.json'}. The "
+            "tier order stays."])
         self.assertEqual(self.task("a")["flags"], [{"worker": WORKER.format(1), "instance": "claudeAgent_3",
                                                     "model": "claude-opus-5-5",
                                                     "time": self.task("a")["flags"][0]["time"]}])
