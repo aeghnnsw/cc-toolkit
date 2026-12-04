@@ -187,7 +187,7 @@ DISCOVERY_BRIEF_WORD_LIMIT = 120
 # The lead copies the close-out rule into the close-out brief (#639); it holds the brief's lines on questions
 # and approvals, and the cleanup rule.
 # #693 and #690 took it to 180 words with the approval relay, filing, decision text, and Recommended lines.
-# Evidence added to an existing issue as a comment took it to 186.
+# Evidence added to an existing issue as a comment took it to 186. With the #789 sentence (#828), it has 182.
 CLOSEOUT_RULE_WORD_LIMIT = 186
 # A worker asks for all approvals of a task at once (#635): a worker that asked for each one at its step
 # waited across four one-hour sign-ins. matt-automode has the same sentence.
@@ -238,6 +238,7 @@ NOT_FOUND_LINE = ('"When you report that something does not exist, name each pla
 # A close-out files its proposal issues only after the user's yes, so a lead brief needs no "do not file" (#690).
 # The auto-mode classifier refused a comment with evidence on an existing issue, which the rule did not name. So
 # the rule names it next to the proposal issues, and its approvals sentence asks for both in one message.
+# It has the #789 sentence of the worker brief on a run outside the sandbox or a process restart (#828).
 # Its decisions carry a Recommended line, as those of a worker report do: the #690 evidence came from
 # close-outs (#693).
 CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
@@ -245,7 +246,8 @@ CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in
                 "without asking, other than those that the cleanup line keeps. Remove nothing that the plan keeps, "
                 "and report each KEEP line. Ask also before "
                 "you change user or host settings, "
-                f"and name the exact commands. {RELAY_RULE} File each proposal issue, and add evidence to an "
+                f"and name the exact commands. {OWN_DECISION} {RELAY_RULE} File each proposal issue, and add "
+                "evidence to an "
                 "existing issue as a comment, only after the user's yes. Give each decision that waits on the "
                 "user its action word and target in its text, and a line 'Recommended: <action> <target>', with "
                 "the full head SHA for a PR. "

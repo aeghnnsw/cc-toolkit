@@ -37,8 +37,11 @@ WEEK_MINUTES = 7 * 24 * 60
 # A window is the weekly window when its length is within 5% of a week, as the Codex terminal labels it. On the
 # plans that the user measured on 2026-12-03, the weekly window was the primary window.
 WEEK_TOLERANCE = 0.05
-# All reads of one step end within this many seconds.
+# Each read waits this many seconds for the replies of its app server.
 TIME_LIMIT = 20.0
+# The step waits this many seconds more for the app servers to stop, so all reads of one step end within about
+# 25 seconds. A read keeps a reply that arrived also when its server stops later (#828).
+STOP_LIMIT = 5.0
 # Codex refreshes an access token that expires within 5 minutes; the read keeps well clear of that.
 TOKEN_MARGIN = 3600
 SANDBOX_HINT = "the lead's commands need write access to {home} and the host chatgpt.com"
@@ -164,8 +167,9 @@ def reply(lines: queue.Queue, request: int, deadline: float, time_limit: float, 
         return result
 
 
-def rate_limits(home: str, time_limit: float) -> dict:
-    """Return the result of `account/rateLimits/read` of the login in `home`, from a new `codex app-server`."""
+def rate_limits(home: str, time_limit: float, keep=None) -> dict:
+    """Return the result of `account/rateLimits/read` of the login in `home`, from a new `codex app-server`. Call
+    `keep` with the result when it arrives, before the app server stops: a stop can take seconds (#828)."""
     sqlite = tempfile.mkdtemp(prefix="codex-usage.")
     try:
         env = dict(os.environ, CODEX_HOME=home, CODEX_SQLITE_HOME=sqlite)
@@ -192,6 +196,8 @@ def rate_limits(home: str, time_limit: float) -> dict:
                     pass  # The server ended; reply() reads the end of its stdout and names it.
                 if "id" in message:
                     result = reply(lines, message["id"], deadline, time_limit, home, errors)
+            if keep is not None:
+                keep(result)
             return result
         finally:
             # A launcher, such as the one of the npm package, passes SIGTERM on to the app server; SIGKILL it
@@ -238,15 +244,24 @@ def usage_of(result: dict, now: float) -> Usage:
     return usage
 
 
-def read_usage(home: str, time_limit: float = TIME_LIMIT) -> Usage:
+def read_usage(home: str, time_limit: float = TIME_LIMIT, keep=None) -> Usage:
     """Return the usage of the login in the Codex home `home`. Raise NotRead with the reason when the read fails,
-    also when the access token expires within TOKEN_MARGIN seconds, so that the read cannot refresh the login."""
+    also when the access token expires within TOKEN_MARGIN seconds, so that the read cannot refresh the login.
+    Call `keep` with the usage when the reply arrives, before the app server stops (#828)."""
     left = token_seconds_left(home)
     if left is None:
         raise NotRead(f"cannot read the expiry of the access token in {os.path.join(home, 'auth.json')}")
     if left < TOKEN_MARGIN:
         raise NotRead("the access token expires within 1 hour, and a read then could refresh the login")
-    return usage_of(rate_limits(home, time_limit), time.time())
+    found = []
+
+    def take(result: dict) -> None:
+        found.append(usage_of(result, time.time()))
+        if keep is not None:
+            keep(found[0])
+
+    rate_limits(home, time_limit, take)
+    return found[0]
 
 
 def utc(seconds: int | None) -> str:
@@ -303,18 +318,23 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
 
     def run(instance: str) -> None:
         home = homes[instance]
+
+        def keep(found: Usage) -> None:
+            results[instance] = found
+
         try:
             if isinstance(home, NotRead):
                 raise home
-            results[instance] = read_usage(home, time_limit)
+            results[instance] = read_usage(home, time_limit, keep)
         except NotRead as error:
             results[instance] = error
 
     threads = [threading.Thread(target=run, args=(instance,), daemon=True) for instance in instances]
     for thread in threads:
         thread.start()
-    # Each read ends within its time limit; the margin covers the stop of its app server.
-    deadline = time.monotonic() + time_limit + 5
+    # Each read waits for its replies within its time limit; the margin covers the stop of its app server. A reply
+    # that arrived is in `results` before that stop (#828).
+    deadline = time.monotonic() + time_limit + STOP_LIMIT
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
     usage, lines = {}, []

@@ -639,14 +639,17 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # the rule names it next to the proposal issues, and its approvals sentence asks for both in one message (#733).
 # The close-out acts only on the plan's REMOVE lines (#819): the plan keeps the worktrees of the batch's verified
 # tasks, and the old rule let the worker remove them by hand. It skips the REMOVE lines that the cleanup line keeps
-# for an unsettled T3 thread (#820).
+# for an unsettled T3 thread (#820). It has the #789 sentence of the worker brief on a run outside the sandbox or a
+# process restart (#828).
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
 act on the plan's REMOVE lines without asking, other than those that the
 cleanup line keeps. Remove nothing that the plan keeps, and report each KEEP
 line. Ask also before you change user or host
-settings, and name the exact commands. The user's answer in an approval
+settings, and name the exact commands. Put each run outside the sandbox or
+process restart that needs a yes in its own numbered decision, with its exact
+command. The user's answer in an approval
 relay counts when python3 {relay} accepts it; its --help says how. File each
 proposal issue, and add evidence to an existing issue as a comment, only after
 the user's yes. Give each decision that waits on the user its action word and
@@ -829,8 +832,9 @@ TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage l
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
               "for a task, its worker starts on that instance, as dispatch says.")
 # The flag route (#756): a flagged worker restarts on the Codex targets of the tiers, then on SONNET on the Claude
-# Code targets, then the task waits on the user. A step that a flag of the task ran on is used. The script reads
-# the kind of a target from its providerInstanceId, as T3 Code names an instance after its driverKind.
+# Code targets, then the task waits on the user. A step that a flag of the task ran on is used. The kind of a target
+# is the driver of its instance in the T3 settings file, read for each route (#828). Without that file or a record,
+# the kind comes from the start of its providerInstanceId, as T3 Code names a new instance after its driverKind.
 SONNET = "claude-sonnet-5-5"
 CODEX_KIND, CLAUDE_KIND = "codex", "claudeAgent"
 # The label of each step of the flag route, in route order.
@@ -1757,9 +1761,29 @@ def one_word(value: str, what: str) -> str:
     return value
 
 
-def route_left(flags: list) -> list[str]:
-    """Return the steps of the flag route that no flag of `flags` ran on (#756)."""
-    used = {CODEX_KIND for flag in flags if flag["instance"].casefold().startswith(CODEX_KIND)}
+def instance_drivers() -> dict | None:
+    """Return the driver of each provider instance in the T3 settings file, or None when the file cannot be read
+    (#828)."""
+    try:
+        records = codex_usage.settings_records(codex_usage.settings_file())
+    except codex_usage.NotRead:
+        return None
+    return {instance: record["driver"] for instance, record in records.items()
+            if isinstance(record, dict) and isinstance(record.get("driver"), str)}
+
+
+def instance_kind(instance: str, drivers: dict | None) -> str | None:
+    """Return the kind of a provider instance: its driver in `drivers`, or without one, the step kind that its ID
+    starts with (#756, #828)."""
+    if drivers is not None and instance in drivers:
+        return drivers[instance]
+    return next((kind for kind in ROUTE_LABELS if instance.casefold().startswith(kind.casefold())), None)
+
+
+def route_left(flags: list, drivers: dict | None) -> list[str]:
+    """Return the steps of the flag route that no flag of `flags` ran on (#756): a flag on a Codex instance, by the
+    driver in `drivers` (#828), or on SONNET."""
+    used = {CODEX_KIND for flag in flags if instance_kind(flag["instance"], drivers) == CODEX_KIND}
     used |= {CLAUDE_KIND for flag in flags if flag["model"].casefold().startswith(SONNET)}
     return [kind for kind in ROUTE_LABELS if kind not in used]
 
@@ -1781,8 +1805,8 @@ def checked_flag(state: dict, args) -> tuple[dict, str, str]:
 def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | None:
     """Return the worker of the flag, the tiers, the Codex usage of their instances, and the lines on the reads for
     the Codex step of the flag route. Return None when the change would refuse the flag, or its route has no Codex
-    step or no tiers (#784). A read takes up to 20 seconds, and the hook waits on the state lock, so the read runs
-    before the lock. The state file is replaced in one step, so a read of it without the lock sees a whole file;
+    step or no tiers (#784). A read takes up to about 25 seconds, 20 for the replies and 5 for the stop of the app
+    servers (#828), and the hook waits on the state lock, so the read runs before the lock. The state file is replaced in one step, so a read of it without the lock sees a whole file;
     the locked change checks the flag again, refuses it when the worker changed, and uses the tiers that were
     read."""
     try:
@@ -1792,21 +1816,22 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
         tiers = load_tiers()
     except (OSError, ValueError, Refused):
         return None
-    if tiers is None or CODEX_KIND not in route_left(task.get("flags", []) + [{"instance": instance,
-                                                                                "model": model}]):
+    flags = task.get("flags", []) + [{"instance": instance, "model": model}]
+    if tiers is None or CODEX_KIND not in route_left(flags, instance_drivers()):
         return None
     return (task["worker"], tiers, *codex_usage.read_tiers(tiers))
 
 
-def route_step(kind: str, tiers: list | None, usage: dict | None) -> str:
+def route_step(kind: str, tiers: list | None, usage: dict | None, drivers: dict | None) -> str:
     """Return a step of the flag route: its tier targets in tier order, or without one, the driverKind to find in
-    orchestrator_capabilities (#756). With `usage`, the Codex targets of each tier come in order of weekly
-    headroom, each with its usage note, as in dispatch (#784)."""
+    orchestrator_capabilities (#756). A target belongs to the step of its kind, by the driver in `drivers` (#828).
+    With `usage`, the Codex targets of each tier come in order of weekly headroom, each with its usage note, as in
+    dispatch (#784)."""
     if kind == CODEX_KIND and usage is not None:
         tiers = [codex_usage.order(tier, usage) for tier in tiers or []]
     targets = []
     for target in (target for tier in tiers or [] for target in tier):
-        if not target["providerInstanceId"].startswith(kind):
+        if instance_kind(target["providerInstanceId"], drivers) != kind:
             continue
         if kind == CLAUDE_KIND:
             options = {key: value for key, value in target.get("options", {}).items() if key in SONNET_OPTIONS}
@@ -1845,14 +1870,15 @@ def change_task_flag(state, args, time):
         except Refused as error:
             note = f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
-    steps = route_left(task["flags"])
+    drivers = instance_drivers()
+    steps = route_left(task["flags"], drivers)
     event = {"task": name, "from": task["state"], "to": task["state"], "flag": len(task["flags"]),
              "worker": worker, "instance": instance, "model": model, "next": steps[0] if steps else "user"}
     lines = [f"{name}: flag {len(task['flags'])} recorded: {model} on {instance}, worker {worker}. Send nothing "
              "more to that thread."]
     if steps:
         lines.append(f"Flag route of {name}, from its next step:")
-        lines += [f"{number}. {route_step(kind, tiers, usage)}" for number, kind in enumerate(steps, 1)]
+        lines += [f"{number}. {route_step(kind, tiers, usage, drivers)}" for number, kind in enumerate(steps, 1)]
         lines += [f"{len(steps) + 1}. The user: run wait --task {name}.", ROUTE_END.format(name=name)]
         if note:
             lines.append(note)

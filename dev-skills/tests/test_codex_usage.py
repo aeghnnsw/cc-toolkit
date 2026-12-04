@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
@@ -315,6 +316,30 @@ class CodexUsageTests(unittest.TestCase):
         for instance in ("codex_first", "codex_a", "codex_b"):
             self.assertFalse((self.codex_home(instance) / "started.json").exists(), instance)
 
+    def test_the_flag_route_takes_the_kind_of_a_target_from_its_driver(self) -> None:
+        # T3 Code names a new instance after its driver, but the user can give it another ID (#828): the driver in
+        # the T3 settings file decides the step of a target, not the start of its ID.
+        idle = window(20, 3.5)
+        self.instance("night-shift", limits(idle))
+        self.instance("day-shift", driver="claudeAgent")
+        self.instance("codex_on_claude", driver="claudeAgent")
+        self.set_tiers(["day-shift", "night-shift"], ["codex_on_claude"])
+        self.assertEqual(self.flag_route()[1:3], [
+            self.codex_step(self.entry("night-shift", f"weekly headroom 30%: 20% used, resets {when(idle)}")),
+            '2. Sonnet: {"providerInstanceId": "day-shift", "model": "claude-sonnet-5-5"}; '
+            '{"providerInstanceId": "codex_on_claude", "model": "claude-sonnet-5-5"}, with line 1 in the Claude Code '
+            'form, /dev-skills:<skill>.'])
+
+    def test_a_flag_on_a_target_with_the_codex_driver_uses_the_codex_step(self) -> None:
+        # A worker on a Codex instance whose ID does not start with "codex" goes to Sonnet, and its flag reads no
+        # usage (#828).
+        self.instance("night-shift", limits(window(20, 3.5)))
+        self.set_tiers(["night-shift"])
+        lines = self.flag_route("night-shift")
+        self.assertTrue(lines[1].startswith("1. Sonnet: "), lines)
+        self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
+        self.assertFalse((self.codex_home("night-shift") / "started.json").exists())
+
     def test_task_flag_reads_the_usage_before_the_state_lock_and_keeps_the_tiers_that_it_read(self) -> None:
         idle = window(20, 3.5)
         self.instance("codex_a", limits(idle))
@@ -391,16 +416,62 @@ class CodexUsageTests(unittest.TestCase):
         self.assertFalse([line for line in self.step_lines("flag") if line.startswith("Codex usage")])
 
 
-class ReadTimeLimitTests(unittest.TestCase):
-    """A read of an app server that does not reply ends at its time limit."""
+# A fake `codex` whose app server replies at once but stops slowly: it ignores SIGTERM, and its child keeps the
+# pipes of the server open for 10 seconds, so the stop takes longer than the 5 s that a read allowed for it (#828).
+SLOW_STOP_CODEX = r'''#!{python}
+import json, signal, subprocess, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" in message:
+        weekly = {"usedPercent": 20, "windowDurationMins": 10080, "resetsAt": int(time.time() + 3.5 * 86400)}
+        result = {"rateLimits": {"primary": weekly}} if message["method"] == "account/rateLimits/read" else {}
+        print(json.dumps({"id": message["id"], "result": result}), flush=True)
+'''
 
-    def test_a_read_without_a_reply_ends_at_its_time_limit(self) -> None:
+
+class ReadTimeLimitTests(unittest.TestCase):
+    """A read of an app server that does not reply ends at its time limit, and a reply that arrived counts."""
+
+    def load(self):
         spec = importlib.util.spec_from_file_location("codex_usage", MODULE)
         codex_usage = importlib.util.module_from_spec(spec)
         # A dataclass reads its module from sys.modules while the module loads.
         sys.modules[spec.name] = codex_usage
         self.addCleanup(sys.modules.pop, spec.name, None)
         spec.loader.exec_module(codex_usage)
+        return codex_usage
+
+    def test_a_reply_that_arrived_counts_when_the_app_server_stops_slowly(self) -> None:
+        codex_usage = self.load()
+        codex_usage.STOP_LIMIT = 0.5
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "bin").mkdir()
+            codex = folder / "bin" / "codex"
+            codex.write_text(SLOW_STOP_CODEX.replace("{python}", sys.executable), encoding="utf-8")
+            codex.chmod(0o755)
+            home = folder / "home"
+            home.mkdir()
+            (home / "auth.json").write_text(json.dumps({"tokens": {"access_token": token(5 * 3600)}}),
+                                            encoding="utf-8")
+            settings = folder / "t3" / "userdata" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text(json.dumps({"providerInstances": {
+                "codex_a": {"driver": "codex", "config": {"homePath": str(home)}}}}), encoding="utf-8")
+            env = {"PATH": f"{folder / 'bin'}{os.pathsep}{os.environ['PATH']}", "T3CODE_HOME": str(folder / "t3")}
+            with mock.patch.dict(os.environ, env):
+                began = time.monotonic()
+                usage, lines = codex_usage.read_tiers([[target("codex_a")]], time_limit=2.0)
+                spent = time.monotonic() - began
+        self.assertEqual(lines, [])
+        self.assertEqual(usage["codex_a"].used, 20)
+        # The step waits for the stop at most STOP_LIMIT seconds after the time limit.
+        self.assertLess(spent, 4)
+
+    def test_a_read_without_a_reply_ends_at_its_time_limit(self) -> None:
+        codex_usage = self.load()
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / "bin").mkdir()
