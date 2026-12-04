@@ -1846,12 +1846,12 @@ class LeadStateTests(unittest.TestCase):
         self.assertNotIn("D1 ", view)
         self.assertIn("- D2 Merge one PR at a time.", view)
 
-    def test_a_standing_rule_shows_at_the_step_that_makes_it_due(self) -> None:
+    def test_a_user_rule_shows_at_the_step_that_makes_it_due(self) -> None:
         # The user's rule of an install after each merge was only a decision; no step printed it, and a context
         # summary dropped it (#786).
         install = "Install the plugins on this Mac after a master update that changes a plugin."
         restart = "The user restarts the Codex sessions after installs: name this step once, and add no wait item."
-        pin = "Name the worker's branch."
+        branch = "Name the worker's branch."
         self.ok("init", "demo")
         self.ok("outcome", "Ship it.")
         # Without a rule, no output names one.
@@ -1862,22 +1862,24 @@ class LeadStateTests(unittest.TestCase):
         self.assertEqual(self.events()[-1], {"time": self.events()[-1]["time"], "command": "rule add", "rule": "R1",
                                              "when": "task-merged"})
         self.ok("rule", "add", restart, "--when", "start")
-        self.ok("rule", "add", pin, "--when", "task-start")
+        self.ok("rule", "add", branch, "--when", "task-start")
         output = self.ok("start")
         self.assertIn(f"\n- Rule R2: {restart}\n", output)
         self.assertIn("Other tasks: none. Decisions: 0. Rules: 3. Run show to list them.", output)
         self.assertNotIn(install, output)
-        self.assertNotIn(pin, output)
+        self.assertNotIn(branch, output)
         self.ok("task", "add", "a", "Task a")
         output = self.ok("task", "start", "a", WORKER.format("a"))
-        self.assertIn(f"\nRule R3: {pin}", output)
+        self.assertIn(f"\nRule R3: {branch}", output)
         self.assertNotIn(install, output)
+        self.assertNotIn(restart, output)
         self.ok("task", "pr", "a", "5")
         output = self.ok("task", "merged", "a", "5", "abcdef1")
         self.assertIn(f"\nRule R1: {install}", output)
-        self.assertNotIn(pin, output)
+        self.assertNotIn(branch, output)
+        self.assertNotIn(restart, output)
         self.assertIn(f"Rules:\n- R1 (at task merged) {install}\n- R2 (at start) {restart}\n- R3 (at task start) "
-                      f"{pin}\n", self.ok("show"))
+                      f"{branch}\n", self.ok("show"))
         self.assertEqual(self.ok("rule", "drop", "R1").strip(), "Rule R1 dropped.")
         self.refused("rule", "drop", "R1", reason="no rule R1")
         self.refused("rule", "add", "x" * 201, "--when", "start",
@@ -2348,7 +2350,7 @@ class LeadStateTests(unittest.TestCase):
         self.ok("wait", "--task", "a", "--decisions", "1")
         self.ok("task", "add", "b", "Task b", "--after", "a")
         self.assertIn(f"- {NO_WAKE}", words(self.ok("start")))
-        # A close-out task of a batch with an open task cannot start either.
+        # A close-out task of a batch without a merged PR cannot start either.
         self.ok("task", "add", "close", "Close out batch 1", "--kind", "closeout", "--batch", "2")
         self.assertIn(f"- {NO_WAKE}", words(self.ok("show")))
         # A planned task that can start keeps the line off, as before.

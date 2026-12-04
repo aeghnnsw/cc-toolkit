@@ -173,8 +173,8 @@ the next work before it ends its turn. `show`, `start`, and `task verified`
 give the minutes of each started task and the minutes in which an item of the
 task waited on the user, from events.jsonl (issue #723).
 
-The lead state keeps the user's standing rules, each with the step that makes
-it due (issue #786): `rule add <text> --when start|task-start|task-merged`.
+The lead state keeps user rules, the rules that the user gives for all later
+work, each with the step that makes it due (issue #786): `rule add <text> --when start|task-start|task-merged`.
 `task start` and `task merged` print their rules after their own line,
 `start` prints each `start` rule as a due line and counts the rules, and
 `show` lists them. A context summary had dropped such a rule from the
@@ -236,9 +236,9 @@ merges; watch PRs. Never settle or archive the lead thread: only the user does.
 issues and PRs, not their text. Never call read_issue. Call pull_request_read
 only with sections or include ["checks"]. No diff, code, or log.
 5. Run this script; it keeps the lead state. When the user gives the first
-decision number, run decision start <N> once. Record each standing rule of
-the user, such as an install after each merge, with rule add <text> --when
-<step>: the script shows it at that step.
+decision number, run decision start <N> once. Record each user rule, a rule
+that the user gives for all later work, such as an install after each merge,
+with rule add <text> --when <step>: the script shows it at that step.
 6. Judge reports: accept, start a follow-up, or ask the user.
 7. Set issue state. A worker sets triage labels: name the label in the brief
 of the worker that files the issue.
@@ -302,9 +302,9 @@ criteria <text>; task add <name> <title> [--batch N] [--after NAME]
 [--kind work|check|closeout] [--of NAME] [--issue N] [--scientific];
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
-D7: the script prints its ID; cite that ID. Record a standing rule of the user
-with rule add <text> --when start|task-start|task-merged: each start, task
-start, or task merged then shows it; rule drop <id>. A task name has
+D7: the script prints its ID; cite that ID. Record a user rule with rule add
+<text> --when start|task-start|task-merged: each start, task start, or task
+merged then shows it; rule drop <id>. A task name has
 lowercase letters, digits, and hyphens. Give each issue that the user names
 with --issue N: task add shows its title and state with gh, and refuses an
 issue that gh does not show.
@@ -781,7 +781,7 @@ NO_WAKE = ("Each running or pr-open task waits on the user, and no task can star
            "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
            "label; read only its labels and title. When no work remains, report.")
 KINDS = ("work", "check", "closeout")
-# The step that makes a standing rule of the user due (#786), with the name of the command that shows it.
+# The step that makes a user rule due (#786), with the name of the command that shows it.
 RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task merged"}
 # The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
 # delegate_task targets in the user's order; dispatch and flag put its Codex targets in order of weekly headroom
@@ -1476,6 +1476,11 @@ def start_refusal(state: dict, task: dict) -> str | None:
     return None
 
 
+def can_start(state: dict, task: dict) -> bool:
+    """Return whether the task is planned and nothing refuses its start now."""
+    return task["state"] == PLANNED and start_refusal(state, task) is None
+
+
 def ready_lines(state: dict) -> list[str]:
     """Name each planned task that can start now, with the step that starts it.
 
@@ -1484,7 +1489,7 @@ def ready_lines(state: dict) -> list[str]:
     """
     lines = []
     for task in state["tasks"]:
-        if task["state"] == PLANNED and start_refusal(state, task) is None:
+        if can_start(state, task):
             step = "closeout" if task["kind"] == "closeout" else "dispatch"
             lines.append(f"{task['name']} is ready to start: run t3_project_lead.py {step} for it now.")
     return lines
@@ -2174,8 +2179,7 @@ def change_decision_drop(state, args, time):
 
 
 def rule_lines(state: dict, when: str) -> list[str]:
-    """Return a line for each standing rule of the user that `when` makes due (#786). A state from before #786 has
-    no rules."""
+    """Return a line for each user rule that `when` makes due (#786). A state from before #786 has no rules."""
     return [f"Rule {rule['id']}: {with_period(rule['text'])}" for rule in state.get("rules", [])
             if rule["when"] == when]
 
@@ -2186,8 +2190,8 @@ def due_rules(state: dict, when: str) -> str:
 
 
 def change_rule_add(state, args, time):
-    """Add a standing rule of the user, with the step that makes it due (#786). A context summary dropped such a
-    rule from a lead's decisions, which no step prints, and the lead missed it for 11 h."""
+    """Add a user rule, with the step that makes it due (#786). A context summary dropped such a rule from a lead's
+    decisions, which no step prints, and the lead missed it for 11 h."""
     number = state.get("next_rule", 1)
     rule = {"id": f"R{number}", "text": text(args.text, "rule"), "when": args.when, "added": time}
     state.setdefault("rules", []).append(rule)
@@ -2572,8 +2576,7 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
                          f"{item['number']}, or keep it.")
     active = [task for task in state["tasks"] if task["state"] in ACTIVE]
     # A planned task counts only when it can start (#791): one that waits for a waiting task wakes no one.
-    if (state["outcome"] and active
-            and all(task["state"] != PLANNED or start_refusal(state, task) for task in state["tasks"])
+    if (state["outcome"] and active and not any(can_start(state, task) for task in state["tasks"])
             and all(worker_waits(state, task) for task in active)):
         lines.append(NO_WAKE)
     # A lead state without an outcome has not started its work: a settled discovery task is not the end.
@@ -2701,22 +2704,22 @@ def pr_lines(state: dict) -> tuple[list[str], str | None]:
     merged after the task started, and a closed PR that did not merge gets no line. A task without a branch has
     no lookup."""
     known = {pr["number"] for task in state["tasks"] for pr in task["prs"]}
-    lines, shown, found = [], set(), {}
+    lines, shown, branch_lists = [], set(), {}
     for task in state["tasks"]:
         branch = task.get("branch")
         if task["state"] not in ACTIVE or not branch:
             continue
-        if branch not in found:
+        if branch not in branch_lists:
             try:
-                found[branch] = branch_prs(branch)
+                branch_lists[branch] = branch_prs(branch)
             except GhFailed as failed:
                 return lines, str(failed)
-        name, recorded = task["name"], {pr["number"] for pr in task["prs"] if not pr["merged"]}
-        for pr in sorted(found[branch], key=lambda pr: pr["number"]):
+        name, open_here = task["name"], {pr["number"] for pr in task["prs"] if not pr["merged"]}
+        for pr in sorted(branch_lists[branch], key=lambda pr: pr["number"]):
             number, merged = pr["number"], pr["state"] == "MERGED"
             if number in shown:
                 continue
-            if merged and number in recorded:
+            if merged and number in open_here:
                 lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state records it as open: run "
                              f"task merged {name} {number} {merge_commit(pr)}.")
             elif number in known:
@@ -3187,9 +3190,9 @@ def parser() -> argparse.ArgumentParser:
         "number", type=int)
     decision.add_parser("drop", help="drop a decision by its ID").add_argument("id")
 
-    rule = commands.add_parser("rule", help="add or drop a standing rule of the user").add_subparsers(
+    rule = commands.add_parser("rule", help="add or drop a user rule").add_subparsers(
         dest="action", required=True)
-    rule_add = rule.add_parser("add", help="add a standing rule; the step of --when shows it")
+    rule_add = rule.add_parser("add", help="add a user rule; the step of --when shows it")
     rule_add.add_argument("text")
     rule_add.add_argument("--when", choices=RULE_STEPS, required=True,
                           help="the step that makes the rule due: each start, task start, or task merged")
