@@ -14,11 +14,11 @@ location and the lead folders for the plan. Cases 44-47 check the
 branch.<name> config sections that `git branch -D` leaves when it cannot
 write the config. Cases 49-56 check the dated planning folders that hold a
 matt-automode run state (#792), and cases 57-61 check the planning folders
-with an issue number that hold one (#846). The checks named R1-1 to R1-14 are the
-regression cases of the standalone cleanup design in issue #819, with the
---ended option. Of these, R1-7 is case 17, R1-8 is cases 19, 29, 30, and
-43, R1-9 is cases 32-35, and R1-13 is tests/test_host_copies.py of the
-repository root.
+with an issue number that hold one (#846). The checks named R1-1 to R1-14
+are the regression cases of the standalone cleanup design in issue #819,
+with the --ended option. Of these, R1-7 is case 17, R1-8 is cases 19, 29,
+30, and 43, R1-9 is cases 32-35, and R1-13 is tests/test_host_copies.py of
+the repository root.
 
 Each check builds a temporary repository with a bare origin, runs the script
 with a fake gh (fake_gh.py), and reads the lines that it prints. No check runs

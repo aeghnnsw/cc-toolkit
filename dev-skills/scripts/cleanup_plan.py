@@ -77,20 +77,22 @@ str.splitlines. The item of a REMOVE line is never escaped. The rules:
   otherwise remove. With --main-only, inspect the planning folders of the main
   checkout and of each worktree that the plan would otherwise remove, and
   remove a folder outside the main checkout only when the plan removes its
-  worktree, which deletes the folder. A matt-automode run state is the
-  regular file automode.json; it is finished when it records a finish time
-  in the exact form that matt_automode.py writes. Keep a folder with an issue
-  key whose run state is open (finished is null or missing), cannot be read,
-  or has a finished value in another form, whatever the issue state (#846).
-  For each other folder with an issue key, which holds no run state or a
-  finished one, the issue state decides: remove the folder when its issue is
-  closed as completed, and keep the folders of open or not-planned issues,
-  and folders whose issue state cannot be read. Remove a dated folder,
-  <YYYYMMDD>-<slug>, whose run state is finished (#792). Keep each other
-  entry with no issue key, such as a dated entry that is a file or a link, a
-  dated folder with a lead state, with no run state, or with a run state that
-  is not finished. Keep each worktree that holds a kept folder, or whose
-  planning folder location cannot be read.
+  worktree, which deletes the folder. A matt-automode run state is the file
+  automode.json in the folder. It cannot be read when it is not a regular
+  file, is not JSON, or has another schema. It is finished when it records a
+  finish time in the exact form that matt_automode.py writes. Keep an entry
+  with an issue key that is a file. Keep a folder with an issue key, not a
+  link, whose run state is open (finished is null or missing), cannot be
+  read, or has a finished value in another form, whatever the issue state
+  (#846). For each other entry with an issue key, which holds no run state or
+  a finished one, or is a link to a folder, the issue state decides: remove
+  it when its issue is closed as completed, and keep the entries of open or
+  not-planned issues, and entries whose issue state cannot be read. Remove a
+  dated folder, <YYYYMMDD>-<slug>, whose run state is finished (#792). Keep
+  each other entry with no issue key, such as a dated entry that is a file or
+  a link, a dated folder with a lead state, with no run state, or with a run
+  state that is not finished. Keep each worktree that holds a kept folder, or
+  whose planning folder location cannot be read.
 - Keep the local and remote branch of each kept worktree, and the remote
   branch of each kept local branch: the remote branch with its name or its
   upstream. A branch's PRs are those whose head is its upstream branch, or
@@ -304,10 +306,12 @@ class Planner:
         if not os.path.isdir(path):
             return KEEP, "a file, not a planning folder"
         number = int(digits)
-        # A run names its folder with the issue number, which can close before the run finishes (#846).
-        _, keep_reason = run_finish(path)
-        if keep_reason is not None:
-            return KEEP, f"the state of issue #{number} does not decide it, because {keep_reason}"
+        # A run names its folder with its issue number, and the issue can close before the run
+        # finishes (#846). The issue state still decides a link, as before.
+        if not os.path.islink(path):
+            _, keep_reason = read_run_finish(path)
+            if keep_reason is not None:
+                return KEEP, f"the state of issue #{number} does not decide it, because {keep_reason}"
         issue, error = self.github.issue(number)
         if error is not None or not isinstance(issue, dict):
             return KEEP, f"issue #{number} state cannot be read: {error}"
@@ -322,7 +326,7 @@ class Planner:
         return KEEP, f"issue #{number} has state {state}"
 
 
-def run_finish(folder: str) -> tuple[str | None, str | None]:
+def read_run_finish(folder: str) -> tuple[str | None, str | None]:
     """Read the matt-automode run state of a planning folder (#792, #846).
 
     Return (the finish time, None) when the regular file automode.json records
@@ -364,7 +368,8 @@ def dated_folder(path: str, date_reason: str) -> tuple[str, str]:
 
     date_reason is the reason that names the date. The folder stays kept
     unless it is a folder, not a link, that holds no lead state and whose run
-    state run_finish reads as finished. Each other case keeps it (fail closed).
+    state read_run_finish reads as finished. Each other case keeps it (fail
+    closed).
     """
     if os.path.islink(path) or not os.path.isdir(path):
         return KEEP, f"{date_reason}, and it is not a folder"
@@ -372,7 +377,7 @@ def dated_folder(path: str, date_reason: str) -> tuple[str, str]:
     if (LEAD_FOLDER.fullmatch(os.path.basename(path))
             and os.path.lexists(os.path.join(path, LEAD_STATE_FILE))):
         return KEEP, f"{date_reason}, and it holds a lead state"
-    finished, keep_reason = run_finish(path)
+    finished, keep_reason = read_run_finish(path)
     if keep_reason is not None:
         return KEEP, f"{date_reason}, and {keep_reason}"
     if finished is None:

@@ -36,12 +36,13 @@ limit this scope.
   the current worktree, and in each worktree that it would otherwise remove,
   and keeps a worktree that holds a kept folder. It keeps a folder with an
   issue number while its matt-automode run state, `automode.json`, records
-  no finish time or cannot be read, also when the issue is closed as
-  completed. Otherwise the issue state decides. A dated folder,
-  `<YYYYMMDD>-<slug>/`, has no issue number. The plan removes it only when
-  its `automode.json` records a finish time and the folder holds no lead
-  state. It keeps each other folder without an issue number. With
-  `--main-only`, it does not inspect the current worktree.
+  no finish time in the form that matt-automode writes or cannot be read,
+  also when the issue is closed as completed. Otherwise, also with no
+  `automode.json`, it removes the folder only when the issue is closed as
+  completed. A dated folder, `<YYYYMMDD>-<slug>/`, has no issue number. The
+  plan removes it only when its `automode.json` records a finish time and
+  the folder holds no lead state. It keeps each other folder without an
+  issue number. With `--main-only`, it does not inspect the current worktree.
   Outside the main checkout, it then removes only the folders of a worktree
   that it removes, because the worktree removal deletes them.
 - Add `--remote <name>` when the upstream remote is not `origin`.
