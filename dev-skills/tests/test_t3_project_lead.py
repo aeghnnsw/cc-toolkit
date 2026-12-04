@@ -73,7 +73,8 @@ NO_STATE = tempfile.TemporaryDirectory()
 # #718 took `answer` to 480 and `verify` to 483 with the panel check of a plan or a decision that a worker waits
 # on.
 # The check task before a close that rests on a "not found" result took `verify` to 520.
-STEP_WORD_LIMIT = 520
+# The --recommend line of a worker's decisions, except for a scientific task, took `verify` to 540 (#800).
+STEP_WORD_LIMIT = 540
 # The lead reads `brief` only when it writes a brief, and copies its quoted lines into each brief. The rules for a
 # cleanup command, the scope of an approval, the options, a "not found" result, a file of an earlier task, a live
 # system, a settings file, and the merge after a worker's own commands took it to 679. The order of the skill's
@@ -389,11 +390,10 @@ REQUIRED = {
                "says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Do not answer its questions, with "
-               "t3_pending_request or otherwise. Do not ask them again, with a question tool or in text. "
-               "Keep no detail of them: give the user the worker's thread link.",
+               "t3_pending_request or otherwise. Do not ask them again, with a question tool or in text.",
                "Ask the user to answer in the worker's thread and, when this thread does not continue after the "
                "worker finishes, to write here.",
-               "In this turn, run wait --task <name> --decisions <N>.",
+               "In this turn, run wait --task <name> --decisions <N>,",
                "When the worker resumes or finishes, run done <number>...",
                # The user's answer to any decision reaches a worker as an approval relay (#693). No step is banned
                # (#727): the lead had refused to pass on a yes for a Slurm job, and the user typed it twice.
@@ -482,8 +482,7 @@ REQUIRED = {
                # A decision that waits on the user is a waiting item, also after a PASS (#567).
                "Then what remains waits on the user: add it with wait. Fix and check nothing yourself.",
                "Record merged PRs (task pr, task merged), then run task verified <name> --decisions <N>, "
-               "with N the number of decisions of this project that the report numbers for the user, or 0. The script adds "
-               "them as one waiting item.",
+               "with N the number of decisions of this project that the report numbers for the user, or 0.",
                # A running task without a recorded PR needs --no-pr (#631).
                "Add --no-pr only for a task that makes no PR, such as a read-only check.",
                # A settle that T3 refuses goes to the user, and its due line goes (#633).
@@ -531,15 +530,14 @@ REQUIRED = {
                "t3_project_lead.py answer says.",
                # Each decision for the user is on the waiting list, and nowhere else (#567).
                # A step that leaves the project is no decision for the user (#666).
-               "add each new decision that only the user can make, such as an approval, access, or a step "
-               "that cannot be undone: wait <text> [--link URL] [--recommend TEXT]. Work of another project "
+               "add each new decision that only the user can make, such as an approval, access, a triage, or a "
+               "step that cannot be undone: wait <text> [--link URL] [--recommend TEXT]. Work of another project "
                "is no decision for the user: after it is reported or filed there, name its link in one line, "
                "and add no wait item for it.",
                "The discovery list is not a waiting item. Write no other list of decisions for the user.",
                # A lead named a wrong cause for the time of a task (#723).
                "When you say where the time of a task went, cite the times that show and task verified print, "
                "or the worker's report.",
-               "Name no detail of a worker's decisions.",
                "Run done <number> when the user decides an item.",
                "When your instructions ask for agent captures, keep one for each waiting item.",
                PR_WAIT_LEAD,
@@ -883,6 +881,30 @@ class StepTests(unittest.TestCase):
         for name in STEPS:
             with self.subTest(step=name):
                 self.assertEqual(step(name).splitlines()[0], f'Steps: "{SCRIPT}"')
+
+    def test_the_lead_copies_recommended_lines_and_plans_triage(self) -> None:
+        # A worker's decision reached the user as "1 decision", and issues that workers filed got no task (#800).
+        lines = {
+            # The lead copies the worker's Recommended lines, and still restates no question (#554).
+            "answer": ["Keep no detail of them other than the worker's Recommended lines: give the user the "
+                       "worker's thread link.",
+                       "In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>' for each "
+                       'line "Recommended: ..." of the worker, copied word for word, unless the task is '
+                       "scientific."],
+            # The worker of a scientific task keeps the scientific detail.
+            "verify": ["or 0. Add --recommend '<line>' for each line \"Recommended: ...\" of those decisions, "
+                       "copied word for word, unless the task is scientific. The script adds them as one waiting "
+                       "item."],
+            "report": ["such as an approval, access, a triage, or a step that cannot be undone:",
+                       "Name no detail of a worker's decisions other than the Recommended lines of its item."],
+            "closeout": ["When the close-out files issues in this project after the user's yes, plan one read-only "
+                         "triage task for them, with --issue for each."],
+        }
+        for name, required in lines.items():
+            for line in required:
+                with self.subTest(step=name, line=line):
+                    self.assertIn(line, words(step(name)))
+        self.assertNotIn("Name no detail of a worker's decisions.", words(step("report")))
 
     def test_each_step_keeps_its_required_lines(self) -> None:
         for name, lines in REQUIRED.items():

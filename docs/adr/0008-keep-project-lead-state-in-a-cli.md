@@ -138,6 +138,12 @@
 > script reads with `account/rateLimits/read` of each login, and mark a Codex
 > instance at its usage limit. Read
 > [Codex usage in a tier](#codex-usage-in-a-tier).
+>
+> **Superseded in part (2026-12-04, issue #800).** A worker item carries the
+> worker's Recommended lines, copied word for word, and `start` names each
+> open `needs-triage` issue that no unfinished task or waiting item names.
+> Read
+> [Recommended lines and new needs-triage issues](#recommended-lines-and-new-needs-triage-issues).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -530,6 +536,9 @@ The script cannot read a report, so `task verified` now needs
 `--decisions N`: the number of decisions that the report numbers for the
 user, or 0. With several task names, N must be 0. When N is above 0, the
 script adds one worker item with the worker's link, as `wait --task` does.
+(Superseded in part by #800: the item also carries the worker's
+Recommended lines, copied word for word; read
+[Recommended lines and new needs-triage issues](#recommended-lines-and-new-needs-triage-issues).)
 An item for a task that is verified, closed out, cancelled, or settled holds
 decisions of a finished report. No due line offers `done` for it, because
 only the user decides it, and `finish` refuses while an item waits.
@@ -1201,3 +1210,46 @@ still lists the Codex targets in tier order.
 Each test that runs `dispatch` or `flag` gives the script a T3 folder of its
 own: with the user's T3 folder, a test would start a real app server with the
 user's login.
+
+## Recommended lines and new needs-triage issues
+
+A lead did not turn new work into a task or a waiting item by itself
+([#800](https://github.com/aeghnnsw/cc-toolkit/issues/800)). A worker's
+item showed only "1 decision.", so the user did not see the decision
+"triage #796". When the lead tried to name a worker's decisions with
+`wait --task --recommend`, the script refused it. Workers had filed 17
+open `needs-triage` issues that no task, waiting item, or decision named,
+because no step planned the triage of an issue outside the outcome.
+
+The user chose to change user story 5 of #530. A worker item now carries
+the worker's own Recommended lines: `task verified --decisions N` and
+`wait --task --decisions N` take `--recommend` at most once for each
+decision, and the waiting list prints each line under the item. The lead
+copies each line word for word, and the script removes a leading
+"Recommended:". A worker item still refuses a text and a link, so the lead
+does not restate a worker's question (#554). The lines are optional: a
+worker that wrote no line does not make the lead write one. A worker item
+keeps its lines in a field of its own, `recommend_lines`, so that an older
+copy of the script, such as another host's copy after the lead thread
+changes provider, still reads the lead state.
+
+When the lead state has an outcome, `start` runs
+`gh issue list --label needs-triage --state open --json number`. A due line
+names each issue that no unfinished task (planned, paused, running,
+pr-open, or merged) and no waiting item names: as an issue or as `#N` in the
+task's title, or as `#N` or the issue URL in an item's text, Recommended
+lines, or link. A finished task does not count, because an issue that still
+has the label after the task finished fell through. The line gives only the
+numbers, so that the compact view stays short. Without an outcome, no
+lookup runs: the discovery task lists the open work. `show` does not run
+it. When gh fails, `start` prints one line before the due lines and goes
+on. The lookup ends within 20 seconds, so that a failing network delays a
+turn less than the 60 seconds of `task add --issue`. Both use one gh
+runner, which [#794](https://github.com/aeghnnsw/cc-toolkit/issues/794) can
+use for the PRs of a running task's branch, with the same failure line.
+
+The `closeout` step plans one read-only triage task for the issues that
+the close-out files in this project after the user's yes. The `report`
+step names a triage among the decisions that only the user can make, and
+the no-wake due line names the triage of a `needs-triage` issue next to a
+`ready-for-agent` issue.
