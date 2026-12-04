@@ -1,10 +1,10 @@
 # Package and release validation
 
-> **Superseded in part (2026-11-23, issue
-> [#298](https://github.com/aeghnnsw/cc-toolkit/issues/298)).** New changelog
-> bullets go in entry files, and a new bullet in `CHANGELOG.md` fails. Read
-> [CHANGELOG checks](#changelog-checks) and
-> [ADR 0010](../adr/0010-use-entry-files-and-a-version-script.md).
+> **Superseded in part (2026-12-03, issue
+> [#799](https://github.com/aeghnnsw/cc-toolkit/issues/799)).** The squash
+> commit subjects are the changelog, and release validation checks no
+> changelog bullet. Read [Entry file check](#entry-file-check) and
+> [ADR 0017](../adr/0017-use-squash-commit-subjects-as-the-changelog.md).
 
 Tracked in [issue #206](https://github.com/aeghnnsw/cc-toolkit/issues/206),
 with delivery in [#207](https://github.com/aeghnnsw/cc-toolkit/issues/207),
@@ -215,53 +215,20 @@ Source moves match by plugin identity and host, so they preserve release
 history. Only changes since the selected merge base affect release checks.
 Historical omissions do not create retroactive version requirements.
 
-## CHANGELOG checks
+## Entry file check
 
-Release validation also checks the root `CHANGELOG.md` and the entry files
-in `changelog.d/`
-([ADR 0010](../adr/0010-use-entry-files-and-a-version-script.md)). A bullet
-is new when its exact text is in neither `CHANGELOG.md` nor an entry file at
-the merge base. A moved bullet, such as one that the release step moves
-from an entry file into `CHANGELOG.md`, is not new, and an edited bullet is
-new. Existing bullets are not checked.
-
-Each new or changed entry file must be named `changelog.d/<N>.md` or
-`changelog.d/<N>-<words>.md`, with lowercase words. Each of its lines must
-be blank, one of the headings `### Added`, `### Removed`, and
-`### Changed`, or a one-line bullet under one of them, and the file needs a
-bullet. Each new bullet must have at most 600 characters and match the
-[entry form](../../CONTRIBUTING.md#changelog-entries): `Repository:` or a
-registered plugin name with hosts and versions, then the change, then one
-` See [#N](https://github.com/aeghnnsw/cc-toolkit/issues/N).` link whose two
-numbers agree. The change text holds no other ` See [#`; it can name other
-issues inline as bare numbers without a link, as in `(#555, #556)`. A
-plugin bullet names the hosts in the order Claude Code, Codex, Antigravity,
-writes one version for adjacent hosts that ship the same version, gives
-each host its current manifest version, and names exactly the hosts whose
-version increased. A new host registration counts as an increase. Each
-plugin with an increased version needs a new bullet in an entry file. The
-branch adds at most one new bullet for each plugin and one new
-`Repository:` bullet, counted across all new or changed entry files and all
-three headings. A bullet at the merge base is not counted. The error names
-the plugin or `Repository`, gives the `path:line` of the first two bullets,
-and shows the form for a pull request that closes several issues.
-
-A new line in `CHANGELOG.md` below its first `## ` heading must be blank or
-a heading; a new bullet there fails, because only the release step adds
-bullets to it. When the base has `CHANGELOG.md` and the proposed tree does
-not, validation fails; when neither has it, the changelog checks are
-skipped.
-
-A branch that deletes an entry file of the merge base runs the release
-step. It must change no file other than `CHANGELOG.md` and the entry files
-of the merge base, and `CHANGELOG.md` must hold each bullet of each deleted
-entry file.
+The squash commit subjects are the changelog
+([ADR 0017](../adr/0017-use-squash-commit-subjects-as-the-changelog.md)).
+Release validation checks no changelog bullet and no change to the frozen
+root `CHANGELOG.md`. A branch that adds or changes a file in `changelog.d/`
+fails; the error names the first such file and tells the author to delete
+it. A branch that deletes such a file passes.
 
 ## History line checks
 
 A history line is a sentence in a test, a scenario file, or an ADR that only
-records which issue added or changed something. The issue and its entry
-file keep that history, and parallel branches that add such lines at one
+records which issue added or changed something. The issue and its pull
+request keep that history, and parallel branches that add such lines at one
 place conflict on them. In its comparison with the merge base, the
 validator fails on a history line that the branch adds or changes in a
 Python or Markdown file in a `tests` folder, or in a Markdown file of
@@ -312,13 +279,11 @@ and hooks-only packages; Antigravity registration and shadowing; invalid
 metadata; missing and escaped resources; skill headers; shared and
 host-specific changes; exemptions; unknown files; plugin and skill version
 rules; resource changes and source moves; registration lifecycle; missing
-history; staged, unstaged, and new files; new bullets of entry files and
-`CHANGELOG.md`; the count of new bullets for each plugin and `Repository:`;
-branches that run the release step; and new, unchanged, and edited history
-lines, superseded notes, and the lines that pass. The
-[release script tests](../../tests/test_release_scripts.py) run the
-release step, the version script, and a rebase of two branches with entry
-files.
+history; staged, unstaged, and new files; a version increase without a
+changelog entry; added, changed, and deleted entry files; and new,
+unchanged, and edited history lines, superseded notes, and the lines that
+pass. The [version script tests](../../tests/test_version_script.py) run
+the version script, also after a rebase of two branches.
 
 The [skill link test](../../tests/test_skill_links.py) imports the
 validator module. It reuses registry loading, skill discovery, rule

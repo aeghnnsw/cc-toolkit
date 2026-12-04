@@ -65,8 +65,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(self.selected(), ['Dev Skills tests'] + ALWAYS + ['CC Customize tests', 'Core Hooks tests'])
 
     def test_root_documentation_selects_no_plugin_suite(self):
-        for path in ('README.md', 'CHANGELOG.md', 'changelog.d/688.md', 'docs/adr/0001-x.md', 'CLAUDE.md',
-                     'AGENTS.md', 'CONTRIBUTING.md', 'package-validation.json'):
+        for path in ('README.md', 'CHANGELOG.md', 'docs/adr/0001-x.md', 'CLAUDE.md', 'AGENTS.md', 'CONTRIBUTING.md',
+                     'package-validation.json'):
             self.write(path, 'changed\n')
 
         self.assertEqual(self.selected(), ALWAYS)

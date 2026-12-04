@@ -1,9 +1,12 @@
 # Changelog
 
-The entries of merged changes wait in entry files in `changelog.d/` until the release step
-moves them here. See [Changelog entries](CONTRIBUTING.md#changelog-entries).
+This file is frozen. It records the changes up to 2026-12-03. For each
+later change, read the squash commit subject of its merged pull request:
+run `git log --first-parent --format=%s master`, or see the
+[merged pull requests](https://github.com/aeghnnsw/cc-toolkit/pulls?q=is%3Apr+is%3Amerged).
+See [Changelog](CONTRIBUTING.md#changelog).
 
-## [Unreleased]
+## 2026-12-03
 
 ### Added
 

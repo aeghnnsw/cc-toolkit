@@ -431,180 +431,9 @@ def skill_version(root, path, revision=None):
     return skill_header(path, text).get('version')
 
 
-CHANGELOG_PATH = 'CHANGELOG.md'
-ENTRY_FOLDER = 'changelog.d'
-# changelog.d/<issue>.md, or changelog.d/<issue>-<words>.md when another change already uses the issue number.
-ENTRY_NAME = re.compile(r'changelog\.d/[0-9]+(?:-[a-z0-9]+)*\.md')
-CHANGELOG_LIMIT = 600
-CHANGELOG_SECTIONS = ('### Added', '### Removed', '### Changed')
-HOST_LABELS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity'}
-CHANGELOG_SEVERAL_ISSUES = ('For a pull request that closes several issues, name the other issues inline and link the '
-                            'lowest issue number, which also names the entry file: '
-                            '- Repository: <change> (#M, #K). See [#N](https://github.com/aeghnnsw/cc-toolkit/issues/N).')
-CHANGELOG_FORM = ('- <plugin> (<Host> <version>): <change>. See [#N](https://github.com/aeghnnsw/cc-toolkit/issues/N).'
-                  ' or - Repository: <change>. See [#N](https://github.com/aeghnnsw/cc-toolkit/issues/N). '
-                  + CHANGELOG_SEVERAL_ISSUES)
-CHANGELOG_BULLET = re.compile(
-    r'- (?:Repository|(?P<plugin>[a-z0-9-]+) \((?P<hosts>[^)]*)\)): (?:(?! See \[#).)+'
-    r' See \[#(?P<issue>\d+)\]\(https://github\.com/aeghnnsw/cc-toolkit/issues/(?P=issue)\)\.')
-MARKDOWN_HEADING = re.compile(r'#{1,6}(?:[ \t]|$)')
-HOST_NAME = '(?:Claude Code|Codex|Antigravity)'
-HOST_GROUP = re.compile(rf'(?P<hosts>{HOST_NAME}(?:(?:, and |, | and ){HOST_NAME})*) (?P<version>\d+\.\d+\.\d+)')
-
-
-def changelog_hosts(text):
-    """Return [(host, version)] from 'Claude Code and Codex 1.2.0, Antigravity 1.0.0', or None for another form."""
-    groups, position = [], 0
-    while True:
-        match = HOST_GROUP.match(text, position)
-        if not match:
-            return None
-        names = re.findall(HOST_NAME, match['hosts'])
-        groups.append(([host for name in names for host, label in HOST_LABELS.items() if label == name],
-                       match['version']))
-        position = match.end()
-        if position == len(text):
-            break
-        if not text.startswith(', ', position):
-            return None
-        position += 2
-    if any(left[1] == right[1] for left, right in zip(groups, groups[1:])):
-        return None  # Hosts that ship the same version share one version.
-    return [(host, value) for hosts, value in groups for host in hosts]
-
-
-def risen_hosts(packages, previous):
-    """Map each plugin to the hosts whose manifest version is greater than at the merge base, or newly registered."""
-    risen = {}
-    for (name, host), package in packages.items():
-        old = previous.get((name, host))
-        if old is None or version(package.manifest['version']) > version(old.manifest['version']):
-            risen.setdefault(name, set()).add(host)
-    return risen
-
-
-def entry_bullets(path, text):
-    """Return [(line number, section, bullet)] of an entry file; any line but a bullet, a section, or a blank fails."""
-    bullets, section = [], None
-    for number, line in enumerate(text.splitlines(), 1):
-        where = f'{path}:{number}'
-        if not line.strip():
-            continue
-        if MARKDOWN_HEADING.match(line):
-            if line not in CHANGELOG_SECTIONS:
-                raise InvalidPackage(f'{where}: an entry file has only the headings ### Added, ### Removed, and '
-                                     '### Changed, each with its bullets')
-            section = line
-        elif not line.startswith('- '):
-            raise InvalidPackage(f'{where}: a new line must be a one-line bullet that starts with "- "')
-        elif section is None:
-            raise InvalidPackage(f'{where}: put the new bullet under ### Added, ### Removed, or ### Changed')
-        else:
-            bullets.append((number, section, line))
-    if not bullets:
-        raise InvalidPackage(f'{path}: add a bullet, or delete the empty entry file')
-    return bullets
-
-
-def check_bullet(where, line, packages, risen):
-    """Check one new bullet; return its plugin name, or None for a Repository bullet."""
-    if len(line) > CHANGELOG_LIMIT:
-        raise InvalidPackage(f'{where}: the new bullet has {len(line)} characters; the limit is {CHANGELOG_LIMIT}. '
-                             'Move the detail to the pull request')
-    match = CHANGELOG_BULLET.fullmatch(line)
-    if not match:
-        raise InvalidPackage(f'{where}: the new bullet breaks the entry form {CHANGELOG_FORM}')
-    name = match['plugin']
-    if name is None:
-        return None
-    registered = {host: package for (plugin, host), package in packages.items() if plugin == name}
-    if not registered:
-        raise InvalidPackage(f'{where}: {name} is not a registered plugin; use its registered name or Repository')
-    hosts = changelog_hosts(match['hosts'])
-    order = [host for host, _ in hosts or []]
-    if hosts is None or order != sorted(set(order), key=HOSTS.index):
-        raise InvalidPackage(f'{where}: write the hosts as "Claude Code <version>, Codex <version>, Antigravity '
-                             '<version>" in that order, with one version for hosts that ship the same version')
-    for host, value in hosts:
-        if host not in registered:
-            raise InvalidPackage(f'{where}: {name} has no {HOST_LABELS[host]} registration')
-        if value != registered[host].manifest['version']:
-            raise InvalidPackage(f'{where}: {name} {HOST_LABELS[host]} is version '
-                                 f'{registered[host].manifest["version"]} in {registered[host].manifest_path}, not {value}')
-    expected = risen.get(name, set())
-    if set(order) != expected:
-        labels = ', '.join(HOST_LABELS[host] for host in HOSTS if host in expected) or 'no host'
-        raise InvalidPackage(f'{where}: name each host whose {name} version increased ({labels}) and no other')
-    return name
-
-
-def check_changelog(text, old_text, entries, old_entries, packages, previous):
-    """Check the new bullets of the changed entry files, allow at most one for each plugin and one Repository
-    bullet, and require one for each version increase.
-
-    A bullet is new when its text is in neither CHANGELOG.md nor an entry file at the merge base. CHANGELOG.md
-    takes only bullets that the release step moved from an entry file. entries and old_entries map each entry
-    file path to its text: the new or changed files now, and every file at the merge base.
-    """
-    if text is None:
-        if old_text is not None:
-            raise InvalidPackage(f'{CHANGELOG_PATH}: missing; restore it')
-        return
-    risen = risen_hosts(packages, previous)
-    old_lines = set((old_text or '').splitlines())
-    for entry in old_entries.values():
-        old_lines.update(entry.splitlines())
-    heading = None
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.startswith('## '):
-            heading = line
-        if not line.strip() or MARKDOWN_HEADING.match(line) or line in old_lines:
-            continue
-        if heading is None and not line.startswith('- '):
-            continue  # Prose above the first section.
-        where = f'{CHANGELOG_PATH}:{number}'
-        if not line.startswith('- '):
-            raise InvalidPackage(f'{where}: a new line must be a one-line bullet that starts with "- "')
-        raise InvalidPackage(f'{where}: add the new bullet to an entry file, {ENTRY_FOLDER}/<issue>.md, not to '
-                             f'{CHANGELOG_PATH}; the release step moves it')
-    places = {}  # each plugin name, or None for Repository, to the path:line of each of its new bullets
-    for path, entry in sorted(entries.items()):
-        if not ENTRY_NAME.fullmatch(path):
-            raise InvalidPackage(f'{path}: name the entry file {ENTRY_FOLDER}/<issue>.md, or '
-                                 f'{ENTRY_FOLDER}/<issue>-<words>.md with lowercase words')
-        for number, _, line in entry_bullets(path, entry):
-            if line not in old_lines:
-                where = f'{path}:{number}'
-                places.setdefault(check_bullet(where, line, packages, risen), []).append(where)
-    for name, found in places.items():
-        if len(found) > 1:
-            raise InvalidPackage(f'{found[1]}: this branch adds a second {name or "Repository"} bullet; {found[0]} has '
-                                 'the first. A branch adds at most one new bullet for each plugin and one new '
-                                 'Repository bullet, across all entry files and headings; join the bullets. '
-                                 + CHANGELOG_SEVERAL_ISSUES)
-    named = set(places) - {None}
-    for name in sorted(set(risen) - named):
-        labels = ', '.join(f'{HOST_LABELS[host]} {packages[name, host].manifest["version"]}'
-                           for host in HOSTS if host in risen[name])
-        raise InvalidPackage(f'{name} version increased ({labels}); '
-                             f'add a bullet for it to an entry file, {ENTRY_FOLDER}/<issue>.md')
-
-
-def check_release(text, old_entries, removed, changed):
-    """A branch that deletes an entry file of the merge base runs the release step: it moves each bullet of the
-    file into CHANGELOG.md and changes no other file."""
-    if not removed:
-        return
-    other = sorted(path for path in changed if path != CHANGELOG_PATH and path not in old_entries)
-    if other:
-        raise InvalidPackage(f'{removed[0]}: this branch deletes an entry file and changes {other[0]}; run the '
-                             'release step in a pull request of its own, or restore the entry file')
-    lines = set((text or '').splitlines())
-    for path in removed:
-        for number, _, line in entry_bullets(path, old_entries[path]):
-            if line not in lines:
-                raise InvalidPackage(f'{path}:{number}: this branch deletes the entry file, but {CHANGELOG_PATH} '
-                                     'lacks its bullet; run the release step, or restore the entry file')
+# The squash commit subject of each pull request is the changelog. A session that started before the entry file
+# folder was removed can still add an entry file, so a branch that adds or changes one fails.
+ENTRY_FOLDER = 'changelog.d/'
 
 
 def read_text(root, path, revision=None):
@@ -614,20 +443,16 @@ def read_text(root, path, revision=None):
         raise InvalidPackage(f'{path}: invalid UTF-8 text') from error
 
 
-def validate_changelog(root, packages, previous, changes):
-    text = read_text(root, CHANGELOG_PATH) if (root / CHANGELOG_PATH).is_file() else None
-    old_text = read_text(root, CHANGELOG_PATH, changes.base) if CHANGELOG_PATH in changes.base_files else None
-    folder = ENTRY_FOLDER + '/'
-    old_entries = {path: read_text(root, path, changes.base) for path in sorted(changes.base_files)
-                   if path.startswith(folder)}
-    entries = {path: read_text(root, path) for path in changes.current if path.startswith(folder)}
-    removed = [path for path in old_entries if not (root / path).is_file()]
-    check_changelog(text, old_text, entries, old_entries, packages, previous)
-    check_release(text, old_entries, removed, changes.changed)
+def validate_no_entry_files(changes):
+    """Fail a branch that adds or changes a file in the old entry file folder; a branch that deletes one passes."""
+    found = sorted(path for path in changes.current if path.startswith(ENTRY_FOLDER))
+    if found:
+        raise InvalidPackage(f'{found[0]}: delete this changelog entry file. The squash commit subject of the pull '
+                             'request is the changelog; see "Changelog" in CONTRIBUTING.md')
 
 
-# A history line is a sentence that only records which issue added or changed something; the issue and its entry
-# file keep that history. The check reads sentences, because a wrapped sentence can put an issue link alone on a
+# A history line is a sentence that only records which issue added or changed something; the issue and its pull
+# request keep that history. The check reads sentences, because a wrapped sentence can put an issue link alone on a
 # line.
 ONE_ISSUE = r'(?:[Ii]ssues?\s+)?#\d+'
 ISSUES = rf'{ONE_ISSUE}(?:(?:,\s*|,?\s+and\s+){ONE_ISSUE})*'
@@ -647,6 +472,7 @@ HISTORY_LINES = (
     # An ADR dateline: "Added on 2026-11-21 for #433."
     re.compile(rf'{CLAUSE_START}(?P<start>Added on \d{{4}}-\d{{2}}-\d{{2}} for {ISSUES}\.)'),
 )
+MARKDOWN_HEADING = re.compile(r'#{1,6}(?:[ \t]|$)')
 SENTENCE_END = re.compile(r'\.(?:\s|$)')
 # The superseded note that CONTRIBUTING requires names its date and issue; it passes as a whole.
 SUPERSEDED_NOTE = re.compile(r'\*\*Superseded(?: in part)? \(\d{4}-\d{2}-\d{2}, ')
@@ -750,7 +576,7 @@ def validate_history_lines(root, changes):
         found = first_new_history_line(units, lines, old_lines)
         if found:
             raise InvalidPackage(f'{path}:{found[0]}: a history line, "{found[1]}", records which issue added or '
-                                 'changed something. Keep that history in the issue and its entry file, and state '
+                                 'changed something. Keep that history in the issue and its pull request, and state '
                                  'only the rule and its reason here; see "What belongs in Git" in CONTRIBUTING.md')
 
 
@@ -815,7 +641,7 @@ def validate_releases(root, packages, rules, files, base_ref):
                 raise InvalidPackage(f'{package.name} [{package.host}]: skill {name} lost its version {old_value} in {path}; restore the version line with a greater version; changed {found[0][0]} ({found[0][1]})')
             if new_value and old_value and version(new_value, path) <= version(old_value, former):
                 raise InvalidPackage(f'{package.name} [{package.host}]: skill {name} version must increase above {old_value} in {path}; changed {found[0][0]} ({found[0][1]})')
-    validate_changelog(root, packages, previous, changes)
+    validate_no_entry_files(changes)
     validate_history_lines(root, changes)
 
 
