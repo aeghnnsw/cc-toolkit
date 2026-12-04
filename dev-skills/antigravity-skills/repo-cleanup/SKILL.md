@@ -21,10 +21,10 @@ python3 "<plugin-root>/scripts/cleanup_plan.py"
 
 The command prints the cleanup plan and removes nothing. Each line has four
 tab-separated fields: `KEEP` or `REMOVE`; the kind (`folder`, `worktree`,
-`branch`, `config-section`, or `remote-branch`); the path, branch name, or
-config section; and the reason. The plan covers every worktree, local branch,
-and remote branch, including those that a calling workflow did not name. A
-user request can limit this scope.
+`branch`, `config-section`, `remote-branch`, or `ended`); the path, branch
+name, or config section; and the reason. The plan covers every worktree,
+local branch, and remote branch, including those that a calling workflow did
+not name. A user request can limit this scope.
 
 - Add `--main-only` when the repository documents its planning folder
   location in the main checkout. Add `--planning-location <folder>` when the
@@ -36,6 +36,13 @@ user request can limit this scope.
   only the folders of a worktree that it removes, because the worktree
   removal deletes them.
 - Add `--remote <name>` when the upstream remote is not `origin`.
+- Add `--ended <path>` for each worktree in which each session has ended,
+  only when the user or the calling workflow states it, as a project lead
+  does for its `settled` tasks. Session logs and Antigravity conversations then
+  do not keep that worktree, and the reason names `--ended`. Every other rule
+  still applies. A path that is not a worktree that Git lists, the main
+  checkout, and the current worktree change nothing; the plan prints a `KEEP`
+  line of the kind `ended` for each.
 - If the command fails, remove nothing and report the error.
 
 The plan keeps the current worktree and each worktree that another live
@@ -47,17 +54,9 @@ window ends, or says that the end is unknown. It keeps each worktree that
 holds a lead state of t3-project-lead,
 `.scratch/<YYYYMMDD>-lead-<slug>/state.json`, also with `--main-only`. It
 reads each lead state, also the one in the main checkout, and keeps each
-worktree whose path a task records while the task is not `settled`, except a
-`verified` or `closed-out` task once the close-out task of its batch has
-started: the batch close-out removes the worktrees of its verified tasks. Session
-logs and Antigravity conversations do not keep a worktree when each task that
-records its path is in an accepted state: `verified`, `closed-out`, or
-`settled`, and not cancelled. The workers of such a task have ended their
-sessions. The rule for a task that is not `settled` decides first, so the
-accepted-state rule frees the worktree of a `settled` task. A Git lock or a
-running process still keeps the worktree. When a `.scratch` folder, a lead
-folder, or a lead state cannot be read, the plan keeps every worktree that it
-would otherwise remove.
+worktree whose path a task records while the task is not `settled`. When a
+`.scratch` folder, a lead folder, or a lead state cannot be read, the plan
+keeps every worktree that it would otherwise remove.
 It reads the T3 Code threads of the repository with the `t3` CLI,
 `T3CODE_CLI_PATH` or else `t3` on `PATH`, and keeps each worktree that a
 thread owns while the thread is not `settled`. Without the CLI, or for a
@@ -142,14 +141,10 @@ order:
 5. Delete each `remote-branch` `<remote>/<name>` from the upstream remote
    with `git push <remote> --delete <name>`.
 
-- When the reason of a kept worktree gives the time when its 60-minute window
-  ends, do not ask the user to remove the worktree. Do these steps once:
-  1. Wait until the latest such time.
-  2. Run the plan command again with the same options.
-  3. Act on its new `REMOVE` lines in the order above.
-- Do not wait for a worktree, branch, or remote branch that the plan keeps
-  because its branch was created less than 60 minutes ago. Its reason gives
-  no end time, and a later cleanup run removes it.
+- When session logs keep a worktree, report the time when the window ends,
+  and stop. A later run removes it. Do not wait, and do not ask the user to
+  remove it. The same holds for an item that the plan keeps because its
+  branch was created less than 60 minutes ago.
 - Fast-forward a clean Default Branch when it is behind. Preserve repository data
   whenever cleanup or branch state is unsafe or uncertain.
 - Report what was cleaned and retained: each `KEEP` line with its reason.
