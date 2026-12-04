@@ -87,6 +87,7 @@ directory two levels above the loaded skill. Each contains `scripts/` and
 
 ```bash
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> read --limit 50
+uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> read --source '<link>' --limit 50
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> get <item-uuid>
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> receipt <request-uuid>
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_sql.py --config <private-binding-copy.json> prepare <private-request-file.json> '<operations-json>'
@@ -104,12 +105,13 @@ For `get`, status `missing` means the item was not found for this owner.
 ## Read the complete inventory
 
 1. Use `read` for all open live items, or `read --kind inbox`, `action`, or
-   `project` for a specific inventory. The maximum page size is 100. Save the
-   first page's owner-scoped request count.
+   `project` for a specific inventory. Add `--source '<link>'` for only the
+   items with that `Source` link; see below. The maximum page size is 100.
+   Save the first page's owner-scoped request count.
 2. Check `owner_id`, `returned_count` against the length of `rows`, the
-   requested filter/cursor, and complete JSON. Follow
-   `has_more` with `--after <next_after> --request-count <first-count>` and
-   the same kind filter. Accumulate rows by UUID.
+   requested filters (`kind` and `source`) and cursor, and complete JSON.
+   Follow `has_more` with `--after <next_after> --request-count
+   <first-count>` and the same filters. Accumulate rows by UUID.
 3. After the last page, make a small `read --limit 1 --request-count
    <first-count>` check. If the ledger changed, discard the partial inventory
    and restart from the first page. If changes continue, report that a stable
@@ -118,6 +120,19 @@ For `get`, status `missing` means the item was not found for this owner.
    size for output limits. A successful empty result is the only evidence for
    an empty inventory. Report partial data explicitly rather than complete
    counts or a healthy state.
+
+`--source '<link>'` keeps an item when its notes have a `Source` line that
+holds the link. A `Source` line starts with `Source:`, after leading white
+space, with this exact case. One word of the line must equal the link.
+Words split at white space and at `<`, `>`, `(`, `)`, `[`, `]`, `*`,
+`` ` ``, `"`, and `'`, and lose a trailing `.`, `,`, `;`, `:`, `!`, or
+`?`. So a plain link, `<link>`, `**link**`, `` `link` ``, and the target of
+a Markdown link match. A longer link with the same start, such as the link
+with an added path or `#comment`, does not match. The link has 1 to 2000
+characters of `A-Z`, `a-z`, `0-9`, and `. _ ~ : / ? # @ ! $ & + , ; = % -`,
+and its last character is not `.`, `,`, `;`, `:`, `!`, or `?`. When the
+link breaks these rules, the renderer prints an error and no SQL. Put the
+link in single quotes in the shell command.
 
 Each page is a consistent database read. The count check detects changes
 made through the shared request ledger, including the existing browser RPC.
@@ -207,7 +222,11 @@ The write function enforces owner scope, revisions, exact replay, endpoint
 checks and atomic rollback in one transaction. The renderer validates the
 request, encodes task text as data, and emits one short call of the write
 function. Use its output unchanged; do not construct SQL from titles or
-notes. Routine operations preserve
+notes. The call holds the SHA-256 digest of its payload, and it runs the
+write function only when the sent payload has that digest. A changed or
+dropped character of the payload or the digest stops the call before the
+write function runs. The error is `payload digest mismatch; nothing was
+saved`, or an error about invalid base64 or hexadecimal data. Routine operations preserve
 request history and, when the database has them, source identities, original
 source records and snapshot bytes.
 
@@ -220,8 +239,11 @@ before reporting success. An exact replay returns the original receipt,
 which can precede later edits; read current state separately.
 
 A write that reports that the write function does not exist saved
-nothing; name `gtd-setup`. After an uncertain response, inspect
-`receipt <same-request-uuid>`. Reuse the
+nothing; name `gtd-setup`. A write that reports `payload digest mismatch`,
+or invalid base64 or hexadecimal data, saved nothing: the sent call differs
+from the printed call. Run `apply <same-file>`, and send its output
+unchanged. After an uncertain response,
+inspect `receipt <same-request-uuid>`. Reuse the
 same saved file and request ID: `apply <same-file>`, or `prepare` with the
 same file and operations, prints the same call. `prepare` with the same file
 and other operations prints no SQL. A different payload under that ID fails. A
