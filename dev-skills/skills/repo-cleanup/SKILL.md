@@ -87,10 +87,11 @@ it cannot lock the Git config, for example in a sandbox. It then prints
 The plan compares the local Default Branch with its remote branch,
 `<remote>/<name>`. When the branch is behind and has no commit of its own,
 the plan prints a `FAST-FORWARD` line for it. Its reason names the checkout
-that holds the branch, or says that no checkout holds it. The plan keeps
-the branch, with the reason, when the branch has commits of its own, or when
-its checkout has uncommitted changes to tracked files. An untracked file
-keeps nothing, because `git merge --ff-only` refuses to overwrite one.
+that holds the branch, or says that no worktree has it checked out. The plan
+keeps the branch, with the reason, when the branch has commits of its own,
+when more than one checkout holds it, or when its checkout has uncommitted
+changes to tracked files. An untracked or ignored file keeps nothing,
+because the merge command of step 6 refuses to overwrite one.
 
 Before deleting anything, record the merged PRs that the plan names,
 including the PR of the current worktree, their linked tickets, and parent
@@ -158,11 +159,13 @@ the issue states that the plan reads. Act only on its `REMOVE` lines and its
    with `git push <remote> --delete <name>`.
 6. Fast-forward the Default Branch `<name>` of the `FAST-FORWARD` line.
    When the reason names a checkout, run
-   `git -C <checkout> merge --ff-only <remote>/<name>`. When the reason
-   says that no checkout holds the branch, run
-   `git fetch . <remote>/<name>:<name>`, which moves the branch only by a
-   fast-forward. When the command fails, report its error, and leave the
-   branch.
+   `git -C <checkout> merge --ff-only --no-overwrite-ignore refs/remotes/<remote>/<name>`.
+   When the reason says that no worktree has the branch checked out, run
+   `git fetch . refs/remotes/<remote>/<name>:refs/heads/<name>`, which
+   moves the branch only by a fast-forward. Git refuses the merge when it
+   would overwrite an untracked or ignored file, and the fetch when a
+   worktree uses the branch, also for a rebase. When the command fails,
+   report its error, and leave the branch.
 
 - When only session logs and Antigravity conversations keep a worktree,
   report the time when their window ends, and leave the worktree: a later
