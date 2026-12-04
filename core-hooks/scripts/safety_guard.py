@@ -2066,14 +2066,21 @@ def _rm_arguments(segment):
 
 
 def _invocation_segments(segment):
+    """Yield `segment`, then each command that its `find` runs: the words
+    after an `-exec`, `-execdir`, `-ok`, or `-okdir` word, up to the next
+    `;` or `+`.
+
+    Each such word starts a command, also one inside an earlier command or
+    the value of a test, as in `find . -name -exec -o -exec env \\;`. The
+    guard does not know the arguments of each test, so it reads more
+    commands than `find` runs, and the checks fail closed (#871).
+    """
     yield segment
     index = _command_index(segment)
     if index >= len(segment) or _program_name(segment[index]) != "find":
         return
-    marker_index = index + 1
-    while marker_index < len(segment):
+    for marker_index in range(index + 1, len(segment)):
         if segment[marker_index] not in {"-exec", "-execdir", "-ok", "-okdir"}:
-            marker_index += 1
             continue
         command_end = marker_index + 1
         while (
@@ -2082,7 +2089,6 @@ def _invocation_segments(segment):
         ):
             command_end += 1
         yield segment[marker_index + 1:command_end]
-        marker_index = command_end + 1
 
 
 def _find_substituted_rm_targets(segment):
@@ -3098,13 +3104,31 @@ def _keeps_names_only(segment, text):
     return options == {"d": "=", "f": "1"}
 
 
+def _invocation_prints_environment(invocation, depth):
+    """Report whether the command of `invocation` prints every environment
+    variable, also through the command that it runs: `bash -c env`,
+    `eval env`, and `env -S env` print too (#479)."""
+    return (
+        _prints_environment(invocation)
+        or any(
+            _prints_environment(nested_invocation)
+            for nested_invocation in _env_split_invocations(invocation)
+        )
+        or any(
+            prints_environment(nested, depth + 1)
+            for nested in _nested_launcher_commands(invocation)
+        )
+    )
+
+
 def prints_environment(command, depth=0):
     """Report whether `command` prints every environment variable (#391).
 
     A value can be a token. Output piped straight into `cut -d= -f1` or
     `awk -F= '{print $1}'` is allowed, because it keeps the names only.
     Command substitutions are checked too, also inside double quotes, and
-    so are the other nested commands of `_nested_commands`.
+    so are the other nested commands of `_nested_commands` and each command
+    of `_invocation_segments`.
     """
     if depth > MAX_NESTED_SHELL_DEPTH:
         return False
@@ -3121,17 +3145,10 @@ def prints_environment(command, depth=0):
         collapsed = re.sub(r"[\\'\"]", "", _remove_line_continuations(text))
         return VARIABLE_LISTING_MENTION_RE.search(collapsed) is not None
     for index, (segment, boundary) in enumerate(segments):
-        # `bash -c env`, `eval env`, and `env -S env` print too (#479).
-        if not (
-            _prints_environment(segment)
-            or any(
-                _prints_environment(invocation)
-                for invocation in _env_split_invocations(segment)
-            )
-            or any(
-                prints_environment(nested, depth + 1)
-                for nested in _nested_launcher_commands(segment)
-            )
+        # Each `find -exec` command counts, as in `find -exec env \;` (#871).
+        if not any(
+            _invocation_prints_environment(invocation, depth)
+            for invocation in _invocation_segments(segment)
         ):
             continue
         if (

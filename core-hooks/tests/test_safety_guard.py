@@ -874,6 +874,12 @@ class SafetyGuardTests(unittest.TestCase):
                 r"find -L /var/log/example -type f -exec rm -rf {} \;",
                 "protected system path /var",
             ),
+            # `-exec` as the value of `-name` does not hide the real `-exec`
+            # after it (#871).
+            (
+                r"find /var/log/example -name -exec -o -exec rm -rf {} \;",
+                "protected system path /var",
+            ),
         )
         for command, reason in commands:
             with self.subTest(command=command):
@@ -1593,6 +1599,33 @@ class SafetyGuardTests(unittest.TestCase):
                     self.assertIn("BLOCKED", result.stderr)
                     self.assertIn("`env | cut -d= -f1`", result.stderr)
 
+    def test_blocks_find_commands_that_print_every_variable(self):
+        # `find` runs the command of each `-exec`, `-execdir`, `-ok`, and
+        # `-okdir`, so each of these prints every variable (#871).
+        for command in (
+            "find . -maxdepth 0 -exec env \\;",
+            "find . -maxdepth 0 -execdir env \\;",
+            "find . -maxdepth 0 -ok env \\;",
+            "find . -maxdepth 0 -okdir env \\;",
+            "find . -maxdepth 0 -exec printenv \\;",
+            "find . -maxdepth 0 -exec env A=1 \\;",
+            "find . -maxdepth 0 -exec /usr/bin/env \\;",
+            "find . -maxdepth 0 -exec nice env \\;",
+            "find . -maxdepth 0 -exec sh -c env \\;",
+            "find . -maxdepth 0 -exec =env \\;",
+            "=find . -maxdepth 0 -exec env \\;",
+            # An action word that is the value of a test, as of `-name`,
+            # also starts a command, so the real `-exec` after it counts.
+            "find . -maxdepth 0 -name -exec -o -exec env \\;",
+            "find . -maxdepth 0 -path -ok -o -exec env \\;",
+        ):
+            for tool_name in ("Bash", "exec_command"):
+                with self.subTest(command=command, tool_name=tool_name):
+                    result = self.run_command(command, tool_name=tool_name)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("BLOCKED", result.stderr)
+                    self.assertIn("`env | cut -d= -f1`", result.stderr)
+
     def test_allows_commands_that_print_no_value_or_names_only(self):
         for command in (
             "env | cut -d= -f1",
@@ -1630,6 +1663,9 @@ class SafetyGuardTests(unittest.TestCase):
             "set -o pipefail",
             "set --",
             "set +x",
+            "find . -maxdepth 0 -exec ls \\;",
+            "find . -maxdepth 0 -exec grep -l foo {} +",
+            "find . -maxdepth 0 -exec env \\; | cut -d= -f1",
         ):
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
