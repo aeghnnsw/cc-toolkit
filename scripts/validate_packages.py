@@ -534,7 +534,8 @@ def python_units(path, text):
 def new_history_lines(units, lines, old_lines):
     """Return [(line number, text)] for each history line of units with a line not in old_lines, in line order.
     A sentence with several matches counts once. The line number is the first new line of the sentence, and the
-    text runs from its first issue reference or "Cases" to the end of the sentence."""
+    text runs from its first issue reference, "Cases", or the "Added on" of an ADR dateline to the end of the
+    sentence."""
     found = set()
     for unit in units:
         joined, places = '', []
@@ -561,22 +562,25 @@ def new_history_lines(units, lines, old_lines):
     return sorted(found)
 
 
-def history_checked(path):
-    """A Python or Markdown file in a tests folder, or an ADR."""
+def history_checked(path, sources):
+    """A Python or Markdown file in a tests folder, an ADR, or a plugin script: a Python file under a scripts
+    folder of a plugin directory in sources."""
     parts = PurePosixPath(path).parts
     return ((path.endswith(('.md', '.py')) and 'tests' in parts[:-1])
-            or (path.endswith('.md') and parts[:2] == ('docs', 'adr')))
+            or (path.endswith('.md') and parts[:2] == ('docs', 'adr'))
+            or (path.endswith('.py') and any(path.startswith(f'{source}/') for source in sources)
+                and 'scripts' in parts[1:-1]))
 
 
-def validate_history_lines(root, changes):
+def validate_history_lines(root, changes, sources):
     # A moved file keeps the lines of its old path: --no-renames shows a move as a deletion and a new file.
     # One error lists each history line of each file, so that one run shows all of them.
     deleted, found = set(), []
     for path in sorted(changes.changed - changes.current):
-        if history_checked(path) and path in changes.base_files:
+        if history_checked(path, sources) and path in changes.base_files:
             deleted.update(read_text(root, path, changes.base).splitlines())
     for path in sorted(changes.current):
-        if not history_checked(path) or not (root / path).is_file():
+        if not history_checked(path, sources) or not (root / path).is_file():
             continue
         old_lines = deleted | (set(read_text(root, path, changes.base).splitlines())
                                if path in changes.base_files else set())
@@ -653,7 +657,7 @@ def validate_releases(root, packages, rules, files, base_ref):
             if new_value and old_value and version(new_value, path) <= version(old_value, former):
                 raise InvalidPackage(f'{package.name} [{package.host}]: skill {name} version must increase above {old_value} in {path}; changed {found[0][0]} ({found[0][1]})')
     validate_no_entry_files(changes)
-    validate_history_lines(root, changes)
+    validate_history_lines(root, changes, {p.source for p in [*packages.values(), *previous.values()]})
 
 
 def main():

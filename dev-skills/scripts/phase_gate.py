@@ -51,8 +51,10 @@ import subprocess
 import sys
 
 # The default closing PR list has the open and merged PRs, and no closed PR
-# that did not merge. A connection gives at most 100 nodes; the script fails
-# when a connection has more nodes than it read.
+# that did not merge. A connection gives at most 100 nodes. The script fails
+# when the blockedBy connection has more nodes than it read. A merged PR among
+# the closing PRs that it read passes a blocker; without one, the script fails
+# when the closing PR connection has more nodes than it read.
 BLOCKER = """
 fragment Blocker on Issue {
   number

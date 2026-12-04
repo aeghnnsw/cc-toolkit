@@ -81,8 +81,17 @@ names the date and the issue of a change that replaces part of it, and links
 the replacement.
 
 **History line**:
-A sentence in a test, a scenario file, or an ADR that only records which
-issue added or changed something. A superseded note is not a history line.
+A sentence in a test, a scenario file, a plugin script, or an ADR that only
+records which issue added or changed something. A superseded note is not a
+history line.
+
+**Plugin script**:
+A Python file under a `scripts` folder of a plugin package, outside its
+tests.
+
+**Script entry**:
+A plugin script that a hook, a skill, or a user runs by its path. Its path
+is its interface.
 
 **User-invoked skill**:
 A skill that a host loads only when the user invokes it by name. The agent
