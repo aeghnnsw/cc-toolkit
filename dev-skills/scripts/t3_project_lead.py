@@ -3,8 +3,9 @@
 
 The skill runs `t3_project_lead.py start`, and each step names the next one.
 The first line of a step gives the script's path, so that an agent can run the
-next step after a context summary. The step text is the same for Claude Code,
-Codex, and Antigravity.
+next step after a context summary. The step text, in
+references/t3-project-lead-steps.md, is the same for Claude Code, Codex, and
+Antigravity.
 
 The other commands keep the lead state (issue #530): the outcome the user
 named, the tasks and their life cycle, the items that wait on the user, and the lead's
@@ -246,444 +247,16 @@ import urllib.parse
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import codex_usage
 import planning_folder
-from dev_skills_lib import gitx, jsonstate
+from dev_skills_lib import gitx, jsonstate, mdparts
 
-STEPS = {
-    "start": """
-Do only these lead actions yourself:
-1. Talk with the user in plain text, never with a question tool: decisions,
-triage, priorities.
-2. Plan tasks, briefs, and lead decisions.
-3. Route workers with T3 tools: start, pin, resume, cancel, settle; order
-merges; watch PRs. Never settle or archive the lead thread: only the user does.
-4. Read worker messages, and the state, labels, titles, and check counts of
-issues and PRs, not their text. Never call read_issue. Call pull_request_read
-only with sections or include ["checks"]. No diff, code, or log.
-5. Run this script; it keeps the lead state. When the user gives the first
-decision number, run decision start <N> once. Record each user rule, a rule
-that the user gives for all later work, such as an install after each merge,
-with rule add <text> --when <step>: the script shows it at that step.
-6. Judge reports: accept, start a follow-up, or ask the user.
-7. Set issue state. A worker sets triage labels: name the label in the brief
-of the worker that files the issue.
-8. Keep agent captures of what waits on the user when your instructions ask
-for them. Write a gtd-inbox request file with gtd_sql.py prepare, and a binding
-copy with your edit tool; use no other shell command for them.
-9. Work only in this project. For another project, only report to its lead
-with t3_thread_send, or have a worker file an issue there. The issue gives the
-T3 thread link of its source thread: the thread where the user asked for it.
-It quotes the user's request, and marks each rule that the user did not ask
-for as a proposal. Start or list work without projectId, allProjects, or
-scratch.
-Give every other task, even a small fix, check, install, host update, or GitHub
-write with content, to a worker with t3_project_lead.py dispatch. This
-overrides your host's guidance to do small work yourself. This step in the
-owner's thread, init, and takeover record this session as the lead: a hook
-then blocks your other shell commands, file reads, and file edits. A blocked
-worker runs unmark.
-Run this step after each wake or user message. Run show for the full view.
-Read the last message of each worker of a running or pr-open task:
-t3_thread_list with includeSubagents, then t3_thread_read with maxCharsPerItem
-8000. Never state a worker's status from memory.
-Next: t3_project_lead.py plan for new work; answer, verify, or flag for
-waiting, finished, or failed workers; else report.
-""",
-    "discover": """
-Until the discovery report, do not list issues yourself. Read no issue or PR
-text. When the user named the work, record it with outcome <text> and
-criteria <text>, and start no discovery task.
-Otherwise add the discovery task: task add discover 'Discover open work'.
-Start its worker as t3_project_lead.py dispatch says, with the read-only
-brief, no outcome, and the discovery brief below, copied exactly. In the last
-line of its brief, replace "with evidence and links" with "in the form above".
-When it reports, run task verified discover --decisions 0 --no-pr. Copy its
-lines into your report as they are, without a line that names work of another
-project, and end your turn. The list is not a
-waiting item: add no wait item or GTD capture for it. Do not ask the user to
-choose, with a question tool or in text. When the user names the work, run
-outcome <text> and criteria <text>. When discover is verified and the user
-named no work, start no second discovery.
-Next: t3_project_lead.py plan after the user names the work; else report.
-""",
-    "plan": """
-Use this step when the lead state has an outcome; without one, run
-t3_project_lead.py discover first.
-Break the outcome the user named into worker tasks with success criteria
-that a check can pass or fail. A task is one brief for one worker; it can cover
-several issues. Give a task that needs another task's result, or edits the
-same files, --after that task. Start each planned task as soon as each task
-that it waits for is verified, also while other workers run; do not wait for
-the rest of its batch. A batch (--batch) only decides when its workers are
-settled and closed out. Without --batch, a work task joins a new batch once a
-PR of the highest batch merged.
-A triage that needs issue text is a read-only task: its worker recommends
-labels; another worker sets them.
-Decide reversible points yourself. Record the plan with these commands. Text
-is at most 200 characters; quote it with single quotes.
-init <slug>, once, on the first start; add --also only after the user
-confirms a second lead state; outcome <text>, after the user names the work;
-criteria <text>; task add <name> <title> [--batch N] [--after NAME]
-[--kind work|check|closeout] [--of NAME] [--issue N] [--scientific] [--talk];
-decision add <text>; decision drop <id>; decision start <N>, once, when the
-user gives the first decision number. Give a decision without a label such as
-D7: the script prints its ID; cite that ID. Record a user rule with rule add
-<text> --when start|task-start|task-merged: each start, task start, or task
-merged then shows it; rule drop <id>. A task name has
-lowercase letters, digits, and hyphens. Give each issue that the user names
-with --issue N: task add shows its title and state with gh, and refuses an
-issue that gh does not show.
-Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
-scientific detail, and you keep only links.
-Mark with --talk each task whose worker the user talks with after its report,
-such as an explainer: task verified then keeps its worker pinned until the user
-ends the talk.
-Next: t3_project_lead.py dispatch.
-""",
-    "dispatch": """
-Start each planned task as soon as each task that it waits for is verified,
-also while other workers run; do not wait for the rest of its batch. A due
-line names each task that is ready to start.
-Start no second worker for work that already runs: check t3_thread_list with
-includeSubagents, and pull_request_list.
-Start each worker with delegate_task, isolation "worktree", and no role. Choose
-its provider instance as the tiers lines below say. When the user names a
-provider instance for a task, such as "codex-1", start its worker on that
-instance: give the providerInstanceId of the instance with that name in
-orchestrator_capabilities as the delegate_task target, with the model and
-options of its tier line when a tier lists it. Read the name as a login inside
-the task only when the user says so. Start every task this way,
-research and review tasks included. Never use your host's native subagent tool.
-Write the brief as t3_project_lead.py brief says, with its quoted lines copied
-exactly. Then add the task, its success criteria, the outcome the user named,
-and your decisions. For a scientific task, give the issue link, not the content.
-In the last line of its brief, replace "with evidence and links" with "in one
-line, with links. Keep scientific detail in this thread and the PR".
-For a task after a merged PR, name the PR, and tell the worker to start from
-the default branch that contains it. Name each earlier pin record of the
-task's issue. When a task does the work of an earlier task again, such as a
-cancelled one, name the thread link of the earlier worker in the brief, and
-copy each check that the earlier worker planned and you accepted.
-Add: "You may start your own subagents. Keep your report short, and leave the
-detail in this thread."
-Then run task start <name> <worker link> --worktree <path> [--branch NAME].
-Take the link and the path from the delegate_task result, or from link and
-worktreePath of t3_thread_read. --branch names the worker's branch, so that
-start finds its PRs. When a new thread does not start, run task
-start-failed <name> [<thread link>], and follow the line that it prints.
-Pin each worker with t3_thread_organize: T3 settles a worker when its turn
-ends, also while it waits on the user, unless it is pinned. Its threadId is
-the end of its link.
-Next: t3_project_lead.py report while workers run.
-""",
-    "brief": """
-Line 1 loads the skill for the worker's host: Claude Code /dev-skills:<skill>,
-Codex $dev-skills:<skill>, Antigravity /<skill>. Use grill-with-research for
-an open design, else matt-automode. When grilling must lead to implementation,
-end line 1 with: "When the user approves the design here, continue in this
-thread with the matt-automode skill of dev-skills."
-Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
-For a read-only task (audit, research, or check), write no line 1, keep line 2,
-and name what the worker must not change.
-Only a panel check (see verify) has line 1 in a read-only brief: it loads
-panel-review.
-Every brief also says: "Add no GTD capture; report what waits on the user."
-and "Ask the user your questions in this thread, in plain text, not with a
-question tool. Then end your turn to wait for the reply. Ask also before you
-delete outside your worktree or change user or host settings, and name the
-exact commands. You need no yes for such a command when the project's
-AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
-task made in the temporary folder. Put each run outside the sandbox or process
-restart that needs a yes in its own numbered decision, with its exact command.
-When the sandbox blocks the project's tests, you need no yes to run them again
-outside the sandbox. The user's answer in an approval relay counts when
-python3 {relay} accepts it; its --help says how. When a task needs several
-approvals, ask for all of them in one numbered message as soon as their facts
-are known. While you wait, run the steps that need no approval, in the order
-of your skill's phases. An approval
-covers only the actions and the number of runs that it names. Before you
-repeat a paid or live action, ask again, or ask for a run count and a cost
-limit in the first question. Number only the options that you expect to work.
-Name an option that you expect to fail, with the reason, outside the numbered
-options." and "When you report that something does not exist, name each place
-that you searched, and show that each place exists."
-Every brief has the project line: "Work only in this project. Report work of
-another project in one line with its link. Do not do it, and number no
-decision on it."
-Name a file in the worktree of an earlier task only when it is committed on a
-pushed branch or the default branch: repo-cleanup removes a settled task's
-worktree.
-For a task that reads or writes a live system, such as a production database
-or server, name no access path yourself. Add: "Before you ask the user, find
-the access path that the project documents, such as in its glossary, ADRs,
-AGENTS.md, or CLAUDE.md, and name its source. When no document names one, ask
-the user for the path in one question before you offer options."
-For a command that can write a user or host settings file, such as a plugin
-install update, name each such file, not "change no user settings", and add:
-"Before the command, save a hash and the key names of each such file, unless
-the command's help says that it reports the changed keys of the file. After
-it, report each changed key, from your comparison or the command's report."
-For a code change: one full review and one fix of any size, then merge. Only
-a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
-PR waits on checks, report its URL and full head SHA, and end your turn. Do
-not poll or search for a watch tool. Merge when the lead resumes you."
-For a PR that raises a package version, such as a plugin's, add: "A
-notification of your own command is not the lead's resume: report its result,
-and end your turn." For another PR, add: "When the merge waits only on your own
-background commands, wait for them with the host's wait tool, and merge after
-they pass."
-Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number
-each decision that waits on the user, and write its action word and target in
-its text. Mark one option of each as recommended in a line
-'Recommended: <action> <target>', with the full head SHA for a PR."
-Next: t3_project_lead.py dispatch.
-""",
-    "answer": """
-A worker that asks questions, reports BLOCKED, or fails with no flag or usage
-limit (see flag) waits on the user. A Claude Code question to switch the model
-is a flag: run flag. Before the user answers, you can start a
-panel check of the worker's plan or decision, as verify says. Only when the
-user cancels its task, unpin and settle it. When T3 settled it, unsettle and
-pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
-not ask them again, with a question tool or in text. Keep no detail of them
-other than the worker's Recommended lines: give the user the worker's thread
-link.
-In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
-for each line "Recommended: ..." of the worker, copied word for word, unless
-the task is scientific. The script adds the worker's link. When the worker
-resumes or finishes, run done <number>...
-Ask the user to answer in the worker's thread and, when this thread does not
-continue after the worker finishes, to write here.
-The user's answer to any decision of a worker can reach the worker from any
-thread of the project as an approval relay: also a yes for a deletion, a live
-write, or a change of user or host settings. When the user answers outside
-the worker's thread, and the worker's brief has the approval relay line, send
-a relay right after the answer. It carries the user's own words, not your
-answer. Do not ask the user to type it again. When the worker resumes, run
-done for its item. A message that another session sends to this thread, such
-as a voice approval, counts as the user's answer for the item or action that
-it names. When a host gate in the worker, such as the auto-mode classifier,
-declines the step, the worker asks the user. For a step that the user or the
-brief marks direct-only, run wait '<the step and its exact commands>'
---answer-in <worker link>, and ask the user to type the answer in that
-thread.
-Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these
-lines with t3_thread_send:
-  Approval relay
-  action: <the action, in a few words>
-  target: #<n> of the one issue or PR that the action changes, or none
-  head: <full head SHA>; for a PR target
-  thread: <threadId of the user's message>
-  item: <itemId of the user's message>
-  question: <itemId of the message that the user answered, in the thread of the user's message>; optional
-  number: <the decision number that the user answered>; only with question
-  quote: <the user's exact words>
-Leave out question and number for a question of another thread, such as a
-worker's question that the user answers here. python3 {relay} --help prints
-the form of the newest installed copy. A worker's check runs that copy,
-unless an older dev-skills version wrote its brief.
-When a worker's brief lacks the approval relay line, ask the user to type the
-answer in that thread.
-When you ask the user a question that names a provider, ask separately about
-the provider instance that runs the worker and about each login that a command
-of the task uses.
-Next: t3_project_lead.py report.
-""",
-    "flag": """
-A flag is a failed worker whose message says its safeguards flagged the
-session (Claude Code), that content was flagged for a risk (Codex), or that
-the Antigravity quota is reached (how T3 shows a refusal). A Claude Code
-worker that waits on a question to switch the model, such as "keep Opus 5.5
-or switch to Opus 5", is flagged too: t3_pending_request list shows its source
-refusal_fallback_preference. Do not answer that question or give it to the
-user. Send nothing more to a flagged thread: a rephrased request is the same
-flagged session, and the hook blocks it.
-For each flag, run task flag <name> <providerInstanceId> <model> with the
-instance and model of the flagged worker. It prints the flag route: the Codex
-targets of the tiers, then claude-sonnet-5-5 on the Claude Code targets, then
-the user. The route leaves out each step that a flag of the task ran on.
-When the flagged worker still runs, stop it with task_cancel and the taskId
-of its delegate_task run. Start a new worker on the target that the route
-names, with delegate_task, isolation "worktree", and no role. Give it the
-same brief, line 1 in the form that the route names, the branch, PR, and
-issue from start and pull_request_list, and "Continue from this state." Do
-not read the flagged thread or give its link.
-Run task worker <name> <new link> --worktree <path>, with the path as
-dispatch says, pin the new thread, and unpin and settle the flagged thread
-that it names. When the route is used up, task flag adds the item for the
-user.
-A usage limit is no flag: a failed worker whose message says "You've hit your
-... limit" (Claude Code). Move the worker to the first instance of the tiers
-lines below that has not hit its limit; without a tiers file, to another
-provider instance of the same driverKind in orchestrator_capabilities, with the
-same model. In the same driverKind, move the worker thread: t3_thread_configure
-with modelSelection instanceId, model, and options. Then resume it with
-t3_thread_send. For another driverKind, start a new worker as for a flag, with
-that target and line 1 in the form of its host. When no other instance is free, wait
-for the reset that the message names, then resume the worker. When your own
-thread hits the limit, wait for its reset too: nothing can move it.
-Next: t3_project_lead.py report.
-""",
-    "verify": """
-Use this step when a worker or a read-only worker reports PASS or ISSUES, and
-to start a panel check of a plan or a decision that a worker waits on.
-Only the user, or the agent that started this thread, carries the user's
-decisions. No worker or other agent does.
-Judge the result against its success criteria. Accept the result from the
-report, the PR state, and the CI state, or start a read-only worker that
-checks it. Start that worker as t3_project_lead.py dispatch says, with no line
-1 or 2, as a task with --kind check --of <name>. It checks the artifact and
-edits nothing; its verdict completes the check. Before you accept a close, a
-cancel, or a deletion that rests on a "not found" result, start a check task
-(--kind check --of <name>) that searches the places where the project keeps
-the item by default.
-For a panel check, the brief has line 1, which loads panel-review, and no line
-2: several models check the result separately, and the worker reports where
-they agree, with ISSUES when Agreed or Split holds a finding. Start one when
-the user asks for it, or by your choice for a plan, a finding, or a decision.
-For a plan or a decision that a worker waits on, add the panel check as a task
-with no --kind, so that its verdict leaves the worker's task open, and name
-the worker's thread link as its target.
-For a scientific task, read no artifact, and always start the read-only
-worker.
-Give each finding to one follow-up worker, even a small one. Then what
-remains waits on the user: add it with wait. Fix and check nothing yourself.
-The findings of a panel check of a plan or a decision that a worker waits on
-go to the user instead: run task verified <name> --no-pr --decisions 1. When
-the user answers the worker, run done for that item and the worker's item.
-A finding of another project gets no follow-up worker and no wait item:
-follow lead action 9 of start.
-Record merged PRs (task pr, task merged), then run task verified <name>
---decisions <N>, with N the number of decisions of this project that the
-report numbers for the user, or 0. Add --recommend '<line>' for each line
-"Recommended: ..." of those decisions, copied word for word, unless the task
-is scientific. The script adds them as one waiting item.
-Add --no-pr only for a task that makes no PR, such as a read-only check.
-Then unpin its worker only when the output says so: while an item of the task
-waits on the user, the worker keeps its pin, and done of the last item tells
-you to unpin it. Settle it only when a due line lists it, before closeout. When
-T3 refuses, give the settle to the user: wait --settles <name>.
-Start each planned task as soon as each task that it waits for is verified,
-also while other workers run; do not wait for the rest of its batch. The task
-verified output names each such task and its step.
-Next: t3_project_lead.py dispatch or closeout, as task verified or a due line
-names. Otherwise report.
-""",
-    "closeout": """
-First unpin and settle each worker that a due line lists with
-t3_thread_organize, and run task settled <name>...; never reuse one. When T3
-refuses a settle, give it to the user with wait --settles <name>. A settled
-thread stays readable, and its session logs stay on disk.
-Then add one close-out task for the batch with task add <name> <title> --batch
-N --kind closeout, unless a due line names a planned one. The script refuses it
-until each task of the batch is verified or cancelled, and while a settle of
-the batch is due. Start its worker as t3_project_lead.py dispatch says.
-From t3_project_lead.py brief, use only line 1 for matt-automode and the
-project line. Write: "Add no GTD capture; report what waits on the user." and
-the close-out rule below, copied exactly. Then write:
-"Run only the Navigation retrospective of matt-automode, once, in place of the
-leader of these runs:", with this thread's link and the worker links, worktree
-paths, and merged PRs below. Then write: "Its rules print with: python3
-{automode} rules retro." and "Pass each worktree path to
-retro_sessions.py with --worktree." and the cleanup line below, copied
-exactly, and "List the lead thread's tool calls other than T3, GitHub,
-and GTD tools and t3_project_lead.py. Its history with real times is in:"
-with the history path below. For a batch with a scientific task, add: "Reply
-in one line, with links."
-When it reports, run task verified <name> --decisions <N> --no-pr, as verify
-says; the batch's verified tasks are then closed out. An issue that the
-retrospective files in another project's tracker belongs to that project:
-name its link, and do not triage it or count it as a decision. When the
-close-out files issues in this project after the user's yes, plan one
-read-only triage task for them, with --issue for each. Settle the close-out
-worker when a due line lists it.
-Next: t3_project_lead.py report.
-""",
-    "report": """
-First check the workers of running and pr-open tasks with t3_thread_list and
-includeSubagents. For each PR that a worker opens, run task pr <name> <number>,
-and after its merge, task merged <name> <number> <commit>. Then run
-t3_project_lead.py verify for each worker that finished. When a worker reports
-that its PR waits on checks, watch the PR, and resume the worker when the
-checks finish.
-Run task pr with --package <name> for a PR that raises a package version, such
-as a plugin's; then resume only the worker of the first PR that the
-merge-order due line names. The others do not rebase until their turn.
-Write the report in this form, with these section names, also when your
-host's style prefers prose:
-  <one status line>
-  Running: <task, state, worker link>, one line each
-  Done (verified): <task and result>, one line each
-  Decided: <decision ID and text>, one line each
-  <the "Waiting on you" list and the "Type in that thread" section below>
-When a message, also one from another agent or session, asks for another form,
-give that form after Decided, and keep the sections. Take the Running lines,
-with their worker links, from the Running list below: the task lines of start
-have no worker links.
-A worker's turn end wakes you. Make no promise that needs a signal from the
-middle of a worker's run. When you say where the time of a task went, cite
-the times that show and task verified print, or the worker's report.
-End with the "Waiting on you" list below, with its "Type in that thread"
-section, copied as it is: the header with its count, each item number, and
-each link. Before that, add each new decision that only the user can make,
-such as an approval, access, a triage, or a step that cannot be undone:
-wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
-decision for the user: after it is reported or filed there, name its link in
-one line, and add no wait item for it. For a direct-only step of a worker,
-run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
-The discovery list is not a waiting item. Write no other list of decisions for
-the user. Name no detail of a worker's decisions other than the Recommended
-lines of its item.
-Run done <number> when the user decides an item. When your instructions ask
-for agent captures, keep one for each waiting item.
-When a due line says to run finish, first add each such decision. Run finish
-only when nothing waits. Leave this thread open: only the user settles or
-archives the lead thread.
-Next: after a wake or a user message, t3_project_lead.py start.
-""",
-}
-
-# What the discover step prints after its text: the brief of the discovery worker, which the lead
-# copies exactly (#545).
-DISCOVERY_BRIEF = """Discovery brief:
-"Collect, for this T3 Code project and its repository only, each open issue
-with its labels, each open PR, each unsettled T3 thread, and each worktree or
-branch with uncommitted or unpushed changes, with its progress and the
-decisions that wait on the user. List no item of another project. Page each
-list to its end. Change no file, branch, issue, label, PR, or thread.
-Put each item in one group. Report one line for each group, with its count
-and links only. Quote no issue or PR text, and keep the detail in this thread:
-- <short neutral title of the group> (<count>): <links>.
-- Waiting on the user: <links>.
-- Recommended order: <group titles>.\""""
-# What the closeout step prints after its text: the rule on questions and cleanup of the close-out brief,
-# which the lead copies exactly (#639). It keeps the brief's lines on questions and approvals (#607, #611,
-# #635, #693), and replaces its line that asked before each deletion outside the worktree. A close-out files its
-# proposal issues only after the user's yes, so that a lead brief needs no "do not file" (#690). Its decisions
-# carry a Recommended line, as those of a worker report do, so that an approval relay can cite the decision (#693).
-# The auto-mode classifier refused a comment with evidence on an existing issue, which the rule did not name. So
-# the rule names it next to the proposal issues, and its approvals sentence asks for both in one message (#733).
-# The close-out acts only on the plan's REMOVE lines (#819): the plan keeps the worktrees of the batch's verified
-# tasks, and the old rule let the worker remove them by hand. It skips the REMOVE lines that the cleanup line keeps
-# for an unsettled T3 thread (#820). It puts each run outside the sandbox or process restart that needs a yes in its
-# own decision, as the worker brief does (#789, #828): a yes to a message without the exact command did not satisfy
-# the auto-mode classifier.
-CLOSEOUT_RULE = """Close-out rule:
-"Ask the user your questions in this thread, in plain text, not with a
-question tool. Then end your turn to wait for the reply. In repo-cleanup,
-act on the plan's REMOVE lines without asking, other than those that the
-cleanup line keeps. Remove nothing that the plan keeps, and report each KEEP
-line. Ask also before you change user or host
-settings, and name the exact commands. Put each run outside the sandbox or
-process restart that needs a yes in its own numbered decision, with its exact
-command. The user's answer in an approval
-relay counts when python3 {relay} accepts it; its --help says how. File each
-proposal issue, and add evidence to an existing issue as a comment, only after
-the user's yes. Give each decision that waits on the user its action word and
-target in its text, and a
-line 'Recommended: <action> <target>', with the full head SHA for a PR. When a
-task needs several approvals, ask for all of them in one numbered message as
-soon as their facts are known. While you wait, run the steps that need no
-approval.\""""
+# The step text is in this file of the plugin, one part for each step name and each name of BRIEF_PARTS. Only
+# print_step reads it, so that the hook can import this script when the file is missing.
+STEPS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references",
+                          "t3-project-lead-steps.md")
+STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
+# The part that a step prints after its own part: the brief of the discovery worker and the rule of the close-out
+# brief, which the lead copies exactly.
+BRIEF_PARTS = {"discover": "DISCOVERY_BRIEF", "closeout": "CLOSEOUT_RULE"}
 # What the closeout step prints last: the cleanup line of the close-out brief, which the lead copies exactly
 # (#820). The cleanup plan sees only top-level T3 threads through the t3 CLI, so the close-out worker keeps each
 # worktree of an unsettled T3 thread, also of a delegate_task thread that no lead state records, and asks
@@ -3062,7 +2635,18 @@ def take_hook_stamp(folder: str) -> bool:
     return True
 
 
+def read_steps() -> dict[str, str]:
+    """Return the text of each part of the step file by its name, with the paths for the marks filled in."""
+    names = STEPS + tuple(BRIEF_PARTS.values())
+    try:
+        parts = mdparts.read_parts(STEPS_FILE, {name: name for name in names}, "the lead steps")
+    except ValueError as error:
+        raise Refused(str(error)) from None
+    return {name: with_relay_path(text) for name, text in parts.items()}
+
+
 def print_step(name: str, steps: bool = False) -> None:
+    texts = read_steps()
     print(f'Steps: "{__file__}"')
     if name == "start":
         print(REPORT_FORM)
@@ -3076,13 +2660,10 @@ def print_step(name: str, steps: bool = False) -> None:
             # The step text comes first, as before; start, report, and closeout then fail.
             refused = error
     full = name != "start" or steps or refused is not None or steps_due(state)
-    print(with_relay_path(STEPS[name].strip()) if full else STEPS_SHOWN)
-    if name == "discover":
+    print(texts[name] if full else STEPS_SHOWN)
+    if name in BRIEF_PARTS:
         print()
-        print(DISCOVERY_BRIEF)
-    if name == "closeout":
-        print()
-        print(with_relay_path(CLOSEOUT_RULE))
+        print(texts[BRIEF_PARTS[name]])
     if name in ("dispatch", "flag"):
         # dispatch adds the failed start line (#602); a lead state that it cannot read is for start. Both add
         # the user's provider tiers (#682).

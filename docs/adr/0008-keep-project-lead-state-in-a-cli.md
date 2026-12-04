@@ -1511,3 +1511,21 @@ bytes without the two lines that hold machine paths. It prints 5,724 bytes,
 and the script before this change printed 9,099 bytes for that state. On a
 copy of a live lead state with 6 running or pr-open tasks and 4 waiting items,
 `start` went from 5,186 to 3,271 bytes.
+
+## The step text in a reference file
+
+The step text is fixed text in a reference file of the plugin,
+`dev-skills/references/t3-project-lead-steps.md`, not in the script. The file
+has one level 2 part for each step, and one part each for the discovery brief
+and the close-out rule, in the form of the phase rules of matt-automode.
+`t3_project_lead.py` keeps the step names, and only a step command reads the
+file, through the reader in `dev_skills_lib` that `matt_automode.py` also
+uses. When the file is missing or not valid, each step command exits 1 with
+one error line that names the file. The state commands and the hook, which
+imports the script, do not read the file, so they still work.
+
+The reason: the step text was about 490 of the script's lines. An agent that
+changed the logic of the script read all of that text, and a change of the
+text changed the largest script. Text in its own file keeps the script to its
+state and its commands, and one reader gives both step scripts the same file
+rules.
