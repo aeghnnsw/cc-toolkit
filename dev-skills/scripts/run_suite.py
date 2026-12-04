@@ -98,7 +98,9 @@ check, and the tests that need ps fail or skip.
 Read-only Git common folder. A sandbox can make the Git common folder
 read-only (#874). When the script cannot open the suite lock file, it prints
 one line to stderr that names the lock file and the error, runs no command,
-and exits 1.
+and exits 1. When the lock file exists and opens, but the script cannot
+write the pass records, it prints one line to stderr that names the file and
+the error, records no pass, and exits with the status of the command.
 
 Exit status: the exit status of the command (127 when the command is not
 found, 126 when it cannot run, 128 + N after signal N); 0 when the script
@@ -294,7 +296,6 @@ def take_lock(path: Path, command: list[str], common: Path,
         try:
             handle = open(path, "a+")
         except OSError as error:
-            # A sandbox can make the Git common folder read-only (#874).
             print(f"run_suite: cannot open the suite lock file {path}: {error.strerror}. The suite lock "
                   f"needs a write in the Git common folder, so no test ran. {OUTSIDE_SANDBOX}",
                   file=sys.stderr, flush=True)
@@ -493,8 +494,13 @@ def main() -> None:
     status, failures, totals, denied = run(command)
     if status == 0:
         if tree and clean_tree() == tree:
-            record_pass(common, {**key, "time": now(), "commit": commit})
-            print(f"\nrun_suite: recorded the pass for tree {tree[:12]}.")
+            try:
+                record_pass(common, {**key, "time": now(), "commit": commit})
+            except OSError as error:
+                print(f"run_suite: did not record the pass: cannot write {error.filename or common}: "
+                      f"{error.strerror or error}", file=sys.stderr, flush=True)
+            else:
+                print(f"\nrun_suite: recorded the pass for tree {tree[:12]}.")
         else:
             print("\nrun_suite: did not record the pass: the working tree was not clean, "
                   "or it changed during the run.")

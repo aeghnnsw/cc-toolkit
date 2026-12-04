@@ -34,11 +34,10 @@ T3CODE_THREAD_ID as the owner when the variable is set.
   as GitHub reports them at this call, the gates part, one Current: line,
   the steps of the current position, and one Next: line with the command to
   run, which is the last line. The value that GitHub reports wins over a
-  stored value. When
-  gh fails, the Next: line says that the script cannot decide. The gates part
-  (#754) gives the mode of each gate, the session records of the Claude Code
-  hook, a Verify: line for HEAD, the verify runs, and each merge check of
-  matt_automode_hook.py.
+  stored value. When gh fails, the Next: line says that the script cannot
+  decide. The gates part (#754) gives the mode of each gate, the session
+  records of the Claude Code hook, a Verify: line for HEAD, the verify runs,
+  and each merge check of matt_automode_hook.py.
 - The sandbox probes (#874) run at init and status: one write of a file in
   the Git common folder, which the probe then removes, and one GitHub read
   that times out after 10 s. A failure or a timeout counts as "cannot".
@@ -324,45 +323,50 @@ STEPS = {
 # command, with the values of STEPS in braces. A sandbox can block both, so each such command then needs a run
 # outside the sandbox. A test checks that each Git write and each network use of STEPS has an entry here.
 WRITES_GIT, USES_NETWORK = "writes Git", "uses the network"
-GIT, NETWORK, BOTH = (WRITES_GIT,), (USES_NETWORK,), (WRITES_GIT, USES_NETWORK)
+NEEDS_GIT, NEEDS_NETWORK, NEEDS_BOTH = (WRITES_GIT,), (USES_NETWORK,), (WRITES_GIT, USES_NETWORK)
 SANDBOX_COMMANDS = {
     "grilling": (),
     "spec": (
-        ("Phase 2", NETWORK, "gh issue create for the spec, and gh issue view to read it back"),
-        ("Phase 2", NETWORK, "{command} pass spec --issue <N>"),
+        ("Phase 2", NEEDS_NETWORK, "gh issue create for the spec, and gh issue view to read it back"),
+        ("Phase 2", NEEDS_NETWORK, "{command} pass spec --issue <N>"),
     ),
     "tickets": (
-        ("Phase 3", NETWORK, "gh issue create for each ticket"),
-        ("Phase 3", NETWORK, "gh api for each ticket: its issue id, and its sub-issue link to the spec"),
-        ("Phase 3", GIT, "lean_tests.py pin --record, which writes its record in the Git common folder"),
-        ("Phase 3", NETWORK, "{command} pass tickets"),
+        ("Phase 3", NEEDS_NETWORK, "gh issue create for each ticket"),
+        ("Phase 3", NEEDS_NETWORK, "gh api for each ticket: its issue id, and its sub-issue link to the spec"),
+        ("Phase 3", NEEDS_GIT, "lean_tests.py pin --record, which writes its record in the Git common folder"),
+        ("Phase 3", NEEDS_NETWORK, "{command} pass tickets"),
     ),
     "start": (
-        ("Phase 4", BOTH, "git fetch origin"),
-        ("Phase 4", GIT, "git reset --keep <default>, after the merged PR of an earlier ticket of this work tree"),
-        ("Phase 4", NETWORK, "{command} ticket start <N>"),
-        ("Phase 4", GIT, "git reset --hard <ref> and git apply --3way <patch>, when the worktree or commits line of "
-                         "the gate fails"),
-        ("Phase 4", NETWORK, "each {command} status"),
+        ("Phase 4", NEEDS_BOTH, "each git fetch origin"),
+        ("Phase 4", NEEDS_GIT, "each git reset --keep <default>, after the merged PR of an earlier ticket of this work "
+                               "tree"),
+        ("Phase 4", NEEDS_NETWORK, "each {command} ticket start <N>"),
+        ("Phase 4", NEEDS_GIT, "each git reset --hard <ref> and git apply --3way <patch>, when the worktree or commits "
+                               "line of the gate fails"),
+        ("Phase 4", NEEDS_NETWORK, "each {command} status"),
     ),
     "work": (
-        ("Phase 4", GIT, "each run of {run_suite} -- <suite command>, whose suite lock is in the Git common folder"),
-        ("Phase 4", GIT, "each git commit"),
-        ("Phase 6", BOTH, "git push of the branch, or git push --force-with-lease=<branch>:<merged head SHA> origin "
-                          "HEAD:<branch>"),
-        ("Phase 6", NETWORK, "gh pr create"),
-        ("Phase 6", NETWORK, "each gh pr view <PR> --json headRefOid --jq .headRefOid"),
-        ("Phase 6", NETWORK, "each gh pr review <PR> --comment --body-file <file>"),
-        ("Phase 6", NETWORK, "each {command} status"),
-        ("Phase 6", NETWORK, "each {command} ticket permit <N> --pr <PR>"),
-        ("Phase 6", NETWORK, "gh pr merge <PR> --match-head-commit <head SHA>"),
+        ("Phase 4", NEEDS_GIT, "each run of {run_suite} -- <suite command>, whose suite lock is in the Git common "
+                               "folder"),
+        ("Phase 4", NEEDS_GIT, "each git commit, also git commit --amend"),
+        ("Phase 6", NEEDS_BOTH, "each git push of the branch, or git push --force-with-lease=<branch>:<head SHA on "
+                                "origin> origin HEAD:<branch>"),
+        ("Phase 6", NEEDS_GIT, "each git rebase <default>, when the PR must take a newer default branch before its "
+                               "merge"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr create"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr view <PR> --json headRefOid --jq .headRefOid"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr review <PR> --comment --body-file <file>"),
+        ("Phase 6", NEEDS_NETWORK, "each {command} status"),
+        ("Phase 6", NEEDS_NETWORK, "each {command} ticket permit <N> --pr <PR>"),
+        ("Phase 6", NEEDS_NETWORK, "each gh pr merge <PR> --match-head-commit <head SHA>"),
     ),
     "close": (
-        ("Phase 7", BOTH, "the skill dev-skills:repo-cleanup: its Git cleanup writes Git, and its issue steps use gh"),
-        ("Phase 7", NETWORK, "gh issue close, for a ticket or the spec that the tracker did not close"),
-        ("Phase 7", NETWORK, "{open_closing} <PR>..."),
-        ("Phase 8", NETWORK, "gh pr comment with the retrospective record"),
-        ("Finish", NETWORK, "{command} finish"),
+        ("Phase 7", NEEDS_BOTH, "the skill dev-skills:repo-cleanup: its Git cleanup writes Git, and its issue steps "
+                                "use gh"),
+        ("Phase 7", NEEDS_NETWORK, "each gh issue close, for a ticket or the spec that the tracker did not close"),
+        ("Phase 7", NEEDS_NETWORK, "{open_closing} <PR>..."),
+        ("Phase 8", NEEDS_NETWORK, "gh pr comment with the retrospective record"),
+        ("Finish", NEEDS_NETWORK, "{command} finish"),
     ),
 }
 POSITIONS = tuple(SANDBOX_COMMANDS)
@@ -868,9 +872,11 @@ def git_write_problem(folder: str) -> str | None:
 def github_problem(seconds: float = PROBE_SECONDS) -> str | None:
     """Return why one GitHub read of the repository fails or takes longer than seconds, or None when it answers."""
     try:
-        phase_gate.graphql(PROBE, timeout=seconds)
+        repository = phase_gate.graphql(PROBE, timeout=seconds)
     except phase_gate.CannotDecide as error:
         return str(error)
+    if not isinstance(repository.get("nameWithOwner"), str):
+        return "gh api graphql gave an answer without the repository name"
     return None
 
 
@@ -901,25 +907,27 @@ def sandbox_positions(state: dict, facts: dict[int, dict] | None) -> tuple[str, 
 
 
 def sandbox_block(state: dict, facts: dict[int, dict] | None, blocked: dict[str, str]) -> list[str]:
-    """Return the sandbox block: what the failed probes found, then each command of the current and later positions
-    that needs what they block, with its phase. A command of two positions shows once."""
+    """Return the sandbox block, or no line when no probe failed.
+
+    The block gives what the failed probes found, then each command of the current and later positions that needs
+    what they block, with its phase. A command of two positions shows once.
+    """
     if not blocked:
         return []
-    needs = [need for need in BOTH if need in blocked]
-    reasons = {WRITES_GIT: f"this session {blocked.get(WRITES_GIT)}",
-               USES_NETWORK: f"this session cannot read GitHub ({blocked.get(USES_NETWORK)})"}
+    needs = [need for need in NEEDS_BOTH if need in blocked]
+    reasons = {WRITES_GIT: "this session {}", USES_NETWORK: "this session cannot read GitHub ({})"}
     values = {"command": COMMAND, "run_suite": script_command("run_suite.py"),
               "open_closing": script_command("open_closing_issues.py")}
     commands: dict[str, str] = {}
     for key in sandbox_positions(state, facts):
-        for phase, wants, command in SANDBOX_COMMANDS[key]:
+        for phase, entry_needs, command in SANDBOX_COMMANDS[key]:
             text = command.format(**values)
-            if text not in commands and set(wants) & set(needs):
-                commands[text] = f"- {phase}: {text} ({' and '.join(wants)})"
-    return [f"Sandbox: {', and '.join(reasons[need] for need in needs)}. Each command below {' or '.join(needs)}, "
-            "so it needs a run outside the sandbox. Ask for all of them now, in one numbered decision with the exact "
-            "command of each. \"each\" marks a command that runs more than once:"] + (list(commands.values())
-                                                                                     or ["- none"])
+            if text not in commands and set(entry_needs) & set(needs):
+                commands[text] = f"- {phase}: {text} ({' and '.join(entry_needs)})"
+    found = ", and ".join(reasons[need].format(blocked[need]) for need in needs)
+    return [f"Sandbox: {found}. Each command below {' or '.join(needs)}, so it needs a run outside the sandbox. Ask "
+            "for all of them now, in one numbered decision with the exact command of each. \"each\" marks a command "
+            "that runs more than once:"] + (list(commands.values()) or ["- none"])
 
 
 # Gates (#754). The automode hook, a Claude Code hook, records each session that runs

@@ -1004,13 +1004,12 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertEqual([name for name in os.listdir(common) if "probe" in name], [])
 
     def test_each_blocked_probe_names_the_commands_that_need_a_run_outside_the_sandbox(self):
-        common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        common = self.read_only_git()
         git_reason = f"this session cannot write the Git common folder {common} (Permission denied)"
         network_reason = "this session cannot read GitHub (gh api graphql failed: gh: network down)"
         title = ("Sandbox: {reasons}. Each command below {needs}, so it needs a run outside the sandbox. Ask for "
                  "all of them now, in one numbered decision with the exact command of each. \"each\" marks a "
                  "command that runs more than once:")
-        self.read_only_git()
         self.github({"fail": "gh: network down"})
         both = self.sandbox(self.run_script("init", "demo"))
         self.assertEqual(both[0], title.format(reasons=f"{git_reason}, and {network_reason}",
@@ -1020,7 +1019,7 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.github()
         only_git = self.sandbox(self.run_script("status"))
         self.assertEqual(only_git[0], title.format(reasons=git_reason, needs="writes Git"))
-        Path(common).chmod(0o755)
+        common.chmod(0o755)
         self.github({"fail": "gh: network down"})
         only_network = self.sandbox(self.run_script("status"))
         self.assertEqual(only_network[0], title.format(reasons=network_reason, needs="uses the network"))
@@ -1028,14 +1027,15 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertEqual(self.sandbox(self.run_script("status")), [])
 
         run_suite = f'python3 "{SCRIPTS / "run_suite.py"}" -- <suite command>'
-        writes = ("each git commit", run_suite, "git fetch origin", "git reset --keep <default>",
-                  "git reset --hard <ref>", "git apply --3way <patch>", "git push", "lean_tests.py pin --record",
-                  "dev-skills:repo-cleanup")
-        reads = (f"{COMMAND} pass spec --issue <N>", f"{COMMAND} pass tickets", f"{COMMAND} ticket start <N>",
+        # A command that runs once for each ticket, or again after a fix, starts with "each".
+        writes = ("each git commit, also git commit --amend", run_suite, "each git fetch origin",
+                  "each git reset --keep <default>", "each git reset --hard <ref>", "git apply --3way <patch>",
+                  "each git push", "each git rebase <default>", "lean_tests.py pin --record", "dev-skills:repo-cleanup")
+        reads = (f"{COMMAND} pass spec --issue <N>", f"{COMMAND} pass tickets", f"each {COMMAND} ticket start <N>",
                  f"each {COMMAND} ticket permit <N> --pr <PR>", f"each {COMMAND} status", f"{COMMAND} finish",
-                 "gh issue create", "gh api", "gh pr create", "each gh pr view", "each gh pr review",
-                 "gh pr merge <PR> --match-head-commit <head SHA>", "gh issue close", "gh pr comment",
-                 f'python3 "{SCRIPTS / "open_closing_issues.py"}" <PR>...', "git fetch origin", "git push")
+                 "gh issue create", "gh api", "each gh pr create", "each gh pr view", "each gh pr review",
+                 "each gh pr merge <PR> --match-head-commit <head SHA>", "each gh issue close", "gh pr comment",
+                 f'python3 "{SCRIPTS / "open_closing_issues.py"}" <PR>...', "each git fetch origin", "each git push")
         for lines, needed, absent, need in ((only_git, writes, ("pass spec", "gh issue create"), "writes Git"),
                                             (only_network, reads, ("each git commit", "run_suite.py"),
                                              "uses the network")):
@@ -1129,9 +1129,9 @@ class SandboxCommandTableTest(unittest.TestCase):
 
         self.assertEqual(set(module.SANDBOX_COMMANDS), set(module.STEPS))
         self.assertEqual(missing_commands(module.STEPS, module.SANDBOX_COMMANDS), [])
-        steps = {**module.STEPS, "work": module.STEPS["work"] + ("Rebase: git rebase <ref>, then gh run list.",)}
+        steps = {**module.STEPS, "work": module.STEPS["work"] + ("Run git cherry-pick <sha>, then gh run list.",)}
         self.assertEqual(missing_commands(steps, module.SANDBOX_COMMANDS),
-                         ["work: git rebase", "work: gh run list"])
+                         ["work: git cherry-pick", "work: gh run list"])
         table = {**module.SANDBOX_COMMANDS, "work": module.SANDBOX_COMMANDS["work"][1:]}
         self.assertEqual(missing_commands(module.STEPS, table), ["work: {run_suite}"])
         for key, entries in module.SANDBOX_COMMANDS.items():
@@ -1141,20 +1141,27 @@ class SandboxCommandTableTest(unittest.TestCase):
                     self.assertTrue(needs and set(needs) <= {module.WRITES_GIT, module.USES_NETWORK})
                     command.format(command="", run_suite="", open_closing="")
 
-    def test_the_github_probe_counts_a_timeout_as_cannot(self):
+    def test_the_github_probe_counts_each_read_that_fails_or_times_out_as_cannot(self):
         module = load_step_script()
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
         gh = folder / "gh"
-        gh.write_text("#!/bin/sh\nexec sleep 30\n")
-        gh.chmod(0o755)
+        answer = "#!/bin/sh\necho '{\"data\": {\"repository\": %s}}'\n"
+        cases = (("#!/bin/sh\nexec /bin/sleep 30\n", 0o755, "gh api graphql gave no answer in 0.5 s"),
+                 (answer % "{}", 0o644, "gh cannot run: Permission denied"),
+                 (answer % "{}", 0o755, "gh api graphql gave an answer without the repository name"),
+                 (answer % '{"nameWithOwner": "o/r"}', 0o755, None))
+        for script, mode, expected in cases:
+            with self.subTest(expected=expected):
+                gh.write_text(script)
+                gh.chmod(mode)
+                # Only this folder is on PATH, so no other gh runs.
+                with mock.patch.dict(os.environ, {"PATH": str(folder)}):
+                    begin = time.monotonic()
+                    problem = module.github_problem(seconds=0.5)
 
-        with mock.patch.dict(os.environ, {"PATH": f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"}):
-            begin = time.monotonic()
-            problem = module.github_problem(seconds=0.5)
-
-        self.assertLess(time.monotonic() - begin, 10)
-        self.assertEqual(problem, "gh api graphql gave no answer in 0.5 s")
+                self.assertLess(time.monotonic() - begin, 10)
+                self.assertEqual(problem, expected)
 
 
 if __name__ == "__main__":

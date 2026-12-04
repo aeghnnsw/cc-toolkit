@@ -93,6 +93,8 @@ def graphql(query: str, *fields: str, timeout: float | None = None) -> dict:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:
         raise CannotDecide("gh is not installed") from None
+    except OSError as error:
+        raise CannotDecide(f"gh cannot run: {error.strerror or error}") from None
     except subprocess.TimeoutExpired:
         raise CannotDecide(f"gh api graphql gave no answer in {timeout:g} s") from None
     try:
