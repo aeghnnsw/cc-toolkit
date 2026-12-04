@@ -552,6 +552,15 @@ A git command whose own arguments name a new or reset local branch. A command
 that copies the name of an existing remote-tracking branch is not a branch
 creation.
 
+## Safety guard language
+
+**Data pipeline**:
+A pipeline of a shell command whose commands only read and print the heredoc
+body or here string of the pipeline, and write no file. When no other command
+of the text can change the program that a command runs, the safety guard reads
+such a body as data, also when another command of the text runs a shell.
+_Avoid_: Safe pipeline, data command
+
 ## Grilling language
 
 **Question filter**:

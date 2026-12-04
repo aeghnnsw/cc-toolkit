@@ -75,6 +75,176 @@ ISSUE_479_CASES = (
 HIDDEN_CODE = "hidden code"
 HIDDEN_PROGRAM = "hidden program"
 UNREADABLE = "unreadable command"
+# Python text of #844 that a shell reads as a bare `set`.
+SET_UNION = "print(set([1]) | set([2]))"
+ISSUE_844_BODY = (
+    "import json, sys\n"
+    "sp = sys.argv[1]\n"
+    "a = json.load(open(sp + '/before.json'))\n"
+    "b = json.load(open(sp + '/after.json'))\n"
+    "ka, kb = a.keys(), b.keys()\n"
+    "for k in sorted(set(kb) | set(ka)):\n"
+    "    if a.get(k) != b.get(k):\n"
+    "        print(k, a.get(k), b.get(k))"
+)
+# Commands whose heredoc body or here string only a data pipeline reads,
+# beside a command that reads code (#844). `test_guard_harness.py` runs
+# them in bash and zsh.
+ISSUE_844_ALLOWED = (
+    # Rows 3 and 5 of the issue table, and its evidence command 1.
+    f"bash x.sh\npython3 - <<'EOF'\n{SET_UNION}\nEOF",
+    "bash x.sh\npython3 - <<'EOF'\nprint({1} | {2})\nEOF",
+    "bash $SP/snapall.sh $SP/after.json && python3 - \"$SP\" <<'EOF'\n"
+    f"{ISSUE_844_BODY}\nEOF",
+    # Each command of the pipeline only reads and prints the body.
+    f"bash x.sh && python3 - <<'EOF' 2>&1 | tail -5\n{SET_UNION}\nEOF",
+    "./run.sh\ncat <<'EOF' | grep -c x\nprint({1} | {2})\nEOF",
+    "bash x.sh\ncat <<'EOF'\nrm -rf /\nEOF",
+    "bash x.sh\nhead -n 2 <<'EOF' > /dev/null\nenv\nEOF",
+    "bash x.sh\ngrep -c x <<< 'set'",
+    # The shell expands the body, and only `cat` reads it.
+    "bash x.sh\ncat <<EOF\nHome: $HOME\nEOF",
+    # `&&` ends the pipeline, so `bash` does not read the body.
+    "cat <<'EOF' &&\nenv\nEOF\nbash",
+)
+# Commands in which bash or zsh runs a blocked command from a heredoc body
+# that a data pipeline seems to read (#844). The shell ends a body at
+# another line than a loose reading does, a quote hides an operator, or a
+# command changes the program that `cat` runs. `test_guard_harness.py`
+# runs them in bash and zsh. Each item: the command and the reason.
+ISSUE_844_SHELL_RUNS_BODY = (
+    # The guard can join a continued operator line to the next line, or
+    # end a body at a line that is the word apart from blanks.
+    ("bash <<'A' \\\n; cat <<'B'\nenv\nA\nB", ENV_REASON),
+    ("bash <<'A' \\\n&& cat <<'B'\nenv\nA\nB", ENV_REASON),
+    ("sh -s <<'A' \\\n; head <<'B'\nenv\nA\nB", ENV_REASON),
+    (f"bash <<'A' \\\n; cat <<'B'\n{HOME_RM}\nA\nB", "home directory target"),
+    ("bash <<'A' ; cat <<'B'\n A\nenv\nA\nB", ENV_REASON),
+    ("bash <<'A' ; cat <<'B'\nA\r\nenv\nA\nB", ENV_REASON),
+    ("bash <<'A' ; cat <<'B'\nA\u00a0\nenv\nA\nB", ENV_REASON),
+    ("bash <<A ; cat <<'B'\nx\\\nA\nenv\nA\nB", ENV_REASON),
+    ("bash x.sh\ncat <<'A'\n A\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("bash x.sh\ncat <<'A'\nA\r\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("bash x.sh\ncat <<'A'\nA\u00a0\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    # The tokenizer reads `$'\''` in another way than the shell does.
+    ("bash x.sh\ncat <<'EOF' - $'\\'' | bash -s '\\'\nenv\nEOF", ENV_REASON),
+    # A builtin, an expansion, or a brace expansion changes the program
+    # that `cat` runs.
+    ("bash x.sh\n: ${functions[cat]::=bash}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\n: ${functions[cat]:=bash}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    (
+        "bash x.sh\n: ${commands[cat]::=/bin/bash}\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    (
+        "bash x.sh\nread 'functions[cat]' <<< bash\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    (
+        "bash x.sh\nprintf -v 'functions[cat]' bash\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    ("bash x.sh\nset -A functions cat bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    (
+        "bash x.sh\nemulate zsh -c 'functions[cat]=bash'\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    (
+        "bash x.sh\ntrap 'functions[cat]=bash' DEBUG\ncat <<'EOF'\nenv\nEOF",
+        ENV_REASON,
+    ),
+    ("bash x.sh\nrepeat 1 functions[cat]=bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\n{hash,-p,/bin/bash,cat}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+)
+# Commands in which a shell can read a heredoc body or here string beside a
+# data pipeline, or in which the guard cannot tell (#844). The guard reads
+# each body as code. Each item: the command and the reason.
+ISSUE_844_BLOCKED = (
+    # The pipeline of the body runs a shell (issue table row 8 and 9).
+    ("bash x.sh\nsh <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\nbash -s <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("cat <<'EOF' |\nenv\nEOF\nbash", ENV_REASON),
+    ("cat <<'EOF' | grep -v x |\nenv\nEOF\nbash", ENV_REASON),
+    ("3<<'EOF' bash /dev/fd/3\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\ncat <<'EOF' |& sh\nenv\nEOF", ENV_REASON),
+    ("bash -s '' cat <<'EOF'\nenv\nEOF", ENV_REASON),
+    # The pipeline writes a file, or is not a data pipeline (issue table
+    # row 4 and evidence command 2).
+    (f"bash x.sh\ncat > f.py <<'EOF'\n{SET_UNION}\nEOF", ENV_REASON),
+    (
+        "cat > $SP/compare.py <<'EOF'\nimport json, sys\n"
+        "a = json.load(open(sys.argv[1]))\nb = json.load(open(sys.argv[2]))\n"
+        "ka, kb = set(a), set(b)\nfor k in sorted(ka | kb):\n"
+        "    print(f\"{k}: {a.get(k)} -> {b.get(k)}\")\nEOF\n"
+        "bash $SP/snapall.sh $SP/after.json\npython3 $SP/compare.py a b",
+        HIDDEN_PROGRAM,
+    ),
+    ("cat <<'EOF' >> f.sh\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("cat <<'EOF' >| f.sh\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("cat <<'EOF' &> f.sh\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("cat <<'EOF' 1<> f.sh\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("cat <<'EOF' >&f.sh\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("tee f.sh <<'EOF'\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("cp /dev/stdin f.sh <<'EOF'\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("cat <<'EOF' | cp /dev/stdin f.sh\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("sed -n 'w f.sh' <<'EOF'\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("python3 run.py <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    (
+        "python3 -c 'import sys; open(\"f.sh\", \"w\").write(sys.stdin.read())'"
+        " <<'EOF'\nenv\nEOF\nbash f.sh",
+        ENV_REASON,
+    ),
+    ("FOO=1 cat <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("/bin/cat <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("env cat <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("read -r x <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("cat \"$(pwd)\" <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("cat <(true) <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("x=\"$(cat <<'EOF'\nenv\nEOF\n)\"\nbash x.sh", ENV_REASON),
+    ("bash x.sh\ngrep -c x <<< 'env' > f.sh", ENV_REASON),
+    # A compound command can give the body to a command outside its
+    # pipeline.
+    ("{ bash; } <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("( bash ) <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("while read -r l; do eval \"$l\"; done <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("for i in 1\ndo\ncat <<'EOF'\nenv\nEOF\ndone | bash", ENV_REASON),
+    ("if true; then cat <<'EOF'\nenv\nEOF\nfi | bash", ENV_REASON),
+    ("{ cat <<'EOF'\nenv\nEOF\n} | bash", ENV_REASON),
+    ("(cat <<'EOF'\nenv\nEOF\n) | bash", ENV_REASON),
+    # The text defines or can define a function or alias, changes the
+    # program of a name, or uses `exec`.
+    ("f() { bash; }\nf <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("cat() { bash; }\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("function cat { bash; }\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("alias cat=bash\ncat <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("functions[cat]=bash\ncat <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("BASH_ALIASES[cat]=bash\ncat <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("hash -p /bin/bash cat\ncat <<'EOF'\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("source f.sh\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    (". ./f.sh\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("eval 'cat() { bash; }'\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("builtin source f.sh\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("exec <<'EOF'\nenv\nEOF\nbash", ENV_REASON),
+    ("exec > f.sh\ncat <<'EOF'\nenv\nEOF\nbash f.sh", ENV_REASON),
+    ("exec 3<<'EOF'\nenv\nEOF\nbash /dev/fd/3", ENV_REASON),
+    ("bash x.sh\nnoglob alias cat=bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\nPATH=/tmp/x\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\ncoproc bash\ncat <<'EOF' >&p\nenv\nEOF", ENV_REASON),
+    ("bash x.sh\ncoproc bash\ncat <<'EOF' >&63\nenv\nEOF", ENV_REASON),
+    # The guard cannot place the operator in a pipeline.
+    ("bash x.sh; echo '<<< env'", ENV_REASON),
+    ("bash x.sh # <<< env", ENV_REASON),
+    ("cat ${x:-<<EOF}\nenv\nEOF}\nbash x.sh", ENV_REASON),
+    ("cat $[1<<EOF]\nenv\nEOF]\nbash x.sh", ENV_REASON),
+    ("cat &<<'EOF' bash\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("cat <<'EOF' ;;\nenv\nEOF\nbash x.sh", ENV_REASON),
+    ("bash x.sh\ncat <<'EOF' \"it's\nenv\nEOF", ENV_REASON),
+    # A shell of the pipeline reads an expanded body or here string.
+    ("cat <<'EOF'\nhi\nEOF\nbash <<EOF\n$X\nEOF", HIDDEN_CODE),
+    ("bash x.sh\ncat > f.txt <<EOF\n$HOME\nEOF", HIDDEN_CODE),
+    ("bash x.sh\ncat <<EOF | sh\n$X\nEOF", HIDDEN_CODE),
+    ("bash x.sh\nsh <<< \"$X\"", HIDDEN_CODE),
+)
 # Commands that the guard cannot read in full, and that a shell can run as a
 # blocked command (#710). Each item: the command and the block reason. The
 # guard allowed each of them before #710.
@@ -1082,6 +1252,21 @@ class SafetyGuardTests(unittest.TestCase):
         for command, reason in cases:
             with self.subTest(command=command):
                 self.assert_blocked(command, reason, tool_name="Bash")
+
+    # --- #844: a body in a data pipeline beside a shell command ---
+
+    def test_reads_a_body_in_a_data_pipeline_as_data_beside_a_shell(self):
+        for command in ISSUE_844_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    def test_reads_a_body_as_code_when_a_shell_can_reach_it(self):
+        for command, reason in ISSUE_844_SHELL_RUNS_BODY + ISSUE_844_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("BLOCKED", result.stderr)
+                self.assertIn(reason, result.stderr)
 
     def test_blocks_malformed_rm_shell_text(self):
         self.assert_blocked(
