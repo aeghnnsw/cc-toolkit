@@ -776,13 +776,15 @@ class CodexCriticTest(unittest.TestCase):
         for stream in ("stdout", "stderr"):
             with self.subTest(stream=stream):
                 # The idle limit also covers the start of codex. One factor for the whole call keeps the
-                # heartbeats about twice as long as the idle limit.
+                # heartbeats about twice as long as the idle limit. The call lasts about 4.8 times the factor in
+                # seconds, so the wait step grows with the factor too, and stays below the timeout of run_runner.
+                # The kickoff returns when the call ends, so an idle host takes the same time.
                 factor = load_factor()
-                result = self.run_critic("kickoff", idle=2.5 * factor, total=60 * factor,
+                result = self.run_critic("kickoff", idle=2.5 * factor, total=60 * factor, step=20 * factor,
                                          heartbeat=[round(12 * factor), 0.4, stream], events=[THREAD_STARTED],
                                          reply="steady")
-                self.assertEqual(result, (0, f"exit=0 model={CRITIC_MODEL} status=ok"))
-                self.assertGreaterEqual(self.seconds, 4 * factor)
+                self.assertEqual(result, (0, f"exit=0 model={CRITIC_MODEL} status=ok"), f"factor={factor:.2f}")
+                self.assertGreaterEqual(self.seconds, 4 * factor, f"factor={factor:.2f}")
 
     def test_call_that_keeps_printing_past_the_total_limit_is_stopped_with_error_timeout(self):
         result = self.run_critic("kickoff", idle=60, total=2, heartbeat=[100, 0.2, "stdout"])
