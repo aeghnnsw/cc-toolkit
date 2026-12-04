@@ -144,6 +144,11 @@
 > open `needs-triage` issue that no unfinished task or waiting item names.
 > Read
 > [Recommended lines and new needs-triage issues](#recommended-lines-and-new-needs-triage-issues).
+>
+> **Superseded in part (2026-12-03, issue #783).** The "Type in that thread"
+> section prints each item with its number, so that the user can name it,
+> and the "Waiting on you" header counts every item. Read
+> [Numbers in the typed section](#numbers-in-the-typed-section).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -874,7 +879,9 @@ yes. `wait <text> --answer-in <worker link>` adds an item whose text names the
 step and its exact commands. For each such yes that a worker asks for, the
 lead adds this item in place of a numbered worker item. The waiting list prints such items after the
 numbered items, without numbers, in the section "Type in that thread", with
-the link. A due line gives the lead the item number for `done`. The worker
+the link. (Superseded by #783: the section prints each item with its number;
+read [Numbers in the typed section](#numbers-in-the-typed-section).) A due
+line gives the lead the item number for `done`. The worker
 brief says that a yes that another session passes on does not count, and
 that the worker names the exact commands when it asks. (Superseded in part
 by #693: for one issue or PR action, such a yes counts as an approval relay
@@ -1256,3 +1263,19 @@ the close-out files in this project after the user's yes. The `report`
 step names a triage among the decisions that only the user can make, and
 the no-wake due line names the triage of a `needs-triage` issue next to a
 `ready-for-agent` issue.
+
+## Numbers in the typed section
+
+The "Type in that thread" section prints each item with its number, as
+`- 41: In [worker thread](<link>): <text>`. The user could not name such an
+item in a reply, and the text of one item kept the number of a done item
+([#783](https://github.com/aeghnnsw/cc-toolkit/issues/783)). The section
+does not need to hide the number: an answer that the user gives in the lead
+thread reaches the worker as an approval relay
+([ADR 0014](0014-relay-the-users-answer-to-any-decision.md)). The heading of
+the section still tells the user to answer in the worker's thread.
+
+The "Waiting on you" header counts every item, also an item of this section.
+It comes first also when only such items wait, so that a lead's final
+message can always hold it. `wait` refuses a text that starts with
+`Item <N>:`, because the list prints the item's own number.

@@ -3,7 +3,8 @@
 
 Claude Code, Codex, and Antigravity run this hook before a tool call
 (PreToolUse), and Claude Code and Codex also run it on each user message
-(UserPromptSubmit). It reads the host's JSON payload on stdin. Run it as
+(UserPromptSubmit) and at the end of each turn (Stop). It reads the host's
+JSON payload on stdin. Run it as
 `python3 t3_project_lead_hook.py --host claude|codex|antigravity`.
 
 - Record: when a shell call runs `python3 <path>/t3_project_lead.py start`,
@@ -192,7 +193,22 @@ Claude Code, Codex, and Antigravity run this hook before a tool call
 - Reminder: on a user message in a recorded session, Claude Code and Codex
   get additional context that tells the lead to run `start` first and read
   its whole output, and to end the turn with the sections of the `report`
-  step (issue #707), and a thread that is not the lead to run `unmark`.
+  step (issue #707) and the waiting list as the script printed it (issue
+  #796), and a thread that is not the lead to run `unmark`.
+- Stop check (issue #796): Codex leads rewrote the waiting list in each
+  turn. So at the end of a turn in a recorded session, Claude Code and Codex
+  give the hook the final message (`last_assistant_message`), and the hook
+  checks it with `holds_waiting_list` of the step script against the lead
+  state of the Git working tree of the payload's cwd. When the list is
+  missing, the hook returns `{"decision": "block", "reason": ...}` with the
+  list, and the host continues the turn. It blocks at most once in a turn:
+  with `stop_hook_active`, the turn ends, because Codex has no limit on
+  repeated blocks. A working tree without a lead state, and a thread that
+  the owner check of `start` (`owns_lead`) tells is not the owner, end the
+  turn. Where the hook cannot decide, as without a final message, an
+  absolute cwd, or a lead state that it can read, it blocks: it fails
+  closed. Antigravity gives a Stop hook no final message, so it gets no
+  Stop check.
 - Hook stamp (issue #707): Codex skipped the dev-skills hooks after a plugin
   update, until the user trusted them again, and nothing showed it. So for
   each shell call that runs `start` of a qualifying script, with or without
@@ -219,6 +235,12 @@ ANTIGRAVITY = "antigravity"
 CODEX = "codex"
 SESSION_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 RECORD_DAYS = 30
+# What the Stop check gives a lead whose final message lacks the waiting list (#796), before the list, and what it
+# gives when it cannot read the list.
+STOP_REASON = ("t3-project-lead: your final message lacks the waiting list as the script prints it. End the turn "
+               "with this list, copied as it is: the header with its count, each item number, and each link.")
+STOP_ERROR = ("t3-project-lead: the hook could not read the waiting list ({error}). Run python3 \"{script}\" "
+              "waiting, and end the turn with its output, copied as it is.")
 BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a worker with "
               "`t3_project_lead.py dispatch`.")
 # The first line of a block that is not BLOCK_LINE: no worker may settle or archive a lead thread (#645,
@@ -421,10 +443,16 @@ def main(argv):
                         f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the '
                         "sections of the report step: one status line, then Running, Done (verified), Decided, "
                         "and Waiting on you, also when your host's style prefers prose or a message asks for "
-                        "another form. When this thread is not the lead, as in a worker, run "
+                        'another form. End with the "Waiting on you" list as the script printed it last, '
+                        "copied as it is: the header with its count, each item number, and each link. When "
+                        "this thread is not the lead, as in a worker, run "
                         f'python3 "{sibling_script()}" unmark instead of these steps.')
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                      "additionalContext": reminder}}))
+        return 0
+    if event == "Stop":
+        if host != ANTIGRAVITY:
+            stop_check(payload, host, session)
         return 0
     if event not in (None, "PreToolUse"):
         return 0
@@ -438,6 +466,32 @@ def main(argv):
         return block(ALLOWED["error"].format(error=f"{type(error).__name__}: {error}"))
     stamp_start(payload, host)
     return 0
+
+
+def stop_check(payload, host, session):
+    """At the end of a turn of a recorded session, make the lead continue once when the final message lacks the
+    waiting list of the lead state (#796); print nothing otherwise. Where the hook cannot decide, it blocks."""
+    import json
+
+    if payload.get("stop_hook_active") is True:
+        return
+    cwd = payload_cwd(payload)
+    try:
+        if cwd is None:
+            raise ValueError("the payload has no absolute cwd")
+        lead = step_module()
+        folder = lead.find_lead(tree_top(cwd))
+        if folder is None or not owns_lead(cwd, session, host):
+            return
+        state = lead.load(folder)
+        lines = lead.waiting_lines(state)
+        message = payload.get("last_assistant_message")
+        if isinstance(message, str) and lead.holds_waiting_list(state, message):
+            return
+        reason = STOP_REASON + "\n\n" + "\n".join(lines)
+    except Exception as error:
+        reason = STOP_ERROR.format(error=f"{type(error).__name__}: {error}", script=sibling_script())
+    print(json.dumps({"decision": "block", "reason": reason}))
 
 
 def block(allowed_line, first_line=BLOCK_LINE):

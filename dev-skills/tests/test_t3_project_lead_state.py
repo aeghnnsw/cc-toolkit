@@ -79,10 +79,11 @@ STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when yo
 # The line that start prints second in each run (#707), and the hook stamp that the PreToolUse hook writes in the
 # lead folder for a start call, with the line that the owner's start prints without it.
 REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
-               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. When a "
-               "message, also one from another agent or session, asks for another form, give that form after "
-               "Decided, and keep the sections. Read the whole output of each step: do not limit, filter, or "
-               "change it.")
+               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. End with the "
+               '"Waiting on you" list as the script printed it last, copied as it is: the header with its count, '
+               "each item number, and each link. When a message, also one from another agent or session, asks for "
+               "another form, give that form after Decided, and keep the sections. Read the whole output of each "
+               "step: do not limit, filter, or change it.")
 HOOK_STAMP = "hook-stamp"
 HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start again as one simple command. When "
               "this line comes again, no hook ran, so no hook holds this session to lead actions or reminds you "
@@ -94,6 +95,9 @@ SESSION_CHECK = ("Session check: the t3-project-lead hook has no record of this 
                  "this session to lead actions. The lead state lists the session now. Run start again as one simple "
                  "command. When this line comes again, the hook cannot record this session: unless an item waits for "
                  "it, add one with wait.")
+# What start, show, and report print in a thread that does not own the lead state (#544, #796).
+NOT_OWNER = ("This thread is not the owner: it can read the lead state but not change it. It leads nothing, and "
+             "the waiting list below is not its list. To move the lead to this thread, run takeover.")
 # The due line of a finished lead names the report rule for decisions first (#567).
 FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that only the user can make "
                "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
@@ -187,6 +191,12 @@ ROUTE_END = ("Start the next worker on the first target of step 1. When that tar
 def words(text: str) -> str:
     """Return the text on one line, so that line wrapping does not change a match."""
     return " ".join(text.split())
+
+
+def before_list(output: str) -> str:
+    """Return what a change command printed before the waiting list that it prints after a change of the waiting
+    items (#796)."""
+    return output.split("\n\nWaiting on you")[0].strip()
 
 
 def gh_issue(number: int, title: str, state: str = "OPEN", kind: str = "issues") -> dict:
@@ -460,11 +470,14 @@ class LeadStateTests(unittest.TestCase):
         self.assertIn("This thread already owns the lead state; nothing changed.", self.ok("takeover"))
         self.assertEqual((self.state_text(), self.events()), before)
         self.ok("takeover", thread=OTHER)
-        # The earlier owner reads the state, but only the owner sees the due line, which it can act on.
+        # The earlier owner reads the state, but only the owner sees the due line, which it can act on. A lead
+        # that was not the owner reported the owner's list as its own (#796), so the line says that it is not.
         view = words(self.ok("start"))
-        self.assertIn(f"Owner: {OTHER} This thread is not the owner: it can read the lead state but not "
-                      "change it. To move the lead to this thread, run takeover.", view)
+        self.assertIn(f"Owner: {OTHER} {NOT_OWNER}", view)
         self.assertNotIn(TAKEOVER_LINE, view)
+        self.assertIn(f"Owner: {OTHER} {NOT_OWNER}", words(self.ok("show")))
+        self.assertEqual(words(self.ok("report")).split(NOT_OWNER)[1].strip(), "Waiting on you: nothing.")
+        self.assertNotIn(NOT_OWNER, words(self.ok("report", thread=OTHER)))
         self.assertEqual(self.events()[-1]["command"], "takeover")
         self.assertIn(f"- {TAKEOVER_LINE}", words(self.ok("start", thread=OTHER)))
         event = self.events()[-1]
@@ -932,7 +945,9 @@ class LeadStateTests(unittest.TestCase):
                 (("--settles", "d", "--recommend", "Archive it."), "a settle item takes only a text")):
             with self.subTest(args=args):
                 self.refused("wait", *args, reason=reason)
-        output = words(self.ok("wait", "T3 refused the settle.", "--settles", "d"))
+        printed = self.ok("wait", "T3 refused the settle.", "--settles", "d")
+        self.assertIn(f"\n\nWaiting on you (1):\n- 1: [d] T3 refused the settle. [d thread]({worker})", printed)
+        output = words(before_list(printed))
         self.assertEqual(output, f"Item 1 added: [d] T3 refused the settle. [d thread]({worker}) Run done 1 when "
                                  "the user settled the thread; done records d as settled.")
         self.assertEqual(self.task("d")["state"], "verified")
@@ -1287,7 +1302,7 @@ class LeadStateTests(unittest.TestCase):
         self.refused("task", "verified", "survey", "audit", "--decisions", "2",
                      reason="a count above 0 takes one task name")
         # The decisions wait on the user, so the worker keeps its pin, and T3 does not settle it (#679).
-        self.assertEqual(self.ok("task", "verified", "survey", "--decisions", "2", "--no-pr").strip(),
+        self.assertEqual(before_list(self.ok("task", "verified", "survey", "--decisions", "2", "--no-pr")),
                          f"survey is verified. {NO_TIME} Item 1 added: [survey] 2 decisions. "
                          f"[survey thread]({WORKER.format('survey')}) Keep its worker pinned while item 1 waits on "
                          "the user: done of the last waiting item tells you to unpin it.")
@@ -1309,7 +1324,7 @@ class LeadStateTests(unittest.TestCase):
         self.assertNotIn("run t3_project_lead.py finish", view)
         self.assertIn(f"- 1: [survey] 2 decisions. [survey thread]({WORKER.format('survey')})", view)
         self.refused("finish", reason="items that wait: 1")
-        self.assertEqual(self.ok("done", "1").strip(),
+        self.assertEqual(before_list(self.ok("done", "1")),
                          "Item 1 is done. Nothing of survey waits on the user: unpin its worker "
                          f"{WORKER.format('survey')} with t3_thread_organize.")
         self.assertIn("- Unpin and settle the worker of survey", self.ok("show"))
@@ -1325,7 +1340,7 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
         # New decisions of a verified task: the lead pins its worker again, and unsettles it first.
         pin = (" Pin the worker of a again with t3_thread_organize; when it is settled, unsettle it first.")
-        self.assertTrue(self.ok("wait", "--task", "a", "--decisions", "1").strip().endswith(pin))
+        self.assertTrue(before_list(self.ok("wait", "--task", "a", "--decisions", "1")).endswith(pin))
         # The worker is pinned already while an item waits.
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "a", "--decisions", "2"))
         # An --answer-in item for the worker waits on the user too.
@@ -1336,21 +1351,21 @@ class LeadStateTests(unittest.TestCase):
         self.refused("task", "settled", "a",
                      reason="items 1, 2, 3 of a wait on the user; settle its worker after done 1 2 3")
         self.refused("wait", "--settles", "a", reason="items 1, 2, 3 of a wait on the user")
-        self.assertEqual(self.ok("done", "1", "3").strip(), "Item 1 is done. Item 3 is done.")
-        self.assertEqual(self.ok("done", "2").strip(),
+        self.assertEqual(before_list(self.ok("done", "1", "3")), "Item 1 is done. Item 3 is done.")
+        self.assertEqual(before_list(self.ok("done", "2")),
                          "Item 2 is done. Nothing of a waits on the user: unpin its worker "
                          f"{WORKER.format('a')} with t3_thread_organize.")
         self.ok("task", "settled", "a")
         # A settled task: the lead unsettles and pins its worker, and settles it again when nothing waits.
-        self.assertTrue(self.ok("wait", "--task", "a", "--decisions", "1").strip().endswith(pin))
-        self.assertEqual(self.ok("done", "4").strip(),
+        self.assertTrue(before_list(self.ok("wait", "--task", "a", "--decisions", "1")).endswith(pin))
+        self.assertEqual(before_list(self.ok("done", "4")),
                          "Item 4 is done. Nothing of a waits on the user: unpin and settle its worker "
                          f"{WORKER.format('a')} again.")
         # A done item of a running task leaves its worker pinned.
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", WORKER.format("c"))
         self.ok("wait", "--task", "c", "--decisions", "1")
-        self.assertEqual(self.ok("done", "5").strip(), "Item 5 is done.")
+        self.assertEqual(before_list(self.ok("done", "5")), "Item 5 is done.")
         # A cancel ends the wait: the lead unpinned and settled the worker at the cancel.
         self.ok("task", "add", "d", "Task d")
         self.ok("task", "start", "d", WORKER.format("d"))
@@ -1358,7 +1373,7 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "cancel", "d")
         self.ok("task", "settled", "d")
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "d", "--decisions", "1"))
-        self.assertEqual(self.ok("done", "6", "7").strip(), "Item 6 is done. Item 7 is done.")
+        self.assertEqual(before_list(self.ok("done", "6", "7")), "Item 6 is done. Item 7 is done.")
 
     def test_a_reused_worker_thread_keeps_its_pin_while_an_item_of_an_earlier_task_waits(self) -> None:
         # A pin belongs to the thread, and a later task can reuse the worker of a verified task (#602, #679).
@@ -1380,7 +1395,7 @@ class LeadStateTests(unittest.TestCase):
         # The line of a failed start offers no thread that waits on the user as an idle worker.
         self.ok("task", "start-failed", "c")
         self.assertIn("none: tell the user", words(self.ok("dispatch")))
-        self.assertEqual(self.ok("done", "1").strip(), "Item 1 is done. Nothing of a waits on the user: unpin its "
+        self.assertEqual(before_list(self.ok("done", "1")), "Item 1 is done. Nothing of a waits on the user: unpin its "
                          f"worker {thread} with t3_thread_organize.")
         self.assertIn(f"[idle worker 1]({thread})", self.ok("dispatch"))
 
@@ -1728,7 +1743,9 @@ class LeadStateTests(unittest.TestCase):
         self.ok("wait", "First?")
         self.ok("wait", "Second?")
         self.ok("wait", "Third?")
-        self.assertEqual(self.ok("done", "1", "3").strip(), "Item 1 is done. Item 3 is done.")
+        # One list follows the messages of all the arguments (#796).
+        self.assertEqual(self.ok("done", "1", "3").splitlines(), ["Item 1 is done. Item 3 is done.", "",
+                                                                  "Waiting on you (1):", "- 2: Second?"])
         self.assertEqual([item["number"] for item in json.loads(self.state_text())["items"]], [2])
         self.assertEqual(self.ok("task", "pause", "a", "b").strip(), "a is paused. b is paused.")
         self.ok("task", "resume", "a", "b")
@@ -1893,22 +1910,24 @@ class LeadStateTests(unittest.TestCase):
                             "worktree; give b to an idle worker or a new thread")
         self.assertTrue(LEAD.worktree_released(json.loads(self.state_text()), self.task("a")))
 
-    def test_an_answer_in_item_waits_in_its_own_section_without_a_number(self) -> None:
+    def test_an_answer_in_item_waits_in_its_own_section_with_its_number(self) -> None:
         # The user answered "1, yes" in the lead thread to a numbered item that asked for a yes in a worker's
-        # thread, and the worker's classifier refused each yes that the lead passed on (#611).
+        # thread, and the worker's classifier refused each yes that the lead passed on (#611). An answer given
+        # elsewhere reaches the worker as an approval relay (#727), and the user names each item by its number
+        # (#783): the section keeps the numbers, and the header counts every item.
         self.ok("init", "demo")
         self.ok("wait", "Approve the release")
         link = WORKER.format("w")
         # The item prints the worker link as a Markdown link that T3 opens (#669).
-        output = words(self.ok("wait", "Remove /wt/x: git worktree remove /wt/x", "--answer-in", link))
+        output = words(before_list(self.ok("wait", "Remove /wt/x: git worktree remove /wt/x", "--answer-in", link)))
         self.assertEqual(output, f"Item 2 added: In [worker thread]({link}): Remove /wt/x: git worktree remove "
                                  "/wt/x. Ask the user to type the answer in that thread. Run done 2 when the worker "
                                  "resumes.")
         # An answer given elsewhere reaches the worker as an approval relay (#727).
         section = "Type in that thread (1): write each answer in the linked worker thread."
         self.assertEqual(self.ok("waiting").splitlines(), [
-            "Waiting on you (1):", "- 1: Approve the release.", "", section,
-            f"- In [worker thread]({link}): Remove /wt/x: git worktree remove /wt/x."])
+            "Waiting on you (2):", "- 1: Approve the release.", "", section,
+            f"- 2: In [worker thread]({link}): Remove /wt/x: git worktree remove /wt/x."])
         self.assertIn(f"- Item 2 waits for the user's answer in [worker thread]({link}): run done 2 when that worker "
                       "resumes.", words(self.ok("start")))
         for extra in (("--task", "a"), ("--decisions", "1"), ("--link", "https://example.com"), ("--settles", "a")):
@@ -1917,11 +1936,67 @@ class LeadStateTests(unittest.TestCase):
                              reason="an --answer-in item takes only a text and --recommend")
         self.refused("wait", "--answer-in", link, reason="an --answer-in item needs a text")
         self.ok("done", "1")
-        self.assertEqual(self.ok("waiting").splitlines(), [section, f"- In [worker thread]({link}): Remove /wt/x: git "
-                                                                    "worktree remove /wt/x."])
+        # With only such items, the header still comes first.
+        self.assertEqual(self.ok("waiting").splitlines(), [
+            "Waiting on you (1):", "", section, f"- 2: In [worker thread]({link}): Remove /wt/x: git worktree remove "
+                                                "/wt/x."])
         self.refused("finish", reason="items that wait: 2")
         self.ok("done", "2")
         self.assertEqual(self.ok("waiting").strip(), "Waiting on you: nothing.")
+
+    def test_each_change_of_the_waiting_items_prints_the_list(self) -> None:
+        # Leads edited an earlier list by hand after wait or done, and got the count, the order, or an item wrong
+        # (#796). Each command that adds or removes an item prints the list after its own line.
+        self.ok("init", "demo")
+        link = WORKER.format("x")
+        self.assertEqual(self.ok("wait", "Approve the release", "--link", link).splitlines(), [
+            f"Item 1 added: Approve the release. [thread]({link})", "",
+            "Waiting on you (1):", f"- 1: Approve the release. [thread]({link})"])
+        self.ok("task", "add", "a", "Fix a")
+        self.ok("task", "start", "a", WORKER.format("a"))
+        self.assertEqual(self.ok("wait", "--task", "a").splitlines()[1:], [
+            "", "Waiting on you (2):", f"- 1: Approve the release. [thread]({link})",
+            f"- 2: [a] waits on you. [a thread]({WORKER.format('a')})"])
+        typed = self.ok("wait", "Type yes", "--answer-in", WORKER.format("a")).splitlines()
+        self.assertEqual(typed[-3:], ["", "Type in that thread (1): write each answer in the linked worker thread.",
+                                      f"- 3: In [worker thread]({WORKER.format('a')}): Type yes."])
+        self.assertEqual(self.ok("done", "1", "2", "3").splitlines(), [
+            "Item 1 is done. Item 2 is done. Item 3 is done.", "", "Waiting on you: nothing."])
+        verified = self.ok("task", "verified", "a", "--decisions", "2", "--no-pr").splitlines()
+        self.assertEqual(verified[-2:], ["Waiting on you (1):",
+                                         f"- 4: [a] 2 decisions. [a thread]({WORKER.format('a')})"])
+        # A command that changes no waiting item prints no list.
+        for args in (("decision", "add", "Squash."), ("task", "add", "b", "Fix b"), ("outcome", "Ship it.")):
+            with self.subTest(args=args):
+                self.assertNotIn("Waiting on you", self.ok(*args))
+
+    def test_an_item_without_a_task_or_a_link_gets_a_warning(self) -> None:
+        # Items of two leads had no link to the child thread, so a copied list still lacked it (#796).
+        self.ok("init", "demo")
+        warning = ("Item 1 has no thread link. When a worker's thread holds this decision, run done 1 and add it "
+                   "again with --link <thread link>.")
+        self.assertEqual(self.ok("wait", "Approve the release").splitlines()[0],
+                         f"Item 1 added: Approve the release. {warning}")
+        self.assertEqual(self.ok("waiting").splitlines(), ["Waiting on you (1):", "- 1: Approve the release."])
+        self.ok("task", "add", "a", "Fix a")
+        self.ok("task", "start", "a", WORKER.format("a"))
+        for args in (("Read the log", "--link", WORKER.format("x")), ("--task", "a"),
+                     ("Type yes", "--answer-in", WORKER.format("a"))):
+            with self.subTest(args=args):
+                self.assertNotIn("no thread link", self.ok("wait", *args))
+
+    def test_an_item_text_does_not_start_with_an_item_number(self) -> None:
+        # A lead added item 36 again as --answer-in item 41, and the text kept "Item 36:", the number of a done
+        # item (#783).
+        self.ok("init", "demo")
+        link = WORKER.format("w")
+        reason = "the item text starts with an item number; the list prints the item's own number"
+        for text in ("Item 36: approve the removal", "item 7:approve", "  ITEM 12 : approve"):
+            for extra in ((), ("--answer-in", link)):
+                with self.subTest(text=text, extra=extra):
+                    self.refused("wait", text, *extra, reason=reason)
+        self.ok("wait", "Approve item 36: the removal")
+        self.ok("wait", "Items 3: approve")
 
     def test_a_worker_link_is_the_t3_link_and_the_lists_print_it_as_a_markdown_link(self) -> None:
         # A lead recorded bare thread IDs, which T3 does not open from the lead thread (#669).
@@ -2240,7 +2315,8 @@ class LeadStateTests(unittest.TestCase):
             ROUTE_END.format(name="a")])
         self.ok("task", "worker", "a", WORKER.format(3), "--worktree", "/wt/a3")
         output = self.ok("task", "flag", "a", "claudeAgent_2", "claude-sonnet-5-5")
-        self.assertEqual(output.strip().splitlines(), [
+        self.assertEqual(output.split("\n\n")[1].splitlines()[0], "Waiting on you (1):")
+        self.assertEqual(before_list(output).splitlines(), [
             f"a: flag 3 recorded: claude-sonnet-5-5 on claudeAgent_2, worker {WORKER.format(3)}. Send nothing "
             "more to that thread.",
             "Flag route of a: used up, so a waits on the user. Item 1 added: [a] Each step of the flag route "

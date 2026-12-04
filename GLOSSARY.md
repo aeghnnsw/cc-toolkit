@@ -417,9 +417,9 @@ decision, an approval, access, or the answers to a worker's questions. It keeps
 one number, which is never reused. A worker's item points to the worker's
 thread. Of the worker's decisions, it holds only their count and the
 worker's own Recommended lines, copied word for word: never a question or a
-summary. An item that the user answers in
-a worker's thread has no number in the list that the user reads. It is
-separate from an agent capture.
+summary. An item that the user answers in a worker's thread shows its
+number in its own section of the list that the user reads. It is separate
+from an agent capture.
 _Avoid_: Open item, pending item
 
 **Approval relay**:

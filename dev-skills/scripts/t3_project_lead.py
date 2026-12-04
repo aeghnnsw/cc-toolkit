@@ -92,8 +92,8 @@ of its verified tasks (issue #639): the worker of such a task is no idle
 worker, and `task start` and `task worker` do not reuse it. The `closeout`
 step prints the close-out rule after its text. `wait <text> --answer-in
 <worker link>` adds an item that the user answers in a worker's thread (issue
-#611). The waiting list prints it in an unnumbered section, "Type in that
-thread".
+#611). The waiting list prints it in the section "Type in that thread", with
+its number (issue #783).
 
 The t3-project-lead hook records a session as the lead at `init`, at
 `takeover`, and at a `start` of the thread that owns the lead state (issue
@@ -181,6 +181,16 @@ state has an outcome, `start` asks gh for the open issues with the
 needs-triage label, and a due line names each one that no unfinished task and
 no waiting item names; a failed lookup prints one line, and `start` goes on.
 `task add --issue` and this lookup share one gh runner.
+
+Leads did not end their turns with the waiting list as the script printed it
+(issue #796). So the report form of `start`, the `report` step, the skill,
+and the hook's reminder say to copy it: the header with its count, each item
+number, and each link. Each command that adds or removes a waiting item
+prints the list after its own line. `wait` warns for an item with no task and
+no link, and refuses a text that starts with `Item <N>:` (issue #783). The
+views of a thread that does not own the lead state say that the list is not
+its list. At the end of each Claude Code and Codex turn of a lead session,
+the hook checks the final message with `holds_waiting_list`.
 """
 
 from __future__ import annotations
@@ -556,10 +566,10 @@ give that form after Decided, and keep the sections.
 A worker's turn end wakes you. Make no promise that needs a signal from the
 middle of a worker's run. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.
-End with the "Waiting on you" list and the "Type in that thread" section
-below, copied as they are. Before that, add each new decision that only the
-user can make, such as an approval, access, a triage, or a step that cannot
-be undone:
+End with the "Waiting on you" list below, with its "Type in that thread"
+section, copied as it is: the header with its count, each item number, and
+each link. Before that, add each new decision that only the user can make,
+such as an approval, access, a triage, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
 decision for the user: after it is reported or filed there, name its link in
 one line, and add no wait item for it. For a direct-only step of a worker,
@@ -618,19 +628,27 @@ RELAY_MARK = "{relay}"
 # The close-out step names matt_automode.py, next to this script, in place of this mark, so that the close-out
 # worker prints the phase rules of the retrospective without a run (#773).
 AUTOMODE_MARK = "{automode}"
+# What each view of a thread that does not own the lead state prints (#544). A lead that was not the owner reported
+# the owner's list as its own (#796).
+NOT_OWNER = ("This thread is not the owner: it can read the lead state but not change it. It leads nothing, and "
+             "the waiting list below is not its list. To move the lead to this thread, run takeover.")
+# The heading of the waiting items that the user answers in a worker's thread (#611).
+TYPED_HEADER = "Type in that thread ({count}): write each answer in the linked worker thread."
 # What a start prints in place of the fixed lead steps once this thread saw them (#603): a lead
 # session ran start 133 times, and the fixed steps were most of its tool output.
-STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when your context does not hold "
+STEPS_SHOWN =("Lead steps: shown once in this thread. Run start --steps when your context does not hold "
                "them, as after a context summary. Read the last message of each worker of a running or "
                "pr-open task before you state its status. Next: t3_project_lead.py plan, answer, verify, "
                "flag, or report.")
 # What each start prints second, after the script's path (#707): a Codex lead cut the start output, so a later
-# line did not reach it, and ended its turns without the report sections.
+# line did not reach it, and ended its turns without the report sections. Leads rewrote the waiting list, and only
+# the report step said to copy it (#796).
 REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
-               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. When a "
-               "message, also one from another agent or session, asks for another form, give that form after "
-               "Decided, and keep the sections. Read the whole output of each step: do not limit, filter, or "
-               "change it.")
+               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. End with the "
+               '"Waiting on you" list as the script printed it last, copied as it is: the header with its count, '
+               "each item number, and each link. When a message, also one from another agent or session, asks for "
+               "another form, give that form after Decided, and keep the sections. Read the whole output of each "
+               "step: do not limit, filter, or change it.")
 # The file that t3_project_lead_hook.py writes in the lead folder for each start call that it allows, and what the
 # owner's start prints without it (#707): Codex skipped the dev-skills hooks after a plugin update, until the
 # user trusted them again, and nothing showed it. The hook cannot follow a cd before the step, so the line asks
@@ -696,6 +714,17 @@ PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
 DECISION_LABEL = re.compile(r"D(\d+)(?:[\s:;,.)-]+|$)")
 # The start of a worker's Recommended line, which the lead may paste with the line (#800).
 RECOMMENDED = re.compile(r"\s*[*_]*recommended:[*_]*\s*", re.IGNORECASE)
+# An item number at the start of a waiting item's text, such as "Item 36: " (#783).
+ITEM_LABEL = re.compile(r"item\s+\d+\s*:", re.IGNORECASE)
+# What the check of a lead's final message reads past (#796): the opening fence of a code block, an HTML comment or
+# HTML element, which the user does not read as text, and the emphasis marks and bullet around a line of the list.
+CODE_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+HIDDEN_HTML = re.compile(r"<!--.*?(?:-->|\Z)|<([A-Za-z][\w-]*)\b[^>]*>.*?</\1\s*>", re.DOTALL)
+LIST_MARKS = re.compile(r"[*_`]")
+BULLET = re.compile(r"^[-+]\s+")
+# A link of an item in a line of the final message: the whole link, as the list prints it in a Markdown link or as
+# a word, and not the start of a longer link (#796).
+WHOLE_LINK = r"(?:^|[\s(]){}(?=[\s)]|$)"
 # What the next PR of a merge order runs after its rebase (#660), as matt-automode and CONTRIBUTING say.
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
@@ -1025,6 +1054,17 @@ def text(value: str, what: str) -> str:
     if len(value) > TEXT_LIMIT:
         raise Refused(f"the {what} has {len(value)} characters; the limit is {TEXT_LIMIT}")
     return value
+
+
+def item_body(value: str) -> str:
+    """Return the text of a waiting item. Refuse a text that starts with an item number, such as "Item 36:": the
+    list prints the item's own number, and a lead that added an item again kept the number of a done item
+    (#783)."""
+    body = text(value, "item text")
+    if ITEM_LABEL.match(body):
+        raise Refused("the item text starts with an item number; the list prints the item's own number. Give the "
+                      "text without it")
+    return body
 
 
 def link(value: str, what: str) -> str:
@@ -1909,7 +1949,7 @@ def change_wait_settles(state, args, time):
     open_item = settle_items(state).get(task["worker"])
     if open_item is not None:
         raise Refused(f"item {open_item['number']} already gives the settle of {name} to the user")
-    body = text(args.text, "item text") if args.text is not None else "Settle the worker thread"
+    body = item_body(args.text) if args.text is not None else "Settle the worker thread"
     item = add_item(state, time, body=body, task=task, settles=True)
     number = item["number"]
     return (f"Item {number} added: {item_text(item)} Run done {number} when the user settled the thread; "
@@ -1919,15 +1959,15 @@ def change_wait_settles(state, args, time):
 def change_wait_answer_in(state, args, time):
     """Add an item that the user answers in a worker's thread (#611).
 
-    The waiting list prints the item without its number, in its own section, so that the user does not answer it
-    by number in the lead thread; a due line gives the number to the lead. An answer that the user gives elsewhere
-    still reaches the worker as an approval relay (#727).
+    The waiting list prints the item in its own section, whose heading tells the user to answer in the worker's
+    thread, with its number, so that the user can name it (#783); a due line tells the lead when to run done. An
+    answer that the user gives elsewhere still reaches the worker as an approval relay (#727).
     """
     if args.task or args.decisions is not None or args.link or args.settles is not None:
         raise Refused("an --answer-in item takes only a text and --recommend: it points to the worker's thread")
     if args.text is None:
         raise Refused("an --answer-in item needs a text: the step and its exact commands")
-    item = add_item(state, time, body=text(args.text, "item text"), item_link=worker_link(args.answer_in),
+    item = add_item(state, time, body=item_body(args.text), item_link=worker_link(args.answer_in),
                     recommend=lead_recommendation(args, "an --answer-in item"), answer_in=True)
     number = item["number"]
     return (f"Item {number} added: {item_text(item)} Ask the user to type the answer in that thread. Run done "
@@ -1959,13 +1999,18 @@ def change_wait(state, args, time):
     pin = (f" Pin the worker of {task['name']} again with t3_thread_organize; when it is settled, unsettle it "
            "first.") if (task is not None and accepted(task) and not waiting_items(state, task)
                          and busy_task(state, task["worker"], task) is None) else ""
-    item = add_item(state, time, body=text(args.text, "item text") if args.text is not None else None,
+    item = add_item(state, time, body=item_body(args.text) if args.text is not None else None,
                     task=task, decisions=args.decisions,
                     item_link=link(args.link, "link") if args.link else None,
                     recommend=lead_recommendation(args, "an item without --task") if task is None else None,
                     recommend_lines=recommend_lines)
-    return f"Item {item['number']} added: {item_text(item)}{pin}", {"item": item["number"], "to": "open",
-                                                                   "task": item["task"]}
+    number = item["number"]
+    # An item without a link gives the user no child thread to open (#796). Some decisions have none, so the
+    # item stays.
+    unlinked = "" if item["link"] else (f" Item {number} has no thread link. When a worker's thread holds this "
+                                        f"decision, run done {number} and add it again with --link <thread link>.")
+    return f"Item {number} added: {item_text(item)}{pin}{unlinked}", {"item": number, "to": "open",
+                                                                     "task": item["task"]}
 
 
 def add_item(state: dict, time: str, body: str | None = None, task: dict | None = None,
@@ -2115,6 +2160,7 @@ def run_change(args) -> str:
         state = load(folder)
         check_owner(state)
         time = utc_now()
+        before = [item["number"] for item in state["items"]]
         results = [args.change(state, call, time) for call in calls]
         messages = [message for message, _ in results]
         if args.label == "task verified":
@@ -2122,7 +2168,11 @@ def run_change(args) -> str:
         save(folder, state)
         for _, event in results:
             append_event(folder, {"time": time, "command": args.label, **event})
-    return " ".join(messages)
+    output = " ".join(messages)
+    if [item["number"] for item in state["items"]] != before:
+        # Leads edited an earlier list by hand and got it wrong (#796): print the list that the turn ends with.
+        output += "\n\n" + "\n".join(waiting_lines(state))
+    return output
 
 
 def require_lead() -> str:
@@ -2187,21 +2237,62 @@ def waiting_lines(state: dict) -> list[str]:
     """Return the waiting list. Each item is a bullet that keeps its number as text (#534): a
     Markdown renderer renumbers a numbered list from its first number.
 
-    The items that the user answers in a worker's thread follow in a section without numbers (#611): a
-    user answered "1, yes" in the lead thread to a numbered item that asked for a yes in a worker's thread.
+    The items that the user answers in a worker's thread follow in their own section (#611), whose heading
+    says where to answer. They keep their numbers, so that the user can name each item in a reply (#783): an
+    answer given in the lead thread reaches the worker as an approval relay (#727). The header counts every
+    item and comes first also when only such items wait, so that the lead's final message can always hold it
+    (#796).
     """
+    if not state["items"]:
+        return ["Waiting on you: nothing."]
     items = [item for item in state["items"] if not item.get("answer_in")]
     typed = [item for item in state["items"] if item.get("answer_in")]
-    lines = [f"Waiting on you ({len(items)}):"]
+    lines = [f"Waiting on you ({len(state['items'])}):"]
     for item in items:
         lines += waiting_item_lines(f"- {item['number']}: ", item)
-    if not typed:
-        return lines if items else ["Waiting on you: nothing."]
-    lines = (lines + [""] if items else []) + [
-        f"Type in that thread ({len(typed)}): write each answer in the linked worker thread."]
-    for item in typed:
-        lines += waiting_item_lines("- ", item)
+    if typed:
+        lines += ["", TYPED_HEADER.format(count=len(typed))]
+        for item in typed:
+            lines += waiting_item_lines(f"- {item['number']}: ", item)
     return lines
+
+
+def holds_waiting_list(state: dict, message: str) -> bool:
+    """Return whether `message`, the final message of a lead's turn, holds the waiting list of `state` (#796),
+    which t3_project_lead_hook.py checks at the end of each turn: the header with its count, the "Type in that
+    thread" header when such an item waits, and for each item a line that starts with its number and a colon and
+    holds its link as a whole link. Markdown emphasis, a heading mark, and a bullet do not count. Only the text
+    that the user reads counts: no line of a code block, an HTML comment, or an HTML element."""
+    lines = [(BULLET.sub("", LIST_MARKS.sub("", raw).strip().lstrip("#").strip()), raw)
+             for raw in read_text_lines(message)]
+
+    def starts(prefix: str, url: str | None = None) -> bool:
+        return any(line.startswith(prefix) and (url is None or re.search(WHOLE_LINK.format(re.escape(url)), raw))
+                   for line, raw in lines)
+
+    if not state["items"]:
+        return starts("Waiting on you: nothing.")
+    typed_count = sum(1 for item in state["items"] if item.get("answer_in"))
+    return (starts(f"Waiting on you ({len(state['items'])}):")
+            and (not typed_count or starts(TYPED_HEADER.format(count=typed_count).split(":")[0] + ":"))
+            and all(starts(f"{item['number']}:", item["link"]) for item in state["items"]))
+
+
+def read_text_lines(message: str) -> list[str]:
+    """Return the lines of Markdown `message` that a reader sees as text (#796): no line of a fenced code block,
+    which a closing fence or the end of the message ends, and no HTML comment or HTML element."""
+    lines, fence = [], None
+    for line in message.splitlines():
+        opening = CODE_FENCE.match(line)
+        if fence is None and opening:
+            fence = opening.group(1)
+        elif fence is not None:
+            closing = line.strip()
+            if closing and set(closing) == {fence[0]} and len(closing) >= len(fence):
+                fence = None
+        else:
+            lines.append(line)
+    return HIDDEN_HTML.sub("", "\n".join(lines)).splitlines()
 
 
 def waiting_item_lines(bullet: str, item: dict) -> list[str]:
@@ -2435,15 +2526,24 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     return lines
 
 
+def is_owner(state: dict) -> bool:
+    """Return whether this thread owns the lead state; a state without an owner has none."""
+    return current_thread() == (state.get("owner") or None)
+
+
 def header_lines(state: dict, folder: str, time: str) -> list[str]:
     """Return the lines that each view prints before its tasks."""
-    owner = state.get("owner") or None
-    lines = [f"Lead state: {state['slug']}, {folder}", f"Owner: {owner or 'none'}"]
-    if current_thread() != owner:
-        lines.append("This thread is not the owner: it can read the lead state but not change it. To move "
-                     "the lead to this thread, run takeover.")
+    lines = [f"Lead state: {state['slug']}, {folder}", f"Owner: {state.get('owner') or 'none'}"]
+    if not is_owner(state):
+        lines.append(NOT_OWNER)
     return lines + [f"Now: {time}", f"Outcome: {state['outcome'] or '(none)'}",
                     f"Criteria: {state['criteria'] or '(none)'}"]
+
+
+def report_lines(state: dict, folder: str) -> list[str]:
+    """Return what the report step prints after its text: the waiting list, after the line of a thread that
+    does not own the lead state (#796)."""
+    return ([] if is_owner(state) else [NOT_OWNER, ""]) + waiting_lines(state)
 
 
 def end_lines(state: dict, compact: bool = False, more_due: list[str] | None = None) -> list[str]:
@@ -2660,7 +2760,7 @@ def print_step(name: str, steps: bool = False) -> None:
         if name == "start":
             print("\n".join(lookup_lines(top)))
         return
-    lines = {"start": compact_lines, "report": lambda s, f: waiting_lines(s), "closeout": closeout_lines}
+    lines = {"start": compact_lines, "report": report_lines, "closeout": closeout_lines}
     if name != "start":
         print()
     print("\n".join(lines[name](state, folder)))

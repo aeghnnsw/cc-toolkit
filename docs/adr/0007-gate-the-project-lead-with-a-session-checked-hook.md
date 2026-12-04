@@ -36,6 +36,11 @@
 > removes the record when each lead state lists the sessions of its owner
 > and none lists the session of the call. Read
 > [Codex sessions](#codex-sessions).
+>
+> **Superseded in part (2026-12-03, issue #796).** In a recorded session,
+> the hook also runs when a Claude Code or Codex turn ends (Stop). When the
+> final message lacks the waiting list, it makes the lead continue once.
+> Read [Stop check](#stop-check).
 
 A project lead must give every task except its own lead actions to a worker
 ([#520](https://github.com/aeghnnsw/cc-toolkit/issues/520)). Text alone did
@@ -406,3 +411,61 @@ Rejected alternatives:
 Consequence: until its second `start` in a new Codex session, the hook does
 not hold the owner to lead actions. The probe ran `codex exec`, not T3
 Code's app-server; both use the same hook code.
+
+## Stop check
+
+A lead must end each turn with the "Waiting on you" list as the step script
+prints it: the header with its count, each item number, and each link. The
+Codex leads examined in
+[#796](https://github.com/aeghnnsw/cc-toolkit/issues/796) rewrote 45 of 45
+lists, also when the copy rule of the `report` step was in view. Their base
+instructions say to write the final answer anew for the reader, and the
+leads followed them, not the skill text.
+
+So in a recorded session, the hook also runs on the Stop event of Claude
+Code and Codex. It reads the final message from `last_assistant_message`
+and compares it with the waiting list of the current lead state. The
+message passes when it holds the header with its count, and the number and
+the whole link of each item. Only the text that the user reads counts, so a
+line in a code block, an HTML comment, or an HTML element does not. A link
+counts only as a whole link, not as the start of a longer one. Otherwise the
+hook returns
+`{"decision": "block", "reason": ...}`, and the reason holds the exact list
+to copy. Codex adds the reason to the turn as a user message, which its base
+instructions rank above a skill.
+
+The hook blocks at most once in a turn: it lets the turn end when
+`stop_hook_active` is true. Codex has no limit on repeated blocks, and
+Claude Code stops after 8. It checks only a thread that owns the lead state,
+by the owner check of `start` (`owns_lead`), so an earlier owner after a
+takeover is not held to the list of the new owner. A working tree without a
+lead state, as after `finish`, has no list, so the turn ends. Where the
+check cannot decide, as with no final message in the payload or a lead state
+that it cannot read, it blocks once: it fails closed.
+
+Antigravity keeps the text rules only. Its Stop hook can continue a turn,
+but its input has no field with the final message, and the format of its
+transcript file is not documented.
+
+ADR 0005 rejected a shipped Stop hook for agent captures: it runs in every
+session, costs one more agent turn at each stop, and a hook cannot tell
+whether an item needs the user. Here the hook acts only in a recorded
+session, as the gate does, and exits at once in every other session. It
+costs one more turn only when the list is missing, and its check is
+mechanical.
+
+Rejected alternatives:
+
+- **More text only.** The copy rule now also stands in `REPORT_FORM`, the
+  reminder, and step 4 of the skill, and each change of an item prints the
+  list. Text did not change a Codex final message in #796.
+- **Block until the list is there.** A model that rewrites the list again
+  would loop: Codex has no limit, and each block costs a turn.
+
+Consequences:
+
+- After a plugin update, Codex runs the Stop hook only after the user trusts
+  it, as for every dev-skills hook.
+- Each turn end in each session with dev-skills starts one short process.
+- A lead whose second final message still lacks the list ends its turn
+  without it.
