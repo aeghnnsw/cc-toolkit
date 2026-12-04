@@ -49,7 +49,10 @@ load.
   settings file
   .dev-skills/automode-gates.json at that branch, in the work tree of the
   merge. It blocks a merge of a PR that changes that file in every mode: the
-  user merges such a PR. In observe mode, a failed verify check stores an
+  user merges such a PR. Then it reads the check rollup of the head commit
+  on GitHub, by its SHA, in the GitHub repository of origin (#793). In every
+  mode, it blocks the merge while a check of the head is pending or failed;
+  a head with no check passes. In observe mode, a failed verify check stores an
   observation and allows the merge; in enforce mode, it blocks the merge.
   matt_automode.verify_check decides the verify gate. The hook stores each
   merge check in the run state.
@@ -86,8 +89,9 @@ load.
     or in a redirect.
   The hook also blocks a merge when the local repository lacks the head
   commit, or the local default branch differs from origin. It blocks when it
-  cannot read the default branch, the gate settings file, the session
-  record, or the state folder, and when the hook has an error. The agent
+  cannot read the default branch, the gate settings file, the checks of the
+  head (gh fails, GitHub lacks the head, or origin is not on GitHub), the
+  session record, or the state folder, and when the hook has an error. The agent
   cannot override a block.
 
 A block exits 2 with the reason and the next step on stderr. An observation
@@ -116,6 +120,23 @@ SKILL_FILE = os.path.join(".claude", "skills", VERIFY, "SKILL.md")
 PERSONAL_SKILLS = (os.path.join("skills", VERIFY, "SKILL.md"), os.path.join("commands", VERIFY + ".md"))
 STEPS = frozenset({"init", "status", "pass", "ticket", "finish"})
 SHA = re.compile(r"[0-9a-f]{40}")
+# The checks of the head commit of a merge (#793): GitHub's rollup state decides, as on the merge box of a PR.
+CHECKS_QUERY = ("query($owner: String!, $name: String!, $head: GitObjectID!) { repository(owner: $owner, "
+                "name: $name) { object(oid: $head) { ... on Commit { statusCheckRollup { state contexts(first: 100) "
+                "{ nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context "
+                "state } } } } } } } }")
+PENDING_STATES = frozenset({"PENDING", "EXPECTED"})
+CHECK_STATES = PENDING_STATES | {"SUCCESS", "FAILURE", "ERROR"}
+PASSED_RUNS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+CHECKS_WAIT = ("wait until each check of the head finishes, then merge again. When your host gives you no PR "
+              "monitoring mechanism, or your instructions forbid you to watch or poll a PR, report the PR URL and "
+              "the full head SHA as waiting on checks, and end your turn; merge when the agent that delegated you "
+              "resumes you")
+CHECKS_FIX = ("fix the failure on the PR branch, or run a check again when it failed for a cause outside the PR; "
+             "merge the new head after each of its checks passes. When the failure stays, stop the ticket and "
+             "report it")
+CHECKS_UNREAD = ("push the head when GitHub lacks it, or fix the cause, then merge again; when the cause is outside "
+                 "the run, report it to the user")
 QUOTES = str.maketrans("", "", "'\"\\")
 GH_NAME = re.compile(r"(?<![\w.-])gh(?![\w.-])")
 GH_CALL = re.compile(r"(?<![\w.-])gh[ \t]+([^\s;&|()`]+)(?:[ \t]+([^\s;&|()`]+))?")
@@ -959,6 +980,54 @@ def origin_difference(automode, top: str, default: str) -> str | None:
     return None
 
 
+class Unchecked(Exception):
+    """The hook cannot read the checks of a head commit on GitHub."""
+
+
+def passed_check(node: dict) -> bool:
+    if node.get("__typename") == "StatusContext":
+        return node.get("state") == "SUCCESS"
+    return node.get("status") == "COMPLETED" and node.get("conclusion") in PASSED_RUNS
+
+
+def head_checks(top: str, head: str) -> tuple[str | None, list[str]]:
+    """Return the check rollup state of a head commit on GitHub, or None for a head without checks, and the names of
+    its checks that did not pass; raise Unchecked.
+
+    The query names the commit by its SHA, so it needs no PR number, and names the GitHub repository of origin.
+    """
+    import json
+    import subprocess
+
+    slug = origin_slug(top)
+    if slug is None:
+        raise Unchecked("origin is not a GitHub repository")
+    owner, name = slug.split("/")
+    command = ["gh", "api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"head={head}",
+               "-f", f"query={CHECKS_QUERY}"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, cwd=top, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Unchecked(f"gh cannot run: {error}") from None
+    if result.returncode:
+        raise Unchecked("gh api graphql failed: " + (" ".join((result.stderr or result.stdout).split())
+                                                     or f"exit {result.returncode}"))
+    try:
+        commit = json.loads(result.stdout)["data"]["repository"]["object"]
+        if commit is None:
+            raise Unchecked(f"GitHub has no commit {head} in {slug}")
+        rollup = commit["statusCheckRollup"]
+        if rollup is None:
+            return None, []
+        state, nodes = rollup["state"], rollup["contexts"]["nodes"]
+        if state not in CHECK_STATES:
+            raise Unchecked(f"GitHub gives the check state {state}, which the hook does not know")
+        names = [node.get("name") or node.get("context") or "(no name)" for node in nodes if not passed_check(node)]
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Unchecked(f"gh gave an answer without the expected fields ({type(error).__name__}: {error})") from None
+    return state, names
+
+
 def check_merges(automode, runs: list, session: str, merges) -> int:
     """Check each merge of the call, in the work tree of its folder and in its run; return the exit status."""
     import json
@@ -989,6 +1058,19 @@ def check_merges(automode, runs: list, session: str, merges) -> int:
             text = f"the PR changes the gate settings file {automode.SETTINGS_FILE}"
             store_check(automode, folder, session, pr, head, "blocked", "settings", None, text)
             return block(text, "leave this merge to the user, and report the PR as waiting for the user's merge")
+        # The checks of the head (#793) block in every mode: the gate settings file has no key for them.
+        try:
+            rollup, names = head_checks(top, head)
+        except Unchecked as error:
+            text = f"the hook cannot read the checks of the head {head}: {error}"
+            store_check(automode, folder, session, pr, head, "blocked", "checks", None, text)
+            return block(text, CHECKS_UNREAD)
+        if rollup not in (None, "SUCCESS"):
+            pending = rollup in PENDING_STATES
+            text = (f"a check of the head {head} {'is pending' if pending else 'failed'} ({rollup}): "
+                    + (", ".join(names) or "GitHub names no check"))
+            store_check(automode, folder, session, pr, head, "blocked", "checks", None, text)
+            return block(text, CHECKS_WAIT if pending else CHECKS_FIX)
         mode = modes["verify"]
         if mode == "off":
             store_check(automode, folder, session, pr, head, "passed", "verify", mode, "the verify gate is off")

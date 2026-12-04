@@ -170,7 +170,7 @@ merge: report it as waiting. On the other hosts, `status` shows
 6. **PR — `mattpocock-skills:pr`.** Open the reviewed PR with its issue
    references. Use a separate `Closes #N` for each fully resolved
    ticket; use ordinary references for partial work. Carry closure references
-   to the final integration PR for stacked work. After required checks and
+   to the final integration PR for stacked work. After all PR checks and
    reviews pass, merge under repository rules:
    1. Get the full 40-character head SHA with
       `gh pr view <PR> --json headRefOid --jq .headRefOid`.
@@ -188,7 +188,7 @@ merge: report it as waiting. On the other hosts, `status` shows
 
    When the head changes after step 1, such as after a fix, a rebase, or a
    conflict resolution, or when step 3 fails because the head changed, wait
-   for the required checks on the new head. Then do steps 1 and 2 again
+   for each check of the new head. Then do steps 1 and 2 again
    before step 3. State in the new review record what changed since the last
    reviewed head.
 
@@ -294,9 +294,11 @@ If coding started early, report the ordering failure and stop dependent work.
 Complete the missing phases and treat that code as unreviewed. Later artifacts
 do not make the earlier order compliant.
 
-Use the host's PR monitoring mechanism for pending checks. In Antigravity,
-for pending PR checks, run `gh pr checks`, and check again later until the
-required checks finish.
+Wait for each check of the PR head, also when the repository requires none:
+use the host's PR monitoring mechanism. In Antigravity, run `gh pr checks`,
+and check again later until each check finishes. A session that cannot or
+may not use such a mechanism reports the PR URL and full head SHA and ends
+its turn; the agent that delegated it owns the wait and resumes it to merge.
 Fix failures on the PR branch. Give each failure one fix of any size, and run
 no review of the fix. When the fix does not close the failure, stop the ticket
 as in phase 5.

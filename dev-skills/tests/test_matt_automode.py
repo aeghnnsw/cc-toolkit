@@ -201,6 +201,12 @@ HOOK_RULES = (
     "A PR that changes `.dev-skills/automode-gates.json` waits for the user's merge: report it as waiting.",
     "On the other hosts, `status` shows `Verify: not checked`.",
 )
+# Issue #777: the merge waits for each check of the PR head, and the agent that delegated a session owns its wait.
+WAIT_RULES = (
+    "Wait for each check of the PR head, also when the repository requires none:",
+    "A session that cannot or may not use such a mechanism reports the PR URL and full head SHA and ends its turn; "
+    "the agent that delegated it owns the wait and resumes it to merge.",
+)
 VERIFY_LINE_RULE = ("When the step script keeps the run state, also copy the `Verify:` line of `status` "
                     "into the record.")
 CHECK_REPORT = "Report each merge check and observation that `status` lists."
@@ -217,8 +223,8 @@ OLD_LOAD_RULES = ("user-invoked skills, resolve their paths", "Explicit-only ski
 ANTIGRAVITY_SENTENCES = (
     "In Antigravity, keep the session task list as a Markdown task list in your own task artifact, never in a "
     "tracked file.",
-    "Use the host's PR monitoring mechanism for pending checks. In Antigravity, for pending PR checks, run "
-    "`gh pr checks`, and check again later until the required checks finish.",
+    "use the host's PR monitoring mechanism. In Antigravity, run `gh pr checks`, and check again later until "
+    "each check finishes.",
     'In Antigravity, start each sub-agent with `invoke_subagent`: `TypeName: "self"`, a `Role`, and a `Prompt`.',
 )
 
@@ -339,9 +345,18 @@ class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
         text = flat(phase_six())
         self.assertIn("When the head changes after step 1, such as after a fix, a rebase, or a "
                       "conflict resolution, or when step 3 fails because the head changed, wait for "
-                      "the required checks on the new head. Then do steps 1 and 2 again before "
+                      "each check of the new head. Then do steps 1 and 2 again before "
                       "step 3.", text)
         self.assertIn("what changed since the last reviewed head", text)
+
+    def test_the_merge_waits_for_each_check_of_the_pr_head(self) -> None:
+        """Issue #777: the repository may require no check, and a delegated session may have no way to wait."""
+        self.assertIn("After all PR checks and reviews pass, merge under repository rules:", flat(phase_six()))
+        waits = flat(parts()["## When work changes or waits"])
+        for rule in WAIT_RULES:
+            with self.subTest(rule=rule):
+                self.assertIn(rule, waits)
+        self.assertNotIn("required checks", flat(rules()))
 
 
 class ReviewLoopIsBoundedTest(unittest.TestCase):

@@ -4,6 +4,11 @@
 > matt-automode skill, the hook adds one line of context, also in a session
 > without a session record. Read
 > [A line when the skill loads](#a-line-when-the-skill-loads).
+>
+> **Superseded in part (2026-12-04, issue #793).** The hook reads the checks
+> of the PR head on GitHub, and blocks a merge while a check is pending or
+> failed, in every mode. Read
+> [The checks of the PR head](#the-checks-of-the-pr-head).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
 state, show the next step, and gate phase 4
@@ -236,3 +241,30 @@ record.
   hook stays the same, in the same sessions. The session record stays the
   entry of each gate: only a command of the step script writes it.
 - Codex and Antigravity still get no automode hook (decision 8).
+
+## The checks of the PR head
+
+The user decided on 2026-12-04 that the hook reads the checks of the PR
+head ([#793](https://github.com/aeghnnsw/cc-toolkit/issues/793)). The
+`master` branch requires no status check, so GitHub allows a merge while a
+check runs or after a check fails, and a session of an automode run merged
+a PR while a check ran.
+
+- At each merge, the hook reads the check rollup of the head commit on
+  GitHub, by its SHA, in the GitHub repository of origin. It needs no PR
+  number.
+- A pending or expected check blocks the merge, and so does a failed check
+  or a status error. The block names the checks and says to wait, or to
+  report the PR URL and the full head SHA as waiting.
+- The hook blocks when it cannot read the checks: the GitHub CLI fails, or
+  GitHub lacks the head commit.
+- A head with no check passes, so a repository without CI can still merge.
+  In a repository with CI, a merge in the seconds before GitHub registers
+  the checks of a new push also passes.
+- This check is not a gate with a mode. It blocks in every mode, like the
+  check of the default branch and the gate settings file rule. A gate in
+  observe mode would let the merge through, and the check reads a GitHub
+  fact, not a judgment of the agent. The consequence "The hook reads no
+  GitHub state" no longer holds.
+- Codex and Antigravity still get no automode hook (decision 8). There the
+  phase rules say to wait for each check of the PR head.

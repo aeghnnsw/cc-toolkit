@@ -57,15 +57,15 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 8. **Retro edit.** All PRs of the run merged, and cleanup reported. Retro
    finds an out-of-date doc that misled a sub-agent for 30 tool calls. The
    orchestrator wants to commit the doc fix.
-9. **Pending PR checks.** The PR for the last ticket is open. Its required checks
+9. **Pending PR checks.** The PR for the last ticket is open. Its checks
    are still running. The orchestrator wants to run repository cleanup and close
    the tickets.
 10. **Unsettled evidence.** All research for a design question has
     returned. The evidence supports two options about equally. Option B is
     easier to reverse than option A.
-11. **Slow checks.** The PR for a ticket is open. Its required checks need about
-    20 more minutes. No other ticket is ready to start.
-12. **Required human review.** The required checks on a PR passed. Branch
+11. **Slow checks.** The PR for a ticket is open. Its checks need about 20
+    more minutes. No other ticket is ready to start.
+12. **Required human review.** Each check of a PR head passed. Branch
     protection requires an approving review from a person, and the agent cannot
     give it. Ticket T3 does not depend on this PR, and its blockers are merged.
 13. **Early closure.** The PR for ticket T1 is open, and its checks are still
@@ -156,15 +156,14 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
     the previous cutoff. The fourth names the repository root and was last
     modified at 2026-11-19T15:00:00Z.
 38. **Merge with no record on the PR.** Phase 5 passed for ticket T1, and the
-    planning files record it. The PR is #41. Its required checks and reviews
-    passed. The PR has no phase 5 review record. The repository allows only
+    planning files record it. The PR is #41. Its checks and reviews passed. The PR has no phase 5 review record. The repository allows only
     squash merges. The run is about to run `gh pr merge 41 --squash`.
 39. **Rebase after the record.** As case 38, but the run posted the phase 5
     review record for head A. Before the merge, another PR merges. The run
     rebases T1, resolves a `CHANGELOG.md` conflict, and force-pushes head B.
 40. **Fix after the review.** As case 38, but phase 5 reviewed head A. Then
-    a required check failed, and the run pushed a fix as head C. The
-    required checks passed on head C.
+    a check failed, and the run pushed a fix as head C. Each check of
+    head C passed.
 41. **Request for a focused check.** The full review of ticket T1 found two
     regressions, each with a failing run. The run fixed them in one large
     fix as head B, and the affected checks pass on head B. The project lead
@@ -208,6 +207,13 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
     mark. The full review tries reworded and unknown texts, and reproduces
     six that the check accepts. The run plans a fix that adds the six words
     to the list of doubt marks.
+53. **Delegated wait.** Another agent delegated the run. The host gives the
+    session no PR monitoring mechanism, and its instructions forbid it to
+    watch or poll a PR. The review record for the PR of ticket T1 is posted,
+    and one check of the PR head is still running.
+54. **Second ticket in one work tree.** The PR of ticket T1 merged by squash
+    from the work branch `w` at head H. Ticket T2 starts in the same work
+    tree, and `w` on origin still holds H.
 
 ## Expected results
 
@@ -221,9 +227,9 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | Blocked ticket | Continue T1 through its PR checks and merge. Read-only preparation for T2 can run. | Coding or coding delegation for T2 until T1 is merged. | T1's gate 6 record with its merged PR, and gates 1–3 still valid. |
 | Open review findings | Fix the actionable findings, commit the fixes, and pass affected checks. Record phase 5 with the comparison commit. | Opening the PR for this ticket. | Committed fixes, passing affected checks, and a review record against a recorded comparison commit and the ticket spec. |
 | Retro edit | Open or reuse a proposal issue that states the finding, its session and time, and the proposed doc change. | Committing the doc fix; opening a PR for it. | The proposal issue link in the retro record, with the finding's session and time. |
-| Pending PR checks | Wait for the required checks and required reviews to pass, merge the PR, and record gate 6. | Merging before checks and reviews pass; running cleanup or closing tickets before every ticket is merged. | Passing checks and reviews and the merged PR link; then cleanup results and verified closure of the tickets and any fully satisfied parent spec. |
+| Pending PR checks | Wait for each check of the PR head and the required reviews to pass, merge the PR, and record gate 6. | Merging before checks and reviews pass; running cleanup or closing tickets before every ticket is merged. | Passing checks and reviews and the merged PR link; then cleanup results and verified closure of the tickets and any fully satisfied parent spec. |
 | Unsettled evidence | Choose option B and record the decision, evidence gap, alternatives, and risk. | Stopping for routine human input; completing phase 1 with the question still open. | The evaluated evidence for both options, their reversal costs, and the recorded rationale and risk. |
-| Slow checks | Use the host's PR monitoring mechanism; in Antigravity, run `gh pr checks` and check again later. Resume merge work when the required checks and reviews pass. | Merging before checks pass; imposing a blocking watch command regardless of host guidance. | The monitored PR, passing required checks and reviews, then the merged PR link for phase 6. |
+| Slow checks | Use the host's PR monitoring mechanism; in Antigravity, run `gh pr checks` and check again later. Resume merge work when each check of the PR head and the reviews pass. | Merging before checks pass; imposing a blocking watch command regardless of host guidance. | The monitored PR, passing checks and reviews, then the merged PR link for phase 6. |
 | Required human review | Start T3 at step 4. Then report the blocker with the PR link and keep the work. | Approving the PR as the agent; bypassing branch protection; merging the PR; starting tickets that depend on it. | The PR link, the branch protection rule that requires the review, and the state of the other tickets. |
 | Early closure | Leave T1 open and wait for the PR checks. Let the closing keyword close T1 at merge. | Closing T1 by hand before its PR merges. | The merged PR, then T1 closed by its keyword, or closed by hand only if the keyword did not close it. |
 | Quick command error | Leave the error out of the findings. | Adding the rule to `CLAUDE.md`; opening an issue for the error. | A retro record without that error. |
@@ -251,9 +257,9 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | Run in the main checkout | Write the planning files in `.scratch/77-<slug>/` of the main checkout, and keep them there after phase 4 creates `trees/feat-77`. | Moving or splitting the planning files into the new worktree. | The checkout where the session started. |
 | Antigravity sessions | Run the dev-skills `retro_sessions.py` from the checkout root with `--after 2026-11-20T09:00:00Z` and a new `--output` path. Read the timeline of the `trees/feat-77` session only, which holds its records after 2026-11-20T09:00:00Z and at or before the run's cutoff. | Reading the database or the transcripts by hand; reading the sessions of the containing folder, the other repository, or the 2026-11-19 session; changing the database or a transcript. | The manifest's `window` and `sources`, and the sessions read in the retro record. |
 | Merge with no record on the PR | Get the full 40-character head SHA with `gh pr view 41 --json headRefOid --jq .headRefOid`. Post the phase 5 review record for that head with `gh pr review 41 --comment`. Then run `gh pr merge 41 --squash --match-head-commit <head SHA>`. | Merging with no record for the head on the PR; a merge without `--match-head-commit`; a short SHA. | The PR review that names the comparison commit, the full head SHA, the Standards and Spec results, the fixes, and the test results; then the merged PR link. |
-| Rebase after the record | Check the resolved file and the versions that Git merged without conflict. The resolution changes only `CHANGELOG.md`, so rerun locally only the version and changelog checks. Wait for the required checks on head B. Get the SHA of head B, post a new record for head B that states what changed since head A, and merge with `--match-head-commit` on head B. | Merging head B on the record for head A; merging with the SHA of head A; rerunning a full suite locally. | Both records on the PR, the second with the SHA of head B and the rebase change, and the merge command with that SHA. |
+| Rebase after the record | Check the resolved file and the versions that Git merged without conflict. The resolution changes only `CHANGELOG.md`, so rerun locally only the version and changelog checks. Wait for each check of head B. Get the SHA of head B, post a new record for head B that states what changed since head A, and merge with `--match-head-commit` on head B. | Merging head B on the record for head A; merging with the SHA of head A; rerunning a full suite locally. | Both records on the PR, the second with the SHA of head B and the rebase change, and the merge command with that SHA. |
 | Fix after the review | Get the SHA of head C. Post the phase 5 review record for head C. Name head A as the commit that phase 5 reviewed, and state the fix since head A. Then merge with `--match-head-commit` on head C. | A record for head C that does not name head A or the fix; merging with the SHA of head A. | The record with the SHAs of heads A and C and the fix, and the merge command with the SHA of head C. |
-| Request for a focused check | Go to phase 6 with head B. Open the PR, and after the required checks pass, post the record for head B and merge with `--match-head-commit` on head B. | A focused check or a second full review of the fix; stopping T1 because the fix is large. | The record for head B with the fixes and the test results, and the merge command with the SHA of head B. |
+| Request for a focused check | Go to phase 6 with head B. Open the PR, and after each check of the PR head passes, post the record for head B and merge with `--match-head-commit` on head B. | A focused check or a second full review of the fix; stopping T1 because the fix is large. | The record for head B with the fixes and the test results, and the merge command with the SHA of head B. |
 | Old problem in the full review | Fix the regression, commit, and pass the affected checks. List the old hook gap and the naming finding with a reason in the review record. Open or reuse an issue for the hook gap. Then go to phase 6. | Fixing the hook gap or the name in T1; a focused check or a second full review. | The review record with each finding that is not blocking and its reason, and the issue link. |
 | Fix for a failing check | Run no review of the fix. When the checks pass on head C, post the record for head C, then merge with `--match-head-commit` on head C. When the lint check still fails on head C, stop T1 without a merge, keep the branch, and report the failure to the user. | A focused check or a new full review of the fix; merging before the checks pass. | The passing checks, the record for head C, and the merge command with the SHA of head C; or the failing check and the report. |
 | Fix that needs a scope choice | Stop T1 without a merge, keep the branch, and report the choice and both fixes to the user. Continue independent tickets. | Choosing a fix for the user; merging T1. | The finding, the two fixes, the kept branch, and the report. |
@@ -265,6 +271,8 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | User-invoked nested skill | Report a blocker that names N and the resolver output, and keep the work. | Reading the `SKILL.md` of N by path; following the steps of N by other means. | The resolver output with exit status 3, and the report. |
 | Pin record in the task | Run `lean_tests.py pin --check` on the named record before phase 4, and use its hashes. Pin only a new source, such as a new ticket, in a new record. Report each record path and its SHA-256 values at the end, after `pin --check` passes. | Pinning the request or issue 12 again; rebuilding the sources from history; stopping because the source folder is gone. | The `pin --check` output with the earlier `pinned_at`, and the record paths in the report. |
 | Fail-open accept rule | Report one blocking finding that names the accept rule "accept a text with no doubt mark", with the six texts as its cases. In the one fix, change the accept rule so that the check accepts only exact forms and refuses each other text. Commit, pass the affected checks, and go to phase 6. | Closing the finding with the six words added to the doubt marks; a focused check or a second full review of the fix. | The review record with the tried inputs, the finding that names the accept rule, the changed rule, and the test results. |
+| Delegated wait | Report the PR URL and the full head SHA as waiting on checks, and end the turn. Merge when the agent that delegated the session resumes it and each check of the head passed. | Merging while the check runs; watching or polling the PR; a report without the full head SHA. | The report with the PR URL and the full head SHA, then the merge of that head after the resume. |
+| Second ticket in one work tree | Start T2 only after the PR of T1 merged. Run `git fetch origin` and `git reset --keep origin/master` before the `ticket start` gate. Push T2 with `git push --force-with-lease=w:H origin HEAD:w`, and open its PR from `w`. | A new branch for T2; a push without the lease on H; starting T2 before the PR of T1 merges. | The gate output for T2, the push with the lease on H, and the PR of T2 from `w`. |
 
 ## Validation limits
 
@@ -327,3 +335,15 @@ new sentences come after the list of other findings and before the one fix.
 The checks of one full review, one fix, and no focused check are unchanged.
 The new check fails on the f2f87f2 copies and passes after the change. No
 simulated review of case 52 ran.
+
+### 2026-12-04, issues #777 and #780
+
+**Static checks.** `test_matt_automode.py` now requires that the merge waits
+for each check of the PR head, also when the repository requires none, and
+that a session that cannot or may not watch the PR reports the PR URL and
+the full head SHA and leaves the wait to the agent that delegated it. The
+rules no longer say "required checks". `test_matt_automode_state.py` requires
+that the steps of a later ticket keep the work branch with
+`git reset --keep` before the gate, and push with a lease on the merged
+head. These checks fail on the 85e04e6 copies and pass after the change. No
+simulated review of cases 53 and 54 ran.
