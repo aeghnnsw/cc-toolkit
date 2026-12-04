@@ -204,8 +204,8 @@ HOOK_RULES = (
 # Issue #777: the merge waits for each check of the PR head, and the agent that delegated a session owns its wait.
 WAIT_RULES = (
     "Wait for each check of the PR head, also when the repository requires none:",
-    "A session that cannot or may not use such a mechanism reports the PR URL and full head SHA and ends its turn; "
-    "the agent that delegated it owns the wait and resumes it to merge.",
+    "A session that cannot or may not watch the PR reports the PR URL and full head SHA and ends its turn; the "
+    "delegating agent waits and resumes it to merge.",
 )
 VERIFY_LINE_RULE = ("When the step script keeps the run state, also copy the `Verify:` line of `status` "
                     "into the record.")
@@ -223,8 +223,7 @@ OLD_LOAD_RULES = ("user-invoked skills, resolve their paths", "Explicit-only ski
 ANTIGRAVITY_SENTENCES = (
     "In Antigravity, keep the session task list as a Markdown task list in your own task artifact, never in a "
     "tracked file.",
-    "use the host's PR monitoring mechanism. In Antigravity, run `gh pr checks`, and check again later until "
-    "each check finishes.",
+    "use the host's PR monitoring mechanism, or `gh pr checks` in Antigravity.",
     'In Antigravity, start each sub-agent with `invoke_subagent`: `TypeName: "self"`, a `Role`, and a `Prompt`.',
 )
 

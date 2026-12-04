@@ -295,10 +295,9 @@ Complete the missing phases and treat that code as unreviewed. Later artifacts
 do not make the earlier order compliant.
 
 Wait for each check of the PR head, also when the repository requires none:
-use the host's PR monitoring mechanism. In Antigravity, run `gh pr checks`,
-and check again later until each check finishes. A session that cannot or
-may not use such a mechanism reports the PR URL and full head SHA and ends
-its turn; the agent that delegated it owns the wait and resumes it to merge.
+use the host's PR monitoring mechanism, or `gh pr checks` in Antigravity. A
+session that cannot or may not watch the PR reports the PR URL and full head
+SHA and ends its turn; the delegating agent waits and resumes it to merge.
 Fix failures on the PR branch. Give each failure one fix of any size, and run
 no review of the fix. When the fix does not close the failure, stop the ticket
 as in phase 5.
