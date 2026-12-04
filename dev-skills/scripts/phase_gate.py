@@ -82,17 +82,19 @@ class CannotDecide(Exception):
     """gh or git failed, so the script cannot decide a check."""
 
 
-def graphql(query: str, *fields: str) -> dict:
+def graphql(query: str, *fields: str, timeout: float | None = None) -> dict:
     """Return the repository object of a gh GraphQL query.
 
-    A missing issue comes back as None. Any other error raises CannotDecide.
+    A missing issue comes back as None. Any other error, and no answer within timeout seconds, raises CannotDecide.
     """
     command = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
                *fields, "-f", f"query={query}"]
     try:
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:
         raise CannotDecide("gh is not installed") from None
+    except subprocess.TimeoutExpired:
+        raise CannotDecide(f"gh api graphql gave no answer in {timeout:g} s") from None
     try:
         answer = json.loads(result.stdout)
         repository, errors = answer["data"]["repository"], answer.get("errors") or []

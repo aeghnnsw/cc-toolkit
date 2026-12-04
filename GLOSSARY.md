@@ -718,3 +718,10 @@ The record of a start of the project's verify skill in a session with a
 session record: the time, the HEAD commit, and the content of each file that
 differs from HEAD. It shows that the verify skill started on that content,
 not that it passed.
+
+**Sandbox probe**:
+One of the two checks that `init` and `status` of the step script run: a
+write of a file in the Git common folder, and one GitHub read with a
+timeout. When a sandbox probe fails, the view names each command of the
+current and later phases that needs a run outside the sandbox.
+_Avoid_: Sandbox check, permission probe

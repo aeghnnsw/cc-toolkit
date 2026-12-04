@@ -95,10 +95,16 @@ or does not list process 1, the script prints one line to stderr that a
 sandbox blocks ps, runs no command, and exits 2. A missing ps passes the
 check, and the tests that need ps fail or skip.
 
+Read-only Git common folder. A sandbox can make the Git common folder
+read-only (#874). When the script cannot open the suite lock file, it prints
+one line to stderr that names the lock file and the error, runs no command,
+and exits 1.
+
 Exit status: the exit status of the command (127 when the command is not
 found, 126 when it cannot run, 128 + N after signal N); 0 when the script
-reuses a recorded pass; 2 outside a Git checkout, without a command, or when
-a sandbox blocks ps for the dev-skills suite.
+reuses a recorded pass; 1 when it cannot open the suite lock file; 2 outside
+a Git checkout, without a command, or when a sandbox blocks ps for the
+dev-skills suite.
 """
 
 from __future__ import annotations
@@ -285,7 +291,14 @@ def take_lock(path: Path, command: list[str], common: Path,
         seconds, worktree = wait_for_priority(common, top)
         marker_seconds += seconds
         marker_worktree = marker_worktree or worktree
-        handle = open(path, "a+")
+        try:
+            handle = open(path, "a+")
+        except OSError as error:
+            # A sandbox can make the Git common folder read-only (#874).
+            print(f"run_suite: cannot open the suite lock file {path}: {error.strerror}. The suite lock "
+                  f"needs a write in the Git common folder, so no test ran. {OUTSIDE_SANDBOX}",
+                  file=sys.stderr, flush=True)
+            sys.exit(1)
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
