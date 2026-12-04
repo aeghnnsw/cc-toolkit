@@ -682,6 +682,15 @@ class PackageValidationTests(unittest.TestCase):
         self.write('tests/lead-scenarios.md', '# Lead scenarios\n\nIssue #12 adds case 4. Case 4 waits once.\n')
         self.assert_failure('tests/lead-scenarios.md:3: a history line, "Issue #12 adds case 4."')
 
+    def test_one_run_lists_each_history_line_of_each_file(self):
+        self.write('tests/lead-scenarios.md', '# Lead scenarios\n\nIssue #12 adds case 4.\n\nCase 5 waits.\n\n'
+                   '- #13 took `answer` to 480 words.\n')
+        self.write('docs/adr/0001-greet.md', '# Greet\n\nSay hello.\n\nAdded on 2026-11-21 for #14.\n')
+        result = self.assert_failure('docs/adr/0001-greet.md:5: a history line, "Added on 2026-11-21 for #14."')
+        self.assertIn('tests/lead-scenarios.md:3: a history line, "Issue #12 adds case 4."', result.stderr)
+        self.assertIn('tests/lead-scenarios.md:7: a history line, "#13 took `answer` to 480 words."', result.stderr)
+        self.assertEqual(result.stderr.count('What belongs in Git'), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

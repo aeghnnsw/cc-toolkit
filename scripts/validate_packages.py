@@ -531,9 +531,11 @@ def python_units(path, text):
     return sorted(unit for unit in units if unit)
 
 
-def first_new_history_line(units, lines, old_lines):
-    """Return (line number, text) of the first history line of units with a line not in old_lines, or None. The
-    text runs from the issue reference or "Cases" to the end of the sentence."""
+def new_history_lines(units, lines, old_lines):
+    """Return [(line number, text)] for each history line of units with a line not in old_lines, in line order.
+    The line number is the first new line of the sentence, and the text runs from the issue reference or "Cases"
+    to the end of the sentence."""
+    found = set()
     for unit in units:
         joined, places = '', []
         for number, text in unit:
@@ -546,10 +548,11 @@ def first_new_history_line(units, lines, old_lines):
             for match in pattern.finditer(joined):
                 end = SENTENCE_END.search(joined, match.end())
                 start, stop = match.start('start'), end.start() + 1 if end else len(joined)
-                for first, last, number in places:
-                    if first <= stop and last >= start and lines[number - 1] not in old_lines:
-                        return number, joined[start:stop].strip()
-    return None
+                new = [number for first, last, number in places
+                       if first <= stop and last >= start and lines[number - 1] not in old_lines]
+                if new:
+                    found.add((new[0], joined[start:stop].strip()))
+    return sorted(found)
 
 
 def history_checked(path):
@@ -561,7 +564,8 @@ def history_checked(path):
 
 def validate_history_lines(root, changes):
     # A moved file keeps the lines of its old path: --no-renames shows a move as a deletion and a new file.
-    deleted = set()
+    # One error lists each history line of each file, so that one run shows all of them.
+    deleted, found = set(), []
     for path in sorted(changes.changed - changes.current):
         if history_checked(path) and path in changes.base_files:
             deleted.update(read_text(root, path, changes.base).splitlines())
@@ -573,11 +577,12 @@ def validate_history_lines(root, changes):
         text = read_text(root, path)
         lines = text.splitlines()
         units = python_units(path, text) if path.endswith('.py') else markdown_units(lines)
-        found = first_new_history_line(units, lines, old_lines)
-        if found:
-            raise InvalidPackage(f'{path}:{found[0]}: a history line, "{found[1]}", records which issue added or '
-                                 'changed something. Keep that history in the issue and its pull request, and state '
-                                 'only the rule and its reason here; see "What belongs in Git" in CONTRIBUTING.md')
+        found += [(path, number, text) for number, text in new_history_lines(units, lines, old_lines)]
+    if found:
+        raise InvalidPackage(''.join(f'{path}:{number}: a history line, "{text}", records which issue added or '
+                                     'changed something.\n' for path, number, text in found)
+                             + 'Keep that history in the issue and its pull request, and state only the rule and its '
+                             'reason here; see "What belongs in Git" in CONTRIBUTING.md')
 
 
 @dataclass
