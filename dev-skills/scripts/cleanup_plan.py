@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
-"""Print the repo-cleanup plan: KEEP or REMOVE, with the reason, for each item.
+"""Print the repo-cleanup plan: KEEP, REMOVE, or FAST-FORWARD, with the reason, for each item.
 
-repo-cleanup acts only on the REMOVE lines. This script removes nothing: it
-runs git, read-only gh commands, and live_worktrees.py, which is next to it.
+repo-cleanup acts only on the REMOVE lines and the FAST-FORWARD line. This
+script removes nothing: it runs git, read-only gh commands, and
+live_worktrees.py, which is next to it.
 
-Each line has four tab-separated fields: KEEP or REMOVE; the kind (folder,
-worktree, branch, config-section, remote-branch, or ended); the folder path,
-the worktree path as `git worktree list` prints it, the branch name, the
-config section, or the --ended path as given; and the reason. Each tab and
-line break of a field prints as its escape, such as \\t or \\n, so that no
-field adds a field or a line (#831). A line break is each line boundary of
-str.splitlines. The item of a REMOVE line is never escaped. The rules:
+Each line has four tab-separated fields: KEEP, REMOVE, or FAST-FORWARD; the
+kind (folder, worktree, branch, config-section, remote-branch, or ended); the
+folder path, the worktree path as `git worktree list` prints it, the branch
+name, the config section, or the --ended path as given; and the reason. Each
+tab and line break of a field prints as its escape, such as \\t or \\n, so
+that no field adds a field or a line (#831). A line break is each line
+boundary of str.splitlines. The item of a REMOVE or FAST-FORWARD line is
+never escaped. The rules:
 
 - Keep the main checkout, the Default Branch, and the worktree that the
   current session runs in: the top level of --repo.
+- Compare the local Default Branch with its remote branch <remote>/<name>
+  (#847). When the branch is behind and has no commit of its own, print a
+  FAST-FORWARD line for it. Its reason names the checkout that holds the
+  branch, or says that no checkout holds it. Keep the branch when it has
+  commits of its own, when its checkout has uncommitted changes to tracked
+  files, or when its checkout path holds a tab or a line break. An untracked
+  file keeps nothing: git merge --ff-only refuses to overwrite one. When the
+  commit counts or the status cannot be read, keep the branch with the error.
+  Without the remote branch, or when the branch is up to date, the line is
+  KEEP with the reason "the Default Branch", as before.
 - Keep each worktree that holds a lead state of t3-project-lead:
   .scratch/<YYYYMMDD>-lead-<slug>/state.json at its top, whatever
   --planning-location names, also with --main-only. Keep a worktree whose
@@ -134,7 +146,7 @@ LIVE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_wor
 ISSUE_KEY = re.compile(r"(\d+)-")
 # `git reflog show --date=unix --format=%gd` prints <name>@{<seconds since the epoch>}.
 REFLOG_TIME = re.compile(r"@\{(\d+)\}$")
-KEEP, REMOVE = "KEEP", "REMOVE"
+KEEP, REMOVE, FAST_FORWARD = "KEEP", "REMOVE", "FAST-FORWARD"
 # The finish time of a matt-automode run state, in UTC.
 FINISH_TIME = "%Y-%m-%dT%H:%M:%SZ"
 # A tab ends a field of a plan line, and each line boundary of str.splitlines ends the line.
@@ -159,12 +171,13 @@ def print_plan(lines: list[tuple[str, str, str, str]]) -> None:
     """Print each line as four tab-separated fields; a field adds no field and no line (#831).
 
     Each tab and line break of a field prints as its escape, such as \\t or \\n. An
-    escaped item names another item, so a REMOVE line with such an item prints as
-    a KEEP line.
+    escaped item names another item, so a REMOVE or FAST-FORWARD line with such an
+    item prints as a KEEP line.
     """
     for action, kind, item, reason in lines:
-        if action == REMOVE and BREAKS.search(item):
-            action, reason = KEEP, f"{CANNOT_HOLD}; the plan would remove it: {reason}"
+        if action != KEEP and BREAKS.search(item):
+            verb = "fast-forward" if action == FAST_FORWARD else "remove"
+            action, reason = KEEP, f"{CANNOT_HOLD}; the plan would {verb} it: {reason}"
         print("\t".join(BREAKS.sub(lambda match: match.group().encode("unicode_escape").decode(),
                                    field) for field in (action, kind, item, reason)))
 
@@ -383,6 +396,52 @@ def dated_folder(path: str, date_reason: str) -> tuple[str, str]:
     if finished is None:
         return KEEP, f"{date_reason}, and it holds no matt-automode run state"
     return REMOVE, f"its matt-automode run finished at {finished}"
+
+
+def commits(count: int) -> str:
+    return f"{count} commit" if count == 1 else f"{count} commits"
+
+
+def default_branch_line(repo: str, name: str, default_ref: str, remote: str,
+                        holder: str | None) -> tuple[str, str]:
+    """Return the action and reason for the local Default Branch (#847).
+
+    holder is the path of the checkout that holds the branch, or None. The
+    branch gets a FAST-FORWARD line when it is behind its remote branch
+    <remote>/<name> and has no commit of its own, unless its checkout has
+    uncommitted changes to tracked files. Each other case keeps it.
+    """
+    keep = "the Default Branch"
+    if default_ref != f"refs/remotes/{remote}/{name}":
+        return KEEP, keep
+    upstream = f"{remote}/{name}"
+    counts = git(repo, "rev-list", "--left-right", "--count",
+                 f"refs/heads/{name}...{default_ref}", "--", check=False)
+    if counts is None:
+        return KEEP, (f"{keep}; the commits that it and {upstream} do not share cannot be read: "
+                      "git rev-list failed")
+    own, behind = map(int, counts.split())
+    if own:
+        return KEEP, (f"{keep} has {commits(own)} of its own that {upstream} does not have"
+                      + (f", and is behind {upstream} by {commits(behind)}" if behind else ""))
+    if not behind:
+        return KEEP, keep
+    behind_text = f"{keep} is behind {upstream} by {commits(behind)} and has no commit of its own"
+    if holder is None:
+        # repo-cleanup then runs git fetch . <remote>/<name>:<name>, which only fast-forwards.
+        return FAST_FORWARD, f"{behind_text}; no checkout holds it"
+    if BREAKS.search(holder):
+        # repo-cleanup runs its command in the checkout that the reason names, and an
+        # escaped path names another folder.
+        return KEEP, (f"{behind_text}, but the path of the checkout that holds it holds a tab or a "
+                      "line break, which a plan line cannot hold")
+    status = git(holder, "status", "--porcelain", "--untracked-files=no", check=False)
+    if status is None:
+        return KEEP, (f"{behind_text}, but the status of the checkout {holder} that holds it "
+                      "cannot be read")
+    if status.strip():
+        return KEEP, f"{behind_text}, but the checkout {holder} that holds it has uncommitted changes"
+    return FAST_FORWARD, f"{behind_text}; the checkout {holder} holds it"
 
 
 def find_lead_folders(root: str) -> tuple[list[str], str | None]:
@@ -766,7 +825,8 @@ def main() -> None:
     locals_of: dict[str, list[str]] = {}
     for name, (tip, _) in local.items():
         if name == default:
-            branches[name] = (KEEP, "the Default Branch")
+            holder = next((tree["path"] for tree in worktrees if tree.get("branch") == name), None)
+            branches[name] = default_branch_line(args.repo, name, default_ref, args.remote, holder)
         elif BREAKS.search(name):
             # A kept branch keeps its remote branch.
             branches[name] = (KEEP, CANNOT_HOLD)
@@ -781,7 +841,8 @@ def main() -> None:
     for name, (tip, _) in refs(args.repo, remote_prefix).items():
         if name in ("HEAD", default):
             continue
-        kept = [owner for owner in locals_of.get(name, []) if branches[owner][0] == KEEP]
+        # A FAST-FORWARD line keeps its branch too (#847).
+        kept = [owner for owner in locals_of.get(name, []) if branches[owner][0] != REMOVE]
         if not kept:
             action, reason = planner.branch(name, tip, f"{remote_prefix}{name}")
         elif kept[0] == name:

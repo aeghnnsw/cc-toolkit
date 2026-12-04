@@ -14,7 +14,9 @@ location and the lead folders for the plan. Cases 44-47 check the
 branch.<name> config sections that `git branch -D` leaves when it cannot
 write the config. Cases 49-56 check the dated planning folders that hold a
 matt-automode run state (#792), and cases 57-61 check the planning folders
-with an issue number that hold one (#846). The checks named R1-1 to R1-14
+with an issue number that hold one (#846). Cases 62-69 check the FAST-FORWARD
+line of a local Default Branch that is behind its remote branch, and the
+repo-cleanup text that acts on it (#847). The checks named R1-1 to R1-14
 are the regression cases of the standalone cleanup design in issue #819,
 with the --ended option. Of these, R1-7 is case 17, R1-8 is cases 19, 29,
 30, and 43, R1-9 is cases 32-35, and R1-13 is tests/test_host_copies.py of
@@ -32,6 +34,7 @@ No check touches another repository.
 from __future__ import annotations
 
 import datetime
+import io
 import json
 import os
 import re
@@ -1561,6 +1564,139 @@ class ConfigSectionCases(PlanTestCase):
         self.assertIn("origin", self.repo.git("config", "branch.feat-kept.remote"))
 
 
+@NEEDS_LSOF_AND_GIT
+class DefaultBranchCases(PlanTestCase):
+    """Cases 62-67: the local Default Branch against its remote branch origin/master (#847).
+
+    Each case moves the local master of the main checkout, then runs the plan
+    once. origin/master is 2 commits ahead of the first state. The checks run
+    the two fast-forward commands of the repo-cleanup skill.
+    """
+
+    plans: dict[str, dict[tuple[str, str], tuple[str, str]]]
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        for name in ("one.txt", "two.txt"):
+            repo.commit(repo.path, name)
+        repo.git("push", "-q", "origin", "master")
+        repo.git("reset", "-q", "--hard", "HEAD~2")
+        # An untracked file keeps nothing: git merge --ff-only refuses to overwrite one.
+        (repo.path / "notes.txt").write_text("notes\n")
+        cls.plans = {"behind": repo.plan()}
+        gitignore = repo.path / ".gitignore"
+        gitignore.write_text(gitignore.read_text() + "/build/\n")
+        cls.plans["uncommitted"] = repo.plan()
+        repo.git("checkout", "--", ".gitignore")
+        repo.git("switch", "-q", "-c", "feat-side")
+        cls.plans["no checkout"] = repo.plan()
+        # The command of the skill for a FAST-FORWARD line of a branch that no checkout holds.
+        repo.git("fetch", "-q", ".", "origin/master:master")
+        cls.fetched = (repo.tip("master"), repo.tip("origin/master"))
+        repo.git("switch", "-q", "master")
+        repo.git("reset", "-q", "--hard", "HEAD~2")
+        # The command of the skill for a FAST-FORWARD line, in the checkout that its reason names.
+        action, reason = cls.plans["behind"].get(("branch", "master"), ("", ""))
+        cls.checkout = (reason.rpartition("; the checkout ")[2].removesuffix(" holds it")
+                        if action == "FAST-FORWARD" else None)
+        if cls.checkout:
+            repo.git("-C", cls.checkout, "merge", "-q", "--ff-only", "origin/master")
+        cls.plans["up to date"] = repo.plan()
+        repo.git("reset", "-q", "--hard", "origin/master~1")
+        repo.commit(repo.path, "own.txt")
+        cls.plans["diverged"] = repo.plan()
+        repo.git("reset", "-q", "--hard", "origin/master")
+        repo.commit(repo.path, "own.txt")
+        cls.plans["ahead"] = repo.plan()
+
+    def default_line(self, state: str) -> tuple[str, str]:
+        self.plan = self.plans[state]
+        return self.line("branch", "master")
+
+    def test_case_62_a_behind_default_branch_in_a_clean_checkout_gets_a_fast_forward_line(self):
+        self.assertEqual(self.default_line("behind"), (
+            "FAST-FORWARD", "the Default Branch is behind origin/master by 2 commits and has no commit "
+                            f"of its own; the checkout {self.repo.path} holds it"))
+
+    def test_case_64_keeps_a_behind_default_branch_whose_checkout_has_uncommitted_changes(self):
+        self.assertEqual(self.default_line("uncommitted"), (
+            "KEEP", "the Default Branch is behind origin/master by 2 commits and has no commit of "
+                    f"its own, but the checkout {self.repo.path} that holds it has uncommitted changes"))
+
+    def test_case_65_a_behind_default_branch_that_no_checkout_holds_gets_a_fast_forward_line(self):
+        self.assertEqual(self.default_line("no checkout"), (
+            "FAST-FORWARD", "the Default Branch is behind origin/master by 2 commits and has no commit "
+                            "of its own; no checkout holds it"))
+        master, upstream = self.fetched
+        self.assertEqual(master, upstream, "the fetch command of the skill did not fast-forward master")
+
+    def test_case_63_the_merge_command_in_the_checkout_of_the_reason_makes_the_line_as_before(self):
+        self.assertEqual(self.checkout, str(self.repo.path), "the FAST-FORWARD line names no checkout")
+        self.assertEqual(self.default_line("up to date"), ("KEEP", "the Default Branch"))
+
+    def test_case_66_keeps_a_default_branch_with_a_commit_of_its_own_that_is_behind(self):
+        self.assertEqual(self.default_line("diverged"), (
+            "KEEP", "the Default Branch has 1 commit of its own that origin/master does not have, "
+                    "and is behind origin/master by 1 commit"))
+
+    def test_case_67_keeps_a_default_branch_with_a_commit_of_its_own_that_is_not_behind(self):
+        self.assertEqual(self.default_line("ahead"), (
+            "KEEP", "the Default Branch has 1 commit of its own that origin/master does not have"))
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class DefaultBranchFailureCases(unittest.TestCase):
+    """Case 68: each check of the Default Branch that cannot decide keeps it (#847).
+
+    The checks call default_branch_line and print_plan of cleanup_plan.py. The
+    local master is 1 commit behind origin/master.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
+        cls.addClassCleanup(sys.path.remove, str(PLUGIN_ROOT / "scripts"))
+        import cleanup_plan
+        cls.module = cleanup_plan
+        repo = cls.repo = Repo()
+        cls.addClassCleanup(repo.cleanup)
+        repo.commit(repo.path, "one.txt")
+        repo.git("push", "-q", "origin", "master")
+        repo.git("reset", "-q", "--hard", "HEAD~1")
+
+    def line(self, holder: str | None, name: str = "master",
+             default_ref: str = "refs/remotes/origin/master") -> tuple[str, str]:
+        return self.module.default_branch_line(str(self.repo.path), name, default_ref, "origin", holder)
+
+    def test_case_68_keeps_it_when_the_checkout_path_holds_a_line_break(self):
+        action, reason = self.line(f"{self.repo.tmp}/a\nb")
+        self.assertEqual(action, "KEEP")
+        self.assertIn("the path of the checkout that holds it holds a tab or a line break", reason)
+        self.assertNotIn("\n", reason)
+
+    def test_case_68_keeps_it_when_the_status_of_its_checkout_cannot_be_read(self):
+        gone = self.repo.tmp / "gone"
+        self.assertEqual(self.line(str(gone)), (
+            "KEEP", "the Default Branch is behind origin/master by 1 commit and has no commit of its "
+                    f"own, but the status of the checkout {gone} that holds it cannot be read"))
+
+    def test_case_68_keeps_it_when_the_commit_counts_cannot_be_read(self):
+        self.assertEqual(self.line(None, "main", "refs/remotes/origin/main"), (
+            "KEEP", "the Default Branch; the commits that it and origin/main do not share cannot be "
+                    "read: git rev-list failed"))
+
+    def test_keeps_it_as_before_without_a_remote_branch(self):
+        self.assertEqual(self.line(None, default_ref="refs/heads/master"), ("KEEP", "the Default Branch"))
+
+    def test_case_68_an_action_line_with_a_line_break_in_its_item_prints_as_keep(self):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.module.print_plan([("FAST-FORWARD", "branch", "ma ster", "behind")])
+        action, kind, item, reason = out.getvalue().rstrip("\n").split("\t")
+        self.assertEqual((action, kind, item), ("KEEP", "branch", "ma\\u2028ster"))
+        self.assertIn("which a plan line cannot hold; the plan would fast-forward it: behind", reason)
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class NoPlanCases(unittest.TestCase):
     def setUp(self):
@@ -1637,6 +1773,16 @@ class HostCopyTests(unittest.TestCase):
                 for line in ("accepted state", "removes the worktrees of its verified tasks",
                              "close-out task of its batch has started"):
                     self.assertNotIn(line, text)
+
+    def test_case_69_every_repo_cleanup_copy_acts_on_the_fast_forward_line(self):
+        # Cases 63 and 65 run these two commands (#847).
+        for folder in HOSTS:
+            text = self.skill_words(folder)
+            with self.subTest(folder=folder):
+                self.assertIn("Act only on its `REMOVE` lines and its `FAST-FORWARD` line", text)
+                self.assertIn("run `git -C <checkout> merge --ff-only <remote>/<name>`", text)
+                self.assertIn("run `git fetch . <remote>/<name>:<name>`", text)
+                self.assertNotIn("Fast-forward a clean Default Branch when it is behind.", text)
 
     def test_the_matt_automode_rules_run_the_closure_check_in_phase_7(self):
         # The phase rules of matt-automode are one file for the three hosts (#773).
