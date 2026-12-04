@@ -32,11 +32,30 @@ from zoneinfo import ZoneInfo
 # (issue #790), so a copy that changes or drops part of the payload saves nothing. The mismatch error depends on
 # the payload: PostgreSQL casts a constant at parse time, and so would fail a good call too.
 WRITE_CALL = ("SELECT CASE WHEN sha256(p.payload) = decode('{digest}', 'hex')\n"
-              "    THEN public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
-              "convert_from(p.payload, 'UTF8')::jsonb)\n"
+              "    THEN {call}\n"
               "    ELSE to_jsonb(('payload digest mismatch; nothing was saved; sent payload sha256 ' "
               "|| encode(sha256(p.payload), 'hex'))::int)\n"
               "END AS result FROM (SELECT decode('{payload}', 'base64') AS payload) AS p;\n")
+APPLY_CALL = ("public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
+              "convert_from(p.payload, 'UTF8')::jsonb)")
+# An agent-capture delete (issue #826): the payload holds a plain delete, and the call runs the write function only
+# when each item at the listed payload positions is a live, open inbox item of the owner at the expected revision.
+# A stored request skips the check, so an exact replay returns its receipt. The check lives in the call, not in the
+# write function (ADR 0012). Like the digest check, a refusal casts a message that depends on data to int.
+CAPTURE_CHECK = ("(SELECT CASE WHEN c.refused IS NULL THEN {call}\n"
+                 "        ELSE to_jsonb(('delete_capture refused; nothing was saved; not a live pending inbox item "
+                 "at the expected revision: ' || c.refused)::int) END\n"
+                 "    FROM (SELECT string_agg(o.operation->>'id', ', ' ORDER BY o.n) AS refused\n"
+                 "        FROM jsonb_array_elements(convert_from(p.payload, 'UTF8')::jsonb) WITH ORDINALITY "
+                 "AS o (operation, n)\n"
+                 "        WHERE o.n IN ({positions})\n"
+                 "            AND NOT EXISTS (SELECT 1 FROM public.gtd_requests AS r\n"
+                 "                WHERE r.owner_id = '{owner}'::uuid AND r.request_id = '{request}'::uuid)\n"
+                 "            AND NOT EXISTS (SELECT 1 FROM public.gtd_items AS i\n"
+                 "                WHERE i.owner_id = '{owner}'::uuid AND i.id = (o.operation->>'id')::uuid\n"
+                 "                    AND i.deleted_at IS NULL AND i.data->>'kind' = 'inbox'\n"
+                 "                    AND i.data->'is_completed' IS DISTINCT FROM 'true'::jsonb\n"
+                 "                    AND i.revision = (o.operation->>'expected_revision')::bigint)) AS c)")
 KINDS = ("inbox", "action", "project")
 DATA_FIELDS = {"kind", "title", "notes", "priority", "duration_label", "due", "start"}
 PRIORITIES = (0, 1, 5, 9)
@@ -52,7 +71,8 @@ SOURCE_TRAILERS = ".,;:!?"
 OP_FIELDS = {
     "create": {"op", "id", "data"},
     "patch": {"op", "id", "expected_revision", "patch"},
-    **{name: {"op", "id", "expected_revision"} for name in ("complete", "reopen", "delete", "restore")},
+    **{name: {"op", "id", "expected_revision"} for name in ("complete", "reopen", "delete", "restore",
+                                                            "delete_capture")},
     **{name: {"op", "id", "expected_revision", "project_id"} for name in ("link", "unlink")},
 }
 
@@ -257,9 +277,15 @@ def render(args):
     if args.command in ("apply", "prepare"):
         request = (validate_request(load_json(args.request)) if args.command == "apply"
                    else prepare(args.request, args.operations))
-        request_id = request["request_id"]
-        payload = json.dumps(request["operations"]).encode()
-        query = WRITE_CALL.format(owner=owner, request=request_id, digest=hashlib.sha256(payload).hexdigest(),
+        request_id, operations = request["request_id"], request["operations"]
+        payload = json.dumps([{**operation, "op": "delete"} if operation["op"] == "delete_capture" else operation
+                              for operation in operations]).encode()
+        call = APPLY_CALL.format(owner=owner, request=request_id)
+        positions = [str(number) for number, operation in enumerate(operations, 1)
+                     if operation["op"] == "delete_capture"]
+        if positions:
+            call = CAPTURE_CHECK.format(call=call, owner=owner, request=request_id, positions=", ".join(positions))
+        query = WRITE_CALL.format(call=call, digest=hashlib.sha256(payload).hexdigest(),
                                   payload=base64.b64encode(payload).decode("ascii"))
     elif args.command == "read":
         if not 1 <= args.limit <= 100 or (args.request_count is not None and not 0 <= args.request_count <= 9223372036854775807):

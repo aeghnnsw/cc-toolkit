@@ -187,6 +187,7 @@ lists the UUIDs in the order of the operations.
 | `create` | New `id`; `data` with concrete `title` and `kind` (`inbox`, `project`, or `action`). |
 | `patch` | Existing `id`, fresh `expected_revision`, and only the requested `patch` fields. |
 | `complete`, `reopen`, `delete`, `restore` | Existing `id` and fresh `expected_revision`. |
+| `delete_capture` | Existing pending inbox `id` and fresh `expected_revision`. Only for an agent capture; see below. |
 | `link`, `unlink` | Action `id`, project `project_id`, and fresh action `expected_revision`. |
 
 Writable data fields are `title`, `kind`, `notes`, `priority`,
@@ -204,6 +205,18 @@ whole field. Completion uses server time through `complete`; `reopen` clears
 completion. Delete creates a recoverable tombstone; restore clears it.
 Existing-item operations advance its revision, including link edits. Supply
 the advanced revision when a later operation in the same batch edits it again.
+
+`delete_capture` is the delete of an agent capture. The request file keeps
+`delete_capture`, but the write function receives a plain `delete`, and the
+receipt names `delete`. The call runs the write function only when each
+`delete_capture` item, before the request, is live, has kind `inbox`, is not
+completed, and is at the expected revision. Otherwise the call fails with
+`delete_capture refused; nothing was saved` and the UUIDs of the refused
+items, and the receipt of the request stays `missing`. So a `delete_capture`
+of an item that an earlier operation of the same request changes always
+fails. When the database already holds the request ID, the call skips this
+check, so a retry of a committed request returns its receipt. The other
+workflows use the plain `delete`.
 
 Only an inbox record can change kind. Link operations require owned, live
 action and project endpoints. An unlink of an absent pair records a link
@@ -226,7 +239,8 @@ notes. The call holds the SHA-256 digest of its payload, and it runs the
 write function only when the sent payload has that digest. A changed or
 dropped character of the payload or the digest stops the call before the
 write function runs. The error is `payload digest mismatch; nothing was
-saved`, or an error about invalid base64 or hexadecimal data. Routine operations preserve
+saved`, or an error about invalid base64 or hexadecimal data. The call of a
+`delete_capture` also checks its items, as described above. Routine operations preserve
 request history and, when the database has them, source identities, original
 source records and snapshot bytes.
 
@@ -242,7 +256,10 @@ A write that reports that the write function does not exist saved
 nothing; name `gtd-setup`. A write that reports `payload digest mismatch`,
 or invalid base64 or hexadecimal data, saved nothing: the sent call differs
 from the printed call. Run `apply <same-file>`, and send its output
-unchanged. After an uncertain response,
+unchanged. A write that reports `delete_capture refused; nothing was saved`
+saved nothing: the named item is no longer a pending inbox item at that
+revision. Keep it, and do not send the delete again with a new revision.
+After an uncertain response,
 inspect `receipt <same-request-uuid>`. Reuse the
 same saved file and request ID: `apply <same-file>`, or `prepare` with the
 same file and operations, prints the same call. `prepare` with the same file
