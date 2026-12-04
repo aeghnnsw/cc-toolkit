@@ -1367,6 +1367,19 @@ class SafetyGuardTests(unittest.TestCase):
                 "cat > a <<'EOF'\n{}\nEOF\ncat > b.sh <<'EOF'\n`rm -rf /tmp`\nEOF\nsh b.sh",
                 "temporary directory root",
             ),
+            # Python and GNU `sed e` can run a file that a form wrote, or their
+            # input, as shell code, so the rm check reads the bodies, and a
+            # `sed` heredoc stays code (found by the review).
+            (
+                "cat > b.py <<'EOF'\nos.system(\"`rm -rf ~`\")\nEOF\npython3 b.py",
+                "home directory target",
+            ),
+            ("cat > b <<'EOF'\n`rm -rf ~`\nEOF\nsed e b", "home directory target"),
+            (
+                "cat > a <<'EOF'\n{}\nEOF\nsed e <<'EOF'\n`rm -rf ~`\nEOF",
+                "home directory target",
+            ),
+            ("cat > a <<'EOF'\n{}\nEOF\nsed e <<'EOF'\n`$X`\nEOF", HIDDEN_PROGRAM),
         )
         for command, reason in cases:
             with self.subTest(command=command):
