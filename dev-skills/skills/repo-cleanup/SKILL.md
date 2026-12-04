@@ -1,6 +1,6 @@
 ---
 name: repo-cleanup
-version: 1.18.1
+version: 1.18.2
 description: This skill should be used when the user asks to "clean up merged branches", "remove merged worktrees", "run repo-cleanup", or "clean up after the merge", or when a workflow or repository instructions say to run repo-cleanup after work merges. It cleans merged worktrees and branches, reconciles completed issues, deletes their planning folders, and updates the Default Branch.
 ---
 
@@ -34,11 +34,15 @@ limit this scope.
   documented location is not `.scratch`. The plan inspects the planning
   folders, `.scratch/<issue>-<slug>/` by default, in the main checkout, in
   the current worktree, and in each worktree that it would otherwise remove,
-  and keeps a worktree that holds a kept folder. A dated folder,
-  `<YYYYMMDD>-<slug>/`, has no issue number. The plan removes it only when
-  its matt-automode run state, `automode.json`, records a finish time and the
-  folder holds no lead state. It keeps each other folder without an issue
-  number. With `--main-only`, it does not inspect the current worktree.
+  and keeps a worktree that holds a kept folder. It keeps a folder with an
+  issue number while its matt-automode run state, `automode.json`, records
+  no finish time in the form that matt-automode writes or cannot be read,
+  also when the issue is closed as completed. Otherwise, also with no
+  `automode.json`, it removes the folder only when the issue is closed as
+  completed. A dated folder, `<YYYYMMDD>-<slug>/`, has no issue number. The
+  plan removes it only when its `automode.json` records a finish time and
+  the folder holds no lead state. It keeps each other folder without an
+  issue number. With `--main-only`, it does not inspect the current worktree.
   Outside the main checkout, it then removes only the folders of a worktree
   that it removes, because the worktree removal deletes them.
 - Add `--remote <name>` when the upstream remote is not `origin`.
