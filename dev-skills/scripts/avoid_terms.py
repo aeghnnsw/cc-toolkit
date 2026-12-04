@@ -298,7 +298,8 @@ def main() -> None:
         parser.error("give --base <ref>, a file, or both")
     if args.base is not None and args.base.startswith("-"):
         parser.error(f"--base must name a ref, not an option: {args.base}")
-    root = Path(git(None, "rev-parse", "--show-toplevel").strip())
+    # git ends the path with a line break; the path itself can end in a space (#831).
+    root = Path(git(None, "rev-parse", "--show-toplevel").rstrip("\n"))
     named = read_named(args.files, root)
     glossaries = [name for name in git(root, "ls-files", "-z", "--", "*" + GLOSSARY).split("\0")
                   if name.rsplit("/", 1)[-1] == GLOSSARY]

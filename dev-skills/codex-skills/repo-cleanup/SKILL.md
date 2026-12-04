@@ -22,9 +22,12 @@ python3 "<plugin-root>/scripts/cleanup_plan.py"
 The command prints the cleanup plan and removes nothing. Each line has four
 tab-separated fields: `KEEP` or `REMOVE`; the kind (`folder`, `worktree`,
 `branch`, `config-section`, `remote-branch`, or `ended`); the path, branch
-name, or config section; and the reason. The plan covers every worktree,
-local branch, and remote branch, including those that a calling workflow did
-not name. A user request can limit this scope.
+name, or config section; and the reason. The plan prints each tab and line
+break of a field as an escape, such as `\t` or `\n`, and keeps each item
+whose path or name holds one. So the path or name of a `REMOVE` line is
+exact. The plan covers every worktree, local branch, and remote branch,
+including those that a calling workflow did not name. A user request can
+limit this scope.
 
 - Add `--main-only` when the repository documents its planning folder
   location in the main checkout. Add `--planning-location <folder>` when the

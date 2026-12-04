@@ -7,7 +7,10 @@ runs git, read-only gh commands, and live_worktrees.py, which is next to it.
 Each line has four tab-separated fields: KEEP or REMOVE; the kind (folder,
 worktree, branch, config-section, remote-branch, or ended); the folder path,
 the worktree path as `git worktree list` prints it, the branch name, the
-config section, or the --ended path as given; and the reason. The rules:
+config section, or the --ended path as given; and the reason. Each tab and
+line break of a field prints as its escape, such as \\t or \\n, so that no
+field adds a field or a line (#831). A line break is each line boundary of
+str.splitlines. The item of a REMOVE line is never escaped. The rules:
 
 - Keep the main checkout, the Default Branch, and the worktree that the
   current session runs in: the top level of --repo.
@@ -53,6 +56,13 @@ config section, or the --ended path as given; and the reason. The rules:
   path is the folder of this process, which need not be the checkout of
   --repo. A value with a tab or a line break is a usage error too, because
   the plan prints the path as given.
+- Keep a planning folder, a worktree, a branch, or a config section whose
+  path or name holds a tab or a line break, because its escaped name names
+  another item. Git refuses a tab and a line feed in a ref name, but not
+  U+0085, U+2028, or U+2029. The worktree that holds such a folder is kept,
+  and so are the branch of such a worktree and the remote branch of such a
+  branch. The plan reads `git worktree list --porcelain -z`, so that it
+  reads each path whole (#831).
 - Keep a worktree with a detached HEAD or with uncommitted changes.
 - A branch is merged when a merged PR of the branch has the branch tip as its
   head commit (headRefOid). The plan also treats a branch as merged when its
@@ -121,6 +131,9 @@ REFLOG_TIME = re.compile(r"@\{(\d+)\}$")
 KEEP, REMOVE = "KEEP", "REMOVE"
 # The finish time of a matt-automode run state, in UTC.
 FINISH_TIME = "%Y-%m-%dT%H:%M:%SZ"
+# A tab ends a field of a plan line, and each line boundary of str.splitlines ends the line.
+BREAKS = re.compile("[\t\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029]")
+CANNOT_HOLD = "its path or name holds a tab or a line break, which a plan line cannot hold"
 # The t3 CLI prints this for a folder outside every T3 Code project (t3 v0.1.11).
 NO_T3_PROJECT = "No T3 Code project matches"
 # Seconds for each t3 call, as t3_project_lead.py waits for git.
@@ -136,16 +149,31 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def print_plan(lines: list[tuple[str, str, str, str]]) -> None:
+    """Print each line as four tab-separated fields; a field adds no field and no line (#831).
+
+    Each tab and line break of a field prints as its escape, such as \\t or \\n. An
+    escaped item names another item, so a REMOVE line with such an item prints as
+    a KEEP line.
+    """
+    for action, kind, item, reason in lines:
+        if action == REMOVE and BREAKS.search(item):
+            action, reason = KEEP, f"{CANNOT_HOLD}; the plan would remove it: {reason}"
+        print("\t".join(BREAKS.sub(lambda match: match.group().encode("unicode_escape").decode(),
+                                   field) for field in (action, kind, item, reason)))
+
+
 def git(repo: str, *args: str, check: bool = True) -> str | None:
     """Return the output of a git command; on failure, exit or return None."""
     try:
-        result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+        # Bytes, not text mode, which would read a carriage return in a name as a line feed.
+        result = subprocess.run(["git", "-C", repo, *args], capture_output=True)
     except FileNotFoundError:
         fail("git is not installed")
     if result.returncode == 0:
-        return result.stdout
+        return result.stdout.decode()
     if check:
-        fail(one_line(result.stderr) or f"git {args[0]} failed")
+        fail(one_line(result.stderr.decode(errors="replace")) or f"git {args[0]} failed")
     return None
 
 
@@ -254,6 +282,9 @@ class Planner:
 
     def folder(self, path: str) -> tuple[str, str]:
         """Return the action and reason for an entry of a planning folder location."""
+        if BREAKS.search(path):
+            # A kept folder keeps the worktree that holds it.
+            return KEEP, CANNOT_HOLD
         name = os.path.basename(path)
         match = ISSUE_KEY.match(name)
         if match is None:
@@ -467,7 +498,8 @@ def ended_worktrees(given: list[str], real: dict[str, str], main: str,
 def worktree_list(repo: str) -> list[dict[str, str]]:
     """Return each worktree with its path, HEAD, and branch; the main checkout comes first."""
     found: list[dict[str, str]] = []
-    for line in (git(repo, "worktree", "list", "--porcelain") or "").splitlines():
+    # -z ends each attribute with NUL: a path can hold a line break (#831).
+    for line in (git(repo, "worktree", "list", "--porcelain", "-z") or "").split("\0"):
         key, _, value = line.partition(" ")
         if key == "worktree":
             found.append({"path": value})
@@ -520,7 +552,8 @@ def refs(repo: str, prefix: str) -> dict[str, tuple[str, str]]:
     """Return {name under prefix: (commit, upstream ref)} for each ref under prefix."""
     found = {}
     output = git(repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(upstream)", prefix)
-    for line in (output or "").splitlines():
+    # A ref name cannot hold a tab or a line feed, but it can hold U+2028 (#831).
+    for line in filter(None, (output or "").split("\n")):
         ref, commit, upstream = (line.split("\t") + ["", ""])[:3]
         found[ref[len(prefix):]] = (commit, upstream)
     return found
@@ -562,7 +595,7 @@ def main() -> None:
     if "" in args.ended:
         # Its real path is the folder of this process, which need not be the checkout of --repo.
         parser.error("--ended needs a path; an empty value names none")
-    if any("\t" in path or path.splitlines() != [path] for path in args.ended):
+    if any(BREAKS.search(path) for path in args.ended):
         # The plan prints the path as given, in a line of tab-separated fields.
         parser.error("--ended needs a path without a tab or a line break")
 
@@ -570,8 +603,7 @@ def main() -> None:
     current = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel").rstrip("\n"))
     local = refs(args.repo, "refs/heads/")
     if args.config_sections:
-        for line in config_sections(args.repo, local):
-            print("\t".join(line))
+        print_plan(config_sections(args.repo, local))
         return
     default, default_ref = default_branch(args.repo, args.remote, args.default_branch)
     worktrees = worktree_list(args.repo)
@@ -617,6 +649,10 @@ def main() -> None:
             merged = (f"; {planner.branch(pr_head(branch), head, f'refs/heads/{branch}')[1]}"
                       if branch and branch != default else "")
             plan[path] = (KEEP, f"the current session runs here{merged}")
+        elif BREAKS.search(path):
+            # A kept worktree keeps its branch, whose line gives this reason too.
+            plan[path] = (KEEP, "the worktree path holds a tab or a line break, which a plan line "
+                                "cannot hold")
         elif scan_error is not None:
             plan[path] = (KEEP, scan_error)
         elif held:
@@ -702,6 +738,9 @@ def main() -> None:
     for name, (tip, _) in local.items():
         if name == default:
             branches[name] = (KEEP, "the Default Branch")
+        elif BREAKS.search(name):
+            # A kept branch keeps its remote branch.
+            branches[name] = (KEEP, CANNOT_HOLD)
         else:
             branches[name] = (worktree_branches.get(name)
                               or planner.branch(pr_head(name), tip, f"refs/heads/{name}"))
@@ -722,8 +761,7 @@ def main() -> None:
             action, reason = KEEP, f"its local branch {kept[0]} is kept: {branches[kept[0]][1]}"
         lines.append((action, "remote-branch", f"{args.remote}/{name}", reason))
 
-    for line in lines:
-        print("\t".join(line))
+    print_plan(lines)
 
 
 if __name__ == "__main__":

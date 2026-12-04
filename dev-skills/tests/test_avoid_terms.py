@@ -165,6 +165,17 @@ class AvoidTermsTests(unittest.TestCase):
         self.assertEqual((named.returncode, named.stdout),
                          (1, 'fp.md:2: "Subagent" (glossary term: Worker)\n'), named.stderr)
 
+    def test_a_checkout_path_that_ends_in_a_space_is_checked(self):
+        # git rev-parse --show-toplevel ends its line with a line break, after the space of the
+        # path (#831). Beside it, <tmp>/repo of setUp is a repository with no glossary.
+        self.repo = self.tmp / "repo "
+        self.git("init", "-q", "-b", "master", str(self.repo), cwd=self.tmp)
+        self.base()
+        self.commit({"a.md": "Intro.\nA subagent ran.\n"})
+        result = self.run_script()
+        self.assertEqual((result.returncode, result.stdout),
+                         (1, 'a.md:2: "Subagent" (glossary term: Worker)\n'), result.stderr)
+
     def test_no_glossary_checks_nothing_and_exits_0(self):
         self.commit({"README.md": "Intro.\n"}, tag="base")
         self.write("notes.md", "A subagent ran.\n")

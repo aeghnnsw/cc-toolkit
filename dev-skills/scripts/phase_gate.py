@@ -128,7 +128,8 @@ def flagged_paths() -> list[str]:
     status. A missing file with a skip-worktree flag is outside a sparse
     checkout, so it does not count. A flagged submodule always counts.
     """
-    root = git("rev-parse", "--show-toplevel").strip()
+    # git ends the path with a line break; the path itself can end in a space (#831).
+    root = git("rev-parse", "--show-toplevel").rstrip("\n")
     flagged = {}
     for entry in git("ls-files", "-v", "-s", "-z", "--full-name", cwd=root).split("\0"):
         tag, _, rest = entry.partition(" ")
