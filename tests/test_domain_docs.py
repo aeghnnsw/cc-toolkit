@@ -1,9 +1,9 @@
 """docs/agents/domain.md lists each ADR under "Current decisions", and no two GLOSSARY.md entries name one term.
 
-Only the review caught a break of these rules (#848). PR #822 added ADR 0018 with no link in the list, and PR #821
-added a **Standing rule** entry next to the existing **Standing rules** entry. Two terms are one term when they are
-equal after case folding and after removal of one final plural s. The control tests feed each check a small input with
-one fault of each kind, so a check that reads nothing cannot pass.
+A reader finds each accepted decision through that list, so an unlisted ADR stays unread, and a term with two entries
+can get two definitions (#848). Two terms are one term when they are equal after case folding, after each run of
+whitespace becomes one space, and after removal of one final plural s. The control tests feed each check a small input
+with one fault of each kind, so a check that reads nothing cannot pass.
 """
 import re
 import sys
@@ -13,11 +13,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from package_support import ROOT
 
-DOMAIN = 'docs/agents/domain.md'
-# The link after the heading is outside the list, so 0002-two.md has no link, and 0003-gone.md has no file.
+DOMAIN_GUIDE = 'docs/agents/domain.md'
+# A link can name a section of the ADR. The link after the heading is outside the list, so 0002-two.md has no link,
+# and 0003-gone.md has no file.
 DOMAIN_SAMPLE = """Current decisions:
 
-- [One](../adr/0001-one.md)
+- [One](../adr/0001-one.md#context)
 - [Gone](../adr/0003-gone.md)
 
 ## Host compatibility
@@ -25,8 +26,9 @@ DOMAIN_SAMPLE = """Current decisions:
 See [Two](../adr/0002-two.md).
 """
 GLOSSARY = 'GLOSSARY.md'
-# Line 10 repeats line 1 in another case and number. Access keeps its final s, so Acces is another term. A bold term
-# inside a line, as in the _Avoid_ line, is no entry.
+# Line 10 repeats line 1 in another case, number, and spacing. User rule shares a word with it and is another term.
+# Access and Acces stay two terms, so the check removes at most one final s. A bold term inside a line, as in the
+# _Avoid_ line, is no entry.
 GLOSSARY_SAMPLE = """**Standing rules**:
 The rules of the slide language.
 
@@ -42,7 +44,7 @@ A rule that stays.
 **Acces**:
 Not a word.
 """
-ADR_LINK = re.compile(r'\]\(\.\./adr/([^)#\s]+\.md)\)')
+ADR_LINK = re.compile(r'\]\(\.\./adr/([^)#\s]+\.md)(?:#[^)\s]*)?\)')
 ENTRY = re.compile(r'\*\*([^*]+)\*\*:')
 
 
@@ -59,12 +61,12 @@ def listed_adrs(domain_text):
     return listed
 
 
-def adr_list_problems(names, listed):
+def adr_list_problems(adr_files, listed):
     """Return one line for each ADR file with no link in the list, then one for each link with no ADR file."""
-    return ([f'docs/adr/{name} has no link in the "Current decisions" list of {DOMAIN}; add one'
-             for name in sorted(set(names) - set(listed))]
-            + [f'{DOMAIN} links ../adr/{name}, but docs/adr has no such file; fix or remove the link'
-               for name in sorted(set(listed) - set(names))])
+    return ([f'docs/adr/{name} has no link in the "Current decisions" list of {DOMAIN_GUIDE}; add one'
+             for name in sorted(set(adr_files) - set(listed))]
+            + [f'{DOMAIN_GUIDE} links ../adr/{name}, but docs/adr has no such file; fix or remove the link'
+               for name in sorted(set(listed) - set(adr_files))])
 
 
 def glossary_entries(glossary_text):
@@ -74,37 +76,40 @@ def glossary_entries(glossary_text):
 
 
 def term_key(term):
-    """Return the term case folded, with one space between words, and with no final plural s; ss keeps its s."""
+    """Return the term case folded, with one space between words, and with no final plural s."""
     key = ' '.join(term.split()).casefold()
-    return key[:-1] if key.endswith('s') and not key.endswith('ss') else key
+    return key.removesuffix('s')
 
 
 def duplicate_terms(entries):
     """Return one line for each entry whose term has the key of the term of an earlier entry."""
-    first, problems = {}, []
+    first_entry, problems = {}, []
     for number, term in entries:
-        earlier = first.setdefault(term_key(term), (number, term))
-        if earlier[0] != number:
-            problems.append(f'{GLOSSARY}:{number}: **{term}** names the term of **{earlier[1]}** at line {earlier[0]}; '
-                            'merge the entries or rename one')
+        key = term_key(term)
+        if key in first_entry:
+            first_number, first_term = first_entry[key]
+            problems.append(f'{GLOSSARY}:{number}: **{term}** names the term of **{first_term}** at line '
+                            f'{first_number}; merge the entries or rename one')
+        else:
+            first_entry[key] = number, term
     return problems
 
 
 class AdrListTests(unittest.TestCase):
     def test_the_list_links_each_adr_and_no_other_file(self):
-        names = sorted(path.name for path in (ROOT / 'docs' / 'adr').glob('*.md'))
-        listed = listed_adrs((ROOT / DOMAIN).read_text(encoding='utf-8'))
-        self.assertTrue(names, 'docs/adr has no ADR')
-        self.assertTrue(listed, f'{DOMAIN} has no ADR link after its "Current decisions:" line')
-        problems = adr_list_problems(names, listed)
+        adr_files = sorted(path.name for path in (ROOT / 'docs' / 'adr').glob('*.md'))
+        listed = listed_adrs((ROOT / DOMAIN_GUIDE).read_text(encoding='utf-8'))
+        self.assertTrue(adr_files, 'docs/adr has no ADR')
+        self.assertTrue(listed, f'{DOMAIN_GUIDE} has no ADR link after its "Current decisions:" line')
+        problems = adr_list_problems(adr_files, listed)
         self.assertFalse(problems, '\n' + '\n'.join(problems))
 
     def test_an_unlisted_adr_and_a_dead_link_are_reported(self):
         listed = listed_adrs(DOMAIN_SAMPLE)
         self.assertEqual(listed, ['0001-one.md', '0003-gone.md'])
         self.assertEqual(adr_list_problems(['0001-one.md', '0002-two.md'], listed), [
-            f'docs/adr/0002-two.md has no link in the "Current decisions" list of {DOMAIN}; add one',
-            f'{DOMAIN} links ../adr/0003-gone.md, but docs/adr has no such file; fix or remove the link',
+            f'docs/adr/0002-two.md has no link in the "Current decisions" list of {DOMAIN_GUIDE}; add one',
+            f'{DOMAIN_GUIDE} links ../adr/0003-gone.md, but docs/adr has no such file; fix or remove the link',
         ])
 
 

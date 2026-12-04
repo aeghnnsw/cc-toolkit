@@ -16,9 +16,11 @@ ADR, follow the superseded-note rule in
 Keep implementation details in design documents and ADRs, and definitions
 in the glossary. Add an ADR for a consequential trade-off whose rationale
 future contributors would otherwise have to rediscover.
-[tests/test_domain_docs.py](../../tests/test_domain_docs.py) checks that
-the list below links each ADR, and that no two glossary entries name one
-term after case folding and removal of a plural `s`.
+
+Link each ADR in the list below, and link no missing file.
+[tests/test_domain_docs.py](../../tests/test_domain_docs.py) checks the
+list. It also checks that no two glossary entries name one term after case
+folding and removal of a plural `s`.
 
 Current decisions:
 
