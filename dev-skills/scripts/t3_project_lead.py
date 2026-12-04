@@ -38,7 +38,9 @@ line names `finish`.
 
 `start` prints a compact view (issue #555): the running and pr-open tasks, one
 line of counts, the due lines, and the waiting list; `show` prints every task
-and decision. Before the view, `start` prints one line with the dev-skills
+and decision. Each running or pr-open task is one short line, without its
+title, branch, or worker link; the `report` step prints the Running lines with
+the worker links (issue #842). Before the view, `start` prints one line with the dev-skills
 version in each host manifest of its plugin root, so that each session shows
 the installed copy that it runs (issue #576). `done` and
 `task pause|resume|verified|settled` take several
@@ -600,7 +602,8 @@ host's style prefers prose:
   Decided: <decision ID and text>, one line each
   <the "Waiting on you" list and the "Type in that thread" section below>
 When a message, also one from another agent or session, asks for another form,
-give that form after Decided, and keep the sections.
+give that form after Decided, and keep the sections. Take the Running lines,
+with their worker links, from the Running list below; start prints no links.
 A worker's turn end wakes you. Make no promise that needs a signal from the
 middle of a worker's run. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.
@@ -2561,22 +2564,26 @@ def time_text(times: tuple[int, int]) -> str:
     return f"{times[0]} min, {times[1]} min of it waiting on the user"
 
 
-def task_line(task: dict, times: dict[str, tuple[int, int]]) -> str:
+def task_line(task: dict, times: dict[str, tuple[int, int]], short: bool = False) -> str:
+    """Return the line of a task in a view. The `short` line of start has no title, branch, or worker link (#842):
+    each start printed them for each running task, and a long lead session compacted often."""
     kind = "" if task["kind"] == "work" else f", {task['kind']}"
     of = f" of {task['of']}" if task["of"] else ""
     line = f"- {task['name']} (batch {task['batch']}{kind}{of}) {task['state']}"
     if task["name"] in times:
         line += f", {time_text(times[task['name']])}"
-    line += f": {with_period(task['title'])}"
-    if task["scientific"]:
+    line += "." if short else f": {with_period(task['title'])}"
+    if task["scientific"] and not short:
         line += " Scientific."
     if task["issues"]:
         line += " Issues: " + " ".join(f"#{issue}" for issue in task["issues"]) + "."
-    if task["after"]:
+    if task["after"] and not short:
         line += f" After: {', '.join(task['after'])}."
     if task["prs"]:
         line += " PRs: " + ", ".join(f"#{pr['number']} {'merged' if pr['merged'] else 'open'}"
                                      for pr in task["prs"]) + "."
+    if short:
+        return line
     if task["branch"]:
         line += f" Branch: {task['branch']}."
     if task["worker"] and task["state"] != SETTLED:
@@ -2716,9 +2723,12 @@ def header_lines(state: dict, folder: str, time: str) -> list[str]:
 
 
 def report_lines(state: dict, folder: str) -> list[str]:
-    """Return what the report step prints after its text: the waiting list, after the line of a thread that
-    does not own the lead state (#796)."""
-    return ([] if is_owner(state) else [NOT_OWNER, ""]) + waiting_lines(state)
+    """Return what the report step prints after its text: the Running lines with the worker links (#842), and the
+    waiting list, after the line of a thread that does not own the lead state (#796)."""
+    running = [f"- {task['name']} {task['state']}: {worker_text(task) if task['worker'] else 'no worker'}"
+               for task in state["tasks"] if task["state"] in ACTIVE]
+    return (([] if is_owner(state) else [NOT_OWNER, ""]) + (["Running:", *running, ""] if running else [])
+            + waiting_lines(state))
 
 
 def end_lines(state: dict, compact: bool = False, more_due: list[str] | None = None) -> list[str]:
@@ -2872,13 +2882,13 @@ def triage_lines(state: dict) -> list[str]:
 
 
 def compact_lines(state: dict, folder: str) -> list[str]:
-    """Return the compact view that `start` prints (#555): the running and pr-open tasks, and one
-    line that counts the other tasks by state and the decisions, so that it does not grow with
+    """Return the compact view that `start` prints (#555): a short line for each running and pr-open task (#842),
+    and one line that counts the other tasks by state and the decisions, so that it does not grow with
     them. The due lines end with the needs-triage issues that nothing names (#800)."""
     time = utc_now()
     times = task_times(folder, state, parse_time(time))
-    lines = header_lines(state, folder, time) + ["Running and pr-open tasks:"]
-    lines += [task_line(task, times) for task in state["tasks"] if task["state"] in ACTIVE] or ["- (none)"]
+    lines = header_lines(state, folder, time) + ["Running and pr-open tasks (report prints their worker links):"]
+    lines += [task_line(task, times, short=True) for task in state["tasks"] if task["state"] in ACTIVE] or ["- (none)"]
     others = [task["state"] for task in state["tasks"] if task["state"] not in ACTIVE]
     counts = ", ".join(f"{others.count(name)} {name}" for name in OTHER_STATES if name in others)
     rules = len(state.get("rules", []))

@@ -60,6 +60,11 @@ LEAD = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(LEAD)
 UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 WORKER = "t3-thread://v2/env/thread-{}"
+# A worker link of the length that delegate_task returns, and the byte limit of the start output of a lead state
+# with 10 running or pr-open tasks and 10 waiting items, after the lead steps were shown once (#842).
+LONG_WORKER = ("t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/thread:delegated-task:command%3Amcp%3A"
+               "6d6f89aa-16cf-46c8-a5d9-5de9845182a1%3Adelegate-task%3A27100d68-0ec3-4d93-9dc0-f5434f84{:04d}")
+START_BYTE_LIMIT = 6000
 # What the next PR of a merge order runs after a rebase that changes only versions and changelog entries (#660).
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
@@ -1738,10 +1743,10 @@ class LeadStateTests(unittest.TestCase):
         after = self.ok("start").splitlines()
         self.assertEqual(len(after), len(before))
         view = "\n".join(after)
-        self.assertRegex(view, r"\n- run \(batch 1\) running, \d+ min, \d+ min of it waiting on the user: Running "
-                               r"task\. Worker: ")
-        self.assertRegex(view, r"\n- pr \(batch 1\) pr-open, \d+ min, \d+ min of it waiting on the user: Task with a "
-                               r"PR\. PRs: #4 open\. ")
+        # Each running or pr-open task is one short line, without its title or worker link (#842).
+        self.assertRegex(view, r"\n- run \(batch 1\) running, \d+ min, \d+ min of it waiting on the user\.\n")
+        self.assertRegex(view, r"\n- pr \(batch 1\) pr-open, \d+ min, \d+ min of it waiting on the user\. PRs: #4 "
+                               r"open\.\n")
         self.assertIn("\nOther tasks: 1 planned, 10 verified. Decisions: 10. Run show to list them.\n", view)
         self.assertIn("\n- next is ready to start: run t3_project_lead.py dispatch for it now.\n", view)
         self.assertTrue(view.endswith("\n\nWaiting on you (1):\n- 1: Approve the release?"))
@@ -1756,6 +1761,49 @@ class LeadStateTests(unittest.TestCase):
                               f"v{index}.", full)
                 self.assertIn(f"- D{index + 1} Decision {index}.", full)
         self.assertIn("- next (batch 1) planned: Ready task.", full)
+
+    def test_start_prints_short_task_lines_and_report_prints_the_worker_links(self) -> None:
+        # Each start printed each running task with its title, branch, and worker link, and a long lead session
+        # compacted often (#842). start prints one short line for each running or pr-open task, report prints
+        # the Running lines with the worker links, and show keeps the full lines.
+        self.fake_gh({900 + index: gh_issue(900 + index, f"Issue {900 + index}") for index in range(10)})
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship each fix of the batch with CI green.")
+        links = {}
+        for index in range(10):
+            name = f"fix-{index}"
+            links[name] = LONG_WORKER.format(index)
+            self.ok("task", "add", name, f"Fix #{900 + index}: the lead script prints a short line for each "
+                    "running task, and the report step prints the worker links of the running tasks.",
+                    "--issue", str(900 + index))
+            self.ok("task", "start", name, links[name], "--branch", f"t3/fix-lead-output-{index}")
+            if index % 2:
+                self.ok("task", "pr", name, str(950 + index))
+            self.ok("wait", "--task", name, "--decisions", "2",
+                    "--recommend", f"approve the merge of the PR of {name} with its full head SHA")
+        self.ok("start")
+        # The lead's hook writes the stamp before each start call (#707), so its start prints no hook check.
+        LEAD.write_hook_stamp(str(self.folder()))
+        view = self.ok("start")
+        lines = view.splitlines()
+        # The size leaves out the two lines that hold the paths of this machine: the script and the lead folder.
+        size = sum(len(line.encode()) + 1 for line in lines if not line.startswith(("Steps: ", "Lead state: ")))
+        self.assertLessEqual(size, START_BYTE_LIMIT, view)
+        self.assertIn("Running and pr-open tasks (report prints their worker links):", lines)
+        self.assertIn("- fix-0 (batch 1) running, 0 min, 0 min of it waiting on the user. Issues: #900.", lines)
+        self.assertIn("- fix-1 (batch 1) pr-open, 0 min, 0 min of it waiting on the user. Issues: #901. "
+                      "PRs: #951 open.", lines)
+        report = self.ok("report").splitlines()
+        full = self.ok("show")
+        for name, link in links.items():
+            with self.subTest(name=name):
+                (line,) = [line for line in lines if line.startswith(f"- {name} (")]
+                self.assertNotIn("t3-thread://", line)
+                state = "pr-open" if int(name[-1]) % 2 else "running"
+                self.assertIn(f"- {name} {state}: [{name} thread]({link})", report)
+                self.assertIn(f" Branch: t3/fix-lead-output-{name[-1]}. Worker: [{name} thread]({link})\n", full)
+        # The Running lines come before the waiting list, which ends the report as before.
+        self.assertLess(report.index("Running:"), report.index("Waiting on you (10):"))
 
     def test_several_arguments_change_under_one_lock(self) -> None:
         # done and the task state commands take one or more arguments, with one event each (#555).
@@ -2508,7 +2556,7 @@ class LeadStateTests(unittest.TestCase):
         view = self.ok_at(77, "show")
         self.assertIn("\n- a (batch 1) running, 77 min, 50 min of it waiting on the user: Task a.", view)
         self.assertIn("\n- b (batch 1) running, 77 min, 5 min of it waiting on the user: Task b.", view)
-        self.assertIn("\n- a (batch 1) running, 77 min, 50 min of it waiting on the user: Task a.",
+        self.assertIn("\n- a (batch 1) running, 77 min, 50 min of it waiting on the user.\n",
                       self.ok_at(77, "start"))
         self.ok_at(78, "task", "pr", "a", "9")
         self.ok_at(80, "task", "merged", "a", "9", "abcdef1")
