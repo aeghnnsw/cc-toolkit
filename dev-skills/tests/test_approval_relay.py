@@ -465,26 +465,33 @@ class NewestCopyTests(unittest.TestCase):
         result = self.run_copy(old, "--help")
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[0], f"The newest installed copy of this check runs in place of the copy that you "
-                                   f"ran: {new}")
+        self.assertEqual(lines[0], f"The approval_relay.py of the newest installed copy runs in place of the one "
+                                   f"that you ran: {new}")
         self.assertIn("Relay form, one field on each line:", result.stdout)
         # The newest copy runs itself: one line names a copy.
-        self.assertEqual(result.stdout.count("The newest installed copy"), 1, result.stdout)
+        self.assertEqual(result.stdout.count("of the newest installed copy runs"), 1, result.stdout)
         self.assertEqual(self.run_copy(new, "--help").stdout.splitlines()[0][:6], "usage:")
 
     def test_the_newest_copy_gets_the_arguments_and_gives_the_exit_status(self) -> None:
-        # Versions compare as numbers, and a replaced folder, a folder without the check, and a folder whose
-        # name is no version are no candidates.
+        # Versions compare as numbers. A replaced folder, also one whose mark is a broken link, a folder without
+        # the check, a link out of the plugin cache, and a folder whose name is no version are no candidates.
         old = self.copy("1.9.0")
         newest = self.copy("1.10.0", STAND_IN_COPY)
         self.copy("1.20.0", STAND_IN_COPY.replace("sys.exit(1)", "sys.exit(3)"), orphaned=True)
+        self.copy("1.21.0", STAND_IN_COPY.replace("sys.exit(1)", "sys.exit(3)"))
+        (self.cache / "1.21.0" / ".orphaned_at").symlink_to(self.tmp / "missing")
         (self.cache / "1.30.0").mkdir()
+        outside = self.tmp / "worktree" / "scripts" / "approval_relay.py"
+        outside.parent.mkdir(parents=True)
+        outside.write_text(STAND_IN_COPY.replace("sys.exit(1)", "sys.exit(5)"), encoding="utf-8")
+        (self.cache / "1.40.0").symlink_to(outside.parent.parent, target_is_directory=True)
         self.copy("latest", STAND_IN_COPY.replace("sys.exit(1)", "sys.exit(4)"))
+        self.copy("2", STAND_IN_COPY.replace("sys.exit(1)", "sys.exit(6)"))
         args = ["--relay", "relay.txt", "--project", "project-1", "--direct-only", "page.json"]
         result = self.run_copy(old, *args)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            f"The newest installed copy of this check runs in place of the copy that you ran: {newest}",
+            f"The approval_relay.py of the newest installed copy runs in place of the one that you ran: {newest}",
             json.dumps(args)])
 
 

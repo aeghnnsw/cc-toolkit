@@ -1024,10 +1024,10 @@ class StepTests(unittest.TestCase):
         text = words(step("answer"))
         self.assertIn("question: <itemId of the message that the user answered, in the thread of the user's "
                       "message>; optional", text)
-        self.assertIn("Leave out question and number when the user answers a question of another thread, such as "
-                      "a worker's question in this thread.", text)
-        match = re.search(r"A worker's check runs the newest installed copy: python3 (\S+) --help prints the form "
-                          r"that it accepts\.", text)
+        self.assertIn("Leave out question and number for a question of another thread, such as a worker's "
+                      "question that the user answers here.", text)
+        match = re.search(r"python3 (\S+) --help prints the form of the newest installed copy\. A worker's check "
+                          r"runs that copy, unless an older dev-skills version wrote its brief\.", text)
         self.assertIsNotNone(match, text)
         (path,) = shlex.split(match.group(1))
         self.assertEqual(Path(path), RELAY_SCRIPT)

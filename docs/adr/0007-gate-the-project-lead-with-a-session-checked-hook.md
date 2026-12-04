@@ -127,7 +127,9 @@ the lead folder. (Superseded in part: the hook also passes the calls of a
 gtd-inbox capture; read [GTD agent captures](#gtd-agent-captures).)
 (Superseded in part by #621: it also allows reads of the saved tool outputs
 of the session and of gtd-inbox files; read
-[Lead threads only](#lead-threads-only).) A direct edit would go around the life cycle that the script
+[Lead threads only](#lead-threads-only).) (Superseded in part by #743: it
+also allows the `--help` run and reads of an installed `approval_relay.py`;
+read [Relay check reads](#relay-check-reads).) A direct edit would go around the life cycle that the script
 enforces. The lead needs no direct read, because `start`, `show`, and
 `waiting` print the state. It also no longer needs to list or remove the
 folder: the script finds it, and `finish` deletes it. As before, only a
@@ -492,13 +494,18 @@ Now the gate also allows two kinds of call in a recorded session:
 - a read of a copy, with the read tools or one `cat`, `head`, `tail`, `wc`,
   `grep`, or `sed -n` command, as for the other allowed reads.
 
-A copy is a file named `approval_relay.py` that is the hook's sibling, or a
-file outside every Git work tree, as an installed copy is. This covers the
-path that a worker's brief names: the version folder of the lead's copy
-when the lead wrote the brief. Each other run of the check, also `-h`, a
-copy in a Git work tree other than the sibling, a listing of the scripts
-folder, and a read of another script still block. When the hook cannot tell
-whether a folder is in a Git work tree, it blocks.
+A copy is the absolute path of a file named `approval_relay.py` that is the
+hook's sibling, or a file outside every Git work tree, as an installed copy
+is. This covers the path that a worker's brief names: the version folder of
+the lead's copy when the lead wrote the brief. In a shell command, the hook
+reads the words twice: as the shell gets them, and with nothing expanded.
+The words must be the same. So a path that needs the working folder, `~`,
+or `$NAME` blocks: a command in list form does not expand `~`, and the
+shell can give `$NAME` another value than the hook's environment. Each
+other run of the check, also `-h`, a copy in a Git work tree other than the
+sibling, a listing of the scripts folder, and a read of another script
+still block. When the hook cannot tell whether a folder is in a Git work
+tree, it blocks.
 
 Rejected alternative: allow only the sibling version folders of the hook's
 own plugin root. The rule is narrower, but it differs from the rule for

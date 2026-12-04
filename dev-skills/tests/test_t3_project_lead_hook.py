@@ -825,6 +825,20 @@ class GateTests(HookCase):
                           f"bash -lc 'python3 {sibling} --help && sh'", f"FOO=1 python3 {sibling} --help",
                           f"python3 -c 'print(1)' {sibling} --help", f"uv run python {sibling} --help"),
                          allowed=False)
+        # A path is a copy only as an absolute path that needs no expansion: a command in list form does not expand
+        # `~`, and the shell can give `$NAME` another value. A relative path needs the working folder.
+        home = self.temp / "relay-home"
+        home.mkdir(exist_ok=True)
+        shutil.copy2(sibling, home / "approval_relay.py")
+        cases = [("codex", tool_payload("codex", "shell", {"command": ["python3", "~/approval_relay.py", "--help"]},
+                                        self.main)),
+                 ("codex", tool_payload("codex", "shell", {"command": ["cat", "~/approval_relay.py"]}, self.main)),
+                 ("claude", shell_payload("claude", "python3 ~/approval_relay.py --help", self.main)),
+                 ("claude", shell_payload("claude", "python3 $RELAY_TEST_COPY --help", self.main)),
+                 ("codex", shell_payload("codex", 'cat "$RELAY_TEST_COPY"', self.main)),
+                 ("antigravity", shell_payload("antigravity", "python3 approval_relay.py --help", installed.parent)),
+                 ("claude", tool_payload("claude", "Read", {"file_path": "~/approval_relay.py"}, self.main))]
+        self.check(cases, allowed=False, env={"HOME": str(home), "RELAY_TEST_COPY": str(installed)})
 
     def test_t3_attachments_are_readable_not_editable(self):
         home = self.temp / "home"

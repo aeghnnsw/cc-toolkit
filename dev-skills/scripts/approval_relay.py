@@ -30,8 +30,9 @@ ACCEPT, 1 for REFUSE, 2 for a usage error.
 A brief names the copy of the lead's version folder, and a worker keeps it
 after a plugin install (#742). So a copy in a version folder of a plugin
 cache first looks for the newest installed copy: the highest version folder
-of the same plugin that holds this script and no .orphaned_at file, which
-Claude Code puts in each replaced folder. When that copy is newer, this copy
+of the same plugin that holds this script, as a file of that folder and not
+a link out of it, and no .orphaned_at file, which Claude Code puts in each
+replaced folder. A version is two or more numbers joined by dots. When that copy is newer, this copy
 prints one line that names it and runs it in its place, with the same
 arguments, also for --help. A copy outside a version folder, as in a
 repository checkout, runs itself.
@@ -91,9 +92,9 @@ TARGET = re.compile(r"#(\d+)")
 NO_TARGET = "none"
 HEAD = re.compile(r"[0-9a-fA-F]{40}")
 # A version folder of a plugin cache, and the file that marks a replaced one in Claude Code (#742).
-VERSION = re.compile(r"\d+(?:\.\d+)*")
+VERSION = re.compile(r"\d+(?:\.\d+)+")
 REPLACED = ".orphaned_at"
-NEWEST_LINE = "The newest installed copy of this check runs in place of the copy that you ran: {path}"
+NEWEST_LINE = "The approval_relay.py of the newest installed copy runs in place of the one that you ran: {path}"
 
 
 class Refusal(Exception):
@@ -329,7 +330,9 @@ def newest_copy(path: str) -> str | None:
     """Return the newest installed copy of the script at `path` when it is newer than `path`, or None (#742).
 
     `path` is <plugin cache>/<version>/scripts/approval_relay.py. A candidate is the same file in another version
-    folder of that plugin, without the replaced mark. Each step goes to a higher version, so a chain of copies ends.
+    folder of that plugin, without the replaced mark, that this process can read. Its real path must be that file
+    itself: a link to a file outside the plugin cache, such as one in a Git work tree, is no candidate. Each step
+    goes to a higher version, so a chain of copies ends.
     """
     root = os.path.dirname(os.path.dirname(path))
     best = version_key(os.path.basename(root))
@@ -340,12 +343,14 @@ def newest_copy(path: str) -> str | None:
         names = os.listdir(parent)
     except OSError:
         return None
+    real_parent = os.path.realpath(parent)
     newest = None
     for name in names:
         key = version_key(name)
         candidate = os.path.join(parent, name, relative)
-        if (key is not None and key > best and os.path.isfile(candidate)
-                and not os.path.exists(os.path.join(parent, name, REPLACED))):
+        if (key is not None and key > best and os.path.isfile(candidate) and os.access(candidate, os.R_OK)
+                and os.path.realpath(candidate) == os.path.join(real_parent, name, relative)
+                and not os.path.lexists(os.path.join(parent, name, REPLACED))):
             newest, best = candidate, key
     return newest
 

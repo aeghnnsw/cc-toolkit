@@ -186,10 +186,13 @@ JSON payload on stdin. Run it as
 - Relay check (issue #743): a lead could not see the relay form that a
   worker's check accepts. So the gate also allows one simple command
   `python3|python <copy> --help`, exactly these three words, and the reads
-  of a copy, with the read tools or one read command. A copy is a file
-  named `approval_relay.py` that is this hook's sibling or is outside every
-  Git work tree, as an installed copy is. Each other run of the check, a
-  copy in a Git work tree, and a listing of its folder block.
+  of a copy, with the read tools or one read command. A copy is an
+  absolute path of a file named `approval_relay.py` that is this hook's
+  sibling or is outside every Git work tree, as an installed copy is. In a
+  shell command, the words must be the same without any expansion, so a
+  `$NAME` or `~` that the shell can expand in another way blocks. Each
+  other run of the check, a copy in a Git work tree, and a listing of its
+  folder block.
 - Reads of a lead's own files (issue #621): the gate also allows reads of
   the tool outputs that Claude Code saved for this session, in
   `<folder>/<session>/tool-results/` next to the transcript
@@ -270,8 +273,8 @@ ALLOWED = {
               "user's request, and mark each rule that the user did not ask for as a proposal."),
     "shell": ('Allowed commands: python3 "{script}" <step or command> [arguments]; uv run '
               "--no-project --python '>=3.11' python <installed Productivity Skills>/scripts/gtd_sql.py "
-              "[arguments]; python3 <an installed approval_relay.py> --help; one cat, head, tail, wc, ls, grep, "
-              "or sed -n of the files that the read tools may read. Each is one simple command: no "
+              "[arguments]; python3 <absolute path of an installed approval_relay.py> --help; one cat, head, tail, "
+              "wc, ls, grep, or sed -n of the files that the read tools may read. Each is one simple command: no "
               "pipe, redirect, list, or substitution. Write a gtd-inbox file with the file edit tool. "
               "Quote text with single quotes."),
     "read": ("Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git "
@@ -933,11 +936,12 @@ def tool_paths(arguments, default):
     return paths
 
 
-def check_reads(paths, cwd, saved_outputs):
+def check_reads(paths, cwd, saved_outputs, relay=True):
     """Raise Blocked unless `paths` is not empty and each path is in T3
     attachments, is the GTD binding, is in an installed Productivity Skills plugin,
     is in `saved_outputs`, the folder of this session's saved tool outputs or None
-    (#621), is a gtd-inbox file (#621), or is a relay check copy (#743)."""
+    (#621), is a gtd-inbox file (#621), or, when `relay` is true, is a relay check
+    copy (#743)."""
     if not paths:
         raise Blocked("read")
     for path in paths:
@@ -945,17 +949,21 @@ def check_reads(paths, cwd, saved_outputs):
         if resolved is None or not (in_attachments(resolved) or resolved == gtd_binding()
                                     or (saved_outputs is not None and inside(resolved, saved_outputs))
                                     or productivity_root(resolved) is not None or gtd_file(resolved)
-                                    or relay_copy(resolved)):
+                                    or (relay and relay_copy(path))):
             raise Blocked("read")
 
 
 def relay_copy(path):
-    """Return whether the real path `path` is a copy of the relay check (#743): a file named approval_relay.py
-    that is this hook's sibling, or that is outside every Git work tree, as an installed copy is."""
-    if path is None or os.path.basename(path) != RELAY_NAME or not os.path.isfile(path):
+    """Return whether `path`, as written, is a copy of the relay check (#743): the absolute path of a file named
+    approval_relay.py that is this hook's sibling, or that is outside every Git work tree, as an installed copy
+    is. A path that needs `~` or the working folder is none: a command in list form does not expand `~`."""
+    if not isinstance(path, str) or not os.path.isabs(path) or os.path.basename(path) != RELAY_NAME:
         return False
-    sibling = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), RELAY_NAME))
-    return path == sibling or outside_work_trees(path)
+    real = resolve(path, None)
+    if real is None or os.path.basename(real) != RELAY_NAME or not os.path.isfile(real):
+        return False
+    return real == os.path.realpath(os.path.join(os.path.dirname(sibling_script()), RELAY_NAME)) or \
+        outside_work_trees(real)
 
 
 def resolve(path, cwd):
@@ -1151,10 +1159,12 @@ def write_record(folder, session):
 def check_shell(arguments, key, cwd, folder, session, saved_outputs, host):
     """Return when the shell command is a lead action; raise Blocked otherwise.
 
-    The command is `python3|python <script> <subcommand> [arguments...]`, the
-    gtd-inbox renderer, or one read command of the files that check_reads
-    allows. Only an exact `python3|python <script> start` refreshes the record,
-    and only an exact `python3|python <script> unmark` can remove it (#612).
+    The command is `python3|python <script> <subcommand> [arguments...]`,
+    `python3|python <relay check copy> --help` (#743), the gtd-inbox renderer,
+    or one read command of the files that check_reads allows; a relay check
+    copy counts only in a command whose words need no expansion. Only an exact
+    `python3|python <script> start` refreshes the record, and only an exact
+    `python3|python <script> unmark` can remove it (#612).
     """
     session_cwd = cwd
     words, cwd = shell_words(arguments, key, cwd)
@@ -1170,11 +1180,11 @@ def check_shell(arguments, key, cwd, folder, session, saved_outputs, host):
         if paths is None:
             raise Blocked("shell")
         try:
-            check_reads(paths, cwd, saved_outputs)
+            check_reads(paths, cwd, saved_outputs, relay=literal_words(arguments, key) == words)
         except Blocked:
             raise Blocked("shell") from None
         return
-    if words[2:] == ["--help"] and words[1].endswith(RELAY_NAME) and relay_copy(resolve(words[1], cwd)):
+    if words[2:] == ["--help"] and literal_words(arguments, key) == words and relay_copy(words[1]):
         return  # The lead reads the relay form that a worker's check accepts (#743).
     if len(words) < 3 or not is_step(words[2]) or not step_script(words, cwd):
         raise Blocked("shell")
@@ -1244,6 +1254,26 @@ def shell_words(arguments, key, cwd):
         cwd = cwd if os.path.isabs(cwd) else None
     return words, cwd
 
+
+
+def literal_words(arguments, key):
+    """Return the words of the shell command in `arguments` with POSIX quotes removed and nothing expanded, or None
+    (#743). They equal the words of shell_words only when no `$NAME` or `~` expansion changed a word, so the
+    hook and the shell read each word in the same way."""
+    import shlex
+
+    def split(text):
+        try:
+            return shlex.split(text)
+        except ValueError:
+            return None
+
+    command = arguments.get(key)
+    words = list(command) if isinstance(command, list) else split(command) if isinstance(command, str) else None
+    if (words is not None and len(words) == 3 and words[0] in WRAPPER_SHELLS and words[1] in ("-c", "-lc")
+            and isinstance(words[2], str)):
+        words = split(words[2])
+    return words
 
 def start_commands(arguments, key, cwd):
     """Return the simple commands of the shell call in `arguments` as (words, cwd) pairs.

@@ -429,9 +429,10 @@ lines with t3_thread_send:
   question: <itemId of the message that the user answered, in the thread of the user's message>; optional
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-Leave out question and number when the user answers a question of another
-thread, such as a worker's question in this thread. A worker's check runs the
-newest installed copy: python3 {relay} --help prints the form that it accepts.
+Leave out question and number for a question of another thread, such as a
+worker's question that the user answers here. python3 {relay} --help prints
+the form of the newest installed copy. A worker's check runs that copy,
+unless an older dev-skills version wrote its brief.
 When a worker's brief lacks the approval relay line, ask the user to type the
 answer in that thread.
 When you ask the user a question that names a provider, ask separately about
