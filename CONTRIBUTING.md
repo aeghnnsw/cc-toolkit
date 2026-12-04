@@ -377,16 +377,16 @@ Another change to the root documentation or to
 the plugin folders runs every suite. Each push to `master` runs every
 check on Linux and on macOS; a newer push cancels the run of an older one.
 Before the merge, only a local run on a Mac checks a pull request on
-macOS, so a failure that occurs only on macOS shows on `master` after the
-merge. The jobs run in parallel, up to the GitHub limit on concurrent
+macOS. CI finds a failure that occurs only on macOS after the merge, on
+`master`. The jobs run in parallel, up to the GitHub limit on concurrent
 jobs. CI runs the validator and the root tests on Python 3.11, their
 declared minimum; the local commands below accept a newer Python. CI does
 not run the Codex skill validator or `agy`.
 
-Keep CI small. A pull request that adds a CI job, an operating system, or
-a trigger names in its description the jobs that run on each pull request
-and on each push to `master`, before and after the change. It merges only
-after the repository owner's yes in words.
+Keep CI small. When a pull request adds a CI job, an operating system, or
+a trigger, its description names the jobs that run on each pull request
+and on each push to `master`, before and after the change. The pull
+request merges only after the repository owner's yes in words.
 
 There is no repository-wide build command. Run every row that matches your
 change from the repository root:

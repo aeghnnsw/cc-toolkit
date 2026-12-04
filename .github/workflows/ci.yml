@@ -52,13 +52,12 @@ jobs:
     needs: suites
     name: ${{ matrix.suite.name }} (${{ matrix.os }})
     # Core Hooks and Dev Skills run on Linux and macOS hosts (#496). Contributors run the checks locally before they
-    # open a pull request (CONTRIBUTING.md), and the repository owner's machine is a Mac. So a pull request runs the
-    # checks on Linux only, and each push to master runs them on both. A failure that occurs only on macOS thus shows
-    # on master after the merge (#861).
+    # open a pull request (CONTRIBUTING.md). A pull request runs the checks on Linux only, and each push to master runs
+    # them on Linux and macOS. CI thus finds a failure that occurs only on macOS after the merge, on master (#861).
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
         suite: ${{ fromJSON(needs.suites.outputs.suites) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
