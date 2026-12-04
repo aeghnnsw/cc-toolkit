@@ -1451,3 +1451,19 @@ to the default tiers file, because the project file replaced it. Two projects
 that list one instance still share its usage limit.
 `dev-skills/tests/test_t3_project_lead.py` checks these rules with a temporary
 home folder and temporary repositories.
+
+## Test runs outside the sandbox
+
+The brief said to put each run outside the sandbox that needs a yes in its
+own numbered decision, but not which runs need one. A sandbox can block a
+project's tests: the Claude Code sandbox blocks `ps`, which the dev-skills
+suite needs, and the suite then says to run it again outside the sandbox.
+Workers with the same brief read the sentence in opposite ways: one asked the
+user and waited, and two ran the suite without a yes
+([#843](https://github.com/aeghnnsw/cc-toolkit/issues/843)). The user chose
+that such a run needs no yes. So the brief now says that a worker needs no yes
+to run the project's tests again outside the sandbox when the sandbox blocks
+them. The host's permission check still sees each such run. The sentence
+names no file of one project, because the brief serves every project. The
+close-out rule does not carry it, because a close-out runs no tests.
+`dev-skills/tests/test_t3_project_lead.py` checks the sentence.
