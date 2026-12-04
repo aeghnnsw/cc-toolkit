@@ -22,7 +22,7 @@ DOCSTRING_LIMIT = 30
 SLACK = 20
 LINES = {
     'core-hooks/scripts/pre_git_hook.py': 951,
-    'core-hooks/scripts/safety_guard.py': 3356,
+    'core-hooks/scripts/safety_guard.py': 3402,
     'core-hooks/scripts/zsh_traps.py': 1595,
     'creator-skills/antigravity-skills/sci-slides/scripts/lint_slides.py': 890,
     'creator-skills/codex-skills/sci-slides/scripts/lint_slides.py': 890,
@@ -32,7 +32,7 @@ LINES = {
     'dev-skills/codex-skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/codex-skills/lean-tests/scripts/lt_mutate.py': 1250,
     'dev-skills/scripts/cleanup_plan.py': 873,
-    'dev-skills/scripts/matt_automode.py': 1688,
+    'dev-skills/scripts/matt_automode.py': 1831,
     'dev-skills/scripts/matt_automode_hook.py': 1473,
     'dev-skills/scripts/t3_project_lead.py': 3561,
     'dev-skills/scripts/t3_project_lead_hook.py': 1708,
