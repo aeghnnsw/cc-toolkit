@@ -122,17 +122,17 @@ For `get`, status `missing` means the item was not found for this owner.
    counts or a healthy state.
 
 `--source '<link>'` keeps an item when its notes have a `Source` line that
-holds the link: a line that starts with `Source:`, after leading white
-space, with this exact case. A word of the line equals the link. Words
-split at white space and at `<`, `>`, `(`, `)`, `[`, `]`, `*`, `` ` ``,
-`"`, and `'`, and lose a trailing `.`, `,`, `;`, `:`, `!`, or `?`. So a
-plain link, `<link>`, `**link**`, `` `link` ``, and the target of a
-Markdown link match.
-A longer link with the same start, such as the link with an added path or
-`#comment`, does not match. The link has 1 to 2000 characters of `A-Z`,
-`a-z`, `0-9`, and `. _ ~ : / ? # @ ! $ & + , ; = % -`, and its last
-character is not `.`, `,`, `;`, `:`, `!`, or `?`. The renderer prints no
-SQL for another link. Put the link in single quotes in the shell command.
+holds the link. A `Source` line starts with `Source:`, after leading white
+space, with this exact case. One word of the line must equal the link.
+Words split at white space and at `<`, `>`, `(`, `)`, `[`, `]`, `*`,
+`` ` ``, `"`, and `'`, and lose a trailing `.`, `,`, `;`, `:`, `!`, or
+`?`. So a plain link, `<link>`, `**link**`, `` `link` ``, and the target of
+a Markdown link match. A longer link with the same start, such as the link
+with an added path or `#comment`, does not match. The link has 1 to 2000
+characters of `A-Z`, `a-z`, `0-9`, and `. _ ~ : / ? # @ ! $ & + , ; = % -`,
+and its last character is not `.`, `,`, `;`, `:`, `!`, or `?`. When the
+link breaks these rules, the renderer prints an error and no SQL. Put the
+link in single quotes in the shell command.
 
 Each page is a consistent database read. The count check detects changes
 made through the shared request ledger, including the existing browser RPC.
@@ -224,8 +224,9 @@ request, encodes task text as data, and emits one short call of the write
 function. Use its output unchanged; do not construct SQL from titles or
 notes. The call holds the SHA-256 digest of its payload, and it runs the
 write function only when the sent payload has that digest. A changed or
-dropped character of the payload or the digest stops the call with the
-error `payload digest mismatch; nothing was saved`. Routine operations preserve
+dropped character of the payload or the digest stops the call before the
+write function runs. The error is `payload digest mismatch; nothing was
+saved`, or an error about invalid base64 or hexadecimal data. Routine operations preserve
 request history and, when the database has them, source identities, original
 source records and snapshot bytes.
 
@@ -238,9 +239,10 @@ before reporting success. An exact replay returns the original receipt,
 which can precede later edits; read current state separately.
 
 A write that reports that the write function does not exist saved
-nothing; name `gtd-setup`. A write that reports `payload digest mismatch`
-saved nothing: the sent call differs from the printed call. Run `apply
-<same-file>`, and send its output unchanged. After an uncertain response,
+nothing; name `gtd-setup`. A write that reports `payload digest mismatch`,
+or invalid base64 or hexadecimal data, saved nothing: the sent call differs
+from the printed call. Run `apply <same-file>`, and send its output
+unchanged. After an uncertain response,
 inspect `receipt <same-request-uuid>`. Reuse the
 same saved file and request ID: `apply <same-file>`, or `prepare` with the
 same file and operations, prints the same call. `prepare` with the same file

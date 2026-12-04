@@ -63,7 +63,10 @@ Each write takes two calls, as the cloud contract says. First, run the
 `prepare` command with the path of a new private request file and the
 operations. `prepare` creates the file and prints `project_id` and
 `query`. Then send both fields unchanged with one connected SQL tool call.
-Never write the UUID of a new item or a request by hand.
+Never write the UUID of a new item or a request by hand. The call checks a
+digest of its payload. When it reports `payload digest mismatch`, or
+invalid base64 or hexadecimal data, nothing was saved: run `apply` with the
+same request file, and send its output unchanged.
 
 Capture immediately without a confirmation step. Give each occurrence its
 own `create` with its own `new:<label>` placeholder, such as `new:1`. Keep
@@ -132,10 +135,11 @@ only from evidence of a real deadline. Set only `kind` to `inbox`, `title`,
 and `notes`. The other fields keep their defaults, because a proposal is
 not a commitment.
 
-Before you save, read the open items with the `Source` link of each
-capture: `read --source '<link>'`, as the cloud contract says. Compare each
-pending inbox item and open action of the result with the capture. Save
-the agent captures of one turn together, without a confirmation step:
+Before you save, run `read --source '<link>'` once for each `Source` link
+of the captures, as the cloud contract says. Compare each pending inbox
+item and open action of the result with the capture. When the renderer
+refuses a link, read the complete pending inbox and the open actions, and
+compare their `Source` lines instead. Save the agent captures of one turn together, without a confirmation step:
 one `prepare` call with one `create` for each capture, then one connected
 SQL tool call. Above the batch limit of the cloud contract, split the
 captures into batches, with one request for each batch. Make no other GTD

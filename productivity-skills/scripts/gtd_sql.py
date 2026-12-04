@@ -279,8 +279,8 @@ def render(args):
         AND ({baseline} IS NULL OR c.request_count = {baseline})
         AND ({source} IS NULL OR EXISTS (
             SELECT 1 FROM regexp_split_to_table(i.data->>'notes', chr(10)) AS line,
-                regexp_split_to_table(regexp_replace(line, '^[[:space:]]*Source:', ''), '{SOURCE_SEPARATORS}') AS word
-            WHERE line ~ '^[[:space:]]*Source:' AND rtrim(word, '{SOURCE_TRAILERS}') = {source}))
+                regexp_split_to_table(substring(line FROM '^[[:space:]]*Source:(.*)$'), '{SOURCE_SEPARATORS}') AS word
+            WHERE rtrim(word, '{SOURCE_TRAILERS}') = {source}))
     ORDER BY i.id LIMIT {args.limit + 1}
 ), page AS (
     SELECT * FROM candidates ORDER BY id LIMIT {args.limit}
