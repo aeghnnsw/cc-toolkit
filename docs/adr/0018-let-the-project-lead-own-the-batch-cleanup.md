@@ -21,10 +21,6 @@ for the window end and runs the plan again without asking (#610). Costs:
 - The user asked that the batch cleanup come with the project lead, and that
   repo-cleanup be reverted to a standalone cleanup.
 
-[#819](https://github.com/aeghnnsw/cc-toolkit/issues/819) (track 1) changes
-repo-cleanup, and [#820](https://github.com/aeghnnsw/cc-toolkit/issues/820)
-(track 2) changes t3-project-lead.
-
 Decisions:
 
 1. **repo-cleanup reads no batch state.** It drops the #610 and #639
@@ -51,11 +47,14 @@ Decisions:
 5. **No wait.** A kept worktree waits for the next close-out or a later
    repo-cleanup run.
 
-Track 1 makes decisions 1, 2, and 5, and changes the close-out rule of the
-`closeout` step: the close-out acts only on the plan's REMOVE lines. Track 2
-makes decisions 3 and 4. Between the tracks, a close-out keeps the worktrees
-of its batch, because their tasks are not `settled` while it runs. A later
-close-out or a standalone run removes them.
+Decisions 1, 2, and 5 change repo-cleanup
+([#819](https://github.com/aeghnnsw/cc-toolkit/issues/819)), and with them
+the close-out rule of the `closeout` step: the close-out acts only on the
+plan's REMOVE lines. Decisions 3 and 4 change t3-project-lead
+([#820](https://github.com/aeghnnsw/cc-toolkit/issues/820)), and need
+`--ended`. Until decisions 3 and 4 are in place, a close-out keeps the
+worktrees of its batch, because their tasks are not `settled` while it runs.
+A later close-out or a standalone run removes them.
 
 Rejected alternatives:
 

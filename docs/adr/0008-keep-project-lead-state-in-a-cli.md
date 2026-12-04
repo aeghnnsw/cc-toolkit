@@ -81,6 +81,10 @@
 > the worktrees of its verified tasks: the cleanup plan keeps no worktree of a
 > `verified` or `closed-out` task once the close-out task of its batch has
 > started, and the worker of such a task is no idle worker. Read [Decision numbers, close-out cleanup, and answers in worker threads](#decision-numbers-close-out-cleanup-and-answers-in-worker-threads).
+> (The removal is superseded by
+> [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md) on
+> 2026-12-04, issue #819: the cleanup plan keeps these worktrees while their
+> tasks are not `settled`.)
 >
 > **Superseded in part (2026-11-26, issues #612 and #621).** Only `init`,
 > `takeover`, and a `start` of the thread that owns the lead state record a
@@ -346,6 +350,9 @@ rule. The close-out runs repo-cleanup while the tasks of its batch are
 after the lead settles the workers. (Superseded by #639: the close-out
 removes the worktrees of its verified tasks; read
 [Decision numbers, close-out cleanup, and answers in worker threads](#decision-numbers-close-out-cleanup-and-answers-in-worker-threads).)
+(The #639 rule is superseded in turn by
+[ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md) on
+2026-12-04, issue #819: the two sentences before it hold again.)
 
 When a lead state exists but cannot be read, the plan keeps every worktree
 that it would otherwise remove, and the reason gives the error: an `OSError`,
@@ -372,9 +379,10 @@ the 60-minute live session check.
 
 ### The session logs of an accepted task
 
-> **Superseded by [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md)
-> (issue #819).** Session logs keep the worktree of an accepted task, as they
-> keep any other worktree, and repo-cleanup does not wait for the window end.
+> **Superseded (2026-12-04, issue #819).** Session logs keep the worktree of
+> an accepted task, as they keep any other worktree, and repo-cleanup does
+> not wait for the window end. Read
+> [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md).
 
 Added on 2026-11-24 for
 [#610](https://github.com/aeghnnsw/cc-toolkit/issues/610).
@@ -849,11 +857,12 @@ each action with its help (#613).
 
 ### The close-out cleanup
 
-> **Superseded by [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md)
-> (issue #819).** The cleanup plan keeps the worktree of each task that is not
-> `settled`, also of a `verified` task after the close-out of its batch
-> starts. The close-out rule says: act on the plan's REMOVE lines without
-> asking, remove nothing that the plan keeps, and report each KEEP line.
+> **Superseded (2026-12-04, issue #819).** The cleanup plan keeps the
+> worktree of each task that is not `settled`, also of a `verified` task after
+> the close-out of its batch starts. The close-out rule says: act on the
+> plan's REMOVE lines without asking, remove nothing that the plan keeps, and
+> report each KEEP line. Read
+> [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md).
 
 The `closeout` step told the lead to copy the brief line "Ask also before you
 delete outside your worktree". Each item that repo-cleanup removes is outside

@@ -44,7 +44,9 @@ config section, or the --ended path as given; and the reason. The rules:
   --ended. Every other rule still applies, also a Git lock and a running
   process. A path matches a worktree by its real path. A path that is not a
   worktree that Git lists, the main checkout, and the current worktree change
-  nothing; the plan prints a KEEP line of the kind ended for each.
+  nothing; the plan prints a KEEP line of the kind ended for each. An empty
+  value is a usage error: its real path is the folder of this process, which
+  need not be the checkout of --repo.
 - Keep a worktree with a detached HEAD or with uncommitted changes.
 - A branch is merged when a merged PR of the branch has the branch tip as its
   head commit (headRefOid). The plan also treats a branch as merged when its
@@ -74,8 +76,9 @@ config section, or the --ended path as given; and the reason. The rules:
   stays (#643). With --config-sections, print only these lines, and run none
   of the other checks.
 
-The exit status is 0 when the plan is printed, and 1 when no plan can be
-made, for example outside a repository or without a known Default Branch.
+The exit status is 0 when the plan is printed, 1 when no plan can be made,
+for example outside a repository or without a known Default Branch, and 2
+for a usage error, such as an empty --ended value.
 """
 
 from __future__ import annotations
@@ -361,6 +364,33 @@ def unsettled_thread_worktrees(project: str) -> tuple[dict[str, str], str | None
     return kept, None
 
 
+def ended_worktrees(given: list[str], real: dict[str, str], main: str,
+                    current: str) -> tuple[set[str], list[tuple[str, str, str, str]]]:
+    """Return the real paths of the --ended worktrees, and a KEEP line for each other path (#819).
+
+    real maps each worktree path that Git lists to its real path; main and
+    current are the real paths of the main checkout and the current worktree.
+    A path matches a worktree by its real path. A path that is not a worktree
+    that Git lists, the main checkout, and the current worktree change
+    nothing; the line names the path as given.
+    """
+    ended: set[str] = set()
+    lines = []
+    for path in dict.fromkeys(given):
+        target = os.path.realpath(path)
+        if target == main:
+            why = "it is the main checkout"
+        elif target == current:
+            why = "it is the current worktree"
+        elif target not in real.values():
+            why = "no worktree that Git lists has this path"
+        else:
+            ended.add(target)
+            continue
+        lines.append((KEEP, "ended", path, f"--ended changes nothing: {why}"))
+    return ended, lines
+
+
 def worktree_list(repo: str) -> list[dict[str, str]]:
     """Return each worktree with its path, HEAD, and branch; the main checkout comes first."""
     found: list[dict[str, str]] = []
@@ -456,8 +486,11 @@ def main() -> None:
                         help="a worktree in which each session has ended, as the caller states: its "
                              "session logs and Antigravity conversations do not keep it (repeatable)")
     args = parser.parse_args()
+    if "" in args.ended:
+        # Its real path is the folder of this process, which need not be the checkout of --repo.
+        parser.error("--ended needs a path; an empty value names none")
 
-    current = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel").strip())
+    current =os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel").strip())
     local = refs(args.repo, "refs/heads/")
     if args.config_sections:
         for line in config_sections(args.repo, local):
@@ -488,21 +521,9 @@ def main() -> None:
     lead_error = next((error for _, error in lead_scans.values() if error), None) or lead_error
     # The worktrees that unsettled T3 Code threads own (#578).
     thread_worktrees, thread_error = unsettled_thread_worktrees(worktrees[0]["path"])
-    # The worktrees in which the caller states that each session has ended (#819). Any other
-    # path changes nothing, and gets a line of its own.
-    ended: set[str] = set()
-    for given in dict.fromkeys(args.ended):
-        target = os.path.realpath(given)
-        if target == real[worktrees[0]["path"]]:
-            why = "it is the main checkout"
-        elif target == current:
-            why = "it is the current worktree"
-        elif target not in real.values():
-            why = "no worktree that Git lists has this path"
-        else:
-            ended.add(target)
-            continue
-        lines.append((KEEP, "ended", given, f"--ended changes nothing: {why}"))
+    # The worktrees in which the caller states that each session has ended (#819).
+    ended, ended_lines = ended_worktrees(args.ended, real, real[worktrees[0]["path"]], current)
+    lines += ended_lines
     # The worktrees of --ended that only session logs and Antigravity conversations
     # list: that evidence does not keep them.
     ignored = {path for path, (_, end) in live.items() if end and real.get(path) in ended}

@@ -628,7 +628,7 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # the rule names it next to the proposal issues, and its approvals sentence asks for both in one message (#733).
 # The close-out acts only on the plan's REMOVE lines (#819): the plan keeps the worktrees of the batch's verified
 # tasks, and the old rule let the worker remove them by hand.
-CLOSEOUT_RULE ="""Close-out rule:
+CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
 act on the plan's REMOVE lines without asking. Remove nothing that the plan

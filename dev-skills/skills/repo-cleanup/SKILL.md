@@ -37,10 +37,9 @@ not name. A user request can limit this scope.
   removal deletes them.
 - Add `--remote <name>` when the upstream remote is not `origin`.
 - Add `--ended <path>` for each worktree in which each session has ended,
-  only when the user or the calling workflow states it, as a project lead
-  does for its `settled` tasks. Session logs and Antigravity conversations then
-  do not keep that worktree, and the reason names `--ended`. Every other rule
-  still applies. A path that is not a worktree that Git lists, the main
+  only when the user or the calling workflow states it. Session logs and
+  Antigravity conversations then do not keep that worktree, and the reason
+  names `--ended`. Every other rule still applies. A path that is not a worktree that Git lists, the main
   checkout, and the current worktree change nothing; the plan prints a `KEEP`
   line of the kind `ended` for each.
 - If the command fails, remove nothing and report the error.
@@ -141,10 +140,11 @@ order:
 5. Delete each `remote-branch` `<remote>/<name>` from the upstream remote
    with `git push <remote> --delete <name>`.
 
-- When session logs keep a worktree, report the time when the window ends,
-  and stop. A later run removes it. Do not wait, and do not ask the user to
-  remove it. The same holds for an item that the plan keeps because its
-  branch was created less than 60 minutes ago.
+- When only session logs and Antigravity conversations keep a worktree,
+  report the time when their window ends, and leave the worktree: a later
+  run removes it. Do not wait, and do not ask the user to remove it. The same
+  holds for an item that the plan keeps because its branch was created less
+  than 60 minutes ago.
 - Fast-forward a clean Default Branch when it is behind. Preserve repository data
   whenever cleanup or branch state is unsafe or uncertain.
 - Report what was cleaned and retained: each `KEEP` line with its reason.

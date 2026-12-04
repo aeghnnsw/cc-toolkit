@@ -640,8 +640,8 @@ class LeadStateCases(PlanTestCase):
                 self.assert_removed_with_branches(self.task_c, "merged PR #74")
 
     def test_case_48_r1_03_a_started_close_out_keeps_the_worktrees_of_its_verified_tasks(self):
-        # #744: the #639 release freed the worktree of a verified close-out worker whose item still waited on the
-        # user. A task that is not settled keeps its worktree, also after its batch close-out starts (#819).
+        # A task that is not settled keeps its worktree, also after its batch close-out starts: the worker of a
+        # verified task can still wait on the user (#744).
         for mode, plan in self.plans.items():
             with self.subTest(mode=mode):
                 self.plan = plan
@@ -771,6 +771,8 @@ class EndedCases(PlanTestCase):
         env = dict(repo.env, T3CODE_CLI_PATH=str(fake_t3(repo.tmp / "t3-bin")))
         cls.plan = repo.plan(*[word for path in named for word in ("--ended", str(path))],
                              cwd=cls.here_i, env=env)
+        # The process runs in plain-b, and --repo names the main checkout.
+        cls.empty = repo.run("--repo", str(repo.path), "--ended", "", cwd=cls.plain_b, env=env)
 
     def test_r1_10_ended_removes_a_merged_clean_worktree_with_a_recent_session_log(self):
         self.assert_removed_with_branches(self.ended_a, "merged PR #130")
@@ -804,6 +806,12 @@ class EndedCases(PlanTestCase):
                 self.assertEqual(self.line("ended", path), ("KEEP", f"--ended changes nothing: {reason}"))
         self.assertEqual(sorted(item for kind, item in self.plan if kind == "ended"),
                          sorted(str(path) for path in cases))
+
+    def test_ended_refuses_an_empty_value(self):
+        # An empty value names no path, but its real path is the process's folder, which can be a worktree
+        # other than the checkout that --repo names. A plan with it could remove that worktree.
+        self.assertEqual((self.empty.returncode, self.empty.stdout), (2, ""), self.empty.stderr)
+        self.assertIn("--ended needs a path", self.empty.stderr)
 
 
 @NEEDS_LSOF_AND_GIT
@@ -1215,9 +1223,10 @@ class HostCopyTests(unittest.TestCase):
         return " ".join((PLUGIN_ROOT / folder / "repo-cleanup" / "SKILL.md").read_text(encoding="utf-8").split())
 
     def test_r1_01_no_copy_waits_for_the_window_or_runs_the_plan_again_for_it(self):
-        # Every run waited for the latest window end and ran the plan again, also a standalone run (#610, #819).
-        rule = ("When session logs keep a worktree, report the time when the window ends, and stop. A later run "
-                "removes it. Do not wait, and do not ask the user to remove it.")
+        # No run waits for a window end: a later run removes the worktree, and a standalone run reads no lead state.
+        rule = ("When only session logs and Antigravity conversations keep a worktree, report the time when their "
+                "window ends, and leave the worktree: a later run removes it. Do not wait, and do not ask the user to "
+                "remove it.")
         for folder in HOSTS:
             text = self.skill_words(folder)
             with self.subTest(folder=folder):

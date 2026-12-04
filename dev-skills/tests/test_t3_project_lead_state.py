@@ -1947,8 +1947,8 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1")
 
     def test_the_workers_of_a_started_close_out_take_no_new_task(self) -> None:
-        # Once a batch close-out starts, the workers of its verified tasks are no idle workers (#639). The
-        # close-out no longer removes their worktrees (#819), so the refusal does not say so.
+        # Once a batch close-out starts, the workers of its verified tasks are no idle workers (#639). The refusal
+        # names the started close-out: the cleanup plan keeps such a worktree while its task is not settled.
         self.ok("init", "demo")
         self.merged_task("a", "5")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")

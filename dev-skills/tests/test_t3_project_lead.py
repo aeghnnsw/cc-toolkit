@@ -224,8 +224,8 @@ WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text,
 NOT_FOUND_LINE = ('"When you report that something does not exist, name each place that you searched, and show '
                   'that each place exists."')
 # The close-out worker deletes merged work without asking (#639): a close-out that asked about 34 merged
-# items waited 7 hours for the user. It acts only on the plan's REMOVE lines (#819): the old rule let it remove by
-# hand the worktrees of the batch's verified tasks, which the plan keeps while their tasks are not settled (#744).
+# items waited 7 hours for the user. It acts only on the plan's REMOVE lines: the plan keeps the worktrees of the
+# batch's verified tasks while their tasks are not settled, because such a worker can still wait on the user (#744).
 # The rule keeps the brief's lines on questions and approvals (#607, #611, #635, #693).
 # A close-out files its proposal issues only after the user's yes, so a lead brief needs no "do not file" (#690).
 # The auto-mode classifier refused a comment with evidence on an existing issue, which the rule did not name. So
