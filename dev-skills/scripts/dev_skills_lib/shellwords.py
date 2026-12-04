@@ -1,8 +1,8 @@
 """The shell lexer of the dev-skills hooks.
 
-The functions split a shell command into words and simple commands, as bash does, for the forms that they can read.
-Each returns None, or None in place of a word, for a form that it cannot read, so that a hook can fail closed. They
-expand `$NAME`, `${NAME}`, and a leading `~` from the environment of this process.
+The functions split a shell command into words and simple commands, as bash does. For a form that it cannot read, a
+function that splits returns None, or None in place of a word, so that a hook can fail closed. split_words and the
+functions that call it expand `$NAME`, `${NAME}`, and a leading `~`; literal_words and command_tokens expand nothing.
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def shell_words(arguments, key, cwd):
 def literal_words(arguments, key):
     """Return the words of the shell command in `arguments` with POSIX quotes removed and nothing expanded, or None.
 
-    They equal the words of shell_words only when no `$NAME` or `~` expansion changed a word, so the hook and the
+    They equal the words of shell_words only when no `$NAME` or `~` expansion changed a word, so a caller and the
     shell read each word in the same way.
     """
     import shlex

@@ -203,8 +203,11 @@ class MissingModuleTests(unittest.TestCase):
 
     def test_automode_hook_blocks_a_merge_call_of_a_recorded_session(self):
         (self.auto_state / "auto").write_text(json.dumps({"session": "auto", "tops": [str(self.work)]}))
-        result = self.run_hook(self.stripped, "matt_automode_hook.py", "auto",
-                               f"gh pr merge 5 --squash --match-head-commit {SHA}")
+        merge = f"gh pr merge 5 --squash --match-head-commit {SHA}"
+        # With the module, the hook reads the call; the session has no run in the folder, so the call passes.
+        allowed = self.run_hook(self.full, "matt_automode_hook.py", "auto", merge)
+        self.assertEqual((allowed.returncode, allowed.stderr), (0, ""))
+        result = self.run_hook(self.stripped, "matt_automode_hook.py", "auto", merge)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("the hook cannot check this merge: ImportError: cannot import name 'shellwords'", result.stderr)
 
