@@ -127,7 +127,8 @@ merge: report it as waiting. On the other hosts, `status` shows
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run
    `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`.
-   It lists each added Markdown line that uses a glossary `_Avoid_` term. Use
+   It lists each added Markdown line that uses a glossary `_Avoid_` term,
+   except a term that its diff hunk only moves from a removed line. Use
    the glossary term where the line names its concept. Report helpers
    imported from other modules. Commit the changes. Phase 5 runs the review.
    Complete when the ticket's tests pass and edits are committed for review.

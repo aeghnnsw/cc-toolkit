@@ -121,6 +121,14 @@ class PhraseTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(findings, {("README.md", line, "history") for line in (3, 4, 5, 6)}, output)
 
+    def test_summary_counts_backward_narrative_lines_not_history_lines(self):
+        # "History line" is the glossary term for another concept.
+        doc = "# Install\n\nPreviously, the installer used npm.\nThe build used to run twice. See above.\n"
+        code, findings, output = run_check({"README.md": doc}, "README.md")
+        self.assertEqual(code, 0, output)
+        self.assertIn("; backward-narrative lines: 2; see-above lines: 1\n", output)
+        self.assertNotIn("history lines", output)
+
     def test_current_truth_and_quoted_phrases_pass(self):
         doc = (
             "# Install\n\n"

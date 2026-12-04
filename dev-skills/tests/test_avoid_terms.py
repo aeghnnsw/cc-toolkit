@@ -99,6 +99,38 @@ class AvoidTermsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout, 'README.md:7: "block" (glossary term: Flag)\n')
 
+    def test_a_term_that_a_rewrap_only_moves_does_not_hit(self):
+        guide = "# Guide\n\nLine one.\nLine two.\n{}\nLine four.\nLine five.\n"
+        self.base({"docs/wrap.md": "Intro.\nStart one subagent and one subagent for each brief.\nEnd.\n",
+                   "docs/old.md": guide.format("Start a subagent for each brief."),
+                   "docs/join.md": "Intro.\nPass the safety\nstop to the lead.\n"})
+        self.git("mv", "docs/old.md", "docs/new.md")
+        # The rewrap splits a line with two hits, and joins a phrase that a line break split.
+        # The other file is renamed and rewrapped.
+        self.commit({"docs/wrap.md": "Intro.\nStart one subagent and one\nsubagent for each brief.\nEnd.\n",
+                     "docs/new.md": guide.format("Start a\nsubagent for each brief."),
+                     "docs/join.md": "Intro.\nPass the safety stop\nto the lead.\n"})
+        result = self.run_script()
+        self.assertEqual((result.returncode, result.stdout),
+                         (0, "No added Markdown line has a glossary _Avoid_ term.\n"), result.stderr)
+
+    def test_each_hunk_hits_only_the_terms_that_it_adds(self):
+        self.base({"docs/more.md": "Intro.\nStart one subagent for each brief.\nEnd.\n",
+                   "docs/fence.md": "Intro.\n\n```text\nsubagent\n```\n",
+                   "docs/hunks.md": "A subagent.\nKeep.\nEnd.\nKeep two.\nStart one subagent now.\n"})
+        # more.md: a rewrap adds a second hit. fence.md: the removed hit was code.
+        # hunks.md: the first hunk removes a hit, the second adds one, and the third moves one.
+        self.write("docs/more.md", "Intro.\nStart one\nsubagent for each brief, and a subagent.\nEnd.\n")
+        self.write("docs/fence.md", "Intro.\n\nA subagent.\n")
+        self.write("docs/hunks.md", "A worker.\nKeep.\nA subagent.\nKeep two.\nStart one\nsubagent now.\n")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'docs/fence.md:3: "Subagent" (glossary term: Worker)',
+            'docs/hunks.md:3: "Subagent" (glossary term: Worker)',
+            'docs/more.md:3: "Subagent" (glossary term: Worker)',
+        ])
+
     def test_no_glossary_checks_nothing_and_exits_0(self):
         self.commit({"README.md": "Intro.\n"}, tag="base")
         self.write("notes.md", "A subagent ran.\n")

@@ -248,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     failing = sum(counts[rule] for rule in FAILING)
     print(
         f"docs: {len(texts)}; broken links or anchors: {failing}; unresolved paths: {counts['path']}; "
-        f"history lines: {counts['history']}; see-above lines: {counts['see-above']}",
+        f"backward-narrative lines: {counts['history']}; see-above lines: {counts['see-above']}",
         file=sys.stderr,
     )
     return 1 if failing else 0

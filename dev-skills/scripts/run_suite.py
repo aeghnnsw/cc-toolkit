@@ -147,9 +147,12 @@ DENIED_EXAMPLES = 3
 # The dev-skills suite needs ps to read processes that it did not start, such as process 1.
 PS_SUITE = ("dev-skills", "tests")
 PS_PROBE = ["ps", "-o", "pid=", "-p", "1"]
-# The fix that the sandbox note and the ps check give.
+# The fix that the sandbox note and the ps check give. Outside the Claude Code sandbox,
+# $TMPDIR names another folder, so a log sent there cannot be read back inside the sandbox.
 OUTSIDE_SANDBOX = ("Run the same command again outside the sandbox (in Claude Code: the Bash tool "
-                   "with dangerouslyDisableSandbox).")
+                   "with dangerouslyDisableSandbox). Outside the sandbox, $TMPDIR names another "
+                   "folder: send the output to an absolute path that the sandbox can read, not to "
+                   "$TMPDIR.")
 # The lock wait line shows a line break of a holder's command as \n.
 ESCAPE_LINE_BREAKS = str.maketrans({"\n": "\\n", "\r": "\\r"})
 
