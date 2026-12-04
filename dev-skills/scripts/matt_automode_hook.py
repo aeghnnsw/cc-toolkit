@@ -171,15 +171,14 @@ HEREDOC_DATA = frozenset({":", "cat", "echo", "head", "ls", "mkdir", "tail", "te
 HEREDOC_TEXT = {"issue": frozenset({"comment", "create", "edit"}),
                 "pr": frozenset({"comment", "create", "edit", "review"})}
 LETTER_ASSIGNMENT = re.compile(r"[A-Za-z]=")
-# gh calls that only read, and the shell words of a loop, beside which the merge-base subcommand of git names
-# no merge in a text (#824).
+# gh calls that only read, and loop words: beside them, `git merge-base` in a text names no merge (#824).
 GH_READS = {"issue": frozenset({"list", "status", "view"}),
             "pr": frozenset({"checks", "diff", "list", "status", "view"})}
 LOOP_WORDS = frozenset({"done", "fi", "for"})
 QUOTED = re.compile(r"'[^']*'|\"[^\"$`\\]*\"")
 PLAIN = re.compile(r"[^;&|()<>`$#\\{}'\"\n]*")
 TAIL = re.compile(r"(?:[ \t]*&&[^;&|()<>`$#\\{}'\"\n]+)*[ \t]*")
-# A default value or another expansion in ${...} that runs a command, which the reader of the lead hook misses.
+# A default value or another expansion in ${...} that runs a command, which the shell lexer misses.
 EXPANSION_CODE = re.compile(r"\$\{[^}]*(?:\$\(|`)")
 GH_EXPANSION = re.compile(r"\$\{?[^\s}]*gh", re.IGNORECASE)
 MERGE_WORD = re.compile(r"merge|enqueue", re.IGNORECASE)
@@ -335,13 +334,14 @@ def record_session(payload: dict, folder: str, session: str) -> bool:
 
     Return whether the call runs a step.
     """
+    from dev_skills_lib import shellwords
     import t3_project_lead_hook as lead
 
     command = shell_command(payload)
     if command is None:
         return False
     script = os.path.realpath(sibling())
-    for words, cwd in lead.command_list(command, payload_cwd(payload)) or []:
+    for words, cwd in shellwords.command_list(command, payload_cwd(payload)) or []:
         if (len(words) >= 3 and None not in words[:3] and words[0] in ("python3", "python")
                 and words[2] in STEPS and lead.resolve(words[1], cwd) == script):
             top = lead.git_top(cwd)
@@ -506,10 +506,10 @@ def data_reaches_code(commands: list, piped: bool) -> bool:
 
 def call_commands(command: str) -> tuple[list[list[str]], bool]:
     """Return the words of each command of a shell call, also after exec, without quotes, and whether it has a pipe."""
-    import t3_project_lead_hook as lead
+    from dev_skills_lib import shellwords
 
     commands, words, piped = [], [], False
-    for kind, value in (lead.command_tokens(command) or []) + [("op", None)]:
+    for kind, value in (shellwords.command_tokens(command) or []) + [("op", None)]:
         if kind == "word":
             words.append(value.translate(QUOTES))
             continue
@@ -670,14 +670,14 @@ def strip_data_heredocs(command: str) -> str:
     that runs a command. In each other case, the hook reads the call with
     its bodies, as text.
     """
-    import t3_project_lead_hook as lead
+    from dev_skills_lib import shellwords
 
     if HEREDOC_WORD in command:
         return command
     marked = heredoc_scan(command)
     if marked is None or marked == command or EXPANSION_CODE.search(marked):
         return command
-    tokens = lead.command_tokens(marked)
+    tokens = shellwords.command_tokens(marked)
     if tokens is None:
         return command
     calls, words = [], []
@@ -1042,12 +1042,12 @@ def command_merge(words: list[str | None], cwd: str | None, command: str, text: 
 
 def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> list[tuple[str | None, str, str]]:
     """Return each merge of a shell command; raise Unreadable for a call that may merge and that the hook cannot read."""
-    import t3_project_lead_hook as lead
+    from dev_skills_lib import shellwords
 
     if not may_name_gh(command):
         return []
     command = strip_data_heredocs(PLACEHOLDER.sub(r"\1", command))
-    commands = None if EXPANSION_CODE.search(command) else lead.command_list(command, cwd)
+    commands = None if EXPANSION_CODE.search(command) else shellwords.command_list(command, cwd)
     if commands is None:
         text_check(strip_heredoc(command).translate(QUOTES))
         return []
