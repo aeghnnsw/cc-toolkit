@@ -56,8 +56,10 @@ T3CODE_THREAD_ID as the owner when the variable is set.
     status line, and each status line has the form "Status: <word>", with an
     optional list marker and bold label. The word is verified or assumed, and
     the rest of the line does not name pending or unresolved. A line that
-    names a status in another form, or inside a code block, cannot be read,
-    so the script refuses.
+    holds the word status with no word before it is a status line (#779):
+    in another form, in a heading, or inside a code block, the script cannot
+    read it, so it refuses. A line with a word before the word status is
+    prose.
   - spec: issue N exists in the current repository, is open, and has the
     ready-for-agent label.
   - tickets: each sub-issue of the spec has the ## Parent, ## What to build,
@@ -91,6 +93,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import phase_gate
@@ -124,9 +127,13 @@ PLANNED, IMPLEMENTING = "planned", "implementing"
 # The research file of grill-with-research: one section for each question, each with a status line.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s")
-# A status line starts with the label Status, in any case, after an optional list marker and emphasis marks (#779).
-# The word in another place of a line is prose. Each form of STATUS_FORM starts with this label.
-STATUS_LABEL = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*{1,2}|_{1,2})?status(?![a-z0-9])", re.IGNORECASE)
+# Prose names the word status after another word (#779). A line that holds the word with no word before it is a
+# status line, whatever marks come first, and the script reads it only in the form of STATUS_FORM: it fails closed.
+# A word has two or more letters or digits, at least one a letter. HTML tags and invisible format characters do not
+# count, and NFKC folds compatible forms, such as full-width letters, into plain ones.
+STATUS_WORD = re.compile(r"(?<![a-z0-9])status(?![a-z0-9])", re.IGNORECASE)
+PROSE_WORD = re.compile(r"(?=[^\W_]*[^\W\d_])[^\W_]{2,}")
+HTML_TAG = re.compile(r"</?[a-z][^<>]*>", re.IGNORECASE)
 # The one form of a status line that the script reads (an accept rule): a list marker, the label Status, plain
 # or bold, a colon, a space, and one word. A status line in any other form cannot be read.
 STATUS_FORM = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:Status:|\*\*Status:\*\*|\*\*Status\*\*:|__Status:__|"
@@ -963,18 +970,28 @@ def cmd_init(top: str, args) -> list[str]:
     return [ignore, f"Planning folder: {folder} ({made})", f"Started run {args.slug}."] + view_lines(folder, state)
 
 
+def is_status_line(text: str) -> bool:
+    """Return whether a line holds the word status with no word before it, so that it is a status line (#779)."""
+    text = "".join(char for char in unicodedata.normalize("NFKC", text) if unicodedata.category(char) != "Cf")
+    text = HTML_TAG.sub(" ", text)
+    found = STATUS_WORD.search(text)
+    return bool(found) and not PROSE_WORD.search(text, 0, found.start())
+
+
 def research_problems(lines: list[str]) -> tuple[int, int, list[str]]:
     """Return the count of sections and of status lines in a research file, and the problems."""
     problems: list[str] = []
     sections: list[list] = []  # [line, title, has text, statuses] of each heading of level 2 or more
     current, statuses, fence = None, 0, ""
+    prose = "or, in prose, put a word before the word status"
     for number, line in enumerate(lines, 1):
         mark = FENCE.match(line)
         if fence:
             if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
                 fence = ""
-            elif STATUS_LABEL.match(line):
-                problems.append(f"line {number} starts with the label Status inside a code block")
+            elif is_status_line(line):
+                problems.append(f"line {number} is a status line inside a code block; write the status line "
+                                f"outside the code block, {prose}")
             continue
         if mark:
             fence = mark.group(1)
@@ -984,17 +1001,18 @@ def research_problems(lines: list[str]) -> tuple[int, int, list[str]]:
             current = [number, line.strip(), False, 0] if len(heading.group(1)) > 1 else None
             if current:
                 sections.append(current)
-            if STATUS_LABEL.match(line[heading.end():]):
-                problems.append(f"line {number} is a heading that starts with the label Status")
+            if is_status_line(line[heading.end():]):
+                problems.append(f"line {number} is a heading that reads as a status line; write the status line "
+                                f"under the heading as '- Status: verified', {prose}")
             continue
         if line.strip() and current:
             current[2] = True
-        if not STATUS_LABEL.match(line):
+        if not is_status_line(line):
             continue
         form = STATUS_FORM.match(line)
         if not form:
-            problems.append(f"line {number} starts with the label Status in a form that the script cannot read; "
-                            "write it as '- Status: verified'")
+            problems.append(f"line {number} is a status line in a form that the script cannot read; write it as "
+                            f"'- Status: verified', {prose}")
             continue
         word, rest = form.group(1).lower(), form.group(2)
         statuses += 1
