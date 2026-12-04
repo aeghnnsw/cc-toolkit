@@ -367,19 +367,27 @@ git worktree add trees/doc-<description> -b doc-<description>
 
 Run these checks locally before opening a pull request. On each pull
 request, [.github/workflows/ci.yml](.github/workflows/ci.yml) runs each
-check in its own job, on Linux and on macOS: the package validator, the
-root tests, and the suite of each plugin that the pull request changes.
+check in its own job, on Linux only: the package validator, the root
+tests, and the suite of each plugin that the pull request changes.
 [scripts/ci_suites.py](scripts/ci_suites.py) selects the suites from the
 changed paths. A change to a root file that a suite reads, such as
 `allowed-models.json` or `GLOSSARY.md` for Dev Skills, runs that suite.
 Another change to the root documentation or to
 `package-validation.json` runs no plugin suite. Each other change outside
 the plugin folders runs every suite. Each push to `master` runs every
-suite; a newer push cancels the run of an older one. The jobs run in
-parallel, up to the GitHub limit on concurrent jobs. CI runs the validator
-and the root tests on Python 3.11, their declared minimum; the local
-commands below accept a newer Python. CI does not run the Codex skill
-validator or `agy`.
+check on Linux and on macOS; a newer push cancels the run of an older one.
+Before the merge, only a local run on a Mac checks a pull request on
+macOS. CI finds a failure that occurs only on macOS after the merge, on
+`master`. The jobs run in parallel, up to the GitHub limit on concurrent
+jobs. CI runs the validator and the root tests on Python 3.11, their
+declared minimum; the local commands below accept a newer Python. CI does
+not run the Codex skill validator or `agy`.
+
+Keep CI small. When a pull request adds a CI job, an operating system, or
+a trigger, its description names the jobs that run on each pull request
+and on each push to `master`, before and after the change. The pull
+request merges only after the repository owner's yes in words.
+
 There is no repository-wide build command. Run every row that matches your
 change from the repository root:
 

@@ -4,8 +4,9 @@ name: CI
 # request changes. scripts/ci_suites.py selects the suites from the changed paths and holds their commands; a change
 # to a shared path, such as scripts/, tests/, or this folder, runs every suite (#688). On each push to master, every
 # suite runs, so that a break that crosses plugins shows on master; a newer push cancels the run of an older one.
-# Each check runs in its own job on Linux and on macOS. The jobs run in parallel, up to the GitHub limit on concurrent
-# jobs; GitHub runs at most five macOS jobs of an account at a time, so some macOS jobs wait in a queue (#661).
+# Each check runs in its own job: on Linux for a pull request, and on Linux and macOS for a push to master (#861). The
+# jobs run in parallel, up to the GitHub limit on concurrent jobs; GitHub runs at most five macOS jobs of an account at
+# a time, so some macOS jobs wait in a queue (#661).
 on:
   pull_request:
   push:
@@ -50,11 +51,13 @@ jobs:
   checks:
     needs: suites
     name: ${{ matrix.suite.name }} (${{ matrix.os }})
-    # Core Hooks and Dev Skills run on Linux and macOS hosts, so the suites run on both (#496).
+    # Core Hooks and Dev Skills run on Linux and macOS hosts (#496). Contributors run the checks locally before they
+    # open a pull request (CONTRIBUTING.md). A pull request runs the checks on Linux only, and each push to master runs
+    # them on Linux and macOS. CI thus finds a failure that occurs only on macOS after the merge, on master (#861).
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
         suite: ${{ fromJSON(needs.suites.outputs.suites) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
