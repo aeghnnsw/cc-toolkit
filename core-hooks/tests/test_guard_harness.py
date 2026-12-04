@@ -12,6 +12,8 @@ from test_safety_guard import (
     ISSUE_479_CASES,
     ISSUE_844_ALLOWED,
     ISSUE_844_SHELL_RUNS_BODY,
+    ISSUE_867_ALLOWED,
+    ISSUE_867_BLOCKED,
 )
 
 
@@ -90,6 +92,18 @@ class GuardHarnessTests(unittest.TestCase):
             with self.subTest(command=command):
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertTrue(any(ran), ran)
+
+    def test_a_shell_runs_a_blocked_command_in_each_issue_867_case(self):
+        for command, _ in ISSUE_867_BLOCKED:
+            with self.subTest(command=command):
+                ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
+                self.assertTrue(any(ran), ran)
+
+    def test_no_shell_runs_a_blocked_command_in_an_issue_867_allowed_case(self):
+        for command in ISSUE_867_ALLOWED:
+            with self.subTest(command=command):
+                ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
+                self.assertFalse(any(ran), ran)
 
 
 if __name__ == "__main__":

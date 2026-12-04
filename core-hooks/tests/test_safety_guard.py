@@ -245,6 +245,81 @@ ISSUE_844_BLOCKED = (
     ("bash x.sh\ncat <<EOF | sh\n$X\nEOF", HIDDEN_CODE),
     ("bash x.sh\nsh <<< \"$X\"", HIDDEN_CODE),
 )
+# Commands in which bash or zsh runs a blocked command that the guard read
+# as a redirection target, an argument, or heredoc body data (#867).
+# `test_guard_harness.py` runs them in bash and zsh. Each item: the command
+# and the reason.
+ISSUE_867_BLOCKED = (
+    # A separator joined to a redirection, or a line break before one, ends
+    # the command before it.
+    ("true;</dev/null env", ENV_REASON),
+    ("true&&</dev/null env", ENV_REASON),
+    ("false||</dev/null env", ENV_REASON),
+    ("true|</dev/null env", ENV_REASON),
+    ("cat &</dev/null env", ENV_REASON),
+    ("cat &<<< x env", ENV_REASON),
+    ("cat &<>f env", ENV_REASON),
+    ("true\n</dev/null env", ENV_REASON),
+    ("true;>f env", ENV_REASON),
+    (f"true;</dev/null {HOME_RM}", "home directory target"),
+    (f"true&</dev/null {HOME_RM}", "home directory target"),
+    ("cat &<<'EOF' bash\nenv\nEOF", ENV_REASON),
+    # A body ends only at a line that is exactly the delimiter, after the
+    # leading tabs for `<<-`, and after a line that ends in a backslash
+    # joins the next line for an unquoted word.
+    ("cat <<'A'\n A\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("cat <<'A'\n\tA\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("cat <<'A'\nA \ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("cat <<-A\n A\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    ("cat <<A\nx\\\nA\ncat <<'C'\nA\nenv\nC", ENV_REASON),
+    # Shells end a body of `$'A'` at other lines, so the rest is code.
+    ("cat <<$'A'\n$A\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+    # `<<` inside `${...}` or `$[...]` is part of the expansion.
+    ("cat ${x:-<<EOF}\nenv\nEOF}", ENV_REASON),
+    ("cat $[1<<EOF]\nenv\nEOF]", ENV_REASON),
+    ("cat $[a[1]<<EOF]\nenv\nEOF]", ENV_REASON),
+    # Bash ends `${` at the first `}`, and zsh counts the braces.
+    ("cat ${x:-{a} <<EOF b}\nenv\nEOF", ENV_REASON),
+    # A `#` inside `${...}` starts no comment, also when a nested quote
+    # closes before it, and a backslash escapes a `'` in `$'...'`.
+    ("echo ${x:- #}; env", ENV_REASON),
+    ("echo \"${x:-\" #\"}\"; env", ENV_REASON),
+    ("echo $'\\' # '; env", ENV_REASON),
+    # The shell reads the bodies of a line only after a quote, a
+    # substitution, an expansion, or a `((` that opens after the operator
+    # closes.
+    ("cat <<A ${x:-y\n}; env\nA", ENV_REASON),
+    ("cat <<A $(echo x\n); env\nA", ENV_REASON),
+    ("cat <<A $((1+\n2)); env\nA", ENV_REASON),
+    ("cat <<A; ((1+\n2)); env\nA", ENV_REASON),
+    ("cat <<A $'x\\'\ny'; env\nA", ENV_REASON),
+    # A line continuation after `$` or `<` joins the next line into an
+    # expansion or a here string.
+    ("echo $\\\n{x:-<<EOF}\nenv\nEOF}", ENV_REASON),
+    ("cat <\\\n<<EOF x\nenv\nEOF", ENV_REASON),
+    # zsh runs the program that `=word` names.
+    ("=bash <<'EOF'\nenv\nEOF", ENV_REASON),
+    ("=env", ENV_REASON),
+    ("=" + HOME_RM, "home directory target"),
+)
+# Commands that stay allowed beside the forms of #867: single operators,
+# exact heredoc ends, and expansions that run no blocked command.
+ISSUE_867_ALLOWED = (
+    "true&>/dev/null env",
+    "true&>>/dev/null env",
+    "true>&/dev/null env",
+    "true<&0 env",
+    "true>|f env",
+    "cat > notes.md <<-EOF\n\tIt's indented.\n\tEOF\necho done",
+    "cat > notes.md <<EOF\nIt's long \\\nEOF\nEOF\necho done",
+    "cat > notes.md <<'EOF'\nIt's here\nEOF\necho ${HOME:-none}",
+    "echo $[1<<3] ${x:-<<<}",
+    "cat ${x:-<<<y} <<'EOF'\nenv\nEOF",
+    "cat > \"${OUT:-${HOME}/x}\" <<'EOF'\nenv\nEOF",
+    "echo \"${x:-'}'}\" <<EOF\nenv\nEOF",
+    "cat <<A; (true\n); env\nA",
+    "python3 x.py \\\n  --flag <<'EOF'\nIt's env\nEOF",
+)
 # Commands that the guard cannot read in full, and that a shell can run as a
 # blocked command (#710). Each item: the command and the block reason. The
 # guard allowed each of them before #710.
@@ -1267,6 +1342,21 @@ class SafetyGuardTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("BLOCKED", result.stderr)
                 self.assertIn(reason, result.stderr)
+
+    # --- #867: split the text as bash and zsh do, or read it as code ---
+
+    def test_blocks_a_command_that_the_shell_splits_in_another_way(self):
+        for command, reason in ISSUE_867_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("BLOCKED", result.stderr)
+                self.assertIn(reason, result.stderr)
+
+    def test_allows_single_operators_and_exact_heredoc_ends(self):
+        for command in ISSUE_867_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
 
     def test_blocks_malformed_rm_shell_text(self):
         self.assert_blocked(
