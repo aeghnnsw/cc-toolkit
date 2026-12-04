@@ -61,8 +61,12 @@ load.
   that cannot merge: `gh pr <subcommand>` with a known subcommand other than
   merge, `gh api` reads, `gh api` writes that name no merge and read no file,
   and the other gh commands, which must name no merge when they can run a
-  merge. The words of a data command, such as `echo`, `grep`, or `git commit
-  -m`, are data when no pipe, shell, or interpreter of the call can run them.
+  merge. A call that names `gh event` passes only when no pipe, shell, or
+  interpreter of the call can run text, and the call has no command or
+  process substitution, because `gh event` prints the text of its --jq or
+  --template option. The words of a data command, such as
+  `echo`, `grep`, or `git commit -m`, are data when no pipe, shell, or
+  interpreter of the call can run them.
   The body of a commit message or a PR body in a here-document with a quoted
   delimiter, in the exact form of TEXT_HEREDOC, is data too. It accepts the
   T3 merge tool with a 40-hex expectedHeadSha, an integer number or none,
@@ -73,6 +77,9 @@ load.
   - a gh call through another command that is not a complete safe form, and
     a gh call that takes words from its input, as through xargs;
   - a command that runs code from its input or from a word that names gh;
+  - a call that names `gh event` when a pipe, a shell, or an interpreter of
+    the call can run text, or when the call has a command or process
+    substitution;
   - a command that the hook cannot read as plain words and that names gh in
     a form that may merge;
   - a gh word that the hook finds in no command: after exec, in a comment,
@@ -112,6 +119,9 @@ SHA = re.compile(r"[0-9a-f]{40}")
 QUOTES = str.maketrans("", "", "'\"\\")
 GH_NAME = re.compile(r"(?<![\w.-])gh(?![\w.-])")
 GH_CALL = re.compile(r"(?<![\w.-])gh[ \t]+([^\s;&|()`]+)(?:[ \t]+([^\s;&|()`]+))?")
+# `gh event`, as a call or as a name in text, and a command or process substitution, in text without quotes.
+GH_EVENT = re.compile(r"(?<![\w.-])gh\s+event(?![\w.-])")
+SUBSTITUTION = re.compile(r"\$\(|`|[<>]\(")
 TOKEN = re.compile(r"[\w.-]+")
 SEPARATORS = ";&|\n()`"
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
@@ -148,7 +158,7 @@ PR_SAFE = frozenset({"checkout", "checks", "close", "comment", "create", "diff",
                      "reopen", "revert", "review", "status", "unlock", "update-branch", "view"})
 # gh commands that cannot merge a PR, and gh commands that can run one, as a workflow or an alias.
 # A built-in gh command wins over an alias or an extension of the same name, but only from the gh
-# release that adds it, such as gh 2.105.0 for `event`.
+# release that adds it, such as gh 2.105.0 for `event`. event_check adds a rule for `event`.
 NO_MERGE_TOPS = frozenset({"--help", "--version", "-h", "attestation", "auth", "browse", "cache", "codespace",
                            "completion", "config", "event", "gist", "gpg-key", "help", "issue", "label", "org",
                            "project", "release", "ruleset", "search", "secret", "ssh-key", "status", "variable",
@@ -462,6 +472,22 @@ def call_commands(command: str) -> tuple[list[list[str]], bool]:
     return commands, piped
 
 
+def event_check(text: str, risky: bool) -> None:
+    """Raise Unreadable when text, a call without quotes, names `gh event` and can use the text that it prints.
+
+    `gh event` prints the text of its --jq or --template option, which can
+    hold a merge, and the hook does not read that text. So a call that names
+    `gh event` passes only when no pipe, shell, or interpreter of the call
+    can run text (data_reaches_code gives risky), and the call has no
+    command or process substitution, which can make the text a word of
+    another command.
+    """
+    if GH_EVENT.search(text) and (risky or SUBSTITUTION.search(text)):
+        raise Unreadable("the command names `gh event`, and a pipe, a shell, an interpreter, or a substitution of "
+                         "the command can use the text that `gh event` prints; run `gh event` in a command without "
+                         "them")
+
+
 def runs_code(words: list[str | None]) -> bool:
     """Return whether a command of a text that the hook cannot read runs code that the hook cannot read.
 
@@ -552,6 +578,7 @@ def text_check(text: str) -> None:
         return
     commands = [words for words in map(command_words, re.split(r"[;&|\n()`]", text)) if words]
     risky = data_reaches_code(commands, "|" in text)
+    event_check(text, risky)
     blank = set()
     for match in GH_NAME.finditer(text):
         start = max(text.rfind(char, 0, match.start()) for char in SEPARATORS) + 1
@@ -839,6 +866,7 @@ def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> l
         return []
     text = command.translate(QUOTES)
     risky = data_reaches_code(*call_commands(command))
+    event_check(strip_heredoc(command).translate(QUOTES), risky)
     merges, seen = [], 0
     for words, word_cwd in commands:
         seen += sum(len(GH_NAME.findall(word)) for word in words if word is not None)
