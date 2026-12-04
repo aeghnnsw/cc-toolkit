@@ -162,7 +162,7 @@ PROCESS_WRAPPERS = {
 ATTACHED_VALUE_LETTERS = {"parallel": "i", "xargs": "eil"}
 MAX_NESTED_SHELL_DEPTH = 8
 # The most lines with a `#` and a line continuation that the guard reads;
-# see `_continued_lines` (#867).
+# see `too_many_comment_continuations` (#867).
 MAX_COMMENT_CONTINUATIONS = 64
 # `<<WORD`, `<<-WORD`, and the quoted or escaped delimiter forms. The word
 # can mix quoted and plain parts, as in `<<'E'OF` (#479). It stops at
@@ -360,7 +360,8 @@ HIDDEN_CODE_REASON = (
 )
 UNREADABLE_REASON = (
     "unreadable command: the guard cannot split the command into words, or "
-    "the command holds too many nested or chained commands"
+    "the command holds too many nested or chained commands, or more than "
+    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text (#710).
@@ -542,7 +543,8 @@ def too_many_comment_continuations(command):
 
 
 def _continued_lines(command):
-    """Return the lines of `command`, or raise ValueError at the cap."""
+    """Return the lines of `command`. Raise ValueError when
+    `too_many_comment_continuations` is true, so that a nested check fails."""
     if too_many_comment_continuations(command):
         raise ValueError("too many continued lines with a `#`")
     return command.split("\n")
@@ -3360,7 +3362,7 @@ def main():
         if command:
             command = remove_data_heredoc_bodies(command)
 
-        # No check can read it, so it gets no rm reason (#877).
+        # No check can read such a command, so the rm reason does not fit.
         if command and too_many_comment_continuations(command):
             exit_hidden_command(UNREADABLE_REASON, host)
 

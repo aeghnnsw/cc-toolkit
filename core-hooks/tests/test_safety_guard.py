@@ -1501,7 +1501,8 @@ class SafetyGuardTests(unittest.TestCase):
                 self.assertEqual(self.checks_in_main_order(module, command), expected)
 
     def test_comment_scan_grows_linearly_with_continued_lines(self):
-        # A quadratic scan took 3.9 s for 300 continued lines (#877).
+        # A scan of the text before each continued line grows as the square
+        # of the line count, which the time limit alone can miss.
         module = self.load_module()
 
         def scanned(count):
