@@ -41,7 +41,7 @@ find newer runtime APIs, such as `tomllib`.
 
 | Component | Declared minimum | Python dependencies and exceptions |
 | --- | --- | --- |
-| [Root package validator](scripts/validate_packages.py), the [version script](scripts/next_versions.py), the [CI suite selection](scripts/ci_suites.py), and root tests | 3.11 | Standard library, including `tomllib`. |
+| [Root package validator](scripts/validate_packages.py), the [version script](scripts/next_versions.py), the [CI suite selection](scripts/ci_suites.py), the [plugin update script](scripts/update_plugins.py), and root tests | 3.11 | Standard library, including `tomllib`. |
 | [Core Hooks](core-hooks/scripts/safety_guard.py) | 3.8 | Standard library, except [`chime` for sound notifications](core-hooks/scripts/system_notification.py). |
 | [Productivity Skills: GTD SQL renderer](productivity-skills/scripts/gtd_sql.py) | 3.11 | Standard library. The connected Supabase tool executes the prepared SQL. |
 | [Dev Skills: lean-tests](dev-skills/skills/lean-tests/SKILL.md) | 3.9 | CLI helpers use the standard library. Target test runs need `pytest`; coverage runs also need `pytest-cov` and `coverage`. |

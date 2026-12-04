@@ -347,6 +347,25 @@ new hook, such as the SessionStart stale-install check, without a message,
 and they report each changed hook as failed with "plugin contents changed;
 hook approval required".
 
+From a checkout of this repository, `scripts/update_plugins.py` runs the
+Claude Code and Codex steps above for each installed cc-toolkit plugin of
+each home on this computer:
+
+```bash
+uv run --no-project --python '>=3.11' python scripts/update_plugins.py
+```
+
+It fetches `origin/master` first. After the commands, it prints the commit
+of each marketplace clone, a table with the installed version and the
+`origin/master` version of each plugin in each home, the changed keys of
+each settings file that the commands can write (key names only, not
+values), and whether a Codex plugin with hooks needs trust again. It exits
+with status 1 when a command fails or an installed copy differs from
+`origin/master`. With `--dry-run`, it fetches `origin/master`, prints the
+update commands, the clone commits, and the table, runs no update command,
+and exits with status 0. The script does not update Antigravity, and it
+does not restart a running session.
+
 To update the installed Antigravity copy:
 
 1. Run `agy plugin install https://github.com/aeghnnsw/cc-toolkit/tree/master/creator-skills`
