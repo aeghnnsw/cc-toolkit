@@ -156,7 +156,8 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
     the previous cutoff. The fourth names the repository root and was last
     modified at 2026-11-19T15:00:00Z.
 38. **Merge with no record on the PR.** Phase 5 passed for ticket T1, and the
-    planning files record it. The PR is #41. Its checks and reviews passed. The PR has no phase 5 review record. The repository allows only
+    planning files record it. The PR is #41. Its checks and reviews passed.
+    The PR has no phase 5 review record. The repository allows only
     squash merges. The run is about to run `gh pr merge 41 --squash`.
 39. **Rebase after the record.** As case 38, but the run posted the phase 5
     review record for head A. Before the merge, another PR merges. The run

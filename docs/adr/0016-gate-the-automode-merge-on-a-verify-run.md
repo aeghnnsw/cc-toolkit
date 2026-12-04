@@ -201,7 +201,10 @@ Decisions:
 - A known `gh` command wins over an alias or an extension of its name only
   from the gh release that adds it. On an older gh, a name such as `event`
   can run an alias or an extension, which the hook does not read.
-- The hook reads no GitHub state. The settings file rule and the verify
+- The hook reads no GitHub state. (Superseded in part on 2026-12-04 by
+  #793: the hook reads the checks of the PR head. Read
+  [The checks of the PR head](#the-checks-of-the-pr-head).) The settings
+  file rule and the verify
   gate compare the PR head with the default branch, not with the base of
   the PR, so a PR to another branch can pass or block in error; the modes
   still come from the default branch. When the base branch requires the
@@ -250,14 +253,16 @@ head ([#793](https://github.com/aeghnnsw/cc-toolkit/issues/793)). The
 check runs or after a check fails, and a session of an automode run merged
 a PR while a check ran.
 
-- At each merge, the hook reads the check rollup of the head commit on
-  GitHub, by its SHA, in the GitHub repository of origin. It needs no PR
-  number.
+- At each merge, the hook reads the check rollup of the head commit: the
+  combined state that GitHub gives for all the checks of a commit, as on
+  the merge box of a PR. It reads it on github.com, by the SHA, in the
+  GitHub repository of origin, so it needs no PR number.
 - A pending or expected check blocks the merge, and so does a failed check
   or a status error. The block names the checks and says to wait, or to
   report the PR URL and the full head SHA as waiting.
-- The hook blocks when it cannot read the checks: the GitHub CLI fails, or
-  GitHub lacks the head commit.
+- The hook blocks when it cannot read the checks: the GitHub CLI fails,
+  GitHub answers with errors or lacks the head commit, the answer lacks its
+  fields, or origin is not a GitHub repository.
 - A head with no check passes, so a repository without CI can still merge.
   In a repository with CI, a merge in the seconds before GitHub registers
   the checks of a new push also passes.

@@ -50,7 +50,8 @@ load.
   .dev-skills/automode-gates.json at that branch, in the work tree of the
   merge. It blocks a merge of a PR that changes that file in every mode: the
   user merges such a PR. Then it reads the check rollup of the head commit
-  on GitHub, by its SHA, in the GitHub repository of origin (#793). In every
+  (GitHub's combined state of all the checks of a commit) on github.com, by
+  its SHA, in the GitHub repository of origin (#793). In every
   mode, it blocks the merge while a check of the head is pending or failed;
   a head with no check passes. In observe mode, a failed verify check stores an
   observation and allows the merge; in enforce mode, it blocks the merge.
@@ -133,8 +134,8 @@ CHECKS_WAIT = ("wait until each check of the head finishes, then merge again. Wh
               "the full head SHA as waiting on checks, and end your turn; merge when the agent that delegated you "
               "resumes you")
 CHECKS_FIX = ("fix the failure on the PR branch, or run a check again when it failed for a cause outside the PR; "
-             "merge the new head after each of its checks passes. When the failure stays, stop the ticket and "
-             "report it")
+             "merge the head after each of its checks passes. When the failure stays, stop the ticket and report "
+             "it")
 CHECKS_UNREAD = ("push the head when GitHub lacks it, or fix the cause, then merge again; when the cause is outside "
                  "the run, report it to the user")
 QUOTES = str.maketrans("", "", "'\"\\")
@@ -1003,8 +1004,9 @@ def head_checks(top: str, head: str) -> tuple[str | None, list[str]]:
     if slug is None:
         raise Unchecked("origin is not a GitHub repository")
     owner, name = slug.split("/")
-    command = ["gh", "api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"head={head}",
-               "-f", f"query={CHECKS_QUERY}"]
+    # origin is on github.com (ORIGIN_FORM), so GH_HOST or the default host of gh must not choose another host.
+    command = ["gh", "api", "graphql", "--hostname", "github.com", "-f", f"owner={owner}", "-f", f"name={name}",
+               "-f", f"head={head}", "-f", f"query={CHECKS_QUERY}"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, cwd=top, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -1013,7 +1015,10 @@ def head_checks(top: str, head: str) -> tuple[str | None, list[str]]:
         raise Unchecked("gh api graphql failed: " + (" ".join((result.stderr or result.stdout).split())
                                                      or f"exit {result.returncode}"))
     try:
-        commit = json.loads(result.stdout)["data"]["repository"]["object"]
+        answer = json.loads(result.stdout)
+        if answer.get("errors"):
+            raise Unchecked("GitHub answered with errors: " + " ".join(str(answer["errors"]).split())[:300])
+        commit = answer["data"]["repository"]["object"]
         if commit is None:
             raise Unchecked(f"GitHub has no commit {head} in {slug}")
         rollup = commit["statusCheckRollup"]
@@ -1060,14 +1065,14 @@ def check_merges(automode, runs: list, session: str, merges) -> int:
             return block(text, "leave this merge to the user, and report the PR as waiting for the user's merge")
         # The checks of the head (#793) block in every mode: the gate settings file has no key for them.
         try:
-            rollup, names = head_checks(top, head)
+            rollup_state, names = head_checks(top, head)
         except Unchecked as error:
             text = f"the hook cannot read the checks of the head {head}: {error}"
             store_check(automode, folder, session, pr, head, "blocked", "checks", None, text)
             return block(text, CHECKS_UNREAD)
-        if rollup not in (None, "SUCCESS"):
-            pending = rollup in PENDING_STATES
-            text = (f"a check of the head {head} {'is pending' if pending else 'failed'} ({rollup}): "
+        if rollup_state not in (None, "SUCCESS"):
+            pending = rollup_state in PENDING_STATES
+            text = (f"a check of the head {head} {'is pending' if pending else 'failed'} ({rollup_state}): "
                     + (", ".join(names) or "GitHub names no check"))
             store_check(automode, folder, session, pr, head, "blocked", "checks", None, text)
             return block(text, CHECKS_WAIT if pending else CHECKS_FIX)

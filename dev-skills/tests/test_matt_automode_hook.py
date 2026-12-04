@@ -4,8 +4,8 @@ Each check runs the hook as a process with a Claude Code payload on stdin, in a
 temporary Git repository with an origin remote and refs/remotes/origin/HEAD,
 and a run state that matt_automode.py made. The origin URL names GitHub, and a
 Git URL rewrite sends it to a local bare repository. A fake gh (fake_gh.py)
-answers the checks of each head as passed, unless a check sets them, so no
-check reads GitHub. The checks follow the user stories and the block rules of
+answers the checks of each head as passed, unless a test sets them, so no
+test reads GitHub. The checks follow the user stories and the block rules of
 #754, and the fixes of the panel review of PR #755:
 
 - the session record and the reminder after a compaction or a resume;
@@ -539,6 +539,7 @@ class AutomodeHookTests(unittest.TestCase):
                                  ("blocked", "checks", head))
         call = json.loads((self.tmp / "gh.log").read_text().splitlines()[-1])
         self.assertEqual(call[:2], ["api", "graphql"])
+        self.assertEqual(call[call.index("--hostname") + 1], "github.com")  # not GH_HOST or the default host of gh
         for field in ("owner=o", "name=r", f"head={head}"):
             self.assertIn(field, call)
 
@@ -573,6 +574,11 @@ class AutomodeHookTests(unittest.TestCase):
                 self.assertEqual(self.checks()[-1]["gate"], "checks")
         (self.tmp / "gh.json").write_text(json.dumps({"fail": "HTTP 502: Bad Gateway"}))
         self.assertIn("HTTP 502", self.merge(head, code=2).stderr)
+        gh, fake = self.tmp / "bin" / "gh", (self.tmp / "bin" / "gh").read_text()
+        answer = {"data": {"repository": {"object": {"statusCheckRollup": None}}}, "errors": [{"message": "busy"}]}
+        gh.write_text(f"#!/bin/sh\necho '{json.dumps(answer)}'\n")  # errors with exit status 0
+        self.assertIn("GitHub answered with errors", self.merge(head, code=2).stderr)
+        gh.write_text(fake)
         self.github({"*": passed()})
         self.git("remote", "set-url", "origin", str(self.origin))
         self.assertIn("origin is not a GitHub repository", self.merge(head, code=2).stderr)
