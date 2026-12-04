@@ -147,9 +147,12 @@ LOOKUPS = frozenset({"type", "whereis", "which"})
 PR_SAFE = frozenset({"checkout", "checks", "close", "comment", "create", "diff", "edit", "list", "lock", "ready",
                      "reopen", "revert", "review", "status", "unlock", "update-branch", "view"})
 # gh commands that cannot merge a PR, and gh commands that can run one, as a workflow or an alias.
+# A built-in gh command wins over an alias or an extension of the same name, but only from the gh
+# release that adds it, such as gh 2.105.0 for `event`.
 NO_MERGE_TOPS = frozenset({"--help", "--version", "-h", "attestation", "auth", "browse", "cache", "codespace",
-                           "completion", "config", "gist", "gpg-key", "help", "issue", "label", "org", "project",
-                           "release", "ruleset", "search", "secret", "ssh-key", "status", "variable", "version"})
+                           "completion", "config", "event", "gist", "gpg-key", "help", "issue", "label", "org",
+                           "project", "release", "ruleset", "search", "secret", "ssh-key", "status", "variable",
+                           "version"})
 RUN_TOPS = frozenset({"agent-task", "alias", "copilot", "extension", "preview", "repo", "run", "workflow"})
 MERGE_VALUES = frozenset({"--match-head-commit", "-R", "--repo", "-b", "--body", "-F", "--body-file", "-t",
                           "--subject", "-A", "--author-email"})

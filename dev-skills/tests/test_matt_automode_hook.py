@@ -500,6 +500,7 @@ class AutomodeHookTests(unittest.TestCase):
         self.start()
         self.write("a.py", "a = 2\n")
         head = self.commit("change", "a.py")
+        listen = "gh event listen --resource https://github.com/o/r/pull/5"
         commands = {
             "no head": "gh pr merge 5 --squash",
             "short head": f"gh pr merge 5 --match-head-commit {head[:12]}",
@@ -580,6 +581,19 @@ class AutomodeHookTests(unittest.TestCase):
             "gh in a comment": "ls # check gh later",
             "alias in sh": "sh -c 'gh pm 5'",
             "wrapped alias": "env gh pm 5",
+            # A merge beside a gh event call, which cannot merge by itself.
+            "event, then merge": f"{listen}; gh pr merge 5 --squash",
+            "event, then alias": f"{listen} && gh pm 5",
+            "merge in an event option": f'{listen} --jq "$(gh pr merge 5 --squash)"',
+            "merge in backticks": f"{listen} --jq `gh pr merge 5 --squash`",
+            "event into sh": f"{listen} --jq '\"gh pr merge 5 --squash\"' | sh",
+            "event into xargs": f"{listen} --jq .number | xargs gh pr merge",
+            "eval of event and merge": f'eval "{listen}; gh pr merge 5 --squash"',
+            "sh -c of event and merge": f"sh -c '{listen} && gh pr merge 5 --squash'",
+            "quoted event, then merge": 'gh "event" listen; gh pr merge 5',
+            "here-document of event and merge into sh": f"sh <<'EOF'\n{listen}\ngh pr merge 5 --squash\nEOF",
+            "event, then exec merge": f"{listen}; exec gh pr merge 5 --squash",
+            "head from event": f'gh pr merge 5 --match-head-commit "$({listen} --jq .sha)"',
         }
         for name, command in commands.items():
             with self.subTest(name=name):
@@ -647,6 +661,16 @@ class AutomodeHookTests(unittest.TestCase):
                         "git commit -m \"$(cat <<'EOF'\nMerge with gh pr merge.\nEOF\n)\" && git push",
                         "gh pr list --json number -q '.[].number' | xargs -n 1 gh pr view",
                         "git ls-files | xargs grep -l gh"):
+            with self.subTest(command=command):
+                self.shell(command)
+
+    def test_gh_event_and_its_name_in_a_note_pass(self):
+        # gh event listens to the events of a PR, and its subcommands cannot merge.
+        self.start()
+        listen = ("gh event listen --resource https://github.com/o/r/pull/5 "
+                  "--event com.github.pull_request.review.submitted.v1")
+        for command in (f"{listen} --timeout 30m", "gh event subscription list",
+                        f"cat >> notes.md <<'EOF'\n- Wait with {listen}\nEOF"):
             with self.subTest(command=command):
                 self.shell(command)
 
