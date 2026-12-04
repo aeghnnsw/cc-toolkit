@@ -218,13 +218,14 @@ OPTIONS_RULE = ("Number only the options that you expect to work. Name an option
                 "reason, outside the numbered options.")
 # A user's yes to a numbered message that named no exact command for a run outside the sandbox, or for a restart,
 # did not satisfy the auto-mode classifier, and the worker asked again (#789). A run outside the sandbox that needs
-# no yes, such as a test suite run again, stays without a question.
+# no yes, such as a test suite run again, stays without a question. The sentence follows the exception, so that
+# "such a command" there still means a deletion or a settings change.
 OWN_DECISION = ("Put each run outside the sandbox or process restart that needs a yes in its own numbered decision, "
                 "with its exact command.")
 WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
                     'Then end your turn to wait for the reply. Ask also before you delete outside your '
                     'worktree or change user or host settings, and name the exact commands. '
-                    f'{OWN_DECISION} {CLEANUP_EXCEPTION} '
+                    f'{CLEANUP_EXCEPTION} {OWN_DECISION} '
                     f'{RELAY_RULE} {BRIEF_APPROVALS} {APPROVAL_SCOPE} {OPTIONS_RULE}"')
 # A worker searched for a module only in a folder that did not exist, and the lead accepted a close on that
 # result.

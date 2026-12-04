@@ -1270,10 +1270,13 @@ A read can take 20 seconds, and the hook waits on the state lock, so the
 script reads the usage before it takes that lock. The state file is
 replaced in one step, so a read of it without the lock sees a whole file.
 The script reads usage only when it would record the flag and the route
-keeps its Codex step: a refused flag, or a flag of a Codex worker, starts no
-app server. The locked change checks the flag again, and its route uses the
-tiers that the script read, so a tiers file that changes during the read
-cannot mix two files in one route.
+keeps its Codex step: a refused flag, also from a thread that does not own
+the lead state, or a flag of a Codex worker, starts no app server. The
+locked change checks the flag again, and its route uses the tiers that the
+script read, so a tiers file that changes during the read cannot mix two
+files in one route. The instance and model of a flag name the worker that
+the read saw, so when the lead replaced that worker during the read, the
+change refuses the flag; it never flags the new worker.
 
 `dev-skills/tests/test_codex_usage.py` checks these rules.
 

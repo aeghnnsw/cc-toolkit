@@ -26,9 +26,10 @@ MODULE = PLUGIN_ROOT / "scripts" / "codex_usage.py"
 DAY = 24 * 3600
 
 # A fake `codex`: `app-server` records how it started, then answers with the reply file of its Codex home. A reply
-# holds a JSON-RPC "result" or "error", or "exit" (a message for stderr, then exit 1), or "hang".
+# holds a JSON-RPC "result" or "error", or "exit" (a message for stderr, then exit 1), or "hang". Its "during"
+# commands run before the answer to the read, each within 10 seconds, and during.json records how each ended.
 FAKE_CODEX = r'''#!{python}
-import json, os, sys, time
+import json, os, subprocess, sys, time
 home = os.environ["CODEX_HOME"]
 with open(os.path.join(home, "started.json"), "w", encoding="utf-8") as handle:
     json.dump({"args": sys.argv[1:], "sqlite": os.environ.get("CODEX_SQLITE_HOME")}, handle)
@@ -45,6 +46,17 @@ for line in sys.stdin:
     elif message.get("method") == "account/rateLimits/read":
         if reply.get("hang"):
             time.sleep(60)
+        ended = []
+        for command in reply.pop("during", []):
+            try:
+                ran = subprocess.run([sys.executable, *command["args"]], cwd=command["cwd"], capture_output=True,
+                                     text=True, timeout=10)
+                ended.append(ran.returncode)
+            except subprocess.TimeoutExpired:
+                ended.append("timeout")
+        if ended:
+            with open(os.path.join(home, "during.json"), "w", encoding="utf-8") as handle:
+                json.dump(ended, handle)
         print(json.dumps({"id": message["id"], **reply}), flush=True)
 '''
 
@@ -71,6 +83,10 @@ def when(window: dict) -> str:
 
 def target(instance: str) -> dict:
     return {"providerInstanceId": instance, "model": "m"}
+
+
+def worker_link(number: int) -> str:
+    return f"t3-thread://v2/env/thread-{number}"
 
 
 class CodexUsageTests(unittest.TestCase):
@@ -238,28 +254,49 @@ class CodexUsageTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=repo, env=self.env, check=True)
         return self.lead(*args, cwd=repo)
 
+    def ok_in_repo(self, *args: str) -> list[str]:
+        result = self.lead_in_repo(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def started(self) -> None:
+        """Start task a with worker 1 in a new lead state."""
+        for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("task", "start", "a", worker_link(1))):
+            self.ok_in_repo(*args)
+
     def flag_route(self, instance: str = "claudeAgent_3", worker: int = 1) -> list[str]:
         """Start task a, or give it worker `worker`, flag that worker on `instance`, and return the route lines."""
-        link = f"t3-thread://v2/env/thread-{worker}"
-        steps = ([("init", "demo"), ("task", "add", "a", "Task a"), ("task", "start", "a", link)] if worker == 1
-                 else [("task", "worker", "a", link)])
-        for args in steps + [("task", "flag", "a", instance, "m")]:
-            result = self.lead_in_repo(*args)
-            self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.splitlines()[1:]
+        if worker == 1:
+            self.started()
+        else:
+            self.ok_in_repo("task", "worker", "a", worker_link(worker))
+        return self.ok_in_repo("task", "flag", "a", instance, "m")[1:]
+
+    def during(self, instance: str, *commands: list[str]) -> None:
+        """Make the read of `instance` run lead commands in the repository of the test before it answers."""
+        path = self.codex_home(instance) / "reply.json"
+        reply = json.loads(path.read_text(encoding="utf-8"))
+        reply["during"] = [{"args": [str(SCRIPT), *command], "cwd": str(self.home / "repo")} for command in commands]
+        path.write_text(json.dumps(reply), encoding="utf-8")
+
+    def ended(self, instance: str) -> list:
+        return json.loads((self.codex_home(instance) / "during.json").read_text(encoding="utf-8"))
 
     def codex_step(self, *entries: str) -> str:
         return f"1. Codex: {'; '.join(entries)}, with line 1 in the Codex form, $dev-skills:<skill>."
 
     def test_task_flag_lists_the_codex_targets_in_order_of_weekly_headroom(self) -> None:
-        busy, idle = window(40, 3.5), window(20, 3.5)
+        # Inside each tier, by weekly headroom; tier 1 before tier 2, also when tier 2 has more headroom.
+        full, busy, idle = window(45, 3.5), window(40, 3.5), window(20, 3.5)
+        self.instance("codex_first", limits(full))
         self.instance("codex_a", limits(busy))
         self.instance("claudeAgent_2", driver="claudeAgent")
         self.instance("codex_b", limits(idle))
-        self.set_tiers(["claudeAgent_3"], ["codex_a", "claudeAgent_2", "codex_b"])
+        self.set_tiers(["claudeAgent_3", "codex_first"], ["codex_a", "claudeAgent_2", "codex_b"])
         lines = self.flag_route()
         self.assertEqual(lines[1:3], [
-            self.codex_step(self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
+            self.codex_step(self.entry("codex_first", f"weekly headroom 5%: 45% used, resets {when(full)}"),
+                            self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
                             self.entry("codex_a", f"weekly headroom 10%: 40% used, resets {when(busy)}")),
             # The Sonnet step does not change.
             '2. Sonnet: {"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5"}; '
@@ -268,15 +305,57 @@ class CodexUsageTests(unittest.TestCase):
         self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
         # A flag that task flag refuses reads no usage, nor does a route without a Codex step: a flag of the next
         # worker, on Codex, goes to Sonnet.
-        for instance in ("codex_a", "codex_b"):
+        for instance in ("codex_first", "codex_a", "codex_b"):
             (self.codex_home(instance) / "started.json").unlink()
         refused = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "m")
         self.assertIn("is flagged already", refused.stderr)
         lines = self.flag_route("codex_b", worker=2)
         self.assertTrue(lines[1].startswith("1. Sonnet: "), lines)
         self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
-        for instance in ("codex_a", "codex_b"):
+        for instance in ("codex_first", "codex_a", "codex_b"):
             self.assertFalse((self.codex_home(instance) / "started.json").exists(), instance)
+
+    def test_task_flag_reads_the_usage_before_the_state_lock_and_keeps_the_tiers_that_it_read(self) -> None:
+        idle = window(20, 3.5)
+        self.instance("codex_a", limits(idle))
+        self.instance("codex_new", limits(window(10, 3.5)))
+        self.set_tiers(["codex_a"])
+        self.started()
+        # During the read, another lead command changes the state, and the user replaces the tiers file.
+        self.during("codex_a", ["task", "add", "b", "Task b"],
+                    ["tiers", "set", json.dumps([[target("codex_new")]])])
+        lines = self.ok_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        # A read under the lock would make the change wait 10 seconds for the lock, and fail.
+        self.assertEqual(self.ended("codex_a"), [0, 0])
+        self.assertTrue([line for line in self.ok_in_repo("show") if line.startswith("- b (batch ")])
+        # The route uses the tiers that the script read, not the tiers file of the lock.
+        self.assertEqual(lines[2], self.codex_step(
+            self.entry("codex_a", f"weekly headroom 30%: 20% used, resets {when(idle)}")))
+
+    def test_task_flag_refuses_a_flag_when_the_worker_changes_during_the_usage_read(self) -> None:
+        self.instance("codex_a", limits(window(20, 3.5)))
+        self.set_tiers(["codex_a"])
+        self.started()
+        self.during("codex_a", ["task", "worker", "a", worker_link(2)])
+        result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        self.assertEqual(self.ended("codex_a"), [0])
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"the worker of a changed during the Codex usage read, from {worker_link(1)} to "
+                      f"{worker_link(2)}", result.stderr)
+        # The new worker carries no flag of the old one: its own flag is the first.
+        self.during("codex_a")
+        self.assertEqual(self.ok_in_repo("task", "flag", "a", "codex_a", "m")[0],
+                         f"a: flag 1 recorded: m on codex_a, worker {worker_link(2)}. Send nothing more to that "
+                         "thread.")
+
+    def test_a_task_flag_that_a_thread_without_the_lead_state_runs_reads_no_usage(self) -> None:
+        self.instance("codex_a", limits(window(20, 3.5)))
+        self.set_tiers(["codex_a"])
+        self.started()
+        self.env["T3CODE_THREAD_ID"] = "thread-other"
+        result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        self.assertIn("cannot change this lead state", result.stderr)
+        self.assertFalse((self.codex_home("codex_a") / "started.json").exists())
 
     def test_task_flag_marks_a_codex_target_at_its_usage_limit_until_its_reset(self) -> None:
         weekly, idle = window(100, 1), window(20, 3.5)

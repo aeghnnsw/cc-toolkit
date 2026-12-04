@@ -365,11 +365,11 @@ Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
 delete outside your worktree or change user or host settings, and name the
-exact commands. Put each run outside the sandbox or process restart that needs
-a yes in its own numbered decision, with its exact command.
-You need no yes for such a command when the project's
+exact commands. You need no yes for such a command when the project's
 AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
-task made in the temporary folder. The user's answer in an approval relay counts when
+task made in the temporary folder. Put each run outside the sandbox or process
+restart that needs a yes in its own numbered decision, with its exact command.
+The user's answer in an approval relay counts when
 python3 {relay} accepts it; its --help says how. When a task needs several
 approvals, ask for all of them in one numbered message as soon as their facts
 are known. While you wait, run the steps that need no approval, in the order
@@ -1748,21 +1748,24 @@ def checked_flag(state: dict, args) -> tuple[dict, str, str]:
     return task, instance, model
 
 
-def task_flag_usage(folder: str, args) -> tuple[list, dict, list[str]] | None:
-    """Return the tiers, the Codex usage of their instances, and the lines on the reads for the Codex step of the
-    flag route, or None when task flag refuses the flag, or its route has no Codex step or no tiers (#784). A read
-    takes up to 20 seconds, and the hook waits on the state lock, so the read runs before the lock. The state file
-    is replaced in one step, so a read of it without the lock sees a whole file; the locked change checks the flag
-    again, and its route uses the tiers that were read."""
+def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | None:
+    """Return the worker of the flag, the tiers, the Codex usage of their instances, and the lines on the reads for
+    the Codex step of the flag route. Return None when the change would refuse the flag, or its route has no Codex
+    step or no tiers (#784). A read takes up to 20 seconds, and the hook waits on the state lock, so the read runs
+    before the lock. The state file is replaced in one step, so a read of it without the lock sees a whole file;
+    the locked change checks the flag again, refuses it when the worker changed, and uses the tiers that were
+    read."""
     try:
-        task, instance, model = checked_flag(load(folder), args)
+        state = load(folder)
+        check_owner(state)
+        task, instance, model = checked_flag(state, args)
         tiers = load_tiers()
     except (OSError, ValueError, Refused):
         return None
     if tiers is None or CODEX_KIND not in route_left(task.get("flags", []) + [{"instance": instance,
                                                                                 "model": model}]):
         return None
-    return (tiers, *codex_usage.read_tiers(tiers))
+    return (task["worker"], tiers, *codex_usage.read_tiers(tiers))
 
 
 def route_step(kind: str, tiers: list | None, usage: dict | None) -> str:
@@ -1799,8 +1802,12 @@ def change_task_flag(state, args, time):
     task, instance, model = checked_flag(state, args)
     name, worker = task["name"], task["worker"]
     flags = task.get("flags") or []
-    # run_change reads the tiers and the Codex usage before it takes the lock (#784).
-    tiers, usage, usage_lines = getattr(args, "usage", None) or (None, None, [])
+    # run_change reads the tiers and the Codex usage before it takes the lock (#784). The instance and model name
+    # the worker of that read: a worker that the lead replaced during the read is not the flagged one.
+    read, tiers, usage, usage_lines = getattr(args, "usage", None) or (worker, None, None, [])
+    if read != worker:
+        raise Refused(f"the worker of {name} changed during the Codex usage read, from {read} to {worker}: run "
+                      f"task flag again with the instance and model of the worker that was flagged")
     note = None
     if usage is None:
         try:
