@@ -4,6 +4,7 @@ import ast
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -151,16 +152,35 @@ class RendererTests(RendererCase):
                 self.cli("apply", str(self.request([{"op": "patch", "id": str(uuid.uuid4()),
                     "expected_revision": 1, "patch": {"due": value}}])), ok=False)
 
-    def test_apply_renders_one_short_call_of_the_write_function(self):
+    def test_apply_renders_one_short_call_that_checks_the_payload_digest(self):
         request_id, item_id = str(uuid.uuid4()), str(uuid.uuid4())
         operations = [{"op": "delete", "id": item_id, "expected_revision": 3}]
         query = self.cli("apply", str(self.request(operations, request_id)))
         match = re.fullmatch(
-            rf"SELECT public\.gtd_connector_apply_v1\('{OWNER}'::uuid, '{request_id}'::uuid, "
-            r"convert_from\(decode\('([A-Za-z0-9+/=]+)', 'base64'\), 'UTF8'\)::jsonb\) AS result;\n", query)
+            r"SELECT CASE WHEN sha256\(p\.payload\) = decode\('([0-9a-f]{64})', 'hex'\)\n"
+            rf"    THEN public\.gtd_connector_apply_v1\('{OWNER}'::uuid, '{request_id}'::uuid, "
+            r"convert_from\(p\.payload, 'UTF8'\)::jsonb\)\n"
+            r"    ELSE to_jsonb\(\('payload digest mismatch; nothing was saved; sent payload sha256 ' "
+            r"\|\| encode\(sha256\(p\.payload\), 'hex'\)\)::int\)\n"
+            r"END AS result FROM \(SELECT decode\('([A-Za-z0-9+/=]+)', 'base64'\) AS payload\) AS p;\n", query)
         self.assertIsNotNone(match, query)
-        self.assertEqual(json.loads(base64.b64decode(match.group(1))), operations)
+        payload = base64.b64decode(match.group(2))
+        self.assertEqual(json.loads(payload), operations)
+        self.assertEqual(match.group(1), hashlib.sha256(payload).hexdigest())
         self.assertLess(len(query), 1000)
+
+    def test_read_source_renders_only_a_link_that_a_source_word_can_equal(self):
+        link = "t3-thread://v2/env/thread:delegated-task:command%3Amcp%3Ax?a=1&b=$2,c;d=@e~f_g+h#i-j"
+        self.assertIn(f"'{link}'::text", self.cli("read", "--source", link))
+        self.assertIn("'" + "a" * 2000 + "'::text", self.cli("read", "--source", "a" * 2000))
+        for bad in ("", "a" * 2001, "https://x.test/a b", "https://x.test/it's", "https://x.test/a\\b",
+                    "https://x.test/(a)", "[x](https://x.test/a)", "<https://x.test/a>", "https://x.test/*a*",
+                    "https://x.test/`a`", 'https://x.test/"a"', "https://x.test/é", "https://x.test/a\n",
+                    *(f"https://x.test/a{mark}" for mark in ".,;:!?")):
+            with self.subTest(bad=bad):
+                error = self.cli("read", "--source", bad, ok=False)
+                self.assertIn("the --source link must be 1 to 2000 characters", error)
+                self.assertNotIn("x.test", error)
 
     def test_python_before_3_11_stops_with_the_rerun_command(self):
         for name in ("python3.10", "python3.9", "python3.8", "python3"):
@@ -834,6 +854,77 @@ class ShippedSchemaTests(ContractTests, DatabaseCase):
                       self.sql(query, ok=False, command=command))
         self.assertEqual(self.sql("""SELECT jsonb_build_array((SELECT count(*) FROM public.gtd_items),
             (SELECT count(*) FROM public.gtd_requests));""", command=command), [0, 0])
+
+    def test_read_source_returns_the_open_items_whose_source_line_holds_the_link(self):
+        link = "https://github.com/o/r/issues/78"
+        forms = {
+            "inbox": [f"Source: {link}\nContext: one", f"Context first\nSource: [issue 78]({link})",
+                      f"  Source: <{link}>\r\nContext: CRLF", f"Source:{link}."],
+            "action": [f"Source: **{link}**", f"\tSource: `{link}`; and more"],
+            "project": [f"Source: https://example.test/a, {link}"],
+        }
+        misses = [f"Source: {link}5", f"Source: {link}#issuecomment-1", f"Source: {link}/files",
+                  f"Context: {link}", f"source: {link}", f"Source: x{link}", None]
+        ids = iter(f"30000000-0000-4000-8000-{number:012d}" for number in range(1, 100))
+        matches, operations = {}, []
+        for kind, notes_list in forms.items():
+            for notes in notes_list:
+                item_id = next(ids)
+                matches[item_id] = kind
+                operations.append({"op": "create", "id": item_id,
+                                   "data": {"kind": kind, "title": "Match", "notes": notes}})
+        for notes in misses:
+            operations.append({"op": "create", "id": next(ids),
+                               "data": {"kind": "action", "title": "Miss", "notes": notes}})
+        done, deleted = next(ids), next(ids)
+        for item_id in (done, deleted):
+            operations.append({"op": "create", "id": item_id,
+                               "data": {"kind": "action", "title": "Closed", "notes": f"Source: {link}"}})
+        self.apply(operations)
+        self.apply([{"op": "complete", "id": done, "expected_revision": 1},
+                    {"op": "delete", "id": deleted, "expected_revision": 1}])
+        self.sql(f"""INSERT INTO public.gtd_items (id, owner_id, data) VALUES ('{next(ids)}', '{OTHER_OWNER}',
+            '{{"kind":"inbox","title":"Other owner","notes":"Source: {link}"}}');""")
+        result = self.sql(self.cli("read", "--source", link))
+        self.assertEqual((result["status"], result["source"], result["has_more"]), ("ok", link, False))
+        self.assertEqual([row["id"] for row in result["rows"]], sorted(matches))
+        actions = self.sql(self.cli("read", "--source", link, "--kind", "action"))
+        self.assertEqual((actions["kind"], actions["source"]), ("action", link))
+        self.assertEqual([row["id"] for row in actions["rows"]],
+                         [item_id for item_id, kind in sorted(matches.items()) if kind == "action"])
+        page, seen = {"has_more": True, "next_after": None}, []
+        while page["has_more"]:
+            after = () if page["next_after"] is None else ("--after", page["next_after"])
+            page = self.sql(self.cli("read", "--source", link, "--limit", "3", "--request-count", "2", *after))
+            self.assertEqual((page["status"], page["source"]), ("ok", link))
+            seen.extend(row["id"] for row in page["rows"])
+        self.assertEqual(seen, sorted(matches))
+        self.assertIsNone(self.sql(self.cli("read", "--limit", "1"))["source"])
+
+    def test_write_call_with_a_changed_payload_or_digest_saves_nothing(self):
+        item_id = str(uuid.uuid4())
+        notes = "Source: https://example.test/pull/1\nProposed project: keep each character of this line"
+        path = self.request([{"op": "create", "id": item_id,
+                              "data": {"kind": "inbox", "title": "Capture", "notes": notes}}])
+        query = self.cli("apply", str(path))
+        request_id = json.loads(path.read_text())["request_id"]
+        payload = re.search(r"decode\('([A-Za-z0-9+/=]+)', 'base64'\)", query).group(1)
+        raw = base64.b64decode(payload)
+        group = -(-raw.index(b"keep each") // 3)
+        shorter = payload[:4 * group] + payload[4 * group + 4:]
+        # A dropped whole group inside the notes leaves valid JSON, so only the digest can stop the write.
+        self.assertEqual(len(json.loads(base64.b64decode(shorter))[0]["data"]["notes"]), len(notes) - 3)
+
+        def saves_nothing(sent):
+            self.assertIn("payload digest mismatch; nothing was saved", self.sql(sent, ok=False))
+            self.assertEqual(self.sql(self.cli("receipt", request_id))["status"], "missing")
+            self.assertEqual(self.get(item_id)["status"], "missing")
+
+        saves_nothing(query.replace(payload, shorter))
+        digest = re.search(r"decode\('([0-9a-f]{64})', 'hex'\)", query).group(1)
+        saves_nothing(query.replace(digest, ("1" if digest[0] == "0" else "0") + digest[1:]))
+        self.assertEqual(self.sql(query)["status"], "committed")
+        self.assertEqual(self.get(item_id)["item"]["data"]["notes"], notes)
 
     def test_write_function_applies_twice_and_no_data_api_role_can_execute_it(self):
         command = self.create_database(SCHEMA)

@@ -131,8 +131,10 @@ only from evidence of a real deadline. Set only `kind` to `inbox`, `title`,
 and `notes`. The other fields keep their defaults, because a proposal is
 not a commitment.
 
-Before you save, read the complete pending inbox and the open actions.
-Save the agent captures of one turn together, without a confirmation step:
+Before you save, read the open items with the `Source` link of each
+capture: `read --source '<link>'`, as the cloud contract says. Compare each
+pending inbox item and open action of the result with the capture. Save
+the agent captures of one turn together, without a confirmation step:
 one `prepare` call with one `create` for each capture, then one connected
 SQL tool call. Above the batch limit of the cloud contract, split the
 captures into batches, with one request for each batch. Make no other GTD

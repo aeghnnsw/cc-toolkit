@@ -8,6 +8,7 @@ Python 3.11+. No network access."""
 import argparse
 import base64
 from datetime import date, datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -26,15 +27,28 @@ import uuid
 from zoneinfo import ZoneInfo
 
 
-# One call of the write function of references/gtd-write-function.sql. The renderer supplies UUIDs and base64 only.
-WRITE_CALL = ("SELECT public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
-              "convert_from(decode('{payload}', 'base64'), 'UTF8')::jsonb) AS result;\n")
+# One call of the write function of references/gtd-write-function.sql. The renderer supplies UUIDs, hex, and
+# base64 only. The call runs the function only when the payload has the SHA-256 digest of the rendered payload
+# (issue #790), so a copy that changes or drops part of the payload saves nothing. The mismatch error depends on
+# the payload: PostgreSQL casts a constant at parse time, and so would fail a good call too.
+WRITE_CALL = ("SELECT CASE WHEN sha256(p.payload) = decode('{digest}', 'hex')\n"
+              "    THEN public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
+              "convert_from(p.payload, 'UTF8')::jsonb)\n"
+              "    ELSE to_jsonb(('payload digest mismatch; nothing was saved; sent payload sha256 ' "
+              "|| encode(sha256(p.payload), 'hex'))::int)\n"
+              "END AS result FROM (SELECT decode('{payload}', 'base64') AS payload) AS p;\n")
 KINDS = ("inbox", "action", "project")
 DATA_FIELDS = {"kind", "title", "notes", "priority", "duration_label", "due", "start"}
 PRIORITIES = (0, 1, 5, 9)
 BINDING = "~/.config/cc-toolkit/gtd.json"
 # A new item of a prepared request (issue #703): prepare replaces it with a new UUID in id and project_id.
 PLACEHOLDER = re.compile(r"new:[A-Za-z0-9_-]{1,40}")
+# read --source (issue #785): a Source line of the notes starts with "Source:". Its words split at white space and
+# at the marks around a link, such as <link>, [text](link), **link**, and `link`, and lose a trailing punctuation
+# mark. SOURCE_SEPARATORS is a PostgreSQL regular expression, written for a SQL literal.
+SOURCE_LINK = re.compile(r"[A-Za-z0-9._~:/?#@!$&+,;=%-]{1,2000}")
+SOURCE_SEPARATORS = "[][[:space:]<>()*`\"'']+"
+SOURCE_TRAILERS = ".,;:!?"
 OP_FIELDS = {
     "create": {"op", "id", "data"},
     "patch": {"op", "id", "expected_revision", "patch"},
@@ -141,7 +155,16 @@ def validate_request(request):
 
 
 class PrepareError(ValueError):
-    """A prepare error whose text holds no private data, so main prints it."""
+    """An input error of prepare or read whose text holds no private data, so main prints it."""
+
+
+def source_link(value):
+    """Return `value` when a word of a Source line can equal it (issue #785). The characters exclude quotes and
+    backslashes, so the link is safe in a plain SQL literal."""
+    if not SOURCE_LINK.fullmatch(value) or value[-1] in SOURCE_TRAILERS:
+        raise PrepareError("the --source link must be 1 to 2000 characters of A-Z a-z 0-9 . _ ~ : / ? # @ ! $ & "
+                           "+ , ; = % - and must not end with . , ; : ! ?")
+    return value
 
 
 def fill_placeholders(operations, ids):
@@ -235,14 +258,16 @@ def render(args):
         request = (validate_request(load_json(args.request)) if args.command == "apply"
                    else prepare(args.request, args.operations))
         request_id = request["request_id"]
-        payload = base64.b64encode(json.dumps(request["operations"]).encode()).decode("ascii")
-        query = WRITE_CALL.format(owner=owner, request=request_id, payload=payload)
+        payload = json.dumps(request["operations"]).encode()
+        query = WRITE_CALL.format(owner=owner, request=request_id, digest=hashlib.sha256(payload).hexdigest(),
+                                  payload=base64.b64encode(payload).decode("ascii"))
     elif args.command == "read":
         if not 1 <= args.limit <= 100 or (args.request_count is not None and not 0 <= args.request_count <= 9223372036854775807):
             raise ValueError("invalid page limit or request count")
         after = "NULL::uuid" if args.after is None else f"'{identifier(args.after)}'::uuid"
         kind = "NULL::text" if args.kind is None else f"'{args.kind}'::text"
         baseline = "NULL::bigint" if args.request_count is None else str(args.request_count)
+        source = "NULL::text" if args.source is None else f"'{source_link(args.source)}'::text"
         query = f"""WITH ledger AS (
     SELECT count(*) AS request_count FROM public.gtd_requests WHERE owner_id = '{owner}'::uuid
 ), candidates AS (
@@ -252,6 +277,10 @@ def render(args):
         AND ({kind} IS NULL OR i.data->>'kind' = {kind})
         AND ({after} IS NULL OR i.id > {after})
         AND ({baseline} IS NULL OR c.request_count = {baseline})
+        AND ({source} IS NULL OR EXISTS (
+            SELECT 1 FROM regexp_split_to_table(i.data->>'notes', chr(10)) AS line,
+                regexp_split_to_table(regexp_replace(line, '^[[:space:]]*Source:', ''), '{SOURCE_SEPARATORS}') AS word
+            WHERE line ~ '^[[:space:]]*Source:' AND rtrim(word, '{SOURCE_TRAILERS}') = {source}))
     ORDER BY i.id LIMIT {args.limit + 1}
 ), page AS (
     SELECT * FROM candidates ORDER BY id LIMIT {args.limit}
@@ -259,7 +288,7 @@ def render(args):
 SELECT jsonb_build_object(
     'status', CASE WHEN {baseline} IS NOT NULL AND c.request_count <> {baseline}
         THEN 'inventory_changed' ELSE 'ok' END,
-    'owner_id', '{owner}'::uuid, 'kind', {kind}, 'scope', 'open',
+    'owner_id', '{owner}'::uuid, 'kind', {kind}, 'source', {source}, 'scope', 'open',
     'request_count', c.request_count, 'expected_request_count', {baseline},
     'after', {after}, 'limit', {args.limit},
     'rows', (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.id), '[]'::jsonb) FROM page AS p),
@@ -308,6 +337,7 @@ def main():
     read.add_argument("--after")
     read.add_argument("--limit", type=int, default=50)
     read.add_argument("--request-count", type=int)
+    read.add_argument("--source")
     commands.add_parser("uuid").add_argument("--count", type=int, default=1)
     args = parser.parse_args()
     if args.command == "uuid":
