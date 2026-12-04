@@ -56,10 +56,12 @@ str.splitlines. The item of a REMOVE line is never escaped. The rules:
   path is the folder of this process, which need not be the checkout of
   --repo. A value with a tab or a line break is a usage error too, because
   the plan prints the path as given.
-- Keep a planning folder, a worktree, or a config section whose path or name
-  holds a tab or a line break, because its escaped name names another item.
-  The worktree that holds such a folder is kept, and so is the branch of such
-  a worktree. The plan reads `git worktree list --porcelain -z`, so that it
+- Keep a planning folder, a worktree, a branch, or a config section whose
+  path or name holds a tab or a line break, because its escaped name names
+  another item. Git refuses a tab and a line feed in a ref name, but not
+  U+0085, U+2028, or U+2029. The worktree that holds such a folder is kept,
+  and so are the branch of such a worktree and the remote branch of such a
+  branch. The plan reads `git worktree list --porcelain -z`, so that it
   reads each path whole (#831).
 - Keep a worktree with a detached HEAD or with uncommitted changes.
 - A branch is merged when a merged PR of the branch has the branch tip as its
@@ -164,13 +166,14 @@ def print_plan(lines: list[tuple[str, str, str, str]]) -> None:
 def git(repo: str, *args: str, check: bool = True) -> str | None:
     """Return the output of a git command; on failure, exit or return None."""
     try:
-        result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+        # Bytes, not text mode, which would read a carriage return in a name as a line feed.
+        result = subprocess.run(["git", "-C", repo, *args], capture_output=True)
     except FileNotFoundError:
         fail("git is not installed")
     if result.returncode == 0:
-        return result.stdout
+        return result.stdout.decode()
     if check:
-        fail(one_line(result.stderr) or f"git {args[0]} failed")
+        fail(one_line(result.stderr.decode(errors="replace")) or f"git {args[0]} failed")
     return None
 
 
@@ -549,7 +552,8 @@ def refs(repo: str, prefix: str) -> dict[str, tuple[str, str]]:
     """Return {name under prefix: (commit, upstream ref)} for each ref under prefix."""
     found = {}
     output = git(repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(upstream)", prefix)
-    for line in (output or "").splitlines():
+    # A ref name cannot hold a tab or a line feed, but it can hold U+2028 (#831).
+    for line in filter(None, (output or "").split("\n")):
         ref, commit, upstream = (line.split("\t") + ["", ""])[:3]
         found[ref[len(prefix):]] = (commit, upstream)
     return found
@@ -734,6 +738,9 @@ def main() -> None:
     for name, (tip, _) in local.items():
         if name == default:
             branches[name] = (KEEP, "the Default Branch")
+        elif BREAKS.search(name):
+            # A kept branch keeps its remote branch.
+            branches[name] = (KEEP, CANNOT_HOLD)
         else:
             branches[name] = (worktree_branches.get(name)
                               or planner.branch(pr_head(name), tip, f"refs/heads/{name}"))

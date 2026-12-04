@@ -911,38 +911,52 @@ class CurrentWorktreePathCases(PlanTestCase):
 
 def escaped(text: str) -> str:
     """Return the text with each line break and tab as the plan prints it."""
-    return text.replace("\n", "\\n").replace("\t", "\\t").replace("\u2028", "\\u2028")
+    return (text.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+            .replace("\u2028", "\\u2028"))
 
 
 @NEEDS_LSOF_AND_GIT
-class NameWithLineBreakCases(PlanTestCase):
+class NameWithTabOrLineBreakCases(PlanTestCase):
     """A path or name with a tab or a line break adds no line and no field to the plan (#831).
 
-    The branch victim has a commit of its own. In the main checkout, the folder
+    The branch victim has a commit of its own and was created two hours ago. The branch
+    w<U+2028>refs/heads/victim, at master and pushed, would give victim the tip of master in
+    `git for-each-ref`, and so a REMOVE line. In the main checkout, the folder
     45-x<LF>REMOVE<TAB>branch<TAB>victim<TAB>forged would add a REMOVE line for it,
     46-y<TAB>forged would add a field, and 47-z<U+2028>forged would add a line for a
     reader that ends a line there. 48-café is a normal name. The issues of all four are
-    closed as completed. The detached worktree wt<LF>branch refs/heads/victim would give
-    the attribute "branch victim" in `git worktree list --porcelain`. The config section
-    branch.a<TAB>b would read as branch.a, the section of the branch a. One plan runs, and
-    one with --config-sections.
+    closed as completed. The dated folder 20261204-x<LF>REMOVE<TAB>branch<TAB>victim<TAB>forged
+    holds a finished matt-automode run (#792). The detached worktree wt<LF>branch refs/heads/victim would give
+    the attribute "branch victim" in `git worktree list --porcelain`, and wt<CR>2 holds a
+    carriage return. The config section branch.a<TAB>b would read as branch.a, the section
+    of the branch a, and branch.c<CR>d holds a carriage return. One plan runs, and one with
+    --config-sections.
     """
 
     @classmethod
     def setUpClass(cls):
         repo = cls.repo = cls.make_repo()
-        repo.git("switch", "-q", "-c", "victim")
-        repo.commit(repo.path, "victim.txt")
+        old = dict(repo.env, GIT_COMMITTER_DATE=f"{int(time.time()) - 7200} +0000")
+        repo.git("switch", "-q", "-c", "victim", env=old)
+        repo.commit(repo.path, "victim.txt", env=old)
         repo.git("switch", "-q", "master")
+        cls.forging_branch = "w\u2028refs/heads/victim"
+        repo.git("branch", cls.forging_branch, env=old)
+        repo.git("push", "-q", "origin", cls.forging_branch)
         names = ("45-x\nREMOVE\tbranch\tvictim\tforged", "46-y\tforged", "47-z\u2028forged", "48-café")
         cls.folders = [repo.folder(repo.path, name) for name in names]
+        cls.folders.insert(3, run_state(repo.folder(
+            repo.path, "20261204-x\nREMOVE\tbranch\tvictim\tforged"), FINISHED))
         for number in (45, 46, 47, 48):
             repo.issue(number, "CLOSED", "COMPLETED")
         cls.worktree = repo.path / "trees" / "wt\nbranch refs/heads/victim"
-        repo.git("worktree", "add", "-q", "--detach", str(cls.worktree), "master")
+        cls.carriage_return = repo.path / "trees" / "wt\r2"
+        for path in (cls.worktree, cls.carriage_return):
+            repo.git("worktree", "add", "-q", "--detach", str(path), "master")
         repo.git("branch", "a")
         repo.git("config", "branch.a.remote", "origin")
         repo.git("config", "branch.a\tb.remote", "origin")
+        repo.git("config", "branch.c\rd.remote", "origin")
         cls.sections = repo.run("--config-sections")
         cls.result = repo.run()
         cls.lines = [tuple(line.split("\t")) for line in cls.result.stdout.splitlines()]
@@ -957,15 +971,27 @@ class NameWithLineBreakCases(PlanTestCase):
     def test_a_folder_name_cannot_forge_a_line(self):
         self.assertNotIn(("REMOVE", "branch", "victim"), [line[:3] for line in self.lines])
         self.assert_kept("branch", "victim", "not merged")
-        for folder in self.folders[:3]:
+        for folder in self.folders[:4]:
             with self.subTest(folder=escaped(folder.name)):
                 self.assertEqual(self.line("folder", escaped(str(folder))),
                                  ("KEEP", "its path or name holds a tab or a line break, "
                                           "which a plan line cannot hold"))
 
+    def test_a_branch_name_cannot_forge_the_tip_of_another_branch(self):
+        self.assertNotIn(("REMOVE", "branch", "victim"), [line[:3] for line in self.lines])
+        self.assert_kept("branch", "victim", "not merged", self.repo.tip("victim")[:7])
+        for kind, item in (("branch", self.forging_branch),
+                           ("remote-branch", f"origin/{self.forging_branch}")):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.line(kind, escaped(item)),
+                                 ("KEEP", "its path or name holds a tab or a line break, "
+                                          "which a plan line cannot hold"))
+
     def test_a_worktree_path_cannot_forge_an_attribute(self):
         reason = "the worktree path holds a tab or a line break, which a plan line cannot hold"
-        self.assertEqual(self.line("worktree", escaped(str(self.worktree))), ("KEEP", reason))
+        for worktree in (self.worktree, self.carriage_return):
+            with self.subTest(worktree=escaped(worktree.name)):
+                self.assertEqual(self.line("worktree", escaped(str(worktree))), ("KEEP", reason))
         self.assertNotIn(("worktree", str(self.worktree.parent / "wt")), self.plan)
 
     def test_a_config_section_with_a_tab_cannot_name_another_section(self):
@@ -976,9 +1002,10 @@ class NameWithLineBreakCases(PlanTestCase):
                               "line break, which a plan line cannot hold; the plan would remove it: "
                               "no local branch a\\tb\n", result.stdout)
                 self.assertNotIn("branch.a\t", result.stdout)
+                self.assertIn("KEEP\tconfig-section\tbranch.c\\rd\t", result.stdout)
 
     def test_a_normal_name_prints_as_before(self):
-        self.assertEqual(self.line("folder", self.folders[3]),
+        self.assertEqual(self.line("folder", self.folders[4]),
                          ("REMOVE", "issue #48 is closed as completed"))
 
 
