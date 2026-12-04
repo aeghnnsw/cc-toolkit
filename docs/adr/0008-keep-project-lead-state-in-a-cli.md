@@ -1234,19 +1234,22 @@ copy of the script, such as another host's copy after the lead thread
 changes provider, still reads the lead state.
 
 When the lead state has an outcome, `start` runs
-`gh issue list --label needs-triage --state open --json number`. A due line
-names each issue that no unfinished task (planned, paused, running,
-pr-open, or merged) and no waiting item names: as an issue or as `#N` in the
-task's title, or as `#N` or the issue URL in an item's text, Recommended
-lines, or link. A finished task does not count, because an issue that still
-has the label after the task finished fell through. The line gives only the
-numbers, so that the compact view stays short. Without an outcome, no
-lookup runs: the discovery task lists the open work. `show` does not run
-it. When gh fails, `start` prints one line before the due lines and goes
-on. The lookup ends within 20 seconds, so that a failing network delays a
-turn less than the 60 seconds of `task add --issue`. Both use one gh
-runner, which [#794](https://github.com/aeghnnsw/cc-toolkit/issues/794) can
-use for the PRs of a running task's branch, with the same failure line.
+`gh issue list --label needs-triage --state open --json number,url --limit 1000`.
+A due line names each issue that no unfinished task (planned, paused,
+running, pr-open, or merged) and no waiting item names: as an issue or as
+`#N` in the task's title, or as `#N` or the URL that gh gives in an item's
+text, Recommended lines, or link. `owner/repo#N` and a URL of another
+repository name an issue of that repository, so they do not count. A
+finished task does not count, because an issue that still has the label
+after the task finished fell through. The line gives only the numbers, so
+that the compact view stays short. Without an outcome, no lookup runs: the
+discovery task lists the open work. `show` does not run it. When the lookup
+fails, `start` prints one line before the due lines and goes on. The lookup
+ends within 20 seconds, so that a failing network delays a turn less than
+the 60 seconds of `task add --issue`. Both use one gh runner. Each lookup of
+`start` runs in one function that shares the failure line, so that
+[#794](https://github.com/aeghnnsw/cc-toolkit/issues/794) can add its
+lookup of the PRs of a running task's branch there.
 
 The `closeout` step plans one read-only triage task for the issues that
 the close-out files in this project after the user's yes. The `report`

@@ -73,7 +73,8 @@ NO_STATE = tempfile.TemporaryDirectory()
 # #718 took `answer` to 480 and `verify` to 483 with the panel check of a plan or a decision that a worker waits
 # on.
 # The check task before a close that rests on a "not found" result took `verify` to 520.
-# The --recommend line of a worker's decisions, except for a scientific task, took `verify` to 540 (#800).
+# `verify` needs 540 words for the --recommend line of a worker's decisions and its rule for a scientific task
+# (#800).
 STEP_WORD_LIMIT = 540
 # The lead reads `brief` only when it writes a brief, and copies its quoted lines into each brief. The rules for a
 # cleanup command, the scope of an approval, the options, a "not found" result, a file of an earlier task, a live
