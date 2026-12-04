@@ -85,8 +85,10 @@ pending inbox item, and a context compaction dropped that rule.
 Decision: the renderer accepts the operation `delete_capture`, and the
 gtd-inbox skill uses it to delete an agent capture. The rendered call
 checks each such item before it calls the write function: the item is
-live, has kind `inbox`, is not completed, and is at the expected revision.
-A refused call fails with an error and saves nothing. The write function
+live, has kind `inbox`, has `is_completed` set to `false`, and is at the
+expected revision. The schema allows other `is_completed` values, and the
+check cannot tell whether such an item is open, so it refuses the item. A
+refused call fails with an error and saves nothing. The write function
 receives a plain `delete`, so its contract does not change. This check is
 an exception to decision 1: it is write logic outside the write function.
 
@@ -106,6 +108,10 @@ Consequences:
 
 - The check guards only the `delete_capture` operation. An agent that sends
   a plain `delete` is not checked.
+- The call names the payload positions of the checked items. The digest
+  covers the payload but not the rest of the call, as for the owner and
+  request UUIDs. So a copy of the call that drops a position sends that
+  delete without the check.
 - The function stores no refused request, so the receipt of a refused
   request is `missing`, and the error of the call is the only report.
 - The check reads the item without a lock. The write function checks the

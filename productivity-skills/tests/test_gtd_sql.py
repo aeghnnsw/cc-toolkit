@@ -723,6 +723,11 @@ class ContractTests:
         self.apply([{"op": "create", "id": ids[name], "data": {
             "kind": "action" if name == "action" else "inbox", "title": name}} for name in ids])
         self.apply([{"op": "complete", "id": ids["completed"], "expected_revision": 1}])
+        # The schema allows other is_completed values, so the check cannot tell whether such an item is open.
+        for name, value in (("text", ', "is_completed": "true"'), ("null", ', "is_completed": null'), ("unset", "")):
+            ids[name] = str(uuid.uuid4())
+            self.sql(f"""INSERT INTO public.gtd_items (id, owner_id, data) VALUES ('{ids[name]}', '{OWNER}',
+                '{{"kind": "inbox", "title": "{name}"{value}}}');""")
 
         def refused(operations, names):
             before = {name: self.get(item_id)["item"] for name, item_id in ids.items()}
@@ -737,6 +742,8 @@ class ContractTests:
         refused([{"op": "delete_capture", "id": ids["completed"], "expected_revision": 2}], ["completed"])
         refused([{"op": "delete_capture", "id": ids["action"], "expected_revision": 1}], ["action"])
         refused([{"op": "delete_capture", "id": ids["pending"], "expected_revision": 2}], ["pending"])
+        unclear = ["text", "null", "unset"]
+        refused([{"op": "delete_capture", "id": ids[name], "expected_revision": 1} for name in unclear], unclear)
         refused([{"op": "delete_capture", "id": ids["pending"], "expected_revision": 1},
                  {"op": "delete_capture", "id": ids["completed"], "expected_revision": 2},
                  {"op": "delete_capture", "id": ids["action"], "expected_revision": 1}], ["completed", "action"])

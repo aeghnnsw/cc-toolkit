@@ -10,6 +10,10 @@
 > renderer prints one short call of it. Read
 > [Write function](#write-function) and
 > [ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md).
+>
+> **Superseded in part (2026-12-04, issue #826).** The rendered call of an
+> agent-capture delete holds a check outside the write function. Read
+> [ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md#agent-capture-delete-check).
 
 The live GTD workflow moved to Supabase while the shared skills still used
 native files and Reminders. Use the connected Supabase management tool for
@@ -56,7 +60,10 @@ synchronization and credential changes remain separate work. See
 Each write rendered the full transaction, so about 12k to 15k characters of
 SQL entered the model context two times. Since 2026-11-28, the write logic is
 the write function that the plugin ships, and the renderer prints one short
-call of it. The function keeps owner scope, revisions, exact replay,
+call of it. (Superseded in part: the call of an agent-capture delete also
+holds a check; read
+[ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md#agent-capture-delete-check).)
+The function keeps owner scope, revisions, exact replay,
 endpoint checks, and atomic rollback. The renderer still prepares queries
 only; it never connects or reads credentials.
 [ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md) records the

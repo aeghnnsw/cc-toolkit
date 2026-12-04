@@ -39,9 +39,11 @@ WRITE_CALL = ("SELECT CASE WHEN sha256(p.payload) = decode('{digest}', 'hex')\n"
 APPLY_CALL = ("public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
               "convert_from(p.payload, 'UTF8')::jsonb)")
 # An agent-capture delete (issue #826): the payload holds a plain delete, and the call runs the write function only
-# when each item at the listed payload positions is a live, open inbox item of the owner at the expected revision.
-# A stored request skips the check, so an exact replay returns its receipt. The check lives in the call, not in the
-# write function (ADR 0012). Like the digest check, a refusal casts a message that depends on data to int.
+# when each item at the listed payload positions is a live pending inbox item of the owner at the expected revision.
+# Pending means is_completed is JSON false: the write function creates each item so, and the schema allows other
+# values, which the check refuses. A stored request skips the check, so an exact replay returns its receipt. The
+# check lives in the call, not in the write function (ADR 0012). Like the digest check, a refusal casts a message
+# that depends on data to int.
 CAPTURE_CHECK = ("(SELECT CASE WHEN c.refused IS NULL THEN {call}\n"
                  "        ELSE to_jsonb(('delete_capture refused; nothing was saved; not a live pending inbox item "
                  "at the expected revision: ' || c.refused)::int) END\n"
@@ -54,7 +56,7 @@ CAPTURE_CHECK = ("(SELECT CASE WHEN c.refused IS NULL THEN {call}\n"
                  "            AND NOT EXISTS (SELECT 1 FROM public.gtd_items AS i\n"
                  "                WHERE i.owner_id = '{owner}'::uuid AND i.id = (o.operation->>'id')::uuid\n"
                  "                    AND i.deleted_at IS NULL AND i.data->>'kind' = 'inbox'\n"
-                 "                    AND i.data->'is_completed' IS DISTINCT FROM 'true'::jsonb\n"
+                 "                    AND i.data->'is_completed' = 'false'::jsonb\n"
                  "                    AND i.revision = (o.operation->>'expected_revision')::bigint)) AS c)")
 KINDS = ("inbox", "action", "project")
 DATA_FIELDS = {"kind", "title", "notes", "priority", "duration_label", "due", "start"}
