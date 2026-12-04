@@ -160,6 +160,10 @@
 > batch starts, and no run waits for the window end. A caller names the
 > worktrees whose sessions have ended with `cleanup_plan.py --ended`. Read
 > [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md).
+>
+> **Superseded in part (2026-12-04, issue #784).** The Codex step of the
+> `task flag` route lists the Codex targets as `dispatch` does. Read
+> [The Codex step of the flag route](#the-codex-step-of-the-flag-route).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -1205,6 +1209,9 @@ A tier target without a record there counts as a Codex instance when its ID
 starts with "codex", as T3 Code names an instance after its driver, and its
 line names the missing record. The reads run in parallel and end within 20
 seconds. Only these two steps read usage: `tiers` prints the file as it is.
+(Superseded in part by #784: the Codex step of the `task flag` route reads
+it too; read
+[The Codex step of the flag route](#the-codex-step-of-the-flag-route).)
 
 Inside each tier, the Codex targets with a weekly window take the places that
 they hold, in order of weekly headroom, highest first; a tie in whole percent
@@ -1236,13 +1243,42 @@ over two other options: a temporary Codex home with links to the login, which
 can lose a token that Codex refreshes after a 401 response, and wider sandbox
 settings, which let every sandboxed command change the Codex logins. This
 rule covers only the `dispatch` and `flag` steps, so the `task flag` route
-still lists the Codex targets in tier order.
+still lists the Codex targets in tier order. (Superseded by #784; read
+[The Codex step of the flag route](#the-codex-step-of-the-flag-route).)
 
 `dev-skills/tests/test_codex_usage.py` checks these rules with a fake
 `codex` app server and a fake T3 settings file in a temporary home folder.
-Each test that runs `dispatch` or `flag` gives the script a T3 folder of its
-own: with the user's T3 folder, a test would start a real app server with the
-user's login.
+Each test that runs `dispatch`, `flag`, or `task flag` gives the script a T3
+folder of its own: with the user's T3 folder, a test would start a real app
+server with the user's login.
+
+## The Codex step of the flag route
+
+The flag route listed the Codex targets in tier order, while `dispatch` and
+`flag` put them in order of weekly headroom and marked an instance at its
+usage limit. So after a flag, the lead could start the next worker on a
+Codex instance with less weekly headroom, or on one at its usage limit, and
+learn of the limit only when that worker failed
+([#784](https://github.com/aeghnnsw/cc-toolkit/issues/784)).
+
+Now the Codex step of the `task flag` route lists the Codex targets of each
+tier by the rules of [Codex usage in a tier](#codex-usage-in-a-tier), with
+the same note on each target. The lines on failed reads follow the route.
+The Sonnet step, and the route without a tiers file, do not change.
+
+A read can take 20 seconds, and the hook waits on the state lock, so the
+script reads the usage before it takes that lock. The state file is
+replaced in one step, so a read of it without the lock sees a whole file.
+The script reads usage only when it would record the flag and the route
+keeps its Codex step: a refused flag, also from a thread that does not own
+the lead state, or a flag of a Codex worker, starts no app server. The
+locked change checks the flag again, and its route uses the tiers that the
+script read, so a tiers file that changes during the read cannot mix two
+files in one route. The instance and model of a flag name the worker that
+the read saw, so when the lead replaced that worker during the read, the
+change refuses the flag; it never flags the new worker.
+
+`dev-skills/tests/test_codex_usage.py` checks these rules.
 
 ## Recommended lines and new needs-triage issues
 
