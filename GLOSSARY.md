@@ -317,10 +317,10 @@ worktree. The user can write to it. T3 Code settles a worker by itself when
 its turn ends, also while it waits on the user, unless the thread is pinned.
 So the lead pins each worker until its task is verified or cancelled, and
 keeps the pin while a waiting item of its thread is open. When a worker
-finishes, the lead settles its thread in T3. Only while a failed thread start
-is open, the lead gives the next task to a finished worker that is not settled
-yet, that waits on the user for no item, and whose batch close-out has not
-started. It never reuses a settled worker.
+finishes, the lead settles its thread in T3, before the close-out of its
+batch. Only while a failed thread start is open, the lead gives the next task
+to a finished worker that is not settled yet and that waits on the user for
+no item. It never reuses a settled worker.
 _Avoid_: Subagent
 
 **Provider tier**:
@@ -356,9 +356,12 @@ _Avoid_: Handoff, worker prompt
 
 **Close-out worker**:
 The worker that runs the navigation retrospective of a batch with merged PRs,
-and then repo-cleanup. Its cleanup removes only what the plan removes. The
-project lead settles the batch's workers only after the close-out worker
-reports, so that the retrospective can read their sessions.
+and then repo-cleanup. The project lead settles the batch's workers before it
+starts the close-out worker: a settled thread stays readable, and its session
+logs stay on disk, so the retrospective still reads them. The lead names each
+worktree that only settled tasks record, and the close-out worker passes it to
+repo-cleanup as ended. Its cleanup removes only what the plan removes, and
+nothing that an unsettled T3 Code thread uses.
 _Avoid_: Cleanup worker, retro worker
 
 **Task**:
@@ -378,7 +381,7 @@ _Avoid_: Survey, scan task
 
 **Batch**:
 The tasks whose workers a project lead settles as one group. A batch with a
-merged pull request first gets one close-out worker. A batch does not decide
+merged pull request then gets one close-out worker. A batch does not decide
 when a task starts.
 _Avoid_: Wave
 
@@ -392,8 +395,10 @@ _Avoid_: Approved
 To mark a thread as finished in T3 Code. Settling removes no
 worktree: T3 Code removes a thread's worktree when the thread is deleted or
 its pull request merges, if its settings say so. A project lead settles the
-workers of a batch with a merged pull request only after the batch's close-out
-worker reports, because the close-out worker reads the workers' sessions.
+workers of a batch before the batch's close-out, except a worker that waits
+on the user. A settled thread stays readable, and its session logs stay on
+disk, so the close-out worker still reads its sessions. The close-out can
+then remove the worktree of a settled task.
 Only the user settles or archives a project lead's own thread; the project
 lead never does, also after it finishes. An archive is another T3 Code action
 that also takes a thread off the active list.

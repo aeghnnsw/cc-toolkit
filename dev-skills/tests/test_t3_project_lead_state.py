@@ -157,6 +157,17 @@ NO_WAKE = ("Each running or pr-open task waits on the user, and no task can star
            "label; read only its labels and title. When no work remains, report.")
 # The time of a task that task verified prints (#723), here for a task that ran for less than a minute.
 NO_TIME = "Time: 0 min, 0 min of it waiting on the user."
+# The cleanup line of the close-out brief (#820). The cleanup plan sees only top-level T3 threads, so the close-out
+# worker keeps each worktree of an unsettled T3 thread, also of a delegate_task thread. repo-cleanup --ended drops
+# the session-log protection of each worktree on the list: each task that records it is settled.
+T3_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with includeSubagents true and settled false, '
+            "and read the worktreePath of each listed thread with t3_thread_read and limit 1. Remove no linked "
+            "worktree that such a thread uses, and nothing in it: report it as kept.")
+NO_ENDED = T3_CHECK + ' Run repo-cleanup."'
+ENDED = T3_CHECK + " Run repo-cleanup with --ended <path> for each path of this list that no such thread uses: "
+# What closeout prints in place of the cleanup line while a worker of the batch has a settle due.
+SETTLE_FIRST = ("Cleanup line: none until the settles. Settle the workers of {} as the due lines say, then run "
+                "t3_project_lead.py closeout again.")
 # What the script says about a lead state in another worktree, and how a flagged lead recovers.
 CONTINUE = ("Continue that lead in its own worktree. A lead can continue in three ways: change the provider "
             "of the lead thread; fork the lead thread; or start a thread with t3_thread_launch and "
@@ -307,10 +318,10 @@ class LeadStateTests(unittest.TestCase):
         lines = (self.folder() / "events.jsonl").read_text(encoding="utf-8").splitlines()
         return [json.loads(line) for line in lines]
 
-    def merged_task(self, name: str, pr: str, batch: str = "1") -> None:
-        """Add a task and take it to verified through one merged PR."""
+    def merged_task(self, name: str, pr: str, batch: str = "1", worktree: str | None = None) -> None:
+        """Add a task and take it to verified through one merged PR; `worktree` is the path of its worker."""
         self.ok("task", "add", name, f"Title of {name}", "--batch", batch)
-        self.ok("task", "start", name, WORKER.format(name))
+        self.ok("task", "start", name, WORKER.format(name), *(["--worktree", worktree] if worktree else []))
         self.ok("task", "pr", name, pr)
         self.ok("task", "merged", name, pr, "abcdef1")
         self.ok("task", "verified", name, "--decisions", "0")
@@ -900,11 +911,9 @@ class LeadStateTests(unittest.TestCase):
         self.ok("init", "demo")
         thread = WORKER.format("grill")
         self.merged_task("pr-task", "5")
-        # grill's batch has a merged PR, so its own settle waits for the close-out of batch 1.
         self.ok("task", "add", "grill", "Grill the move", "--batch", "1")
         self.ok("task", "start", "grill", thread, "--worktree", "/wt/grill")
         self.ok("task", "verified", "grill", "--decisions", "0", "--no-pr")
-        self.refused("task", "settled", "grill", reason="batch 1 has a merged PR")
         self.ok("task", "add", "move", "Rehearse the move", "--batch", "2")
         self.ok("task", "start", "move", WORKER.format("move"), "--worktree", "/wt/move")
         output = words(self.ok("task", "worker", "move", thread))
@@ -1002,12 +1011,12 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "merged", "fix-503", "541", "abcdef2")
         self.assertEqual(self.task("fix-503")["state"], "merged")
         self.ok("task", "verified", "fix-503", "--decisions", "0")
+        # The lead settles the workers of a batch before its close-out (#820).
+        self.ok("task", "settled", "fix-503")
         self.ok("task", "add", "closeout-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "closeout-1", WORKER.format(2))
         output = self.ok("task", "verified", "closeout-1", "--decisions", "0", "--no-pr")
-        self.assertIn("Batch 1 is closed out: fix-503.", output)
-        self.assertEqual(self.task("fix-503")["state"], "closed-out")
-        self.ok("task", "settled", "fix-503")
+        self.assertIn("Batch 1 is closed out: no task.", output)
         self.ok("task", "settled", "closeout-1")
         events = self.events()
         self.assertEqual([event["command"] for event in events][:3], ["init", "task add", "task start"])
@@ -1045,16 +1054,16 @@ class LeadStateTests(unittest.TestCase):
         self.refused("task", "cancel", "a", reason="a is verified")
         self.refused("task", "verified", "missing", "--decisions", "0", reason="no task named missing")
 
-    def test_settle_waits_for_the_close_out_of_a_batch_with_a_merged_pr(self) -> None:
+    def test_a_batch_with_a_merged_pr_settles_before_its_close_out(self) -> None:
+        # The lead settles the workers of a done batch before its close-out (#820).
         self.ok("init", "demo")
         self.merged_task("a", "5")
-        self.refused("task", "settled", "a", reason="batch 1 has a merged PR; settle a after the batch's "
-                                                    "close-out task is verified")
+        self.ok("task", "add", "b", "Task b", "--batch", "1")
+        self.ok("task", "start", "b", WORKER.format("b"))
+        self.refused("task", "settled", "a", reason="batch 1 still has open tasks; settle a when they are verified")
+        self.ok("task", "verified", "b", "--decisions", "0", "--no-pr")
+        self.ok("task", "settled", "a", "b")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
-        self.ok("task", "start", "close-1", WORKER.format(9))
-        self.refused("task", "settled", "a", reason="close-out task is verified")
-        self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
-        self.ok("task", "settled", "a")
 
     def test_a_batch_with_no_pr_settles_when_every_task_is_verified(self) -> None:
         self.ok("init", "demo")
@@ -1163,18 +1172,20 @@ class LeadStateTests(unittest.TestCase):
     def test_no_task_joins_a_batch_whose_close_out_has_started(self) -> None:
         self.ok("init", "demo")
         self.merged_task("w", "5")
+        self.ok("task", "settled", "w")
         self.ok("task", "add", "co", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "co", WORKER.format(9))
         self.refused("task", "add", "late", "Late task", "--batch", "1",
                      reason="the close-out of batch 1 has started; use --batch 2")
         self.assertIn("Task late added to batch 2.", self.ok("task", "add", "late", "Late task"))
         self.ok("task", "verified", "co", "--decisions", "0", "--no-pr")
-        self.ok("task", "settled", "w")
         self.ok("task", "settled", "co")
 
     def test_a_cancelled_close_out_lets_the_batch_add_another(self) -> None:
         self.ok("init", "demo")
         self.merged_task("w", "5")
+        # w waits on the user, so it stays verified, and the close-out closes it out.
+        self.ok("wait", "--task", "w", "--decisions", "1")
         self.ok("task", "add", "co", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "cancel", "co")
         self.ok("task", "settled", "co")
@@ -1464,10 +1475,12 @@ class LeadStateTests(unittest.TestCase):
         self.ok("init", "demo")
         self.merged_task("a", "5")
         self.merged_task("b", "6")
+        # b waits on the user, so it stays verified until the close-out closes it out.
+        self.ok("wait", "--task", "b", "--decisions", "1")
+        self.ok("task", "settled", "a")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "close-1", WORKER.format(9))
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
-        self.ok("task", "settled", "a")
         self.ok("task", "add", "c", "Task c", "--batch", "2")
         self.ok("task", "start", "c", WORKER.format(3))
         view = self.ok("show")
@@ -1944,23 +1957,140 @@ class LeadStateTests(unittest.TestCase):
         self.refused("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1",
                      reason="batch 1 still has tasks that are not verified or cancelled")
         self.ok("task", "cancel", "b")
+        self.ok("task", "settled", "a", "b")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1")
 
-    def test_the_workers_of_a_started_close_out_take_no_new_task(self) -> None:
-        # Once a batch close-out starts, the workers of its verified tasks are no idle workers (#639). The refusal
-        # names the started close-out: the cleanup plan keeps such a worktree while its task is not settled.
+    def merged_task_in_worktree(self, name: str, pr: str, batch: str = "1") -> Path:
+        """Run merged_task with a worker in a new linked worktree, and return the worktree path."""
+        path = self.worktree(f"wt-{name}")
+        self.merged_task(name, pr, batch, worktree=str(path))
+        return path
+
+    def cleanup_line(self) -> str:
+        """Return the one cleanup line that closeout prints for the close-out brief."""
+        (line,) = [line for line in self.ok("closeout").splitlines() if line.startswith("Cleanup line:")]
+        return words(line)
+
+    def test_the_lead_settles_a_batch_before_its_close_out_and_names_the_ended_worktrees(self) -> None:
+        # R2-1 of #820: the lead settles the workers of a done batch before its close-out. A close-out that ran while
+        # each worker was unsettled and pinned could not tell a finished worker from one that still worked (#744).
         self.ok("init", "demo")
-        self.merged_task("a", "5")
+        paths = [self.merged_task_in_worktree(name, str(number)) for number, name in enumerate("abc", 5)]
+        view = self.ok("show")
+        for name in "abc":
+            with self.subTest(name=name):
+                self.assertIn(f"- Unpin and settle the worker of {name}, then run task settled {name}: "
+                              f"[{name} thread]({WORKER.format(name)})\n", view)
+        self.assertIn("- Batch 1: every task is verified; merged PRs #5 #6 #7. Settle its workers that the due lines "
+                      "below name, then run t3_project_lead.py closeout.", words(view))
+        # A list from before the settles would leave out the batch's worktrees, so closeout prints none.
+        self.assertIn(SETTLE_FIRST.format("a, b, c"), words(self.ok("closeout")))
+        self.ok("task", "settled", "a", "b")
+        self.refused("task", "add", "close-1", "Close out batch 1", "--kind", "closeout",
+                     reason="batch 1 has a settle due for c: unpin and settle each worker that a due line lists")
+        self.ok("task", "settled", "c")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
+        self.assertEqual(self.cleanup_line(), ENDED + " ".join(map(str, paths)) + '"')
+
+    def test_a_worker_that_waits_on_the_user_keeps_its_worktree(self) -> None:
+        # R2-2 of #820: a verified worker whose item waits on the user (#744) has no settle due line, so
+        # the close-out may start, and the list leaves out its worktree.
+        self.ok("init", "demo")
+        self.merged_task_in_worktree("a", "5")
+        self.ok("wait", "--task", "a", "--decisions", "1")
+        self.assertNotIn("settle the worker of a", self.ok("show"))
+        self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
+        self.assertEqual(self.cleanup_line(), NO_ENDED)
+
+    def test_a_worktree_that_a_running_task_shares_stays_off_the_list(self) -> None:
+        # R2-3 of #820: a worktree that a running task shares stays off the list. b reuses the thread and worktree of a.
+        self.ok("init", "demo")
+        path = self.merged_task_in_worktree("a", "5")
+        self.ok("task", "add", "b", "Task b")
+        self.ok("task", "start", "b", WORKER.format("a"))
+        self.assertEqual(self.task("b")["worktrees"], [str(path)])
+        self.ok("task", "settled", "a")
+        self.assertEqual(self.cleanup_line(), NO_ENDED)
+
+    def test_the_close_out_worktree_is_on_the_next_list_after_its_settle(self) -> None:
+        # R2-4 of #820: the close-out worker's own worktree is off its own list, and on the next list after its settle.
+        self.ok("init", "demo")
+        first = self.merged_task_in_worktree("a", "5")
+        self.ok("task", "settled", "a")
+        self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
+        close = self.worktree("wt-close-1")
+        self.ok("task", "start", "close-1", WORKER.format("close-1"), "--worktree", str(close))
+        self.assertEqual(self.cleanup_line(), ENDED + f'{first}"')
+        self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        self.ok("task", "settled", "close-1")
+        second = self.merged_task_in_worktree("b", "6", batch="2")
+        self.ok("task", "settled", "b")
+        self.assertEqual(self.cleanup_line(), ENDED + f'{first} {close} {second}"')
+        # R2-9: only a settled worker is never reused.
+        self.ok("task", "add", "c", "Task c")
+        self.refused("task", "start", "c", WORKER.format("a"),
+                     reason=f"{WORKER.format('a')} is the settled worker of a; never reuse a settled worker")
+
+    def test_a_settle_given_to_the_user_keeps_the_worktree_until_done(self) -> None:
+        # R2-5 of #820: a settle that T3 refused and the lead gave to the user keeps the worktree off the list
+        # until done.
+        self.ok("init", "demo")
+        path = self.merged_task_in_worktree("a", "5")
+        self.ok("wait", "T3 refused the settle.", "--settles", "a")
+        self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
+        self.assertEqual(self.cleanup_line(), NO_ENDED)
+        self.ok("done", "1")
+        self.assertEqual(self.cleanup_line(), ENDED + f'{path}"')
+
+    def test_a_worker_kept_for_a_failed_start_does_not_hold_the_close_out(self) -> None:
+        # R2-6 of #820: while a failed thread start is open, the lead keeps its idle workers for the next tasks
+        # (#602), so no due line settles them, and their worktrees stay off the list.
+        self.ok("init", "demo")
+        path = self.merged_task_in_worktree("a", "5")
         self.ok("task", "add", "b", "Task b")
         self.ok("task", "start-failed", "b")
-        self.assertIn(f"Idle workers: [idle worker 1]({WORKER.format('a')}).", words(self.ok("start")))
-        self.ok("task", "start", "close-1", WORKER.format("close"))
-        self.assertIn("Idle workers: none: tell the user", words(self.ok("start")))
-        self.refused("task", "start", "b", WORKER.format("a"),
-                     reason=f"{WORKER.format('a')} is the worker of a, and the close-out of batch 1 has started; "
-                            "give b to an idle worker or a new thread")
-        self.assertTrue(LEAD.worktree_released(json.loads(self.state_text()), self.task("a")))
+        idle = f"Idle workers: [idle worker 1]({WORKER.format('a')})."
+        view = words(self.ok("start"))
+        self.assertNotIn("settle the worker of a", view)
+        self.assertIn(idle, view)
+        self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1")
+        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        self.assertEqual(self.cleanup_line(), NO_ENDED)
+        # R2-9: a started close-out removes no worktree of an unsettled worker, so the worker stays idle and
+        # takes the next task.
+        self.assertIn(idle, words(self.ok("start")))
+        self.ok("task", "start", "b", WORKER.format("a"))
+        self.assertEqual(self.task("b")["worktrees"], [str(path)])
+
+    def test_the_list_keeps_settled_worktrees_of_earlier_batches_that_git_still_lists(self) -> None:
+        # R2-7 of #820: a kept worktree comes back on the next list, and a removed one does not.
+        self.ok("init", "demo")
+        first = self.merged_task_in_worktree("a", "5")
+        gone = self.merged_task_in_worktree("g", "6")
+        self.ok("task", "settled", "a", "g")
+        self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
+        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        self.ok("task", "settled", "close-1")
+        subprocess.run(["git", "worktree", "remove", str(gone)], cwd=self.repo, env=self.env, check=True)
+        # A task can record its worktree by another path, such as a symbolic link; the list gives Git's path.
+        second = self.worktree("wt-b")
+        (self.tmp / "link-b").symlink_to(second)
+        self.merged_task("b", "7", batch="2", worktree=str(self.tmp / "link-b"))
+        self.ok("task", "settled", "b")
+        self.assertEqual(self.cleanup_line(), ENDED + f'{first} {second}"')
+
+    def test_a_close_out_started_before_the_settles_lists_none_of_its_worktrees(self) -> None:
+        # R2-8 of #820: a close-out that started while the workers of its batch were not settled lists none of them.
+        self.ok("init", "demo")
+        self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
+        path = self.merged_task_in_worktree("a", "5")
+        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        closeout = words(self.ok("closeout"))
+        self.assertIn(SETTLE_FIRST.format("a"), closeout)
+        self.assertNotIn("Cleanup line: \"", closeout)
+        self.ok("task", "settled", "a")
+        self.assertEqual(self.cleanup_line(), ENDED + f'{path}"')
 
     def test_an_answer_in_item_waits_in_its_own_section_with_its_number(self) -> None:
         # The user answered "1, yes" in the lead thread to a numbered item that asked for a yes in a worker's

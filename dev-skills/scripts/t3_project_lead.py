@@ -61,11 +61,13 @@ makes Git ignore .scratch/; when it cannot write Git's info/exclude file, a
 `task start-failed` records a worker thread that did not start (issue #602).
 While such a record is open, `start` and `dispatch` print one line: start no
 new thread, give each next task to an idle worker, the worker of a verified
-task that no busy task uses, whose batch's close-out has not started (issue
-#639), and that waits on the user for no item (issue #679), and ask one to find the cause; no due line then settles an idle worker. A new thread, a link that no other task
-records in `task start` or `task worker`, closes the record once T3's start
-limit of 10 minutes passes without a failure. `task start` refuses a worker
-that a running, pr-open, or merged task uses, or a settled one.
+task that no busy task uses and that waits on the user for no item (issue
+#679), and ask one to find the cause; no due line then settles an idle
+worker, so it does not hold the close-out of its batch. A new thread, a link
+that no other task records in `task start` or `task worker`, closes the record
+once T3's start limit of 10 minutes passes without a failure. `task start`
+refuses a worker that a running, pr-open, or merged task uses, or a settled
+one.
 
 `start` prints the fixed lead steps once in each thread (issue #603): without a
 lead state, on the owner's first start after `init` or `takeover`, and with
@@ -87,12 +89,15 @@ continue the user's numbers; the number only moves forward (issue #642).
 `decision add` removes a label such as `D7:` at the start of the text when it
 is the next ID, and refuses another label (issue #614). `task add --kind
 closeout` refuses a batch with a task that is not verified or cancelled, as
-`task start` does (issue #644). Once the close-out of a batch starts, the
-worker of its verified task is no idle worker (issue #639), and `task start`
-and `task worker` do not reuse it. The `closeout` step prints the close-out
-rule after its text. `wait <text> --answer-in <worker link>` adds an item that
-the user answers in a worker's thread (issue #611). The waiting list prints it
-in the section "Type in that thread", with its number (issue #783).
+`task start` does (issue #644). The lead settles the workers of a batch before
+its close-out (issue #820): `task add --kind closeout` also refuses while a
+task of the batch has a settle due. A settled thread stays readable, and its
+session logs stay on disk for the retrospective. The `closeout` step prints
+the close-out rule after its text, and then the cleanup line of the brief: it
+names each worktree that only settled tasks record and that Git still lists,
+for repo-cleanup `--ended`. `wait <text> --answer-in <worker link>` adds an
+item that the user answers in a worker's thread (issue #611). The waiting list
+prints it in the section "Type in that thread", with its number (issue #783).
 
 The t3-project-lead hook records a session as the lead at `init`, at
 `takeover`, and at a `start` of the thread that owns the lead state (issue
@@ -291,7 +296,7 @@ several issues. Give a task that needs another task's result, or edits the
 same files, --after that task. Start each planned task as soon as each task
 that it waits for is verified, also while other workers run; do not wait for
 the rest of its batch. A batch (--batch) only decides when its workers are
-closed out and settled. Without --batch, a work task joins a new batch once a
+settled and closed out. Without --batch, a work task joins a new batch once a
 PR of the highest batch merged.
 A triage that needs issue text is a read-only task: its worker recommends
 labels; another worker sets them.
@@ -383,7 +388,8 @@ Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
 Name a file in the worktree of an earlier task only when it is committed on a
-pushed branch or on the default branch: a close-out removes that worktree.
+pushed branch or the default branch: repo-cleanup removes a settled task's
+worktree.
 For a task that reads or writes a live system, such as a production database
 or server, name no access path yourself. Add: "Before you ask the user, find
 the access path that the project documents, such as in its glossary, ADRs,
@@ -531,8 +537,8 @@ is scientific. The script adds them as one waiting item.
 Add --no-pr only for a task that makes no PR, such as a read-only check.
 Then unpin its worker only when the output says so: while an item of the task
 waits on the user, the worker keeps its pin, and done of the last item tells
-you to unpin it. Settle it only when a due line lists it. When T3 refuses the
-settle, give it to the user with wait --settles <name>.
+you to unpin it. Settle it only when a due line lists it, before closeout. When
+T3 refuses, give the settle to the user: wait --settles <name>.
 Start each planned task as soon as each task that it waits for is verified,
 also while other workers run; do not wait for the rest of its batch. The task
 verified output names each such task and its step.
@@ -540,10 +546,14 @@ Next: t3_project_lead.py dispatch or closeout, as task verified or a due line
 names. Otherwise report.
 """,
     "closeout": """
-Add one close-out task for the batch with task add <name> <title> --batch N
---kind closeout, unless a due line names a planned one. The script refuses it
-until each task of the batch is verified or cancelled. Start its worker as
-t3_project_lead.py dispatch says.
+First unpin and settle each worker that a due line lists with
+t3_thread_organize, and run task settled <name>...; never reuse one. When T3
+refuses a settle, give it to the user with wait --settles <name>. A settled
+thread stays readable, and its session logs stay on disk.
+Then add one close-out task for the batch with task add <name> <title> --batch
+N --kind closeout, unless a due line names a planned one. The script refuses it
+until each task of the batch is verified or cancelled, and while a settle of
+the batch is due. Start its worker as t3_project_lead.py dispatch says.
 From t3_project_lead.py brief, use only line 1 for matt-automode and the
 project line. Write: "Add no GTD capture; report what waits on the user." and
 the close-out rule below, copied exactly. Then write:
@@ -551,8 +561,8 @@ the close-out rule below, copied exactly. Then write:
 leader of these runs:", with this thread's link and the worker links, worktree
 paths, and merged PRs below. Then write: "Its rules print with: python3
 {automode} rules retro." and "Pass each worktree path to
-retro_sessions.py with --worktree." and "After the retrospective, run
-repo-cleanup." and "List the lead thread's tool calls other than T3, GitHub,
+retro_sessions.py with --worktree." and the cleanup line below, copied
+exactly, and "List the lead thread's tool calls other than T3, GitHub,
 and GTD tools and t3_project_lead.py. Its history with real times is in:"
 with the history path below. For a batch with a scientific task, add: "Reply
 in one line, with links."
@@ -561,10 +571,8 @@ says; the batch's verified tasks are then closed out. An issue that the
 retrospective files in another project's tracker belongs to that project:
 name its link, and do not triage it or count it as a decision. When the
 close-out files issues in this project after the user's yes, plan one
-read-only triage task for them, with --issue for each. Unpin and
-settle each worker that a due line lists with t3_thread_organize, and run task
-settled <name>...; never reuse one. When T3 refuses a settle, give it to the
-user with wait --settles <name>.
+read-only triage task for them, with --issue for each. Settle the close-out
+worker when a due line lists it.
 Next: t3_project_lead.py report.
 """,
     "report": """
@@ -630,12 +638,14 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # The auto-mode classifier refused a comment with evidence on an existing issue, which the rule did not name. So
 # the rule names it next to the proposal issues, and its approvals sentence asks for both in one message (#733).
 # The close-out acts only on the plan's REMOVE lines (#819): the plan keeps the worktrees of the batch's verified
-# tasks, and the old rule let the worker remove them by hand.
+# tasks, and the old rule let the worker remove them by hand. It skips the REMOVE lines that the cleanup line keeps
+# for an unsettled T3 thread (#820).
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
-act on the plan's REMOVE lines without asking. Remove nothing that the plan
-keeps, and report each KEEP line. Ask also before you change user or host
+act on the plan's REMOVE lines without asking, other than those that the
+cleanup line keeps. Remove nothing that the plan keeps, and report each KEEP
+line. Ask also before you change user or host
 settings, and name the exact commands. The user's answer in an approval
 relay counts when python3 {relay} accepts it; its --help says how. File each
 proposal issue, and add evidence to an existing issue as a comment, only after
@@ -645,6 +655,19 @@ line 'Recommended: <action> <target>', with the full head SHA for a PR. When a
 task needs several approvals, ask for all of them in one numbered message as
 soon as their facts are known. While you wait, run the steps that need no
 approval.\""""
+# What the closeout step prints last: the cleanup line of the close-out brief, which the lead copies exactly
+# (#820). The cleanup plan sees only top-level T3 threads through the t3 CLI, so the close-out worker keeps each
+# worktree of an unsettled T3 thread, also of a delegate_task thread that no lead state records, and asks
+# nothing: a later run removes it. repo-cleanup --ended drops the session-log protection of each listed worktree.
+CLEANUP_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with includeSubagents true and '
+                 "settled false, and read the worktreePath of each listed thread with t3_thread_read and limit 1. "
+                 "Remove no linked worktree that such a thread uses, and nothing in it: report it as kept.")
+CLEANUP_ENDED = " Run repo-cleanup with --ended <path> for each path of this list that no such thread uses: {}\""
+CLEANUP_PLAIN = ' Run repo-cleanup."'
+# What closeout prints in place of the cleanup line while a task of a batch has a settle due: a list from before
+# the settles leaves out the batch's worktrees.
+SETTLE_FIRST = ("Cleanup line: none until the settles. Settle the workers of {} as the due lines say, then run "
+                "t3_project_lead.py closeout again.")
 # The brief and the close-out rule name approval_relay.py, next to this script, in place of this mark (#693):
 # by its absolute path, so that a worker runs the installed copy from its own checkout.
 RELAY_MARK = "{relay}"
@@ -1186,12 +1209,6 @@ def batch_done(state: dict, batch: int) -> bool:
     return all(task["state"] in DONE for task in batch_tasks(state, batch) if task["kind"] != "closeout")
 
 
-def worktree_released(state: dict, task: dict) -> bool:
-    """Return whether the task is verified or closed out, and the close-out task of its batch has started (#639).
-    No task reuses its worker."""
-    return task["state"] in (VERIFIED, CLOSED_OUT) and closeout_started(state, task["batch"])
-
-
 def needs_closeout(state: dict, batch: int) -> bool:
     return batch_done(state, batch) and bool(merged_prs(state, batch)) and closeout_task(state, batch) is None
 
@@ -1236,13 +1253,27 @@ def settle_refusal(state: dict, task: dict) -> str | None:
         return f"{task['name']} is {task['state']}; settle needs closed-out, cancelled, or verified"
     if task["kind"] == "closeout":
         return None
+    # The lead settles the workers of a done batch before its close-out (#820): a settled thread stays readable,
+    # and its session logs stay on disk for the retrospective.
     batch = task["batch"]
-    if merged_prs(state, batch):
-        return (f"batch {batch} has a merged PR; settle {task['name']} after the batch's close-out "
-                "task is verified")
     if not batch_done(state, batch):
         return f"batch {batch} still has open tasks; settle {task['name']} when they are verified"
     return None
+
+
+def settles_due(state: dict, batch: int) -> list[str]:
+    """Return the names of the tasks of the batch that have a settle due (#820)."""
+    return [task["name"] for task in batch_tasks(state, batch) if settle_due(state, task)]
+
+
+def settle_due(state: dict, task: dict) -> bool:
+    """Return whether a due line asks the lead to settle the task (#820): nothing refuses its settle, the lead did
+    not give it to the user (#633), and no open failed start keeps its worker as an idle worker (#602)."""
+    if task["state"] not in (VERIFIED, CLOSED_OUT, CANCELLED) or settle_refusal(state, task) is not None:
+        return False
+    if any(item.get("settles") and item["task"] == task["name"] for item in state["items"]):
+        return False
+    return not (task["worker"] and open_failed_starts(state) and task["worker"] in idle_workers(state))
 
 
 # Commands that change the state.
@@ -1398,6 +1429,11 @@ def change_task_add(state, args, time):
     if args.kind == "closeout" and not batch_done(state, batch):
         # A lead starts the worker before task start, so a refusal there came after the worker ran (#644).
         raise Refused(OPEN_BATCH.format(batch))
+    due = settles_due(state, batch) if args.kind == "closeout" else []
+    if due:
+        # The cleanup line names the worktrees of settled tasks only, so the settles come first (#820).
+        raise Refused(f"batch {batch} has a settle due for {', '.join(due)}: unpin and settle each worker that a "
+                      "due line lists, run task settled <name>..., then add the close-out")
     for other in args.after:
         find_task(state, other)
     if any(issue < 1 for issue in args.issue):
@@ -1510,11 +1546,10 @@ def busy_task(state: dict, worker: str, task: dict | None = None) -> dict | None
 
 def idle_workers(state: dict) -> list[str]:
     """Return the workers of verified tasks that no busy task uses (#602), whose settle the lead did not give
-    to the user (#633), whose batch close-out has not started (#639), and that wait on
-    the user for no item (#679)."""
+    to the user (#633), and that wait on the user for no item (#679). A close-out keeps the worktree of each task
+    that is not settled (#820), so a started close-out does not end an idle worker."""
     links = [task["worker"] for task in state["tasks"]
-             if task["state"] == VERIFIED and task["worker"] and not worktree_released(state, task)
-             and not waiting_items(state, task)]
+             if task["state"] == VERIFIED and task["worker"] and not waiting_items(state, task)]
     given = settle_items(state)
     return [worker for worker in dict.fromkeys(links)
             if busy_task(state, worker) is None and worker not in given]
@@ -1626,10 +1661,6 @@ def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
                 "an idle worker or a new thread")
     if others and all(other["state"] == SETTLED for other in others):
         return f"{worker} is the settled worker of {others[0]['name']}; never reuse a settled worker"
-    if others and all(other["state"] == SETTLED or worktree_released(state, other) for other in others):
-        released = next(other for other in others if worktree_released(state, other))
-        return (f"{worker} is the worker of {released['name']}, and the close-out of batch {released['batch']} "
-                f"has started; give {task['name']} to an idle worker or a new thread")
     item = settle_items(state).get(worker)
     if item is not None:
         return (f"item {item['number']} gives the settle of {worker} to the user; never reuse a worker that "
@@ -2563,7 +2594,10 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     for batch in sorted({task["batch"] for task in state["tasks"]}):
         if needs_closeout(state, batch):
             prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
-            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. Run "
+            # The settles come before the close-out (#820).
+            next_step = ("Settle its workers that the due lines below name, then run" if settles_due(state, batch)
+                         else "Run")
+            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
                          "t3_project_lead.py closeout.")
     lines += ready_lines(state)
     # One line for each package with more than one open PR (#660): each merge makes the others conflict.
@@ -2584,15 +2618,10 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
         if compact:
             names = f"{len(paused)} tasks; show lists them" if len(paused) > 1 else "1 task; show lists it"
         lines.append(f"Paused: {names}. Run task resume <name>... to plan them again, or task cancel <name>.")
-    # While a failed thread start is open, the lead keeps its idle workers for the next tasks (#602).
-    kept = set(idle_workers(state)) if open_failed_starts(state) else set()
-    # A settle that the lead gave to the user has no due line while its item waits (#633).
-    given_to_user = {item["task"] for item in state["items"] if item.get("settles")}
     for task in state["tasks"]:
         if task["state"] == SETTLED:
             continue
-        if (task["state"] in (VERIFIED, CLOSED_OUT, CANCELLED) and settle_refusal(state, task) is None
-                and task["worker"] not in kept and task["name"] not in given_to_user):
+        if settle_due(state, task):
             runner = busy_task(state, task["worker"], task) if task["worker"] else None
             if runner is not None:
                 lines.append(f"Run task settled {task['name']}, and keep its worker's thread: "
@@ -2824,12 +2853,42 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     return lines + failed + end_lines(state, compact=True, more_due=rule_lines(state, "start") + due)
 
 
+def ended_worktrees(state: dict, top: str) -> list[str]:
+    """Return each worktree path, as Git lists it, that a task of the lead state records while each task that
+    records it is settled (#820). The paths of earlier batches count too. A recorded path matches a worktree by
+    its real path, as cleanup_plan.py --ended matches it. Raise OSError when Git cannot list the worktrees."""
+    listed = {os.path.realpath(path): path for path in worktree_tops(top)}
+    all_settled: dict[str, bool] = {}
+    for task in state["tasks"]:
+        for path in task.get("worktrees") or []:
+            real = os.path.realpath(path)
+            all_settled[real] = all_settled.get(real, True) and task["state"] == SETTLED
+    return [listed[real] for real, ended in all_settled.items() if ended and real in listed]
+
+
+def cleanup_lines(state: dict, folder: str, batches: list[int]) -> list[str]:
+    """Return the cleanup line of the close-out brief for the batches that need a close-out (#820), or the line
+    that names the settles that come first."""
+    due = [name for batch in batches for name in settles_due(state, batch)]
+    if due:
+        return [SETTLE_FIRST.format(", ".join(due))]
+    try:
+        ended = ended_worktrees(state, folder)
+    except OSError as error:
+        # An empty list only keeps more worktrees.
+        return [f"Git cannot list the worktrees ({error}), so the cleanup line names no ended worktree.",
+                CLEANUP_CHECK + CLEANUP_PLAIN]
+    paths = " ".join(shlex.quote(path) for path in ended)
+    return [CLEANUP_CHECK + (CLEANUP_ENDED.format(paths) if ended else CLEANUP_PLAIN)]
+
+
 def closeout_lines(state: dict, folder: str) -> list[str]:
-    lines = []
+    lines, batches = [], []
     for batch in sorted({task["batch"] for task in state["tasks"]}):
         closeout = closeout_task(state, batch)
         if not merged_prs(state, batch) or not batch_done(state, batch) or batch_closed(state, batch):
             continue
+        batches.append(batch)
         workers = list(dict.fromkeys(task["worker"] for task in batch_tasks(state, batch)
                                      if task["worker"] and task is not closeout))
         # A state from before #556 has no worktree paths.
@@ -2839,9 +2898,9 @@ def closeout_lines(state: dict, folder: str) -> list[str]:
         lines += [f"Batch {batch}:", f"Workers: {' '.join(workers) or '(none)'}",
                   f"Worktrees: {' '.join(shlex.quote(path) for path in paths) or '(none recorded)'}",
                   f"Merged PRs in merge order: {prs}"]
-    if lines:
-        lines.append(f"History: {os.path.join(folder, EVENTS_FILE)}")
-    return lines or ["No batch needs a close-out."]
+    if not lines:
+        return ["No batch needs a close-out."]
+    return lines + [f"History: {os.path.join(folder, EVENTS_FILE)}"] + cleanup_lines(state, folder, batches)
 
 
 def version_line() -> str:

@@ -54,7 +54,9 @@ plan's REMOVE lines. Decisions 3 and 4 change t3-project-lead
 ([#820](https://github.com/aeghnnsw/cc-toolkit/issues/820)), and need
 `--ended`. Until decisions 3 and 4 are in place, a close-out keeps the
 worktrees of its batch, because their tasks are not `settled` while it runs.
-A later close-out or a standalone run removes them.
+A later close-out or a standalone run removes them. (Superseded by #820 on
+2026-12-04: decisions 3 and 4 are in place, so a close-out removes the
+worktrees of the batch's settled tasks.)
 
 Rejected alternatives:
 
@@ -78,3 +80,25 @@ Consequences:
   for it.
 - The worker of a verified task keeps its worktree through the close-out of
   its batch until track 2 settles it first.
+
+## The T3 check keeps each worktree of an unsettled thread
+
+The close-out rule of decision 1 dropped one step of the old rule: ask first
+for an item that an unsettled T3 thread outside the batch uses. The cleanup
+plan sees only top-level threads through the `t3` CLI (#578). So a pinned
+`delegate_task` thread that no lead state records, idle for 60 minutes on a
+merged and clean branch, gets a REMOVE line, while its thread can still wait
+on the user, as in #744.
+
+For decision 4, the close-out worker already lists each unsettled thread with
+its `worktreePath` just before repo-cleanup. So it also removes no linked
+worktree that such a thread uses, and nothing in it, and reports the
+worktree as kept. The close-out rule acts on the plan's REMOVE lines other
+than those. The main checkout is left out: a thread in it would otherwise
+keep every worktree and folder under it. The worker asks the user nothing,
+and a later run removes the worktree after the thread is settled. Asking first was rejected: one close-out waited about 7
+hours for such answers (#639).
+
+The `closeout` step prints the list only when no task of the batch has a
+settle due, and `task add --kind closeout` refuses until then: a list made
+before the settles leaves out the batch's worktrees.
