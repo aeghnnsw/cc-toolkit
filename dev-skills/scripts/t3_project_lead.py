@@ -379,8 +379,8 @@ exact commands. You need no yes for such a command when the project's
 AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
 task made in the temporary folder. Put each run outside the sandbox or process
 restart that needs a yes in its own numbered decision, with its exact command.
-A run of the project's tests again outside the sandbox, after the sandbox
-blocks them, needs no yes. The user's answer in an approval relay counts when
+When the sandbox blocks the project's tests, you need no yes to run them again
+outside the sandbox. The user's answer in an approval relay counts when
 python3 {relay} accepts it; its --help says how. When a task needs several
 approvals, ask for all of them in one numbered message as soon as their facts
 are known. While you wait, run the steps that need no approval, in the order

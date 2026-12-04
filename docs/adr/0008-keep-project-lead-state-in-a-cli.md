@@ -1461,9 +1461,9 @@ suite needs, and the suite then says to run it again outside the sandbox.
 Workers with the same brief read the sentence in opposite ways: one asked the
 user and waited, and two ran the suite without a yes
 ([#843](https://github.com/aeghnnsw/cc-toolkit/issues/843)). The user chose
-that such a run needs no yes, so the brief now says: "A run of the project's
-tests again outside the sandbox, after the sandbox blocks them, needs no
-yes." The host's permission check still sees each such run. The sentence
+that such a run needs no yes. So the brief now says that a worker needs no yes
+to run the project's tests again outside the sandbox when the sandbox blocks
+them. The host's permission check still sees each such run. The sentence
 names no file of one project, because the brief serves every project. The
 close-out rule does not carry it, because a close-out runs no tests.
 `dev-skills/tests/test_t3_project_lead.py` checks the sentence.
