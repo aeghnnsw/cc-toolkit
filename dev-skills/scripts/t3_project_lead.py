@@ -364,9 +364,9 @@ panel-review.
 Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
-delete outside your worktree, change user or host settings, run a command
-outside the sandbox, or restart a process, and name the exact commands. Give
-each run outside the sandbox and each restart its own numbered decision.
+delete outside your worktree or change user or host settings, and name the
+exact commands. Put each run outside the sandbox or process restart that needs
+a yes in its own numbered decision, with its exact command.
 You need no yes for such a command when the project's
 AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
 task made in the temporary folder. The user's answer in an approval relay counts when
@@ -1734,23 +1734,38 @@ def route_left(flags: list) -> list[str]:
     return [kind for kind in ROUTE_LABELS if kind not in used]
 
 
-def flag_usage(folder: str, args) -> tuple[dict, list[str]] | None:
-    """Read the Codex usage of the tiers for the Codex step of the flag route of `task flag`, or return None when
-    the route has no Codex step or no tiers (#784). The read takes up to 25 seconds, and the hook waits on the
-    state lock, so it runs before the lock. The state file is replaced in one step, so a read without the lock
-    sees a whole file; the locked change checks the route again."""
+def checked_flag(state: dict, args) -> tuple[dict, str, str]:
+    """Return the task of a flag, and the instance and model of its worker; refuse a flag that task flag cannot
+    record (#756)."""
+    task = find_task(state, args.name)
+    require(task, ACTIVE, "task flag")
+    instance, model = one_word(args.instance, "providerInstanceId"), one_word(args.model, "model")
+    flagged = worker_flag(state, task["worker"])
+    if flagged is not None:
+        raise Refused(f"{task['worker']} is flagged already (flag {flagged[1]} of {flagged[0]['name']}): send "
+                      "nothing more to it. Start the next worker as the flag route says, and run task worker "
+                      f"{task['name']} <new link> --worktree <path>")
+    return task, instance, model
+
+
+def task_flag_usage(folder: str, args) -> tuple[list, dict, list[str]] | None:
+    """Return the tiers, the Codex usage of their instances, and the lines on the reads for the Codex step of the
+    flag route, or None when task flag refuses the flag, or its route has no Codex step or no tiers (#784). A read
+    takes up to 20 seconds, and the hook waits on the state lock, so the read runs before the lock. The state file
+    is replaced in one step, so a read of it without the lock sees a whole file; the locked change checks the flag
+    again, and its route uses the tiers that were read."""
     try:
-        task = find_task(load(folder), args.name)
+        task, instance, model = checked_flag(load(folder), args)
         tiers = load_tiers()
     except (OSError, ValueError, Refused):
         return None
-    flags = (task.get("flags") or []) + [{"instance": args.instance, "model": args.model}]
-    if tiers is None or CODEX_KIND not in route_left(flags):
+    if tiers is None or CODEX_KIND not in route_left(task.get("flags", []) + [{"instance": instance,
+                                                                                "model": model}]):
         return None
-    return codex_usage.read_tiers(tiers)
+    return (tiers, *codex_usage.read_tiers(tiers))
 
 
-def route_step(kind: str, tiers: list | None, usage: dict | None = None) -> str:
+def route_step(kind: str, tiers: list | None, usage: dict | None) -> str:
     """Return a step of the flag route: its tier targets in tier order, or without one, the driverKind to find in
     orchestrator_capabilities (#756). With `usage`, the Codex targets of each tier come in order of weekly
     headroom, each with its usage note, as in dispatch (#784)."""
@@ -1781,22 +1796,17 @@ def change_task_flag(state, args, time):
     is used when a flag of the task ran on it, so a worker that started on Codex or Sonnet skips that step. When
     no step is left, the task waits on the user.
     """
-    task = find_task(state, args.name)
-    require(task, ACTIVE, "task flag")
+    task, instance, model = checked_flag(state, args)
     name, worker = task["name"], task["worker"]
-    instance, model = one_word(args.instance, "providerInstanceId"), one_word(args.model, "model")
     flags = task.get("flags") or []
-    flagged = worker_flag(state, worker)
-    if flagged is not None:
-        raise Refused(f"{worker} is flagged already (flag {flagged[1]} of {flagged[0]['name']}): send nothing more "
-                      f"to it. Start the next worker as the flag route says, and run task worker {name} <new link> "
-                      "--worktree <path>")
-    try:
-        tiers, note = load_tiers(), None
-    except Refused as error:
-        tiers, note = None, f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
-    # run_change reads the Codex usage before it takes the lock (#784).
-    usage, usage_lines = getattr(args, "usage", None) or (None, [])
+    # run_change reads the tiers and the Codex usage before it takes the lock (#784).
+    tiers, usage, usage_lines = getattr(args, "usage", None) or (None, None, [])
+    note = None
+    if usage is None:
+        try:
+            tiers = load_tiers()
+        except Refused as error:
+            note = f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
     steps = route_left(task["flags"])
     event = {"task": name, "from": task["state"], "to": task["state"], "flag": len(task["flags"]),
@@ -2246,7 +2256,7 @@ def run_change(args) -> str:
         # task verified gives the time of each task from events.jsonl (#723).
         args.folder = folder
     if args.label == "task flag":
-        args.usage = flag_usage(folder, args)
+        args.usage = task_flag_usage(folder, args)
     key = SEVERAL.get(args.label)
     calls = ([argparse.Namespace(**{**vars(args), key: value}) for value in dict.fromkeys(getattr(args, key))]
              if key else [args])

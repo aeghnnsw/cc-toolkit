@@ -111,9 +111,9 @@ class CodexUsageTests(unittest.TestCase):
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         self.settings.write_text(json.dumps({"providerInstances": self.records}), encoding="utf-8")
 
-    def lead(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def lead(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
-                              cwd=self.home, env=self.env, check=False)
+                              cwd=cwd or self.home, env=self.env, check=False)
 
     def set_tiers(self, *tiers: list[str]) -> None:
         result = self.lead("tiers", "set", json.dumps([[target(name) for name in tier] for tier in tiers]))
@@ -227,8 +227,8 @@ class CodexUsageTests(unittest.TestCase):
 
     # task flag lists the Codex step of the flag route by the same rules (#784).
 
-    def lead_in_repo(self, *args: str) -> list[str]:
-        """Run the lead script in a Git repository of the test, and return the lines that it prints."""
+    def lead_in_repo(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """Run the lead script in a Git repository of the test, which holds the lead state."""
         repo = self.home / "repo"
         if not repo.exists():
             repo.mkdir()
@@ -236,20 +236,17 @@ class CodexUsageTests(unittest.TestCase):
                             GIT_CONFIG_GLOBAL=str(self.home / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                             GIT_CEILING_DIRECTORIES=str(self.home))
             subprocess.run(["git", "init", "-q"], cwd=repo, env=self.env, check=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, cwd=repo,
-                                env=self.env, check=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.splitlines()
+        return self.lead(*args, cwd=repo)
 
     def flag_route(self, instance: str = "claudeAgent_3", worker: int = 1) -> list[str]:
         """Start task a, or give it worker `worker`, flag that worker on `instance`, and return the route lines."""
         link = f"t3-thread://v2/env/thread-{worker}"
-        if worker == 1:
-            for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("task", "start", "a", link)):
-                self.lead_in_repo(*args)
-        else:
-            self.lead_in_repo("task", "worker", "a", link)
-        return self.lead_in_repo("task", "flag", "a", instance, "m")[1:]
+        steps = ([("init", "demo"), ("task", "add", "a", "Task a"), ("task", "start", "a", link)] if worker == 1
+                 else [("task", "worker", "a", link)])
+        for args in steps + [("task", "flag", "a", instance, "m")]:
+            result = self.lead_in_repo(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()[1:]
 
     def codex_step(self, *entries: str) -> str:
         return f"1. Codex: {'; '.join(entries)}, with line 1 in the Codex form, $dev-skills:<skill>."
@@ -269,9 +266,12 @@ class CodexUsageTests(unittest.TestCase):
             '{"providerInstanceId": "claudeAgent_2", "model": "claude-sonnet-5-5"}, with line 1 in the Claude Code '
             'form, /dev-skills:<skill>.'])
         self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
-        # A route without a Codex step reads no usage: a flag of the next worker, on Codex, goes to Sonnet.
+        # A flag that task flag refuses reads no usage, nor does a route without a Codex step: a flag of the next
+        # worker, on Codex, goes to Sonnet.
         for instance in ("codex_a", "codex_b"):
             (self.codex_home(instance) / "started.json").unlink()
+        refused = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        self.assertIn("is flagged already", refused.stderr)
         lines = self.flag_route("codex_b", worker=2)
         self.assertTrue(lines[1].startswith("1. Sonnet: "), lines)
         self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)

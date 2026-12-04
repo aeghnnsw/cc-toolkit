@@ -1,6 +1,6 @@
 """Read the weekly usage of the Codex provider instances in a project lead's provider tiers (issue #694).
 
-t3_project_lead.py imports this module for its `dispatch` and `flag` steps. For each tier target whose instance
+t3_project_lead.py imports this module for `dispatch`, `flag`, and `task flag`. For each tier target whose instance
 has the Codex driver in the T3 settings file, the module reads the Codex home of the instance from that file, and
 the rate limits of its login with `account/rateLimits/read` of `codex app-server`. Inside each tier, the Codex
 targets with a weekly window then come in order of weekly headroom: the elapsed part of the weekly window minus
