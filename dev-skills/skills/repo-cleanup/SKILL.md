@@ -1,6 +1,6 @@
 ---
 name: repo-cleanup
-version: 1.17.0
+version: 1.17.1
 description: This skill should be used when the user asks to "clean up merged branches", "remove merged worktrees", "run repo-cleanup", or "clean up after the merge", or when a workflow or repository instructions say to run repo-cleanup after work merges. It cleans merged worktrees and branches, reconciles completed issues, deletes their planning folders, and updates the Default Branch.
 ---
 
@@ -39,9 +39,9 @@ not name. A user request can limit this scope.
 - Add `--ended <path>` for each worktree in which each session has ended,
   only when the user or the calling workflow states it. Session logs and
   Antigravity conversations then do not keep that worktree, and the reason
-  names `--ended`. Every other rule still applies. A path that is not a worktree that Git lists, the main
-  checkout, and the current worktree change nothing; the plan prints a `KEEP`
-  line of the kind `ended` for each.
+  names `--ended`. Every other rule still applies. A path that is not a
+  worktree that Git lists, the main checkout, and the current worktree change
+  nothing; the plan prints a `KEEP` line of the kind `ended` for each.
 - If the command fails, remove nothing and report the error.
 
 The plan keeps the current worktree and each worktree that another live
