@@ -1,6 +1,6 @@
 """Command-line checks for matt_automode.py, the step script of matt-automode (#752).
 
-Each check runs the script as a process with a fake gh (fake_gh.py) that answers
+State checks run the script as a process with a fake gh (fake_gh.py) that answers
 GraphQL queries from fixed issue data, in a temporary Git repository whose
 refs/remotes/origin/HEAD names origin/master. No check reads or changes GitHub.
 
@@ -79,6 +79,15 @@ def run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS"
 def checks(state: str, *nodes: dict) -> dict:
     """Return the check rollup of a commit: its state and its checks."""
     return {"state": state, "contexts": {"nodes": list(nodes) or ([run("tests")] if state == "SUCCESS" else [])}}
+
+
+class MattAutomodeHelpTests(unittest.TestCase):
+    def test_usage_examples_name_the_installed_step_script(self):
+        help_text = subprocess.check_output([sys.executable, str(SCRIPT), "--help"], text=True)
+        for command in ("init", "status", "pass grilling", "pass spec", "pass tickets", "ticket start",
+                        "pass review", "ticket permit", "ticket stop", "finish", "rules"):
+            with self.subTest(command=command):
+                self.assertIn(f'python3 "<plugin-root>/scripts/matt_automode.py" {command}', help_text)
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
