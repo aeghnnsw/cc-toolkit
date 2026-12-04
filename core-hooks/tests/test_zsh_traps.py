@@ -172,6 +172,10 @@ EQUALS_SAFE = [
     "echo \"$(cat <<'EOF'\nDone :) now `==` is quoted\nEOF\n)\"",
     "printf '%s\\n' \"$(cat <<'EOF'\n1) Compare with \"a == b\"\nEOF\n)\"",
     "echo $'it\\'s ==x'",
+    # A backslash escapes a `'` in `$'...'`, and a line continuation joins
+    # the operator line, so `==x` and `==a` are heredoc body data (#867).
+    "echo $'a\\'b' && cat <<EOF\n==x\nEOF",
+    "cat <<EOF \\\n| cat\n==a\nEOF",
     # Assignments after `time` with no command, redirection, or pipe after
     # them, and after a `time` that does not start the pipeline.
     "time x==y",
@@ -261,8 +265,6 @@ UNCORRECTED_COMMANDS = [
     "cat <<'EOF'\n====\nEOF\necho ====",
     "cat <<=EOF\nhi $HOME\n=EOF\necho ==a",
     "echo =sh ====",
-    "cat <<EOF \\\n| cat\n==a\nEOF",
-    "echo $'a\\'b' && cat <<EOF\n==x\nEOF",
 ]
 
 # Each command reads an unquoted variable that zsh does not split; the value
