@@ -167,11 +167,22 @@ runs `gh issue view N --json number,title,state` in the working tree and
 prints the title and state of each issue. It refuses the task, and fails
 closed, when gh does not show issue N: gh fails, is missing, shows a pull
 request, or prints anything else. A worker that waits on the user ends no turn, so no wake comes
-while each running or pr-open task waits on the user (issue #706): a due line
-then tells the lead to plan the next work before it ends its turn. `show`,
-`start`, and `task verified` give the minutes of each started task and the
-minutes in which an item of the task waited on the user, from events.jsonl
-(issue #723).
+while each running or pr-open task waits on the user (issue #706) and no
+planned task can start (issue #791): a due line then tells the lead to plan
+the next work before it ends its turn. `show`, `start`, and `task verified`
+give the minutes of each started task and the minutes in which an item of the
+task waited on the user, from events.jsonl (issue #723).
+
+The lead state keeps user rules, the rules that the user gives for all later
+work, each with the step that makes it due (issue #786): `rule add <text> --when start|task-start|task-merged`.
+`task start` and `task merged` print their rules after their own line,
+`start` prints each `start` rule as a due line and counts the rules, and
+`show` lists them. A context summary had dropped such a rule from the
+decisions, which no step prints. `start` also asks gh for the PRs of the
+branch of each running or pr-open task, and a due line names the `task pr` or
+`task merged` command for an open or merged PR that the state does not record
+(issue #794): a worker's turn end can wake another worker in place of the
+lead.
 
 A lead did not turn new work into a task or a waiting item by itself (issue
 #800). So a worker item takes the worker's Recommended lines, copied word for
@@ -225,7 +236,9 @@ merges; watch PRs. Never settle or archive the lead thread: only the user does.
 issues and PRs, not their text. Never call read_issue. Call pull_request_read
 only with sections or include ["checks"]. No diff, code, or log.
 5. Run this script; it keeps the lead state. When the user gives the first
-decision number, run decision start <N> once.
+decision number, run decision start <N> once. Record each user rule, a rule
+that the user gives for all later work, such as an install after each merge,
+with rule add <text> --when <step>: the script shows it at that step.
 6. Judge reports: accept, start a follow-up, or ask the user.
 7. Set issue state. A worker sets triage labels: name the label in the brief
 of the worker that files the issue.
@@ -289,10 +302,12 @@ criteria <text>; task add <name> <title> [--batch N] [--after NAME]
 [--kind work|check|closeout] [--of NAME] [--issue N] [--scientific];
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
-D7: the script prints its ID; cite that ID. A task name has lowercase letters,
-digits, and hyphens. Give each issue that the user names with --issue N: task
-add shows its title and state with gh, and refuses an issue that gh does not
-show.
+D7: the script prints its ID; cite that ID. Record a user rule with rule add
+<text> --when start|task-start|task-merged: each start, task start, or task
+merged then shows it; rule drop <id>. A task name has
+lowercase letters, digits, and hyphens. Give each issue that the user names
+with --issue N: task add shows its title and state with gh, and refuses an
+issue that gh does not show.
 Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
 scientific detail, and you keep only links.
 Next: t3_project_lead.py dispatch.
@@ -325,7 +340,8 @@ Add: "You may start your own subagents. Keep your report short, and leave the
 detail in this thread."
 Then run task start <name> <worker link> --worktree <path> [--branch NAME].
 Take the link and the path from the delegate_task result, or from link and
-worktreePath of t3_thread_read. When a new thread does not start, run task
+worktreePath of t3_thread_read. --branch names the worker's branch, so that
+start finds its PRs. When a new thread does not start, run task
 start-failed <name> [<thread link>], and follow the line that it prints.
 Pin each worker with t3_thread_organize: T3 settles a worker when its turn
 ends, also while it waits on the user, unless it is pinned. Its threadId is
@@ -747,6 +763,10 @@ GH_TIMEOUT = 60
 TRIAGE_LABEL = "needs-triage"
 TRIAGE_LIMIT = 1000
 START_GH_TIMEOUT = 20
+# start asks gh for the PRs of the branch of each running or pr-open task (#794): a worker's turn end can wake another
+# worker in place of the lead, so the lead missed a merge.
+PR_FIELDS = "number,state,mergedAt,mergeCommit"
+PR_LIMIT = 100
 # An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
 # names an issue only when it is the URL that gh gives.
 ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")
@@ -754,12 +774,15 @@ CHECK_TITLES = ("Check that each title matches the user's request; when one does
                 "a worker.")
 ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
                  "one.")
-# A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706).
-NO_WAKE = ("Each running or pr-open task waits on the user, and no task is planned: no worker wakes you until the "
+# A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
+# cannot start wakes no one either (#791).
+NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
            "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
            "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
            "label; read only its labels and title. When no work remains, report.")
 KINDS = ("work", "check", "closeout")
+# The step that makes a user rule due (#786), with the name of the command that shows it.
+RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task merged"}
 # The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
 # delegate_task targets in the user's order; dispatch and flag put its Codex targets in order of weekly headroom
 # (#694).
@@ -1391,7 +1414,7 @@ def change_task_add(state, args, time):
 def run_gh(*args: str, timeout: int = GH_TIMEOUT):
     """Run gh with `args` for the repository of the working tree, and return its JSON output, or None for output
     that is not JSON. Raise GhFailed with the reason when gh is missing, does not end in `timeout` seconds, or
-    fails. task add (#725) and start (#800) use it; #794 can add its lookup of a task's PRs to start with it."""
+    fails. task add (#725) and the lookups of start (#800, #794) use it."""
     env = {key: value for key, value in os.environ.items() if key not in GH_REPOSITORY_VARIABLES}
     try:
         result = subprocess.run(["gh", *args], capture_output=True, env=env, timeout=timeout, check=False)
@@ -1453,6 +1476,11 @@ def start_refusal(state: dict, task: dict) -> str | None:
     return None
 
 
+def can_start(state: dict, task: dict) -> bool:
+    """Return whether the task is planned and nothing refuses its start now."""
+    return task["state"] == PLANNED and start_refusal(state, task) is None
+
+
 def ready_lines(state: dict) -> list[str]:
     """Name each planned task that can start now, with the step that starts it.
 
@@ -1461,7 +1489,7 @@ def ready_lines(state: dict) -> list[str]:
     """
     lines = []
     for task in state["tasks"]:
-        if task["state"] == PLANNED and start_refusal(state, task) is None:
+        if can_start(state, task):
             step = "closeout" if task["kind"] == "closeout" else "dispatch"
             lines.append(f"{task['name']} is ready to start: run t3_project_lead.py {step} for it now.")
     return lines
@@ -1633,7 +1661,7 @@ def change_task_start(state, args, time):
     event = move(task, RUNNING, time, worker=task["worker"], branch=task["branch"], worktree=worktree)
     # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668).
     return (f"{task['name']} is running. Pin its worker with t3_thread_organize."
-            f"{note_new_thread(state, worker, task, time, event)}"), event
+            f"{note_new_thread(state, worker, task, time, event)}{due_rules(state, 'task-start')}"), event
 
 
 def change_task_start_failed(state, args, time):
@@ -1841,7 +1869,7 @@ def change_task_merged(state, args, time):
         message += (f" Next in the merge order of {pr['package']}: #{after_pr['number']} ({after['name']}). "
                     f"Resume only its worker, {worker_text(after)}, to rebase once and merge; the others wait. "
                     f"{REBASE_CHECKS}")
-    return message, event
+    return message + due_rules(state, "task-merged"), event
 
 
 def change_task_verified(state, args, time):
@@ -2148,6 +2176,35 @@ def change_decision_drop(state, args, time):
             state["decisions"].remove(decision)
             return f"Decision {args.id} dropped.", {"decision": args.id, "to": "dropped"}
     raise Refused(f"no decision {args.id}")
+
+
+def rule_lines(state: dict, when: str) -> list[str]:
+    """Return a line for each user rule that `when` makes due (#786). A state from before #786 has no rules."""
+    return [f"Rule {rule['id']}: {with_period(rule['text'])}" for rule in state.get("rules", [])
+            if rule["when"] == when]
+
+
+def due_rules(state: dict, when: str) -> str:
+    """Return the rules that `when` makes due, each on its own line after a command's message, or nothing."""
+    return "".join(f"\n{line}" for line in rule_lines(state, when))
+
+
+def change_rule_add(state, args, time):
+    """Add a user rule, with the step that makes it due (#786). A context summary dropped such a rule from a lead's
+    decisions, which no step prints, and the lead missed it for 11 h."""
+    number = state.get("next_rule", 1)
+    rule = {"id": f"R{number}", "text": text(args.text, "rule"), "when": args.when, "added": time}
+    state.setdefault("rules", []).append(rule)
+    state["next_rule"] = number + 1
+    return f"{rule['id']}: rule added.", {"rule": rule["id"], "when": args.when}
+
+
+def change_rule_drop(state, args, time):
+    for rule in state.get("rules", []):
+        if rule["id"] == args.id:
+            state["rules"].remove(rule)
+            return f"Rule {args.id} dropped.", {"rule": args.id, "to": "dropped"}
+    raise Refused(f"no rule {args.id}")
 
 
 def run_change(args) -> str:
@@ -2518,7 +2575,8 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
             lines.append(f"Item {item['number']}: task {task['name']} is {task['state']}. Run done "
                          f"{item['number']}, or keep it.")
     active = [task for task in state["tasks"] if task["state"] in ACTIVE]
-    if (state["outcome"] and active and all(task["state"] != PLANNED for task in state["tasks"])
+    # A planned task counts only when it can start (#791): one that waits for a waiting task wakes no one.
+    if (state["outcome"] and active and not any(can_start(state, task) for task in state["tasks"])
             and all(worker_waits(state, task) for task in active)):
         lines.append(NO_WAKE)
     # A lead state without an outcome has not started its work: a settled discovery task is not the end.
@@ -2571,6 +2629,10 @@ def view_lines(state: dict, folder: str) -> list[str]:
         lines.append(f"Closed out, worker not settled: {closed} task{'s' if closed > 1 else ''}.")
     lines.append("Decisions:")
     lines += [f"- {decision['id']} {decision['text']}" for decision in state["decisions"]] or ["- (none)"]
+    rules = state.get("rules", [])
+    if rules:
+        lines.append("Rules:")
+        lines += [f"- {rule['id']} (at {RULE_STEPS[rule['when']]}) {rule['text']}" for rule in rules]
     return lines + end_lines(state)
 
 
@@ -2591,13 +2653,87 @@ def named_issues(state: dict, issues: list[dict]) -> set[int]:
 
 def github_lines(state: dict) -> tuple[list[str], list[str]]:
     """Return the due lines that start adds from GitHub, and at most one line when a lookup fails (#800). Each
-    lookup of start runs here and shares that line, so that #794 can add its lookup of a task's PRs. A failed lookup
-    stops no start."""
+    lookup of start runs here, keeps the due lines that it found, and shares that line (#794). A failed lookup stops
+    no start."""
+    due, failed = pr_lines(state)
+    failures = [failed] if failed else []
     try:
-        return triage_lines(state), []
+        due += triage_lines(state)
+    except GhFailed as error:
+        failures.append(str(error))
+    if not failures:
+        return due, []
+    return due, [f"GitHub lookup failed: {' '.join(failures)} The due lines leave out what GitHub shows; the next "
+                 "start asks again."]
+
+
+def branch_prs(branch: str) -> list[dict]:
+    """Return gh's list of the PRs of head branch `branch`, each with an integer number and a state (#794). Raise
+    GhFailed for other output, as the lookup of the needs-triage issues does."""
+    try:
+        prs = run_gh("pr", "list", "--head", branch, "--state", "all", "--json", PR_FIELDS, "--limit", str(PR_LIMIT),
+                     timeout=START_GH_TIMEOUT)
     except GhFailed as failed:
-        return [], [f"GitHub lookup failed: {failed} The due lines leave out what GitHub shows; the next start asks "
-                    "again."]
+        raise GhFailed(f"gh pr list --head {branch}: {failed}") from None
+    if not (isinstance(prs, list) and all(isinstance(pr, dict) and type(pr.get("number")) is int
+                                          and isinstance(pr.get("state"), str) for pr in prs)):
+        raise GhFailed("gh pr list printed no list of PRs with a number and a state.")
+    return prs
+
+
+def merge_commit(pr: dict) -> str:
+    """Return the merge commit of a PR from gh, or a placeholder when gh gives none."""
+    commit = pr.get("mergeCommit")
+    oid = commit.get("oid") if isinstance(commit, dict) else None
+    return oid if isinstance(oid, str) and COMMIT.fullmatch(oid) else "<commit>"
+
+
+def merged_since(pr: dict, started: str | None) -> bool:
+    """Return whether a merged PR merged at or after its task started; a time that cannot be read counts."""
+    try:
+        return parse_time(pr["mergedAt"]) >= parse_time(started)
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+def pr_lines(state: dict) -> tuple[list[str], str | None]:
+    """Return a due line for each open or merged PR of the branch of a running or pr-open task that the lead state
+    does not record (#794), and the reason of the first failed lookup, which stops the others.
+
+    A PR that any task records is known: two workers merged PRs of one branch. A merged PR counts only when it
+    merged after the task started, and a closed PR that did not merge gets no line. A task without a branch has
+    no lookup."""
+    known = {pr["number"] for task in state["tasks"] for pr in task["prs"]}
+    lines, shown, branch_lists = [], set(), {}
+    for task in state["tasks"]:
+        branch = task.get("branch")
+        if task["state"] not in ACTIVE or not branch:
+            continue
+        if branch not in branch_lists:
+            try:
+                branch_lists[branch] = branch_prs(branch)
+            except GhFailed as failed:
+                return lines, str(failed)
+        name, open_here = task["name"], {pr["number"] for pr in task["prs"] if not pr["merged"]}
+        for pr in sorted(branch_lists[branch], key=lambda pr: pr["number"]):
+            number, merged = pr["number"], pr["state"] == "MERGED"
+            if number in shown:
+                continue
+            if merged and number in open_here:
+                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state records it as open: run "
+                             f"task merged {name} {number} {merge_commit(pr)}.")
+            elif number in known:
+                continue
+            elif pr["state"] == "OPEN":
+                lines.append(f"PR #{number} of {name} is open on GitHub, and the lead state does not record it: run "
+                             f"task pr {name} {number}, with --package <name> when it raises a package version.")
+            elif merged and merged_since(pr, task.get("started")):
+                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state does not record it: run "
+                             f"task pr {name} {number}, then task merged {name} {number} {merge_commit(pr)}.")
+            else:
+                continue
+            shown.add(number)
+    return lines, None
 
 
 def triage_lines(state: dict) -> list[str]:
@@ -2632,10 +2768,11 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     lines += [task_line(task, times) for task in state["tasks"] if task["state"] in ACTIVE] or ["- (none)"]
     others = [task["state"] for task in state["tasks"] if task["state"] not in ACTIVE]
     counts = ", ".join(f"{others.count(name)} {name}" for name in OTHER_STATES if name in others)
-    lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}. Run show to list "
-                 "them.")
+    rules = len(state.get("rules", []))
+    lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}."
+                 + (f" Rules: {rules}." if rules else "") + " Run show to list them.")
     due, failed = github_lines(state)
-    return lines + failed + end_lines(state, compact=True, more_due=due)
+    return lines + failed + end_lines(state, compact=True, more_due=rule_lines(state, "start") + due)
 
 
 def closeout_lines(state: dict, folder: str) -> list[str]:
@@ -2951,6 +3088,7 @@ TASK_CHANGES = {
     "resume": change_task_resume,
 }
 DECISION_CHANGES = {"add": change_decision_add, "start": change_decision_start, "drop": change_decision_drop}
+RULE_CHANGES = {"add": change_rule_add, "drop": change_rule_drop}
 # The commands that take one or more arguments (#555), with the name of the argument.
 SEVERAL = {"done": "number", "task pause": "name", "task resume": "name", "task verified": "name",
            "task settled": "name"}
@@ -3052,6 +3190,14 @@ def parser() -> argparse.ArgumentParser:
         "number", type=int)
     decision.add_parser("drop", help="drop a decision by its ID").add_argument("id")
 
+    rule = commands.add_parser("rule", help="add or drop a user rule").add_subparsers(
+        dest="action", required=True)
+    rule_add = rule.add_parser("add", help="add a user rule; the step of --when shows it")
+    rule_add.add_argument("text")
+    rule_add.add_argument("--when", choices=RULE_STEPS, required=True,
+                          help="the step that makes the rule due: each start, task start, or task merged")
+    rule.add_parser("drop", help="drop a rule by its ID").add_argument("id")
+
     tiers = commands.add_parser("tiers", help="print the user's provider tiers, which dispatch and flag print")
     tiers_actions = tiers.add_subparsers(dest="action")
     tiers_actions.add_parser("set", help="replace the user's tiers file, after the user agrees").add_argument(
@@ -3085,6 +3231,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.change, args.label = TASK_CHANGES[args.action], f"task {args.action}"
             elif args.command == "decision":
                 args.change, args.label = DECISION_CHANGES[args.action], f"decision {args.action}"
+            elif args.command == "rule":
+                args.change, args.label = RULE_CHANGES[args.action], f"rule {args.action}"
             else:
                 args.change, args.label = CHANGES[args.command], args.command
             print(run_change(args))

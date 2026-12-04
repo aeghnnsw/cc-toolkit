@@ -60,9 +60,9 @@ SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
 STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
 # The commands that keep the lead state (#530), after the steps.
 # unmark removes a wrong lead record of the hook (#612). tiers keeps the user's provider tiers, outside the lead
-# state (#682).
+# state (#682). rule keeps the user rules (#786).
 STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "outcome", "criteria", "wait", "done",
-                  "task", "decision", "tiers")
+                  "task", "decision", "rule", "tiers")
 # A folder outside every Git work tree, so that no step finds a lead state. It is also the home folder of the
 # steps, so that no step prints the user's real tiers file (#682).
 NO_STATE = tempfile.TemporaryDirectory()
@@ -912,6 +912,21 @@ class StepTests(unittest.TestCase):
                 with self.subTest(step=name, line=line):
                     self.assertIn(line, words(step(name)))
         self.assertNotIn("Name no detail of a worker's decisions.", words(step("report")))
+
+    def test_the_lead_records_user_rules_and_the_branch_of_each_worker(self) -> None:
+        # A lead kept the user's rule of an install after each merge only as a decision, and missed it for 11 h
+        # (#786). start finds the PRs of a task by its branch (#794).
+        lines = {
+            "start": ["Record each user rule, a rule that the user gives for all later work, such as an install "
+                      "after each merge, with rule add <text> --when <step>: the script shows it at that step."],
+            "plan": ["Record a user rule with rule add <text> --when start|task-start|task-merged: each start, task "
+                     "start, or task merged then shows it; rule drop <id>."],
+            "dispatch": ["--branch names the worker's branch, so that start finds its PRs."],
+        }
+        for name, required in lines.items():
+            for line in required:
+                with self.subTest(step=name, line=line):
+                    self.assertIn(line, words(step(name)))
 
     def test_each_step_keeps_its_required_lines(self) -> None:
         for name, lines in REQUIRED.items():

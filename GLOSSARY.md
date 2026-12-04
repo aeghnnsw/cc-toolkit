@@ -402,8 +402,16 @@ _Avoid_: Archive
 
 **Lead state**:
 The record of a project lead's outcome, success criteria, tasks, waiting items,
-and decisions. The project lead changes it only through its step script.
+decisions, and user rules. The project lead changes it only through its step
+script.
 _Avoid_: lead.md, lead notes
+
+**User rule**:
+A rule that the user gives a project lead for all later work, such as an
+install of the plugins after each merge. The lead state keeps it with the step
+that makes it due, and that step shows it. Unlike a decision, it applies again
+each time its step comes. It is not one of the standing rules of a presenter.
+_Avoid_: Standing decision, user preference
 
 **Takeover**:
 The move of a lead state to another T3 Code thread, such as a fork of the
