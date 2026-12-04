@@ -31,8 +31,8 @@ git diff HEAD --binary | git hash-object --stdin
 
    ```sh
    retro_tmp=$(mktemp -d "${TMPDIR:-/tmp}/retro.XXXXXX")
-   python3 dev-skills/scripts/retro_sessions.py \
-     --repo . --after 2026-11-07T21:01:06.000Z --output "$retro_tmp/retro"
+   python3 dev-skills/scripts/retro_sessions.py --repo . --removed-worktrees \
+     --after 2026-11-07T21:01:06.000Z --output "$retro_tmp/retro"
    ```
 
    `--after` accepts a cutoff in each form that records use, such as
@@ -73,14 +73,20 @@ git diff HEAD --binary | git hash-object --stdin
    parallel runs; it passes the worktree paths of its runs. The manifest
    lists the added paths in `repository.added_worktrees`.
 
-   Without the option, the script checks each Claude Code or Codex record
-   in the window whose `cwd` is outside the repository roots. When that
-   `cwd` is in a missing folder in the same parent folder as a linked
-   worktree that Git lists, the source gets a `removed_worktree`
-   diagnostic. The `worktree` field of the diagnostic names that folder.
-   Run the script again with `--worktree` and that path. A removed
-   worktree in another parent folder, and an Antigravity conversation, get
-   no such diagnostic.
+   The script also checks each Claude Code or Codex record in the window
+   whose `cwd` is outside the repository roots. When that `cwd` is in a
+   missing folder in the same parent folder as a linked worktree that Git
+   lists, that folder is a removed worktree. `--removed-worktrees` selects
+   the Claude Code and Codex records of each removed worktree in the same
+   run. The manifest lists each removed worktree that holds a selected
+   record in `repository.added_worktrees`. This repository's worktrees are
+   in `trees/` or `.claude/worktrees/` of the main checkout, or in the T3
+   Code folder of this project, so no other project shares their parent
+   folder. Without `--removed-worktrees`, the source gets a
+   `removed_worktree` diagnostic, and its `worktree` field names the folder
+   to pass with `--worktree`. A removed worktree in another parent folder,
+   and an Antigravity conversation in any removed worktree, get neither:
+   pass their paths with `--worktree`.
 
    The manifest gives the exact `window.through` cutoff, the source limits,
    and the timeline and digest of each source. Read the timelines: one line

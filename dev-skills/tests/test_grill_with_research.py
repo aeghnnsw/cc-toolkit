@@ -49,9 +49,10 @@ NEXT_FREE_STEP = "It prints the folder and the next free `dev-skills:step-workfl
 RETRO_HEADING = "### Navigation retrospective"
 RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
 # Issue #458: the retrospective reads the sessions of every host, including
-# Antigravity, with the session script that dev-skills ships.
+# Antigravity, with the session script that dev-skills ships. Issue #841: the command
+# also reads the removed worktrees that the script finds, in the same run.
 SESSION_COMMAND = ('`python3 "<plugin-root>/scripts/retro_sessions.py" --repo . '
-                   '--after <cutoff> --output <new-dir>`')
+                   '--removed-worktrees --after <cutoff> --output <new-dir>`')
 
 
 def split_skill(path: Path) -> tuple[dict[str, str], str]:

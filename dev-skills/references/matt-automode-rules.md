@@ -234,9 +234,15 @@ git diff HEAD --binary | git hash-object --stdin
    session-discovery guidance when it has some. Otherwise run this command
    from the checkout root, with the cutoff of step 1, or without `--after`
    when no record exists. `<new-dir>` must not exist yet:
-   `python3 "<plugin-root>/scripts/retro_sessions.py" --repo . --after <cutoff> --output <new-dir>`.
+   `python3 "<plugin-root>/scripts/retro_sessions.py" --repo . --removed-worktrees --after <cutoff> --output <new-dir>`.
    It copies the Claude Code, Codex, and Antigravity sessions of the
    repository and its worktrees, and leaves the original logs unchanged.
+   `--removed-worktrees` also reads the Claude Code and Codex sessions of
+   each removed worktree: a missing folder in the same parent folder as a
+   linked worktree that Git lists. The manifest lists each such folder that
+   holds a selected session in `repository.added_worktrees`. When the path
+   or the sessions of a listed folder show another project, leave out its
+   sessions.
    `--help` names the session folders that it reads. Read the timeline that
    `<new-dir>/manifest.json` lists for each source: one line for each event.
    It flags gaps, and the error results and hook blocks of Claude Code. Do
