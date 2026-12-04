@@ -168,9 +168,17 @@ agent capture; see the rule at the start of this skill.
 
 Delete only a pending inbox item with a `Source` line and `Proposed` lines
 in its notes. Use a soft delete under the cloud contract: one `prepare`
-call with a `delete` of its UUID at its current revision, then one
-connected SQL tool call. Change no other record. Use the cloud receipt and
-readback procedure before you report the deletion.
+call with a `delete_capture` of its UUID at its current revision, then one
+connected SQL tool call. Never use a plain `delete` for an agent capture:
+only the call of a `delete_capture` checks that the record is still a live
+pending inbox item at that revision. Change no other record. Use the cloud
+receipt and readback procedure before you report the deletion. The receipt
+names the operation `delete`.
+
+When the call fails with `delete_capture refused; nothing was saved`, the
+record is no longer a pending inbox item at that revision: for example, the
+user processed, completed, or deleted it. Keep the record, and do not read
+its new revision to send the delete again. Report its title and the error.
 
 ## Report
 

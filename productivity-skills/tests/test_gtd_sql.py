@@ -117,6 +117,9 @@ class RendererTests(RendererCase):
             bad_operations.append([{**create, "data": {**create["data"], key: value}}])
         for patch in ({"duration_label": "@agent"}, {"priority": 3}):
             bad_operations.append([{"op": "patch", "id": item_id, "expected_revision": 1, "patch": patch}])
+        bad_operations += [[{"op": "delete_capture", "id": item_id}],
+                           [{"op": "delete_capture", "id": item_id, "expected_revision": 0}],
+                           [{"op": "delete_capture", "id": item_id, "expected_revision": 1, "project_id": item_id}]]
         for operations in bad_operations:
             with self.subTest(operations=operations):
                 self.cli("apply", str(self.request(operations)), ok=False)
@@ -168,6 +171,20 @@ class RendererTests(RendererCase):
         self.assertEqual(json.loads(payload), operations)
         self.assertEqual(match.group(1), hashlib.sha256(payload).hexdigest())
         self.assertLess(len(query), 1000)
+
+    def test_delete_capture_keeps_its_name_in_the_request_file_and_sends_a_plain_delete(self):
+        plain, capture = str(uuid.uuid4()), str(uuid.uuid4())
+        operations = [{"op": "delete", "id": plain, "expected_revision": 1},
+                      {"op": "delete_capture", "id": capture, "expected_revision": 2}]
+        path = self.root / "request.json"
+        query = self.prepare(path, operations)
+        self.assertEqual(json.loads(path.read_text())["operations"], operations)
+        self.assertEqual(self.cli("apply", str(path)), query)
+        payload = base64.b64decode(re.search(r"decode\('([A-Za-z0-9+/=]+)', 'base64'\)", query).group(1))
+        self.assertEqual(json.loads(payload), [operations[0], {**operations[1], "op": "delete"}])
+        self.assertIn(f"sha256(p.payload) = decode('{hashlib.sha256(payload).hexdigest()}', 'hex')", query)
+        self.assertIn("delete_capture refused; nothing was saved", query)
+        self.assertNotIn("delete_capture refused", self.cli("apply", str(self.request(operations[:1]))))
 
     def test_read_source_renders_only_a_link_that_a_source_word_can_equal(self):
         link = "t3-thread://v2/env/thread:delegated-task:command%3Amcp%3Ax?a=1&b=$2,c;d=@e~f_g+h#i-j"
@@ -700,6 +717,56 @@ class ContractTests:
                     {"op": "complete", "id": ids["project"], "expected_revision": 1},
                     {"op": "link", "id": ids["action"], "expected_revision": 2, "project_id": ids["project"]}])
         self.assertTrue(self.get(ids["action"])["links"][0]["project_is_completed"])
+
+    def test_delete_capture_deletes_only_a_live_pending_inbox_item_at_its_revision(self):
+        ids = {name: str(uuid.uuid4()) for name in ("pending", "other", "completed", "action")}
+        self.apply([{"op": "create", "id": ids[name], "data": {
+            "kind": "action" if name == "action" else "inbox", "title": name}} for name in ids])
+        self.apply([{"op": "complete", "id": ids["completed"], "expected_revision": 1}])
+        # The schema allows other is_completed values, so the check cannot tell whether such an item is open.
+        for name, value in (("text", ', "is_completed": "true"'), ("null", ', "is_completed": null'), ("unset", "")):
+            ids[name] = str(uuid.uuid4())
+            self.sql(f"""INSERT INTO public.gtd_items (id, owner_id, data) VALUES ('{ids[name]}', '{OWNER}',
+                '{{"kind": "inbox", "title": "{name}"{value}}}');""")
+
+        def refused(operations, names):
+            before = {name: self.get(item_id)["item"] for name, item_id in ids.items()}
+            request_id = str(uuid.uuid4())
+            error = self.apply(operations, request_id, ok=False)
+            self.assertIn("delete_capture refused; nothing was saved; not a live pending inbox item at the "
+                          "expected revision: " + ", ".join(ids[name] for name in names), error)
+            self.assertEqual({name: self.get(item_id)["item"] for name, item_id in ids.items()}, before)
+            self.assertEqual(self.sql(self.cli("receipt", request_id))["status"], "missing")
+
+        # The completed capture is at revision 2, so a fresh revision does not pass the check.
+        refused([{"op": "delete_capture", "id": ids["completed"], "expected_revision": 2}], ["completed"])
+        refused([{"op": "delete_capture", "id": ids["action"], "expected_revision": 1}], ["action"])
+        refused([{"op": "delete_capture", "id": ids["pending"], "expected_revision": 2}], ["pending"])
+        unclear = ["text", "null", "unset"]
+        refused([{"op": "delete_capture", "id": ids[name], "expected_revision": 1} for name in unclear], unclear)
+        refused([{"op": "delete_capture", "id": ids["pending"], "expected_revision": 1},
+                 {"op": "delete_capture", "id": ids["completed"], "expected_revision": 2},
+                 {"op": "delete_capture", "id": ids["action"], "expected_revision": 1}], ["completed", "action"])
+        refused([{"op": "patch", "id": ids["pending"], "expected_revision": 1, "patch": {"kind": "action"}},
+                 {"op": "delete_capture", "id": ids["pending"], "expected_revision": 2}], ["pending"])
+
+        request_id = str(uuid.uuid4())
+        operations = [{"op": "create", "id": str(uuid.uuid4()), "data": {"kind": "inbox", "title": "New"}},
+                      {"op": "delete_capture", "id": ids["pending"], "expected_revision": 1},
+                      {"op": "delete_capture", "id": ids["other"], "expected_revision": 1}]
+        receipt = self.apply(operations, request_id)
+        self.assertEqual(receipt["results"][1:], [{"op": "delete", "id": ids["pending"], "revision": 2},
+                                                  {"op": "delete", "id": ids["other"], "revision": 2}])
+        self.assertIsNotNone(self.get(ids["pending"])["item"]["deleted_at"])
+        # An exact replay returns the receipt, although the deleted item no longer passes the check.
+        self.assertEqual(self.apply(operations, request_id), receipt)
+        refused([{"op": "delete_capture", "id": ids["pending"], "expected_revision": 2}], ["pending"])
+        # A plain delete keeps its behavior: it deletes a completed inbox item and an action.
+        plain = self.apply([{"op": "delete", "id": ids["completed"], "expected_revision": 2},
+                            {"op": "delete", "id": ids["action"], "expected_revision": 1}])
+        self.assertEqual(plain["results"], [{"op": "delete", "id": ids["completed"], "revision": 3},
+                                            {"op": "delete", "id": ids["action"], "revision": 2}])
+        self.assertIsNotNone(self.get(ids["completed"])["item"]["deleted_at"])
 
     def while_locked(self, fixture_statement, queries):
         """Release a fixture lock only after every independent session waits on it."""

@@ -1,5 +1,9 @@
 # Write GTD changes through a shipped write function
 
+> **Superseded in part (2026-12-04, issue #826).** The rendered call of an
+> agent-capture delete holds a check outside the write function. Read
+> [Agent-capture delete check](#agent-capture-delete-check).
+
 Each GTD write rendered the full write transaction, about 11.6k characters
 of SQL plus the request, and the agent passed that text to the connected
 SQL tool. The text entered the model context two times: once as renderer
@@ -18,7 +22,9 @@ Decisions:
    It keeps the checks, error messages, and receipt of the former
    transaction and returns the receipt. The renderer prints one short call
    of it: a one-operation write sends about 300 characters. The transaction
-   file is removed, so the write logic has one copy.
+   file is removed, so the write logic has one copy. (Superseded in part:
+   one check lives in the rendered call; read
+   [Agent-capture delete check](#agent-capture-delete-check).)
 2. **The function adds no access.** It is SECURITY INVOKER, with
    `search_path = ''` and qualified names. The same file revokes EXECUTE
    from PUBLIC, `anon`, `authenticated`, and `service_role`, because
@@ -68,3 +74,46 @@ Consequences:
   [ADR 0003](0003-use-connected-supabase-for-gtd.md) (the packaged
   transaction) and [ADR 0004](0004-ship-the-gtd-schema.md) (no schema
   upgrade procedure; one shipped schema file).
+
+## Agent-capture delete check
+
+An agent soft-deleted an agent capture that the user had already
+completed. The write function checks the revision, but the agent read the
+new revision and sent it. Only the gtd-inbox skill text said to delete a
+pending inbox item, and a context compaction dropped that rule.
+
+Decision: the renderer accepts the operation `delete_capture`, and the
+gtd-inbox skill uses it to delete an agent capture. The rendered call
+checks each such item before it calls the write function: the item is
+live, has kind `inbox`, has `is_completed` set to `false`, and is at the
+expected revision. The schema allows other `is_completed` values, and the
+check cannot tell whether such an item is open, so it refuses the item. A
+refused call fails with an error and saves nothing. The write function
+receives a plain `delete`, so its contract does not change. This check is
+an exception to decision 1: it is write logic outside the write function.
+
+Reasons: the check needs no new function and no migration, so each
+database keeps working after an update of the plugin. The check has the
+form of the payload digest check, which the call already holds.
+
+Rejected alternatives:
+
+- Add `gtd_connector_apply_v2` with the check, as decision 3 requires for a
+  change of the function contract. Each user would have to apply a
+  migration through `gtd-setup` before agent captures could be deleted.
+- Change nothing. A soft delete can be restored, but the user does not see
+  that an agent deleted a processed record.
+
+Consequences:
+
+- The check guards only the `delete_capture` operation. An agent that sends
+  a plain `delete` is not checked.
+- The call names the payload positions of the checked items. The digest
+  covers the payload but not the rest of the call, as for the owner and
+  request UUIDs. So a copy of the call that drops a position sends that
+  delete without the check.
+- The function stores no refused request, so the receipt of a refused
+  request is `missing`, and the error of the call is the only report.
+- The check reads the item without a lock. The write function checks the
+  revision again under its lock, so a change after the check fails the
+  write.
