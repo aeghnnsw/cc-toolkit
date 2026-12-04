@@ -87,7 +87,7 @@ Decisions:
    [ADR 0015](0015-keep-the-automode-run-state-in-a-step-script.md#rules-of-each-phase).)
    (Superseded in part on 2026-12-03 by #799: this repository has no
    changelog entries, so the rule covers a resolution that changes only
-   versions.)
+   versions. Read [ADR 0017](0017-use-squash-commit-subjects-as-the-changelog.md).)
 
 Rejected alternatives:
 

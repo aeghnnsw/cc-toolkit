@@ -19,13 +19,13 @@ these costs:
 Decisions:
 
 1. **The squash commit subjects are the changelog.** The pull request
-   title has the form `<plugin>: <change> (#<issue>)` or
-   `Repository: <change> (#<issue>)`, and so has the subject of the commit
-   of a one-commit pull request. The repository merges only by squash, and
-   its squash title setting takes the commit subject for one commit and the
-   pull request title for more. GitHub adds the pull request number. No
-   check enforces the form, because GitHub writes the subject at the merge,
-   after CI.
+   title has the form `<plugin>: <change> (#<issue>)`, with the name of
+   each plugin that it changes, or `Repository: <change> (#<issue>)`, and
+   so has the subject of the commit of a one-commit pull request. The
+   repository merges only by squash, and its squash title setting takes the
+   commit subject for one commit and the pull request title for more.
+   GitHub adds the pull request number. No check enforces the form, because
+   GitHub writes the subject at the merge, after CI.
 2. **No entry files and no release step.** `changelog.d/` and the release
    script are removed. The release step ran once before the removal, so no
    bullet was lost.

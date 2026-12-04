@@ -246,8 +246,8 @@ git grep -n <term> -- ':!CHANGELOG.md'
 ## Changelog
 
 The squash commit subjects on `master` are the changelog. A pull request
-adds no changelog file and does not edit `CHANGELOG.md`. Write the pull
-request title as its changelog line:
+adds no entry file to `changelog.d/` and no entry to `CHANGELOG.md`. Write
+the pull request title as its changelog line:
 
 ```text
 <plugin>: <change> (#<issue>)
@@ -265,8 +265,9 @@ adds the pull request number at the merge. To read the changes, run
 `git log --first-parent --format=%s master`.
 
 The root [CHANGELOG.md](CHANGELOG.md) is a frozen record of the changes up
-to 2026-12-03. Add no entry to it. The package validator fails a branch
-that adds or changes a file in `changelog.d/`; delete the file. See
+to 2026-12-03. A fix of a broken link in it is allowed. The package
+validator fails a branch that adds or changes a file in `changelog.d/`;
+delete the file. See
 [ADR 0017](docs/adr/0017-use-squash-commit-subjects-as-the-changelog.md).
 
 ## Versions and rebases

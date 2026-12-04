@@ -38,7 +38,8 @@ SUITES = (
 )
 # Root paths that only the package validator and the root tests read. Each other path outside the paths of SUITES
 # starts every suite, so a new shared path fails closed.
-ROOT_ONLY = ('README.md', 'CHANGELOG.md', 'docs/', 'CLAUDE.md', 'AGENTS.md', 'CONTRIBUTING.md', 'package-validation.json')
+ROOT_ONLY = ('README.md', 'CHANGELOG.md', 'docs/', 'CLAUDE.md', 'AGENTS.md', 'CONTRIBUTING.md',
+             'package-validation.json')
 
 
 def git(root, *args):

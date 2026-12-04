@@ -10,7 +10,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 
 
-class ReleaseFixture(unittest.TestCase):
+class VersionScriptFixture(unittest.TestCase):
     """A repository with a demo plugin on three hosts and a versioned Claude Code skill, on branch master."""
 
     def setUp(self):
@@ -66,7 +66,7 @@ class ReleaseFixture(unittest.TestCase):
         return {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file() and '.git' not in path.parts}
 
 
-class VersionScriptTests(ReleaseFixture):
+class VersionScriptTests(VersionScriptFixture):
     def change(self, branch):
         """On a new branch from master, change a shared file and the skill, and raise every version to 1.1.0."""
         self.git('switch', '-q', '-c', branch, 'master')

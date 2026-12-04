@@ -227,8 +227,8 @@ it. A branch that deletes such a file passes.
 ## History line checks
 
 A history line is a sentence in a test, a scenario file, or an ADR that only
-records which issue added or changed something. The issue and its entry
-file keep that history, and parallel branches that add such lines at one
+records which issue added or changed something. The issue and its pull
+request keep that history, and parallel branches that add such lines at one
 place conflict on them. In its comparison with the merge base, the
 validator fails on a history line that the branch adds or changes in a
 Python or Markdown file in a `tests` folder, or in a Markdown file of

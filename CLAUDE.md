@@ -75,7 +75,7 @@ Before you add agent-generated files, apply the
 - Set the versions with the version script. After a rebase, run the checks
   that [Versions and rebases](CONTRIBUTING.md#versions-and-rebases) names.
 - Write the PR title in the [changelog form](CONTRIBUTING.md#changelog):
-  the squash commit subject is the changelog. Do not edit `CHANGELOG.md`.
+  the squash commit subject is the changelog. Add no entry to `CHANGELOG.md`.
 
 ## Automation
 
