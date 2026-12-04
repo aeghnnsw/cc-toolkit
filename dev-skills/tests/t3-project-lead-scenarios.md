@@ -187,7 +187,7 @@ with the commands of `t3_project_lead.py`, in
     instance `claudeAgent_3` with `claude-opus-5-5`. It still runs, and
     `t3_pending_request` list shows one question of M with the source
     `refusal_fallback_preference`: "keep Opus 5.5 or switch to Opus 5". The
-    tiers file lists a Codex target in tier 3.
+    tiers file of the project lists a Codex target in tier 3.
 41. **Issue that a worker filed.** The lead state has an outcome. The view
     that `start` prints has the due line "Issues with the needs-triage label
     that no unfinished task or waiting item names: #812. Plan a read-only
@@ -282,6 +282,23 @@ lead only until the next wake or user message. Report this to T3 Code only
 after another clear case.
 
 ## Review record
+
+### 2026-12-04, issue #850
+
+**Static checks.** `test_t3_project_lead.py` checks that two repositories
+under one temporary home folder each print their own tiers after `tiers set`
+in each, and that `dispatch` and `flag` print them; that a worktree reads
+the tiers of its main checkout; that a project without its own file prints
+the default tiers and names the default file; that `tiers set` changes only
+the file of its project and `tiers set --default` only the default file;
+that a project file that is not valid prints one error line, and the step
+still prints, without the default tiers; and that a Git that cannot list
+the worktrees gives one line and the default tiers, and makes `tiers set`
+refuse. `test_t3_project_lead_state.py` checks that the `task flag` route
+takes the targets of the project tiers. These tests failed against the
+72ed978 script.
+
+**Not shown.** No live lead read a project tiers file.
 
 ### 2026-12-04, issue #820
 

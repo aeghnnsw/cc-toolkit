@@ -133,7 +133,9 @@ class CodexUsageTests(unittest.TestCase):
                               cwd=cwd or self.home, env=self.env, check=False)
 
     def set_tiers(self, *tiers: list[str]) -> None:
-        result = self.lead("tiers", "set", json.dumps([[target(name) for name in tier] for tier in tiers]))
+        """Write the default tiers file, which the home folder and the repository of the test both read (#850)."""
+        result = self.lead("tiers", "set", "--default",
+                           json.dumps([[target(name) for name in tier] for tier in tiers]))
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def step_lines(self, name: str) -> list[str]:
@@ -346,7 +348,8 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_new", limits(window(10, 3.5)))
         self.set_tiers(["codex_a"])
         self.started()
-        # During the read, another lead command changes the state, and the user replaces the tiers file.
+        # During the read, another lead command changes the state, and the user sets tiers for the project,
+        # which replace the default tiers (#850).
         self.during("codex_a", ["task", "add", "b", "Task b"],
                     ["tiers", "set", json.dumps([[target("codex_new")]])])
         lines = self.ok_in_repo("task", "flag", "a", "claudeAgent_3", "m")

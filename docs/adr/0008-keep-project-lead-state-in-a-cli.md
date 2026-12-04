@@ -177,6 +177,10 @@
 > kind of an instance from its driver in the T3 settings file, and the step
 > waits up to about 25 seconds for the Codex usage reads. Read
 > [The driver of a route target](#the-driver-of-a-route-target).
+>
+> **Superseded in part (2026-12-04, issue #850).** Each project has its own
+> tiers file; the user-level file is the default for a project without one.
+> Read [Tiers for each project](#tiers-for-each-project).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -1101,7 +1105,9 @@ tiers file; read [Provider tiers](#provider-tiers).)
 Added on 2026-11-30 for [#682](https://github.com/aeghnnsw/cc-toolkit/issues/682).
 
 The user keeps one tiers file, `~/.config/cc-toolkit/t3-project-lead/tiers.json`,
-which every lead reads. `finish` deletes the lead state, and the plugin data
+which every lead reads. (Superseded by #850: each project has its own tiers
+file, and this file is the default; read
+[Tiers for each project](#tiers-for-each-project).) `finish` deletes the lead state, and the plugin data
 folder differs for each config folder, so neither holds one rule for every
 run. A tier is an ordered list of `delegate_task` targets: a provider
 instance ID, a model, and options. `tiers` prints the tiers, and `tiers set`
@@ -1412,3 +1418,34 @@ The "Waiting on you" header counts every item, also an item of this section.
 It comes first also when only such items wait, so that a lead's final
 message can always hold it. `wait` refuses a text that starts with
 `Item <N>:`, because the list prints the item's own number.
+
+## Tiers for each project
+
+The user asked for one tiers file for each project
+([#850](https://github.com/aeghnnsw/cc-toolkit/issues/850)): with one file for each
+user account, a `tiers set` for one project changed the tiers of every
+project. Each project now has its own file,
+`~/.config/cc-toolkit/t3-project-lead/projects/<name>-<hash>/tiers.json`.
+The project key is the real path of the main checkout of the repository,
+which `git worktree list` names first, so the main checkout and each
+worktree read one file. Outside Git, the key is the real path of the folder.
+`<name>` is the last part of the key, and `<hash>` is the first 8
+hexadecimal characters of the SHA-256 of the key, so two checkouts with the
+same folder name get two files. The file records the key, so that a person
+can tell which file belongs to which project; a read does not check it.
+
+The lead state does not hold the tiers, because `finish` deletes it, and a
+file in the repository does not either, because a `providerInstanceId`
+belongs to one T3 Code install. The user-level file stays as the default: a
+project without its own file reads it, so a machine with only that file
+works as before. A project file replaces the default as a whole; the script
+merges nothing. `tiers set` writes the project file, and `tiers set
+--default` writes the default file. The first tiers line names the file
+that the tiers came from, and says when it is the default file. When Git
+cannot name the main checkout, the default file applies, one line names the
+error, and `tiers set` refuses and names `--default`. A project file that
+is not valid gives one error line, and the step works as without a tiers
+file: it does not fall back to the default file, because the project file
+replaced it. Two projects that list one instance still share its usage
+limit. `dev-skills/tests/test_t3_project_lead.py` checks these rules with a
+temporary home folder and temporary repositories.

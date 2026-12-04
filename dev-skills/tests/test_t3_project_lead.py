@@ -45,11 +45,13 @@ from __future__ import annotations
 
 import ast
 import functools
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1152,29 +1154,63 @@ class CloseoutPathTests(unittest.TestCase):
         self.assertIn("Lead state: demo", self.lead("start"))
 
 
+@unittest.skipUnless(shutil.which("git"), "needs git")
 class TiersTests(unittest.TestCase):
-    """The user-level provider tiers that dispatch and flag print (#682)."""
+    """The provider tiers that dispatch and flag print (#682): one tiers file for each project, and a default file
+    for a project without one (#850)."""
+
+    TIERS_A = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]
+    TIERS_B = [[{"providerInstanceId": "codex", "model": "gpt-6.2-astra"}]]
+    TIERS_DEFAULT = [[{"providerInstanceId": "claudeAgent_2", "model": "claude-opus-5-5"}]]
 
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         # A temporary home folder: no test reads or writes the user's real tiers file.
         self.home = Path(temp.name).resolve()
-        self.file = self.home / ".config" / "cc-toolkit" / "t3-project-lead" / "tiers.json"
-        # A T3 folder without a settings file: dispatch and flag start no codex app-server (#694).
-        self.env = dict(os.environ, HOME=str(self.home), T3CODE_HOME=str(self.home / "t3"))
+        self.config = self.home / ".config" / "cc-toolkit" / "t3-project-lead"
+        self.file = self.config / "tiers.json"
+        # A T3 folder without a settings file: dispatch and flag start no codex app-server (#694). Git stops at the
+        # home folder, which is no repository, so its project key is the home folder.
+        self.env = dict(os.environ, HOME=str(self.home), T3CODE_HOME=str(self.home / "t3"),
+                        GIT_CONFIG_GLOBAL=str(self.home / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CEILING_DIRECTORIES=str(self.home))
 
-    def lead(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def lead(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
-                              cwd=self.home, env=self.env, check=False)
+                              cwd=cwd or self.home, env=self.env, check=False)
+
+    def ok(self, *args: str, cwd: Path | None = None) -> str:
+        result = self.lead(*args, cwd=cwd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def repo(self, name: str) -> Path:
+        """Return a new Git repository with one commit in the home folder."""
+        path = self.home / name
+        path.mkdir()
+        for args in (("init", "-q"), ("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q",
+                                      "--allow-empty", "-m", "init")):
+            subprocess.run(["git", *args], cwd=path, env=self.env, check=True)
+        return path
+
+    def project_file(self, key: Path) -> Path:
+        """Return the tiers file of the project `key`, as #850 names it: <name>-<hash>, the hash the first 8
+        hexadecimal characters of the SHA-256 of the key."""
+        digest = hashlib.sha256(str(key).encode("utf-8")).hexdigest()[:8]
+        return self.config / "projects" / f"{key.name}-{digest}" / "tiers.json"
+
+    def tier_line(self, tiers: list) -> str:
+        return f"Tier 1: {json.dumps(tiers[0][0])}"
 
     def test_without_a_tiers_file_each_worker_starts_on_the_lead_instance(self) -> None:
         result = self.lead("tiers")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(words(result.stdout),
-                         f"No tiers file at {self.file}: dispatch starts each worker on your own provider instance "
-                         "and model, or on the instance that the user names for its task.")
-        self.assertFalse(self.file.exists())
+                         f"No tiers file at {self.project_file(self.home)}, the file of the project {self.home}, or "
+                         f"at {self.file}, the default file: dispatch starts each worker on your own provider "
+                         "instance and model, or on the instance that the user names for its task.")
+        self.assertFalse(self.config.exists())
 
     def test_tiers_set_keeps_the_order_that_dispatch_and_flag_print(self) -> None:
         tiers = ('[[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": '
@@ -1184,7 +1220,8 @@ class TiersTests(unittest.TestCase):
         result = self.lead("tiers", "set", tiers)
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = [
-            f"Tiers file: {self.file}",
+            # Outside Git, the project key is the folder (#850).
+            f"Tiers file: {self.project_file(self.home)}, the file of the project {self.home}.",
             'Tier 1: {"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": '
             '"xhigh"}}',
             'Tier 2: {"providerInstanceId": "claudeAgent_2", "model": "claude-opus-5-5"}; {"providerInstanceId": '
@@ -1206,7 +1243,9 @@ class TiersTests(unittest.TestCase):
     def test_tiers_set_refuses_a_bad_list_and_keeps_the_file(self) -> None:
         good = '[[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]'
         self.assertEqual(self.lead("tiers", "set", good).returncode, 0)
-        before = self.file.read_text(encoding="utf-8")
+        self.assertEqual(self.lead("tiers", "set", "--default", good).returncode, 0)
+        files = (self.project_file(self.home), self.file)
+        before = [path.read_text(encoding="utf-8") for path in files]
         for bad, error in (
                 ("[[", "the tiers are not JSON"),
                 ("[]", "the tiers must be a non-empty JSON list of tiers"),
@@ -1222,11 +1261,12 @@ class TiersTests(unittest.TestCase):
                 # An instance has one usage limit, so it is in one target only.
                 ('[[{"providerInstanceId": "claudeAgent_3", "model": "m"}], '
                  '[{"providerInstanceId": "claudeAgent_3", "model": "n"}]]', "claudeAgent_3 is in two targets")):
-            with self.subTest(tiers=bad):
-                result = self.lead("tiers", "set", bad)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(error, result.stderr)
-                self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+            for default in ((), ("--default",)):
+                with self.subTest(tiers=bad, default=default):
+                    result = self.lead("tiers", "set", *default, bad)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual([path.read_text(encoding="utf-8") for path in files], before)
 
     def test_a_tiers_file_that_cannot_be_read_does_not_stop_a_step(self) -> None:
         self.file.parent.mkdir(parents=True)
@@ -1243,6 +1283,121 @@ class TiersTests(unittest.TestCase):
                     "tiers. Until the user fixes it, work as without a tiers file: dispatch starts each worker on "
                     "your own provider instance and model, or on the instance that the user names for its "
                     "task."), result.stdout)
+
+    # One tiers file for each project (#850).
+
+    def test_each_project_prints_its_own_tiers(self) -> None:
+        first, second = self.repo("first"), self.repo("second")
+        self.ok("tiers", "set", json.dumps(self.TIERS_A), cwd=first)
+        self.ok("tiers", "set", json.dumps(self.TIERS_B), cwd=second)
+        for repo, tiers in ((first, self.TIERS_A), (second, self.TIERS_B)):
+            path = self.project_file(repo)
+            # The file records its project, so that a person can tell which file belongs to which project.
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"project": str(repo), "tiers": tiers})
+            printed = self.ok("tiers", cwd=repo)
+            self.assertEqual(printed.splitlines()[:2],
+                             [f"Tiers file: {path}, the file of the project {repo}.", self.tier_line(tiers)])
+            for name in ("dispatch", "flag"):
+                with self.subTest(project=repo.name, step=name):
+                    self.assertTrue(self.ok(name, cwd=repo).endswith("\n\n" + printed))
+        self.assertFalse(self.file.exists())
+
+    def test_a_worktree_reads_the_tiers_of_its_main_checkout(self) -> None:
+        main = self.repo("main")
+        tree = self.home / "tree"
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "work", str(tree)], cwd=main, env=self.env,
+                       check=True)
+        # tiers set in the worktree writes the file of the main checkout.
+        printed = self.ok("tiers", "set", json.dumps(self.TIERS_A), cwd=tree)
+        self.assertEqual(printed.splitlines()[0],
+                         f"Tiers file: {self.project_file(main)}, the file of the project {main}.")
+        self.assertEqual(self.ok("tiers", cwd=main), printed)
+        self.assertEqual(self.ok("tiers", cwd=tree), printed)
+        self.assertEqual([path.name for path in (self.config / "projects").iterdir()],
+                         [self.project_file(main).parent.name])
+
+    def test_a_project_without_its_own_file_prints_the_default_tiers(self) -> None:
+        first, second = self.repo("first"), self.repo("second")
+        printed = self.ok("tiers", "set", "--default", json.dumps(self.TIERS_DEFAULT), cwd=first)
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), {"tiers": self.TIERS_DEFAULT})
+        self.assertFalse((self.config / "projects").exists())
+        self.assertEqual(printed.splitlines()[:2], [
+            f"Tiers file: {self.file}, the default file: the project {first} has no file at "
+            f"{self.project_file(first)}.", self.tier_line(self.TIERS_DEFAULT)])
+        # A project file replaces the default for its project only.
+        self.ok("tiers", "set", json.dumps(self.TIERS_A), cwd=first)
+        self.assertEqual(self.ok("tiers", cwd=first).splitlines()[1], self.tier_line(self.TIERS_A))
+        for name in ("tiers", "dispatch", "flag"):
+            with self.subTest(step=name):
+                self.assertIn(f"Tiers file: {self.file}, the default file: the project {second} has no file at "
+                              f"{self.project_file(second)}.\n{self.tier_line(self.TIERS_DEFAULT)}\n",
+                              self.ok(name, cwd=second))
+
+    def test_tiers_set_changes_only_its_own_file(self) -> None:
+        first, second = self.repo("first"), self.repo("second")
+        self.ok("tiers", "set", "--default", json.dumps(self.TIERS_DEFAULT), cwd=first)
+        self.ok("tiers", "set", json.dumps(self.TIERS_B), cwd=second)
+        files = (self.file, self.project_file(second))
+        before = [path.read_bytes() for path in files]
+        self.ok("tiers", "set", json.dumps(self.TIERS_A), cwd=first)
+        self.assertEqual([path.read_bytes() for path in files], before)
+        # tiers set --default changes only the default file. Its output is what tiers prints in the project, so
+        # in a project with its own file, the first line names that file.
+        project = [self.project_file(first).read_bytes(), self.project_file(second).read_bytes()]
+        printed = self.ok("tiers", "set", "--default", json.dumps(self.TIERS_B), cwd=first)
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), {"tiers": self.TIERS_B})
+        self.assertEqual([self.project_file(first).read_bytes(), self.project_file(second).read_bytes()], project)
+        self.assertEqual(printed.splitlines()[:2], [
+            f"Tiers file: {self.project_file(first)}, the file of the project {first}.",
+            self.tier_line(self.TIERS_A)])
+
+    def test_a_project_file_that_is_not_valid_does_not_stop_a_step(self) -> None:
+        repo = self.repo("repo")
+        self.ok("tiers", "set", "--default", json.dumps(self.TIERS_DEFAULT), cwd=repo)
+        path = self.project_file(repo)
+        path.parent.mkdir(parents=True)
+        path.write_text('{"project": "x", "tiers": []}', encoding="utf-8")
+        result = self.lead("tiers", cwd=repo)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"the tiers file {path} is not valid", result.stderr)
+        for name in ("dispatch", "flag"):
+            with self.subTest(step=name):
+                printed = self.ok(name, cwd=repo)
+                # One line names the error, and the step works as without tiers: the project file replaced the
+                # default, so the default tiers do not apply.
+                tail = printed.split("\n\n")[-1]
+                self.assertEqual(words(tail),
+                                 f"Tiers: the tiers file {path} is not valid: the tiers must be a non-empty JSON "
+                                 "list of tiers. Until the user fixes it, work as without a tiers file: dispatch "
+                                 "starts each worker on your own provider instance and model, or on the instance "
+                                 "that the user names for its task.")
+                self.assertNotIn("claudeAgent_2", printed)
+
+    def test_when_git_cannot_name_the_project_the_default_file_applies(self) -> None:
+        repo = self.repo("repo")
+        self.ok("tiers", "set", "--default", json.dumps(self.TIERS_DEFAULT), cwd=repo)
+        # A git on the path that fails to list the worktrees of a repository.
+        bin_folder = self.home / "bin"
+        bin_folder.mkdir()
+        git = bin_folder / "git"
+        git.write_text(f'#!/bin/sh\nfor word in "$@"; do\n  if [ "$word" = worktree ]; then\n'
+                       f'    echo "fatal: cannot list the worktrees" >&2\n    exit 128\n  fi\ndone\n'
+                       f'exec {shlex.quote(shutil.which("git"))} "$@"\n', encoding="utf-8")
+        git.chmod(0o755)
+        self.env["PATH"] = f"{bin_folder}{os.pathsep}{self.env['PATH']}"
+        expected = ["Tiers: Git cannot name the project: fatal: cannot list the worktrees. The default file "
+                    "applies.", f"Tiers file: {self.file}, the default file.", self.tier_line(self.TIERS_DEFAULT)]
+        self.assertEqual(self.ok("tiers", cwd=repo).splitlines()[:3], expected)
+        for name in ("dispatch", "flag"):
+            with self.subTest(step=name):
+                self.assertEqual(self.ok(name, cwd=repo).split("\n\n")[-1].splitlines()[:3], expected)
+        # tiers set does not write the default file in place of the project file.
+        result = self.lead("tiers", "set", json.dumps(self.TIERS_A), cwd=repo)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Git cannot name the project: fatal: cannot list the worktrees. Run tiers set --default to "
+                      "change the default file", result.stderr)
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), {"tiers": self.TIERS_DEFAULT})
+        self.assertFalse((self.config / "projects").exists())
 
 
 if __name__ == "__main__":

@@ -324,8 +324,9 @@ no item. It never reuses a settled worker.
 _Avoid_: Subagent
 
 **Provider tier**:
-An ordered group of provider instances in the user's tiers file, each with a
-model and options. A project lead starts each worker on the first instance,
+An ordered group of provider instances in the tiers of a project, each with a
+model and options. A project without tiers of its own uses the user's
+default tiers. A project lead starts each worker on the first instance,
 in tier order, that has not hit its usage limit, unless the user names an
 instance for the worker's task. The lead checks that its own
 thread runs outside the first tier, so that one usage limit cannot stop it

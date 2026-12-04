@@ -122,8 +122,13 @@ as a plugin, in one merge order, and `task later` moves a PR to its end (issue
 #660): only the first PR rebases and merges, so the others do not rebase and
 start CI again after each merge.
 
-`tiers` prints the user's provider tiers, one file under the home folder that
-every lead reads, and `tiers set` replaces it (issue #682). `dispatch` and
+`tiers` prints the provider tiers of the project, and `tiers set` replaces
+them (issue #682). Each project has its own tiers file under the home folder,
+keyed by the real path of the main checkout of its repository, so the main
+checkout and each worktree read one file; a project without its own file
+reads the default file, which `tiers set --default` replaces (issue #850).
+When Git cannot name the main checkout, the default file applies, and one
+line names the error. `dispatch` and
 `flag` print the tiers after their text: the worker of a new task, and a worker
 at a usage limit, get the first instance in tier order that has not hit its
 limit, and the lead checks that its own instance is outside tier 1. Without a
@@ -215,6 +220,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -813,10 +819,11 @@ NO_WAKE = ("Each running or pr-open task waits on the user, and no task can star
 KINDS = ("work", "check", "closeout")
 # The step that makes a user rule due (#786), with the name of the command that shows it.
 RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task merged"}
-# The user's provider tiers (#682): one file under the home folder that every lead reads. A tier lists
-# delegate_task targets in the user's order; dispatch, flag, and task flag put its Codex targets in order of
-# weekly headroom (#694, #784).
-TIERS_FILE = os.path.join(".config", "cc-toolkit", "t3-project-lead", "tiers.json")
+# The provider tiers (#682): one tiers file for each project under the home folder, and a default file for a
+# project without one (#850). A tier lists delegate_task targets in the user's order; dispatch, flag, and task flag
+# put its Codex targets in order of weekly headroom (#694, #784).
+TIERS_FOLDER = os.path.join(".config", "cc-toolkit", "t3-project-lead")
+TIERS_NAME = "tiers.json"
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
 # What dispatch does without tiers: the behavior before #682.
@@ -1814,7 +1821,7 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
         state = load(folder)
         check_owner(state)
         task, instance, model = checked_flag(state, args)
-        tiers = load_tiers()
+        tiers = load_tiers()[0]
     except (OSError, ValueError, Refused):
         return None
     flags = task.get("flags", []) + [{"instance": instance, "model": model}]
@@ -1867,7 +1874,7 @@ def change_task_flag(state, args, time):
     note = None
     if usage is None:
         try:
-            tiers = load_tiers()
+            tiers = load_tiers()[0]
         except Refused as error:
             note = f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
@@ -3113,9 +3120,33 @@ def lookup_lines(top: str) -> list[str]:
 
 # Provider tiers.
 
-def tiers_file() -> str:
-    """Return the path of the user's tiers file, which every lead reads (#682)."""
-    return os.path.join(os.path.expanduser("~"), TIERS_FILE)
+def tiers_folder() -> str:
+    return os.path.join(os.path.expanduser("~"), TIERS_FOLDER)
+
+
+def default_tiers_file() -> str:
+    """Return the path of the default tiers file, which a project without its own file reads (#682, #850)."""
+    return os.path.join(tiers_folder(), TIERS_NAME)
+
+
+def project_tiers_file(key: str) -> str:
+    """Return the path of the tiers file of the project `key` (#850): <name>-<hash>, the last part of the key and
+    the first 8 hexadecimal characters of its SHA-256, so that two projects with one folder name get two files."""
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
+    return os.path.join(tiers_folder(), "projects", f"{os.path.basename(key)}-{digest}", TIERS_NAME)
+
+
+def project_key() -> str:
+    """Return the key of the project of the current folder (#850): the real path of the main checkout of its
+    repository, which Git lists first, so that the main checkout and each worktree have one key. Outside Git, the
+    real path of the folder. Raise OSError when Git cannot name the main checkout."""
+    top = working_tree_top()
+    if outside_work_trees(top):
+        return os.path.realpath(top)
+    trees = worktree_tops(top)
+    if not trees:
+        raise OSError("git worktree list names no worktree")
+    return os.path.realpath(trees[0])
 
 
 def check_tiers(tiers) -> list:
@@ -3145,10 +3176,9 @@ def check_tiers(tiers) -> list:
     return tiers
 
 
-def load_tiers() -> list | None:
-    """Return the tiers of the user's tiers file, or None when there is no file. Raise Refused when the file
+def read_tiers_file(path: str) -> list | None:
+    """Return the tiers of the tiers file `path`, or None when there is no file. Raise Refused when the file
     cannot be read or is not a tiers file."""
-    path = tiers_file()
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -3162,6 +3192,31 @@ def load_tiers() -> list | None:
         raise Refused(f"the tiers file {path} is not valid: {error}") from None
 
 
+def load_tiers() -> tuple[list | None, list[str]]:
+    """Return the tiers of the project, and the lines that name their file (#850). A project file replaces the
+    default file as a whole. When Git cannot name the project, the default file applies, and the first line names
+    the error. Without tiers, the lines say what dispatch does. Raise Refused when the file that applies cannot be
+    read or is not a tiers file: a project file that is not valid does not fall back to the default file."""
+    default = default_tiers_file()
+    try:
+        key = project_key()
+    except OSError as error:
+        note = f"Tiers: Git cannot name the project: {error}. The default file applies."
+        tiers = read_tiers_file(default)
+        if tiers is None:
+            return None, [note, f"No tiers file at {default}, the default file: {NO_TIERS}."]
+        return tiers, [note, f"Tiers file: {default}, the default file."]
+    path = project_tiers_file(key)
+    tiers = read_tiers_file(path)
+    if tiers is not None:
+        return tiers, [f"Tiers file: {path}, the file of the project {key}."]
+    tiers = read_tiers_file(default)
+    if tiers is None:
+        return None, [f"No tiers file at {path}, the file of the project {key}, or at {default}, the default file: "
+                      f"{NO_TIERS}."]
+    return tiers, [f"Tiers file: {default}, the default file: the project {key} has no file at {path}."]
+
+
 def tier_entry(target: dict, usage: dict | None) -> str:
     """Return a tier target as JSON, followed by the note on its Codex usage when `usage` has one (#694)."""
     found = (usage or {}).get(target["providerInstanceId"])
@@ -3169,12 +3224,12 @@ def tier_entry(target: dict, usage: dict | None) -> str:
     return json.dumps(target) + (f" ({note})" if note else "")
 
 
-def tiers_lines(tiers: list | None, usage: dict | None = None) -> list[str]:
-    """Return the tiers lines that tiers, dispatch, and flag print. `usage` gives the Codex usage of each instance
-    that dispatch and flag read, which follows its target."""
+def tiers_lines(tiers: list | None, source: list[str], usage: dict | None = None) -> list[str]:
+    """Return the tiers lines that tiers, dispatch, and flag print, after the `source` lines of load_tiers. `usage`
+    gives the Codex usage of each instance that dispatch and flag read, which follows its target."""
     if tiers is None:
-        return [f"No tiers file at {tiers_file()}: {NO_TIERS}."]
-    return ([f"Tiers file: {tiers_file()}"]
+        return source
+    return (source
             + [f"Tier {number}: {'; '.join(tier_entry(target, usage) for target in tier)}"
                for number, tier in enumerate(tiers, 1)]
             + [TIERS_RULE])
@@ -3185,29 +3240,39 @@ def step_tiers_lines() -> list[str]:
     weekly headroom (#694). The lines on Codex targets without a weekly headroom come first, so a step without a
     headroom prints the tiers as `tiers` does. A file that cannot be read does not stop the step."""
     try:
-        tiers = load_tiers()
+        tiers, source = load_tiers()
     except Refused as error:
         return [f"Tiers: {error}. Until the user fixes it, work as without a tiers file: {NO_TIERS}."]
     if tiers is None:
-        return tiers_lines(None)
+        return source
     usage, notes = codex_usage.read_tiers(tiers)
     ordered = [codex_usage.order(tier, usage) for tier in tiers]
-    return notes + ([""] if notes else []) + tiers_lines(ordered, usage)
+    return notes + ([""] if notes else []) + tiers_lines(ordered, source, usage)
 
 
 def cmd_tiers(args) -> str:
+    """Print the tiers of the project. `tiers set` writes the tiers file of the project, and `tiers set --default`
+    the default file (#850); both then print what `tiers` prints."""
     if args.action == "set":
         try:
             tiers = check_tiers(json.loads(args.tiers))
         except ValueError as error:
             raise Refused(f"the tiers are not JSON: {error}") from None
-        path = tiers_file()
+        if args.default:
+            path, data = default_tiers_file(), {"tiers": tiers}
+        else:
+            try:
+                key = project_key()
+            except OSError as error:
+                raise Refused(f"Git cannot name the project: {error}. Run tiers set --default to change the default "
+                              "file") from None
+            path, data = project_tiers_file(key), {"project": key, "tiers": tiers}
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            write_json(path, {"tiers": tiers})
+            write_json(path, data)
         except OSError as error:
             raise Refused(f"cannot write the tiers file {path}: {error}") from None
-    return "\n".join(tiers_lines(load_tiers()))
+    return "\n".join(tiers_lines(*load_tiers()))
 
 
 # Arguments.
@@ -3335,9 +3400,13 @@ def parser() -> argparse.ArgumentParser:
                           help="the step that makes the rule due: each start, task start, or task merged")
     rule.add_parser("drop", help="drop a rule by its ID").add_argument("id")
 
-    tiers = commands.add_parser("tiers", help="print the user's provider tiers, which dispatch and flag print")
+    tiers = commands.add_parser("tiers", help="print the provider tiers of the project, which dispatch and flag "
+                                              "print")
     tiers_actions = tiers.add_subparsers(dest="action")
-    tiers_actions.add_parser("set", help="replace the user's tiers file, after the user agrees").add_argument(
+    tiers_set = tiers_actions.add_parser("set", help="replace the tiers file of the project, after the user agrees")
+    tiers_set.add_argument("--default", action="store_true",
+                           help="replace the default tiers file, which a project without its own file reads")
+    tiers_set.add_argument(
         "tiers", help='a JSON list of tiers; a tier is a list of targets such as {"providerInstanceId": '
                       '"claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}')
     return root
