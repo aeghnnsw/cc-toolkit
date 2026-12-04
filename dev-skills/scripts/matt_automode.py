@@ -3,17 +3,20 @@
 
 Usage, from the checkout where the session started:
 
-    python3 dev-skills/scripts/matt_automode.py init SLUG [--issue N]
-    python3 dev-skills/scripts/matt_automode.py status
-    python3 dev-skills/scripts/matt_automode.py pass grilling --evidence FILE
-    python3 dev-skills/scripts/matt_automode.py pass spec --issue N
-    python3 dev-skills/scripts/matt_automode.py pass tickets
-    python3 dev-skills/scripts/matt_automode.py ticket start N [--worktree PATH]
-    python3 dev-skills/scripts/matt_automode.py pass review N --head SHA --record FILE
-    python3 dev-skills/scripts/matt_automode.py ticket permit N --pr PR
-    python3 dev-skills/scripts/matt_automode.py ticket stop N --reason TEXT
-    python3 dev-skills/scripts/matt_automode.py finish
-    python3 dev-skills/scripts/matt_automode.py rules [PART ...]
+    python3 "<plugin-root>/scripts/matt_automode.py" init SLUG [--issue N]
+    python3 "<plugin-root>/scripts/matt_automode.py" status
+    python3 "<plugin-root>/scripts/matt_automode.py" pass grilling --evidence FILE
+    python3 "<plugin-root>/scripts/matt_automode.py" pass spec --issue N
+    python3 "<plugin-root>/scripts/matt_automode.py" pass tickets
+    python3 "<plugin-root>/scripts/matt_automode.py" ticket start N [--worktree PATH]
+    python3 "<plugin-root>/scripts/matt_automode.py" pass review N --head SHA --record FILE
+    python3 "<plugin-root>/scripts/matt_automode.py" ticket permit N --pr PR
+    python3 "<plugin-root>/scripts/matt_automode.py" ticket stop N --reason TEXT
+    python3 "<plugin-root>/scripts/matt_automode.py" finish
+    python3 "<plugin-root>/scripts/matt_automode.py" rules [PART ...]
+
+Use the installed Dev Skills plugin directory for <plugin-root>. The Claude Code
+automode hook writes a session record only for the step script installed beside it.
 
 The run state is automode.json, with the event history automode-events.jsonl
 and the lock .automode.lock, in the planning folder that planning_folder.py
