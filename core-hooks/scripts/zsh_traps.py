@@ -97,9 +97,9 @@ from safety_guard import (
     CONTROL_PREFIXES,
     MAX_NESTED_SHELL_DEPTH,
     TURN_OFF_PLUGIN_STEPS,
+    _body_end_line,
     _find_backtick_end,
     _find_substitution_end,
-    _heredoc_delimiters,
     split_heredoc_bodies,
 )
 
@@ -493,23 +493,25 @@ def _command_end(text, start):
 
 
 def _blank_heredoc_bodies(text):
-    """Replace each heredoc body line of `text` with spaces.
+    """Replace each heredoc body line of `text`, and the line that ends the
+    body, with spaces.
 
-    Unlike `strip_heredoc_bodies`, this keeps every index of `text`.
+    The bodies are those that `split_heredoc_bodies(text, _zsh_body_end)`
+    removes, so a body that never ends stays code (#872). So when the split
+    of `_analyze` has already removed a body, its operator finds no end
+    line here, and the text after the operator stays code. Unlike the
+    split, this keeps every index of `text`.
     """
     lines = text.split("\n")
-    quote = None
-    index = 0
-    while index < len(lines):
-        delimiters, quote = _heredoc_delimiters(lines[index], quote)
-        index += 1
-        for delimiter in delimiters:
-            while index < len(lines):
-                body_line = lines[index]
-                lines[index] = " " * len(body_line)
-                index += 1
-                if body_line.strip() == delimiter:
-                    break
+
+    def body_end(body_lines, start, words, operator):
+        end = _zsh_body_end(body_lines, start, words, operator)
+        if end is not None:
+            for index in range(start, end + 1):
+                lines[index] = " " * len(lines[index])
+        return end
+
+    split_heredoc_bodies(text, body_end)
     return "\n".join(lines)
 
 
@@ -1205,18 +1207,10 @@ def _zsh_body_end(lines, start, words, operator):
     The line must be the end word exactly, after the leading tabs for
     `<<-`. When the end word has no quote or backslash, a line that ends in
     an odd number of backslashes joins the next line, and the joined line
-    must be the end word.
+    must be the end word. For `<<-`, zsh removes the leading tabs of the
+    first line of a joined line only (#872).
     """
-    line = ""
-    for end in range(start, len(lines)):
-        line += lines[end]
-        if not operator.quoted and (len(line) - len(line.rstrip("\\"))) % 2:
-            line = line[:-1]
-            continue
-        if (line.lstrip("\t") if operator.tabs else line) == words[0]:
-            return end
-        line = ""
-    return None
+    return _body_end_line(lines, start, words[0], operator, first_line_tabs=True)
 
 
 def _record_heredoc_body(body, findings, depth):
