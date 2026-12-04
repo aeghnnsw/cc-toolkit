@@ -12,10 +12,12 @@ logs of a worktree that `settled` tasks record, and the end of the 60-minute
 window. Cases 42 and 43 check that planning_folder.py lists the planning
 location and the lead folders for the plan. Cases 44-47 check the
 branch.<name> config sections that `git branch -D` leaves when it cannot
-write the config. The checks named R1-1 to R1-14 are the regression cases of
-the standalone cleanup design in issue #819, with the --ended option. Of
-these, R1-7 is case 17, R1-8 is cases 19, 29, 30, and 43, R1-9 is cases
-32-35, and R1-13 is tests/test_host_copies.py of the repository root.
+write the config. Cases 49-56 check the dated planning folders that hold a
+matt-automode run state (#792). The checks named R1-1 to R1-14 are the
+regression cases of the standalone cleanup design in issue #819, with the
+--ended option. Of these, R1-7 is case 17, R1-8 is cases 19, 29, 30, and
+43, R1-9 is cases 32-35, and R1-13 is tests/test_host_copies.py of the
+repository root.
 
 Each check builds a temporary repository with a bare origin, runs the script
 with a fake gh (fake_gh.py), and reads the lines that it prints. No check runs
@@ -1012,6 +1014,114 @@ class PlanningEntryCases(PlanTestCase):
         for worktree in (self.feat_r, self.feat_p):
             self.assert_kept_with_branches(worktree, "cannot look for a lead state",
                                            str(self.feat_r / ".scratch"))
+
+
+FINISHED = "2026-12-03T20:04:32Z"
+
+
+def run_state(folder: Path, finished: object) -> Path:
+    """Write the matt-automode run state of schema 1 with the finish time in the folder, and return the folder."""
+    (folder / "automode.json").write_text(json.dumps({
+        "schema": 1, "slug": folder.name[len("YYYYMMDD-"):], "created": "2026-12-03T18:00:00Z",
+        "owner": None, "finished": finished, "phases": {}, "tickets": []}))
+    return folder
+
+
+@NEEDS_LSOF_AND_GIT
+class RunStateFolderCases(PlanTestCase):
+    """Cases 49-56: the matt-automode run state in a dated planning folder (#792).
+
+    The session runs in the main checkout. Its dated folders hold a finished
+    run, an open run, no run state, a run state that cannot be read, a
+    finished value in another form, and a lead state with a finished run
+    state. Its dated entries also include a file and a link to a folder with a
+    finished run. The merged worktree dispatch holds a completed issue folder
+    and a dated folder with a finished run, as in #792. The merged worktree
+    open-run holds a dated folder with an open run.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        cls.dispatch, cls.open_tree = repo.worktree("dispatch"), repo.worktree("open-run")
+        repo.squash_merge("dispatch", 768)
+        repo.squash_merge("open-run", 769)
+        cls.finished = run_state(repo.folder(repo.path, "20261201-finished-run"), FINISHED)
+        cls.open_run = run_state(repo.folder(repo.path, "20261201-open-run"), None)
+        cls.notes = repo.folder(repo.path, "20261201-notes")
+        # A finished run state outside every planning location, for the links.
+        elsewhere = run_state(repo.folder(repo.tmp, "20261201-elsewhere"), FINISHED)
+        cls.unreadable = {"not JSON": repo.folder(repo.path, "20261201-broken-run"),
+                          "a link": repo.folder(repo.path, "20261201-linked-state"),
+                          "a folder": repo.folder(repo.path, "20261201-state-folder")}
+        (cls.unreadable["not JSON"] / "automode.json").write_text('{"schema": 1, "finished": ')
+        (cls.unreadable["a link"] / "automode.json").symlink_to(elsewhere / "automode.json")
+        (cls.unreadable["a folder"] / "automode.json").mkdir()
+        # Values that strptime takes, but matt_automode.py never writes, keep the folder too.
+        cls.not_a_time = {
+            value: run_state(repo.folder(repo.path, f"20261201-not-a-time-{index}"), value)
+            for index, value in enumerate(("yesterday", "2026-12-03", 1764792272, True, "",
+                                           "2026-12-03t20:04:32z", "2026-1-3T2:4:3Z",
+                                           "\uff12\uff10\uff12\uff16-12-03T20:04:32Z"))}
+        cls.dated_file = repo.path / ".scratch" / "20261201-notes.md"
+        cls.dated_file.write_text("notes\n")
+        cls.dated_link = repo.path / ".scratch" / "20261201-linked-run"
+        cls.dated_link.symlink_to(elsewhere)
+        # A run with a slug that starts with lead- reuses the dated folder of a lead with that slug.
+        cls.lead = run_state(repo.folder(repo.path, "20261201-lead-batch"), FINISHED)
+        lead_state(cls.lead)
+        cls.issue_folder = repo.folder(cls.dispatch, "694-codex-usage-dispatch")
+        repo.issue(694, "CLOSED", "COMPLETED")
+        cls.dispatch_run = run_state(repo.folder(cls.dispatch, "20261203-codex-usage-dispatch"),
+                                     FINISHED)
+        cls.open_tree_run = run_state(repo.folder(cls.open_tree, "20261203-open-run"), None)
+        cls.plan = repo.plan()
+
+    def test_case_49_removes_a_dated_folder_whose_run_finished(self):
+        self.assertEqual(self.line("folder", self.finished),
+                         ("REMOVE", f"its matt-automode run finished at {FINISHED}"))
+
+    def test_case_50_a_dated_folder_whose_run_finished_keeps_no_worktree(self):
+        # #792: the issue folder exists, so the dated folder kept its name.
+        self.assert_removed("folder", self.issue_folder, "issue #694 is closed as completed")
+        self.assert_removed("folder", self.dispatch_run, f"run finished at {FINISHED}")
+        self.assert_removed_with_branches(self.dispatch, "merged PR #768")
+
+    def test_case_51_keeps_a_dated_folder_whose_run_is_not_finished(self):
+        self.assertEqual(self.line("folder", self.open_run), (
+            "KEEP", "no issue key: 20261201 is a date, and its matt-automode run is not finished"))
+        self.assert_kept("folder", self.open_tree_run, "run is not finished")
+        self.assert_kept_with_branches(self.open_tree, "holds the kept planning folder",
+                                       str(self.open_tree_run), "run is not finished")
+
+    def test_case_52_keeps_a_dated_folder_with_no_run_state(self):
+        self.assertEqual(self.line("folder", self.notes), (
+            "KEEP", "no issue key: 20261201 is a date, and it holds no matt-automode run state"))
+
+    def test_case_53_keeps_a_dated_folder_whose_run_state_cannot_be_read(self):
+        for kind, folder in self.unreadable.items():
+            with self.subTest(automode_json=kind):
+                self.assert_kept("folder", folder, "no issue key: 20261201 is a date",
+                                 "its matt-automode run state cannot be read",
+                                 str(folder / "automode.json"))
+
+    def test_case_54_keeps_a_dated_folder_whose_finished_value_is_in_another_form(self):
+        for value, folder in self.not_a_time.items():
+            with self.subTest(finished=value):
+                self.assert_kept("folder", folder, "no issue key: 20261201 is a date",
+                                 "the finished value of its matt-automode run state is not a time "
+                                 f"in the form %Y-%m-%dT%H:%M:%SZ: {json.dumps(value)}")
+
+    def test_case_55_keeps_a_dated_folder_that_holds_a_lead_state_also_when_its_run_finished(self):
+        self.assertEqual(self.line("folder", self.lead), (
+            "KEEP", "no issue key: 20261201 is a date, and it holds a lead state"))
+
+    def test_case_56_keeps_a_dated_entry_that_is_a_file_or_a_link(self):
+        # A deletion through the link could delete the folder that it names.
+        for entry in (self.dated_file, self.dated_link):
+            with self.subTest(entry=entry.name):
+                self.assertEqual(self.line("folder", entry), (
+                    "KEEP", "no issue key: 20261201 is a date, and it is not a folder"))
 
 
 @NEEDS_LSOF_AND_GIT
