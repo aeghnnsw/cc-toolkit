@@ -823,7 +823,7 @@ RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task
 # project without one (#850). A tier lists delegate_task targets in the user's order; dispatch, flag, and task flag
 # put its Codex targets in order of weekly headroom (#694, #784).
 TIERS_FOLDER = os.path.join(".config", "cc-toolkit", "t3-project-lead")
-TIERS_NAME = "tiers.json"
+TIERS_FILE = "tiers.json"
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
 # What dispatch does without tiers: the behavior before #682.
@@ -3126,14 +3126,14 @@ def tiers_folder() -> str:
 
 def default_tiers_file() -> str:
     """Return the path of the default tiers file, which a project without its own file reads (#682, #850)."""
-    return os.path.join(tiers_folder(), TIERS_NAME)
+    return os.path.join(tiers_folder(), TIERS_FILE)
 
 
 def project_tiers_file(key: str) -> str:
     """Return the path of the tiers file of the project `key` (#850): <name>-<hash>, the last part of the key and
     the first 8 hexadecimal characters of its SHA-256, so that two projects with one folder name get two files."""
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
-    return os.path.join(tiers_folder(), "projects", f"{os.path.basename(key)}-{digest}", TIERS_NAME)
+    return os.path.join(tiers_folder(), "projects", f"{os.path.basename(key)}-{digest}", TIERS_FILE)
 
 
 def project_key() -> str:
@@ -3195,14 +3195,18 @@ def read_tiers_file(path: str) -> list | None:
 def load_tiers() -> tuple[list | None, list[str]]:
     """Return the tiers of the project, and the lines that name their file (#850). A project file replaces the
     default file as a whole. When Git cannot name the project, the default file applies, and the first line names
-    the error. Without tiers, the lines say what dispatch does. Raise Refused when the file that applies cannot be
-    read or is not a tiers file: a project file that is not valid does not fall back to the default file."""
+    the Git error; so does the error of a default file that is not valid. Without tiers, the lines say what
+    dispatch does. Raise Refused when the file that applies cannot be read or is not a tiers file: a project file
+    that is not valid does not fall back to the default file."""
     default = default_tiers_file()
     try:
         key = project_key()
     except OSError as error:
         note = f"Tiers: Git cannot name the project: {error}. The default file applies."
-        tiers = read_tiers_file(default)
+        try:
+            tiers = read_tiers_file(default)
+        except Refused as refused:
+            raise Refused(f"Git cannot name the project: {error}; the default file applies: {refused}") from None
         if tiers is None:
             return None, [note, f"No tiers file at {default}, the default file: {NO_TIERS}."]
         return tiers, [note, f"Tiers file: {default}, the default file."]

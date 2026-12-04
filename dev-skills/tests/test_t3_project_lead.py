@@ -1398,6 +1398,15 @@ class TiersTests(unittest.TestCase):
                       "change the default file", result.stderr)
         self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), {"tiers": self.TIERS_DEFAULT})
         self.assertFalse((self.config / "projects").exists())
+        # A default file that is not valid: the one line names both errors.
+        self.file.write_text('{"tiers": []}', encoding="utf-8")
+        line = (f"Tiers: Git cannot name the project: fatal: cannot list the worktrees; the default file applies: the "
+                f"tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of tiers. Until the "
+                "user fixes it, work as without a tiers file: dispatch starts each worker on your own provider "
+                "instance and model, or on the instance that the user names for its task.")
+        for name in ("dispatch", "flag"):
+            with self.subTest(step=name, default="not valid"):
+                self.assertEqual(self.ok(name, cwd=repo).split("\n\n")[-1], line + "\n")
 
 
 if __name__ == "__main__":

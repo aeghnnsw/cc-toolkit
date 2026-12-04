@@ -293,8 +293,9 @@ the default tiers and names the default file; that `tiers set` changes only
 the file of its project and `tiers set --default` only the default file;
 that a project file that is not valid prints one error line, and the step
 still prints, without the default tiers; and that a Git that cannot list
-the worktrees gives one line and the default tiers, and makes `tiers set`
-refuse. `test_t3_project_lead_state.py` checks that the `task flag` route
+the worktrees gives one line and the default tiers, also one line with a
+default file that is not valid, and makes `tiers set` refuse.
+`test_t3_project_lead_state.py` checks that the `task flag` route
 takes the targets of the project tiers. These tests failed against the
 72ed978 script.
 
