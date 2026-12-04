@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import guard_harness
-from test_safety_guard import HOME_RM, ISSUE_479_CASES
+from test_safety_guard import HOME_RM, ISSUE_479_CASES, ISSUE_844_ALLOWED
 
 
 SHELLS = [shell for shell in guard_harness.SHELLS if Path(shell).exists()]
@@ -73,6 +73,12 @@ class GuardHarnessTests(unittest.TestCase):
                     self.skipTest("needs bash 3, the /bin/bash of macOS")
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertTrue(any(ran), ran)
+
+    def test_no_shell_runs_a_blocked_command_in_an_issue_844_allowed_case(self):
+        for command in ISSUE_844_ALLOWED:
+            with self.subTest(command=command):
+                ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
+                self.assertFalse(any(ran), ran)
 
 
 if __name__ == "__main__":

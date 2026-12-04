@@ -166,6 +166,35 @@ HERE_STRING_RE = re.compile(
 )
 # Programs that read a heredoc body or a substitution as shell code (#479).
 CODE_READERS = SHELL_PROGRAMS | {"eval", "source", "."}
+# A data pipeline keeps its heredoc body or here string as data, also when
+# another command of the text reads code (#844). Each of its commands is one
+# of these programs or a Python form (see `_python_reads_body`). Each reads
+# its input or its files and prints; none writes a file or runs its input.
+DATA_PIPELINE_PROGRAMS = {"cat", "grep", "head", "tail", "wc"}
+# Words of a compound command or a function definition. Such a command can
+# give a body to a command outside the pipeline of its operator, as
+# `for ...; do cat <<'EOF' ... done | bash` does (#844).
+COMPOUND_WORDS = {
+    "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for",
+    "function", "if", "select", "then", "until", "while",
+}
+# Commands that can define a function or an alias, change the program that
+# a name runs, or redirect the later commands, as `exec > f.sh` does (#844).
+SHELL_STATE_PROGRAMS = {
+    ".", "alias", "autoload", "enable", "eval", "exec", "functions", "hash",
+    "source", "zmodload",
+}
+# The redirection operators that a plain list of simple commands can hold.
+REDIRECTION_OPERATORS = {
+    "<", ">", ">>", "<<", "<<<", "<>", ">|", ">&", "<&", "&>", "&>>",
+}
+# Separators of a plain list, without newlines: those in a pipeline, and
+# those between pipelines.
+PIPE_OPERATORS = {"|", "|&"}
+LIST_OPERATORS = {"", ";", "&", "&&", "||"}
+# The guard puts one mark word, this character around the item's number, in
+# place of the word of each heredoc operator and here string (#844).
+ITEM_MARK = ""
 # Text that the tokenizer rejects can still print every variable.
 VARIABLE_LISTING_MENTION_RE = re.compile(
     r"(?<![\w./$-])(?:env|printenv)(?![\w./=-])"
@@ -515,8 +544,9 @@ def _strip_shell_comments(command):
 def _heredoc_operators(line, state):
     """Return the heredoc operators that one command line opens.
 
-    Each operator is (delimiters, nested): the words that can end its body,
-    and whether it is inside a command substitution. Operators come in the
+    Each operator is (delimiters, nested, span): the words that can end its
+    body, whether it is inside a command substitution, and the start and end
+    of the operator and its word in `line` (#844). Operators come in the
     order the shell reads their bodies. Recognizes `<<WORD`, `<<-WORD`, and
     quoted or escaped delimiter words outside quotes. Also returns the state
     at the end of the line: the open quotes and substitutions. Pass it with
@@ -612,7 +642,9 @@ def _heredoc_operators(line, state):
                 index += 2
                 continue
             nested = any(item in ("$(", "`") for item in stack)
-            operators.append((_heredoc_delimiter_words(match), nested))
+            operators.append(
+                (_heredoc_delimiter_words(match), nested, match.span())
+            )
             index = match.end()
             continue
         index += 1
@@ -623,8 +655,9 @@ def _heredoc_delimiter_candidates(line, quote):
     """Return the delimiter words of each heredoc that one command line
     opens, in the order the shell reads their bodies.
 
-    Each item is (words, operator): the words that can end one body (see
-    `_heredoc_delimiter_words`), and a HeredocOperator. Recognizes the
+    Each item is (words, operator, span): the words that can end one body
+    (see `_heredoc_delimiter_words`), a HeredocOperator, and the start and
+    end of the operator and its word in `line` (#844). Recognizes the
     operators outside quotes.
     Also returns the quote state at the end of the line, so a quoted string
     that spans lines cannot be read as a heredoc operator.
@@ -684,7 +717,9 @@ def _heredoc_delimiter_candidates(line, quote):
                 quoted=any(mark in word for mark in "'\"\\"),
                 tabs=match.group().startswith("<<-"),
             )
-            delimiters.append((_heredoc_delimiter_words(match), operator))
+            delimiters.append(
+                (_heredoc_delimiter_words(match), operator, match.span())
+            )
             index = match.end()
             continue
         index += 1
@@ -696,7 +731,7 @@ def _heredoc_delimiters(line, quote):
     the quote state for the next line. See `_heredoc_delimiter_candidates`.
     """
     candidates, quote = _heredoc_delimiter_candidates(line, quote)
-    return [words[0] for words, _ in candidates], quote
+    return [words[0] for words, _, _ in candidates], quote
 
 
 def _can_start_comment(line, index):
@@ -738,23 +773,12 @@ def _unquoted_heredoc_word(word):
     )
 
 
-def _heredoc_parts(command):
-    """Split `command` into its command lines and its heredoc bodies.
-
-    Return (code, bodies). `code` is `command` without the body lines. Each
-    body is (text, nested), where `nested` tells whether its operator is
-    inside a command substitution. Ending a body early keeps more text under
-    inspection, so the delimiter comparison ignores surrounding whitespace.
-    See `_read_heredoc_lines` for the rules that fail closed.
-    """
-    return _read_heredoc_lines(command, _heredoc_operators)
-
-
 def _read_heredoc_lines(command, scan, body_end=None):
     """Split `command` into its command lines and heredoc bodies.
 
     `scan(line, state)` returns the operators of one line, each as (words
-    that can end its body, a flag), and the state for the next line. Return
+    that can end its body, a flag, its span in the line), and the state for
+    the next line. It runs once for each line of `code`, in order. Return
     (code, bodies), with each body as (text, flag). A body ends at the first
     line that is one of the words apart from surrounding whitespace. With
     `body_end(lines, start, words, flag)`, it ends at the index that
@@ -778,7 +802,7 @@ def _read_heredoc_lines(command, scan, body_end=None):
         operators, state = scan(line, state)
         if (len(line) - len(line.rstrip("\\"))) % 2:
             operators = []
-        for words, flag in operators:
+        for words, flag, _ in operators:
             if body_end is not None:
                 end = body_end(lines, index, words, flag)
             else:
@@ -818,6 +842,29 @@ def split_heredoc_bodies(command, body_end=None):
     `_read_heredoc_lines`. A body that never ends stays code.
     """
     return _read_heredoc_lines(command, _heredoc_delimiter_candidates, body_end)
+
+
+def _placed_heredoc_bodies(command, scan):
+    """Split `command` as `_read_heredoc_lines` does with `scan`, and give
+    each body the place of its operator (#844).
+
+    Return (code, bodies), with each body as (text, flag, span): `span` is
+    the start and end of its operator and word in `code`.
+    """
+    offset = 0
+
+    def placed_scan(line, state):
+        nonlocal offset
+        operators, state = scan(line, state)
+        placed = [
+            (words, (flag, (offset + start, offset + end)), (start, end))
+            for words, flag, (start, end) in operators
+        ]
+        offset += len(line) + 1
+        return placed, state
+
+    code, bodies = _read_heredoc_lines(command, placed_scan)
+    return code, [(text, flag, span) for text, (flag, span) in bodies]
 
 
 def _data_form_segments(line):
@@ -2265,18 +2312,28 @@ def _expanded_input_reason(command):
     `$` or a backtick, as in `bash <<< "$X"`; else None (#710).
 
     The shell expands such text before the reader runs it. A here string
-    in single quotes and a quoted heredoc body expand nothing.
+    in single quotes and a quoted heredoc body expand nothing. A data
+    pipeline reads its text as data (#844).
     """
-    code, bodies = split_heredoc_bodies(command)
-    expanded = any(
-        not word.startswith("'") and _holds_expansion(word)
-        for word in HERE_STRING_RE.findall(code)
-    ) or any(
-        not operator.quoted and _holds_expansion(body)
-        for body, operator in bodies
-    )
+    code, bodies = _placed_heredoc_bodies(command, _heredoc_delimiter_candidates)
+    here_matches = list(HERE_STRING_RE.finditer(code))
+    expanded = [
+        index
+        for index, match in enumerate(here_matches)
+        if not match.group(1).startswith("'") and _holds_expansion(match.group(1))
+    ] + [
+        index
+        for index, (body, operator, _) in enumerate(bodies, len(here_matches))
+        if not operator.quoted and _holds_expansion(body)
+    ]
     if expanded and _runs_code_reader(code, 0):
-        return HIDDEN_CODE_REASON
+        data = _data_items(
+            code,
+            [("<<<", match.span()) for match in here_matches]
+            + [("<<", span) for _, _, span in bodies],
+        )
+        if any(index not in data for index in expanded):
+            return HIDDEN_CODE_REASON
     return None
 
 
@@ -2369,6 +2426,132 @@ def _reads_code(code):
     return False
 
 
+def _data_items(code, items):
+    """Return the indexes of `items` that a data pipeline reads (#844).
+
+    `items` lists the here strings and heredoc operators of `code`, each as
+    (operator, span): `<<<` or `<<`, and the place of the operator and its
+    word in `code`; None stands for one in a substitution. The guard puts
+    the operator and a mark word in place of each item, splits the text
+    into words, and finds the pipeline of each mark. The result is empty,
+    so that the caller reads every item as before, when the text is not a
+    plain list of simple commands (see `_flat_pipelines`), or when a mark
+    is not one whole word of its own, as in quotes, a comment, or a
+    substitution.
+    """
+    placed = sorted(
+        (item[1], index, item[0])
+        for index, item in enumerate(items)
+        if item is not None
+    )
+    parts = []
+    position = 0
+    for (start, end), index, operator in placed:
+        if start < position:
+            return set()
+        parts.append(code[position:start])
+        parts.append(f"{operator} {ITEM_MARK}{index}{ITEM_MARK} ")
+        position = end
+    parts.append(code[position:])
+    try:
+        tokens = _shell_tokens(_without_substitutions(_strip_shell_comments(
+            _remove_line_continuations("".join(parts))
+        )))
+    except ValueError:
+        return set()
+    pipelines = _flat_pipelines(tokens)
+    marks = {f"{ITEM_MARK}{index}{ITEM_MARK}": index for _, index, _ in placed}
+    if pipelines is None or sorted(
+        token for token in tokens if ITEM_MARK in token
+    ) != sorted(marks):
+        return set()
+    return {
+        marks[token]
+        for pipeline in pipelines
+        if _is_data_pipeline(pipeline)
+        for segment in pipeline
+        for token in segment
+        if token in marks
+    }
+
+
+def _flat_pipelines(tokens):
+    """Split `tokens` into pipelines, each a list of segments of raw tokens,
+    or return None when the text is not a plain list of simple commands
+    (#844).
+
+    A plain list holds no subshell, group, loop, `if`, `case`, or function
+    definition, no command of `SHELL_STATE_PROGRAMS`, no array element
+    assignment, such as zsh `functions[cat]=bash`, and no `${` or `$[` word
+    that a separator splits, as in `${x:-<<EOF}`. Its separators are those
+    of `PIPE_OPERATORS` and `LIST_OPERATORS`, and newlines, and its other
+    operators are those of `REDIRECTION_OPERATORS`. So no command outside
+    a pipeline can read the body of a heredoc in it.
+    """
+    pipelines = [[[]]]
+    for token in tokens:
+        if token and all(character in SHELL_PUNCTUATION for character in token):
+            separator = token.replace("\n", "")
+            if separator in PIPE_OPERATORS:
+                pipelines[-1].append([])
+                continue
+            if _is_boundary(token) and separator in LIST_OPERATORS:
+                pipelines.append([[]])
+                continue
+            if token not in REDIRECTION_OPERATORS:
+                return None
+        elif (
+            token in COMPOUND_WORDS
+            or ARRAY_ASSIGNMENT_RE.match(token)
+            or "${" in token and token.count("{") != token.count("}")
+            or "$[" in token and token.count("[") != token.count("]")
+        ):
+            return None
+        pipelines[-1][-1].append(token)
+    for pipeline in pipelines:
+        for segment in pipeline:
+            words = _without_redirections(segment)
+            positions, index = _command_analysis(words)
+            names = {_program_name(words[position]) for position in positions}
+            if index < len(words):
+                names.add(_program_name(words[index]))
+            if names & SHELL_STATE_PROGRAMS:
+                return None
+    return pipelines
+
+
+def _is_data_pipeline(pipeline):
+    """Report whether each command of `pipeline` only reads and prints its
+    input (#844).
+
+    Each command is a program of `DATA_PIPELINE_PROGRAMS`, as its first
+    word, or a Python form. No word holds a substitution. Each heredoc
+    operator and here string holds a mark of `_data_items`, and no
+    redirection writes a file other than `/dev/null`; a duplication such
+    as `2>&1` writes none.
+    """
+    for segment in pipeline:
+        for index, token in enumerate(segment):
+            if SUBSTITUTION_WORD in token or PROCESS_SUBSTITUTION_WORD in token:
+                return False
+            if token not in REDIRECTION_OPERATORS:
+                continue
+            target = segment[index + 1] if index + 1 < len(segment) else ""
+            if "<<" in token and ITEM_MARK not in target:
+                return False
+            if ">" in token and not (
+                target == "/dev/null"
+                or token == ">&" and (target.isdigit() or target == "-")
+            ):
+                return False
+        words = _without_redirections(segment)
+        if not words or not (
+            words[0] in DATA_PIPELINE_PROGRAMS or _python_reads_body(words)
+        ):
+            return False
+    return True
+
+
 def _nested_commands(command):
     """Return the text that `command` runs as code beside its own words,
     without repeats.
@@ -2376,10 +2559,11 @@ def _nested_commands(command):
     This is each command substitution and each substitution in a heredoc
     body. When a command reads code, each body and each here string is code
     too, as in `bash <<'EOF'`, `eval "$(cat <<'EOF' ...)"`, or
-    `bash <<< WORD`. Bash 3.2 ends a substitution at the first unbalanced
-    `)` of a body inside it and runs the text after that `)` (#479).
+    `bash <<< WORD`, unless a data pipeline reads it (#844). Bash 3.2 ends a
+    substitution at the first unbalanced `)` of a body inside it and runs
+    the text after that `)` (#479).
     """
-    code, bodies = _heredoc_parts(command)
+    code, bodies = _placed_heredoc_bodies(command, _heredoc_operators)
     found = []
     # The whole command is read as well, so a body that the split misreads
     # stays under inspection.
@@ -2387,16 +2571,20 @@ def _nested_commands(command):
         found.extend(_command_substitutions(
             _strip_shell_comments(_remove_line_continuations(text))
         ))
-    here_strings = [
-        word[1:-1] if word[0] in "'\"" else word
-        for word in HERE_STRING_RE.findall(code)
-    ]
-    reads_code = bool(bodies or here_strings) and _reads_code(code)
-    if reads_code:
-        found.extend(here_strings)
-    for body, nested in bodies:
+    here_matches = list(HERE_STRING_RE.finditer(code))
+    reads_code = bool(bodies or here_matches) and _reads_code(code)
+    data = _data_items(
+        code,
+        [("<<<", match.span()) for match in here_matches]
+        + [None if nested else ("<<", span) for _, nested, span in bodies],
+    ) if reads_code else set()
+    for index, match in enumerate(here_matches):
+        word = match.group(1)
+        if reads_code and index not in data:
+            found.append(word[1:-1] if word[0] in "'\"" else word)
+    for index, (body, nested, _) in enumerate(bodies, len(here_matches)):
         found.extend(_body_substitutions(body))
-        if reads_code:
+        if reads_code and index not in data:
             found.append(body)
         end = _find_substitution_end(body, 0) if nested else None
         if end is not None:
