@@ -31,10 +31,12 @@ not name. A user request can limit this scope.
   documented location is not `.scratch`. The plan inspects the planning
   folders, `.scratch/<issue>-<slug>/` by default, in the main checkout, in
   the current worktree, and in each worktree that it would otherwise remove,
-  and keeps a worktree that holds a kept folder. With `--main-only`, it does
-  not inspect the current worktree. Outside the main checkout, it then removes
-  only the folders of a worktree that it removes, because the worktree
-  removal deletes them.
+  and keeps a worktree that holds a kept folder. It removes a dated folder,
+  `.scratch/<YYYYMMDD>-<slug>/`, only when its matt-automode run state,
+  `automode.json`, records a finish time, and keeps each other folder with
+  no issue key. With `--main-only`, it does not inspect the current worktree.
+  Outside the main checkout, it then removes only the folders of a worktree
+  that it removes, because the worktree removal deletes them.
 - Add `--remote <name>` when the upstream remote is not `origin`.
 - Add `--ended <path>` for each worktree in which each session has ended,
   only when the user or the calling workflow states it. Session logs and
