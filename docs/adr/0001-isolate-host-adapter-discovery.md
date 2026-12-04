@@ -7,6 +7,10 @@
 > **Superseded in part (2026-11-22, issue #535).** A failed log write after
 > the safety script allows a tool call no longer blocks the call. Read
 > [Log write errors](#log-write-errors).
+>
+> **Superseded in part (2026-12-01, issue #710).** An error of the git
+> policy script blocks the tool call in Claude Code too, not only in Codex
+> and Antigravity. Read [Git policy script errors](#git-policy-script-errors).
 
 Core Hooks ships host-specific manifests and hook configurations alongside
 shared scripts so each host can load its own installed copy independently.
@@ -93,7 +97,8 @@ as an import error or a missing `uv`, gets no message from the script. The
 Codex and Antigravity wrappers block it. The Claude Code configuration has
 no wrapper, so Claude Code lets the tool call run unless the status is 2.
 The git policy script is unchanged: an error exits 1, so Codex and
-Antigravity block, and Claude Code lets the tool call run.
+Antigravity block, and Claude Code lets the tool call run. (Superseded in
+part; read [Git policy script errors](#git-policy-script-errors).)
 
 ## Log write errors
 
@@ -112,3 +117,25 @@ it. Every other error that the script catches still blocks, as
 [Safety script errors](#safety-script-errors) records. The PostToolUse
 logging script `post_tool_use.py` also ignores a failed log write, but it
 writes no warning.
+
+## Git policy script errors
+
+An error of the git policy script blocks the tool call in Claude Code,
+Codex, and Antigravity. After an error, the script cannot check the call,
+so it cannot decide, and a check that cannot decide blocks, as the safety
+script does. Before this rule, an error exited 1, so Claude Code ran the
+call with no git policy check, such as the check of the head SHA pin of
+`gh pr merge`. See [#710](https://github.com/aeghnnsw/cc-toolkit/issues/710)
+and [PR #715](https://github.com/aeghnnsw/cc-toolkit/pull/715).
+
+When a check stops with an error, such as on input that is not JSON, the
+script writes the error and the host's way to turn off Core Hooks to
+stderr. It exits 2 in Claude Code, which blocks on 2. In Codex and
+Antigravity mode, it exits 1, and the wrapper blocks with the failure line.
+When a helper module does not import, the script writes only the error and
+exits 2, which blocks on each host.
+
+A failure before the script starts, such as a missing `uv`, gets no message
+from the script. The Codex and Antigravity wrappers block it. The Claude
+Code configuration has no wrapper, so Claude Code lets the tool call run
+unless the status is 2.
