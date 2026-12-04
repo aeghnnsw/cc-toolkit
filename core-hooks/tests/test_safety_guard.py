@@ -1539,8 +1539,8 @@ class SafetyGuardTests(unittest.TestCase):
             "rm -rf /private/tmp",
             r"find /tmp -type f -exec rm -f {} \;",
         )
-        with mock.patch.dict(os.environ, {"TMPDIR": temp_dir}), mock.patch.object(
-            module.tempfile, "gettempdir", return_value=temp_dir
+        with mock.patch.dict(os.environ, {"TMPDIR": temp_dir}), mock.patch(
+            "tempfile.gettempdir", return_value=temp_dir
         ):
             for command in commands:
                 with self.subTest(command=command):

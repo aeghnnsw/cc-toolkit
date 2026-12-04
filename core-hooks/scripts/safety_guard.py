@@ -15,8 +15,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
-import traceback
 from collections import namedtuple
 from pathlib import Path
 
@@ -2505,6 +2503,7 @@ def _is_trusted_temp_root(root):
 
 
 def _temp_roots():
+    import tempfile  # Here, because most hook calls do not need it.
     roots = []
     for value in (os.environ.get("TMPDIR"), tempfile.gettempdir()):
         if not value:
@@ -3292,6 +3291,7 @@ def exit_after_error(hook, error, host):
 def block_on_error(error, host, input_data):
     """Log `error`, then block the tool call; see `exit_after_error`."""
     try:
+        import traceback  # Inside the try: an import error must still block.
         _log_error(
             f"{type(error).__name__}: {error}\n{traceback.format_exc()}\n",
             host,
