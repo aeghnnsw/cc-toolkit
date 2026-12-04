@@ -84,7 +84,8 @@
 > (The removal is superseded by
 > [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md) on
 > 2026-12-04, issue #819: the cleanup plan keeps these worktrees while their
-> tasks are not `settled`.)
+> tasks are not `settled`. The idle-worker rule is superseded by ADR 0018 on
+> 2026-12-04, issue #820: a started close-out does not end an idle worker.)
 >
 > **Superseded in part (2026-11-26, issues #612 and #621).** Only `init`,
 > `takeover`, and a `start` of the thread that owns the lead state record a
@@ -881,7 +882,9 @@ each action with its help (#613).
 >
 > **Superseded in part (2026-12-04, issue #820).** A started close-out does
 > not end an idle worker, and `task start` and `task worker` reuse its
-> worker: the close-out removes only the worktrees of `settled` tasks. Read
+> worker: the close-out removes only the worktrees of `settled` tasks. The
+> close-out rule acts on the plan's REMOVE lines other than those that the
+> cleanup line keeps for an unsettled T3 thread. Read
 > [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md).
 
 The `closeout` step told the lead to copy the brief line "Ask also before you
@@ -900,13 +903,17 @@ This changes the #575 rule of
 [The worktrees of lead tasks](#the-worktrees-of-lead-tasks). The cleanup plan
 keeps no worktree for a task that is `verified` or `closed-out` once the
 close-out task of its batch has started (`worktree_released` of
-`t3_project_lead.py`). Each other task that is not `settled` still keeps its
+`t3_project_lead.py`; superseded by #819, and the function is removed by
+#820). Each other task that is not `settled` still keeps its
 worktrees, also a verified task of a batch whose close-out has not started.
 The other keep rules do not change: a Git lock, a running process,
 uncommitted changes, an unsettled T3 thread, a branch that is not merged, and
 a lead state that cannot be read. The worker of a task whose worktree the
 close-out removes takes no new task: it is no idle worker after a failed
-thread start, and `task start` and `task worker` refuse it.
+thread start, and `task start` and `task worker` refuse it. (Superseded by
+#820: a started close-out does not end an idle worker, and only a settled
+worker is never reused; read
+[ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md).)
 
 `task add --kind closeout` refuses a batch with a task that is not verified
 or cancelled, with the message of `task start` (#644). A lead started the

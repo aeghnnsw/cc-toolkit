@@ -242,7 +242,8 @@ NOT_FOUND_LINE = ('"When you report that something does not exist, name each pla
 # close-outs (#693).
 CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
                 "tool. Then end your turn to wait for the reply. In repo-cleanup, act on the plan's REMOVE lines "
-                "without asking. Remove nothing that the plan keeps, and report each KEEP line. Ask also before "
+                "without asking, other than those that the cleanup line keeps. Remove nothing that the plan keeps, "
+                "and report each KEEP line. Ask also before "
                 "you change user or host settings, "
                 f"and name the exact commands. {RELAY_RULE} File each proposal issue, and add evidence to an "
                 "existing issue as a comment, only after the user's yes. Give each decision that waits on the "

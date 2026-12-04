@@ -638,12 +638,14 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 # The auto-mode classifier refused a comment with evidence on an existing issue, which the rule did not name. So
 # the rule names it next to the proposal issues, and its approvals sentence asks for both in one message (#733).
 # The close-out acts only on the plan's REMOVE lines (#819): the plan keeps the worktrees of the batch's verified
-# tasks, and the old rule let the worker remove them by hand.
+# tasks, and the old rule let the worker remove them by hand. It skips the REMOVE lines that the cleanup line keeps
+# for an unsettled T3 thread (#820).
 CLOSEOUT_RULE = """Close-out rule:
 "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. In repo-cleanup,
-act on the plan's REMOVE lines without asking. Remove nothing that the plan
-keeps, and report each KEEP line. Ask also before you change user or host
+act on the plan's REMOVE lines without asking, other than those that the
+cleanup line keeps. Remove nothing that the plan keeps, and report each KEEP
+line. Ask also before you change user or host
 settings, and name the exact commands. The user's answer in an approval
 relay counts when python3 {relay} accepts it; its --help says how. File each
 proposal issue, and add evidence to an existing issue as a comment, only after
@@ -659,7 +661,7 @@ approval.\""""
 # nothing: a later run removes it. repo-cleanup --ended drops the session-log protection of each listed worktree.
 CLEANUP_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with includeSubagents true and '
                  "settled false, and read the worktreePath of each listed thread with t3_thread_read and limit 1. "
-                 "Remove no worktree that such a thread uses, and nothing in it: report it as kept.")
+                 "Remove no linked worktree that such a thread uses, and nothing in it: report it as kept.")
 CLEANUP_ENDED = " Run repo-cleanup with --ended <path> for each path of this list that no such thread uses: {}\""
 CLEANUP_PLAIN = ' Run repo-cleanup."'
 # What closeout prints in place of the cleanup line while a task of a batch has a settle due: a list from before
@@ -1259,6 +1261,11 @@ def settle_refusal(state: dict, task: dict) -> str | None:
     return None
 
 
+def settles_due(state: dict, batch: int) -> list[str]:
+    """Return the names of the tasks of the batch that have a settle due (#820)."""
+    return [task["name"] for task in batch_tasks(state, batch) if settle_due(state, task)]
+
+
 def settle_due(state: dict, task: dict) -> bool:
     """Return whether a due line asks the lead to settle the task (#820): nothing refuses its settle, the lead did
     not give it to the user (#633), and no open failed start keeps its worker as an idle worker (#602)."""
@@ -1422,8 +1429,8 @@ def change_task_add(state, args, time):
     if args.kind == "closeout" and not batch_done(state, batch):
         # A lead starts the worker before task start, so a refusal there came after the worker ran (#644).
         raise Refused(OPEN_BATCH.format(batch))
-    due = [task["name"] for task in batch_tasks(state, batch) if settle_due(state, task)]
-    if args.kind == "closeout" and due:
+    due = settles_due(state, batch) if args.kind == "closeout" else []
+    if due:
         # The cleanup line names the worktrees of settled tasks only, so the settles come first (#820).
         raise Refused(f"batch {batch} has a settle due for {', '.join(due)}: unpin and settle each worker that a "
                       "due line lists, run task settled <name>..., then add the close-out")
@@ -2588,9 +2595,9 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
         if needs_closeout(state, batch):
             prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
             # The settles come before the close-out (#820).
-            first = ("Settle its workers that the due lines below name, then run"
-                     if any(settle_due(state, task) for task in batch_tasks(state, batch)) else "Run")
-            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {first} "
+            next_step = ("Settle its workers that the due lines below name, then run" if settles_due(state, batch)
+                         else "Run")
+            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
                          "t3_project_lead.py closeout.")
     lines += ready_lines(state)
     # One line for each package with more than one open PR (#660): each merge makes the others conflict.
@@ -2851,18 +2858,18 @@ def ended_worktrees(state: dict, top: str) -> list[str]:
     records it is settled (#820). The paths of earlier batches count too. A recorded path matches a worktree by
     its real path, as cleanup_plan.py --ended matches it. Raise OSError when Git cannot list the worktrees."""
     listed = {os.path.realpath(path): path for path in worktree_tops(top)}
-    settled: dict[str, bool] = {}
+    all_settled: dict[str, bool] = {}
     for task in state["tasks"]:
         for path in task.get("worktrees") or []:
             real = os.path.realpath(path)
-            settled[real] = settled.get(real, True) and task["state"] == SETTLED
-    return [listed[real] for real, ended in settled.items() if ended and real in listed]
+            all_settled[real] = all_settled.get(real, True) and task["state"] == SETTLED
+    return [listed[real] for real, ended in all_settled.items() if ended and real in listed]
 
 
 def cleanup_lines(state: dict, folder: str, batches: list[int]) -> list[str]:
     """Return the cleanup line of the close-out brief for the batches that need a close-out (#820), or the line
     that names the settles that come first."""
-    due = [task["name"] for batch in batches for task in batch_tasks(state, batch) if settle_due(state, task)]
+    due = [name for batch in batches for name in settles_due(state, batch)]
     if due:
         return [SETTLE_FIRST.format(", ".join(due))]
     try:
