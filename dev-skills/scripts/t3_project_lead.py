@@ -804,6 +804,7 @@ WHOLE_LINK = r"(?:^|[\s(]){}(?=[\s)]|$)"
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
                  "suites; CI runs them.")
+# What task verified tells the lead to send a worker whose matt-automode run can finish.
 FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
               'matt_automode.py finish." Then run task verified again.')
 # What task start and task add --kind closeout say about a batch that is not done (#644).
@@ -2024,7 +2025,7 @@ def change_task_merged(state, args, time):
     return message + due_rules(state, "task-merged"), event
 
 
-def run_notes(task: dict) -> list[str]:
+def check_runs(task: dict) -> list[str]:
     """Read the matt-automode run states in the worktrees that `task` records, and return a note for each open
     run of its worker's thread that finish cannot end. Refuse an open run of that thread with the records of
     phases 1 to 3, and a run state that cannot be read. A missing worktree holds no run state."""
@@ -2037,10 +2038,18 @@ def run_notes(task: dict) -> list[str]:
     for worktree in task.get("worktrees") or []:
         if not os.path.isdir(worktree):
             continue
+        runs = []
         try:
-            folders = planning_folder.list_folders(worktree)
-            runs = [(os.path.join(folder, matt_automode.STATE_FILE), matt_automode.load(folder)) for folder in folders
-                    if os.path.lexists(os.path.join(folder, matt_automode.STATE_FILE))]
+            for folder in planning_folder.list_folders(worktree):
+                path = os.path.join(folder, matt_automode.STATE_FILE)
+                try:
+                    os.lstat(path)
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    # A folder that cannot be searched can hide a run state, so it fails closed.
+                    raise matt_automode.Refused(f"cannot read the run state {path}: {error}") from None
+                runs.append((path, matt_automode.load(folder)))
         except (planning_folder.Failed, matt_automode.Refused) as error:
             raise Refused(f"{task['name']}: {error}. Ask its worker {worker_text(task)} to fix it, then run task "
                           "verified again.") from None
@@ -2048,12 +2057,12 @@ def run_notes(task: dict) -> list[str]:
             owner = run.get("owner")
             if run.get("finished") or not isinstance(owner, str) or not same_thread(task["worker"], owner):
                 continue
-            missing = [phase for phase in matt_automode.PHASES if phase not in run["phases"]]
-            if not missing:
+            missing = matt_automode.first_missing(run)
+            if missing is None:
                 raise Refused(f"{task['name']}: the matt-automode run {path} of its worker {worker_text(task)} has "
                               f"no finish time. {FINISH_RUN}")
             notes.append(f"The matt-automode run {path} of its worker has no finish time and no record of phase "
-                         f"{matt_automode.PHASE_NUMBER[missing[0]]} {missing[0]}, so finish cannot end it.")
+                         f"{matt_automode.PHASE_NUMBER[missing]} {missing}, so finish cannot end it.")
     return notes
 
 
@@ -2073,7 +2082,7 @@ def change_task_verified(state, args, time):
                       f"and its merge with task merged {name} <n> <commit>, then verify it. For a task that "
                       "makes no PR, such as a read-only check, add --no-pr.")
     recommend_lines = worker_recommendations(task, args.recommend, args.decisions)
-    notes = run_notes(task)
+    notes = check_runs(task)
     event = move(task, VERIFIED, time, decisions=args.decisions)
     if args.no_pr:
         event["no_pr"] = True

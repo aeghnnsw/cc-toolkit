@@ -943,13 +943,13 @@ class LeadStateTests(unittest.TestCase):
         self.ok("init", "demo")
         worker = LONG_WORKER.format(1)
         # matt_automode.py records T3CODE_THREAD_ID as the owner: the thread ID of the worker link.
-        path = self.task_with_run("a", "5", run_state(worker.rsplit("/", 1)[1]), worker=worker)
+        owner = worker.rsplit("/", 1)[1]
+        path = self.task_with_run("a", "5", run_state(owner), worker=worker)
         reason = self.refused("task", "verified", "a", "--decisions", "0",
                               reason=f"a: the matt-automode run {path} of its worker [a thread]({worker}) has no "
                                      "finish time.")
         self.assertIn(FINISH_RUN, reason)
-        path.write_text(json.dumps(run_state(worker.rsplit("/", 1)[1], finished="2026-12-04T11:00:00Z")),
-                        encoding="utf-8")
+        path.write_text(json.dumps(run_state(owner, finished="2026-12-04T11:00:00Z")), encoding="utf-8")
         self.assertNotIn("matt-automode", self.ok("task", "verified", "a", "--decisions", "0"))
         self.assertEqual(self.task("a")["state"], "verified")
 
@@ -983,11 +983,20 @@ class LeadStateTests(unittest.TestCase):
 
     def test_task_verified_refuses_a_run_state_that_cannot_be_read(self) -> None:
         self.ok("init", "demo")
-        for name, run in (("text", "{"), ("schema", json.dumps({**run_state("thread-schema"), "schema": 2}))):
+        # A folder that cannot be searched can hide an open run of the worker.
+        cases = (("text", "5", "{", None),
+                 ("schema", "6", json.dumps({**run_state("thread-schema"), "schema": 2}), None),
+                 ("folder", "7", json.dumps(run_state("thread-folder")), "folder"),
+                 ("scratch", "8", json.dumps(run_state("thread-scratch")), "scratch"))
+        for name, pr, run, locked in cases:
             with self.subTest(name=name):
-                path = self.task_with_run(name, str(len(name)), run)
+                path = self.task_with_run(name, pr, run)
+                if locked:
+                    folder = path.parent if locked == "folder" else path.parents[1]
+                    folder.chmod(0)
+                    self.addCleanup(folder.chmod, 0o755)
                 reason = self.refused("task", "verified", name, "--decisions", "0", reason=f"{name}: ")
-                self.assertIn(str(path), reason)
+                self.assertIn(str(path.parents[1] if locked == "scratch" else path), reason)
                 self.assertIn(f"Ask its worker [{name} thread]({WORKER.format(name)}) to fix it, then run task "
                               "verified again.", reason)
 
