@@ -14,6 +14,8 @@ from test_safety_guard import (
     ISSUE_844_SHELL_RUNS_BODY,
     ISSUE_867_ALLOWED,
     ISSUE_867_BLOCKED,
+    ISSUE_890_ALLOWED,
+    ISSUE_890_BLOCKED,
 )
 
 
@@ -93,14 +95,14 @@ class GuardHarnessTests(unittest.TestCase):
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertTrue(any(ran), ran)
 
-    def test_a_shell_runs_a_blocked_command_in_each_issue_867_case(self):
-        for command, _ in ISSUE_867_BLOCKED:
+    def test_a_shell_runs_a_blocked_command_in_each_issue_867_and_890_case(self):
+        for command, _ in ISSUE_867_BLOCKED + ISSUE_890_BLOCKED:
             with self.subTest(command=command):
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertTrue(any(ran), ran)
 
-    def test_no_shell_runs_a_blocked_command_in_an_issue_867_allowed_case(self):
-        for command in ISSUE_867_ALLOWED:
+    def test_no_shell_runs_a_blocked_command_in_an_issue_867_or_890_allowed_case(self):
+        for command in ISSUE_867_ALLOWED + ISSUE_890_ALLOWED:
             with self.subTest(command=command):
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertFalse(any(ran), ran)
