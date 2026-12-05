@@ -858,11 +858,13 @@ class StepTests(unittest.TestCase):
     def test_no_text_tells_the_lead_to_settle_its_own_thread(self) -> None:
         # A lead settled its own thread because finish and report told it to (#645). Only the user
         # settles the lead thread, so a settle of it may appear only after "never". The string constants
-        # of the two scripts hold the output of each command and of the hook.
+        # of the two scripts and of the modules of the step script hold the output of each command and of the hook.
         texts = {f"step {name}": words(step(name)) for name in STEPS}
         texts |= {f"copy {host}": words(split_skill(host)[1]) for host in HOSTS}
-        for script in (SCRIPT, SCRIPT.with_name("t3_project_lead_hook.py")):
-            texts[script.name] = words(" ".join(string_constants(script)))
+        modules = sorted((SCRIPT.parent / "dev_skills_lib" / "lead").glob("*.py"))
+        self.assertTrue(modules, "no module in dev_skills_lib/lead")
+        for script in (SCRIPT, SCRIPT.with_name("t3_project_lead_hook.py"), *modules):
+            texts[str(script.relative_to(SCRIPT.parent))] = words(" ".join(string_constants(script)))
         for where, text in texts.items():
             for match in SELF_SETTLE.finditer(text):
                 with self.subTest(where=where, text=match.group()):

@@ -13,7 +13,9 @@ that wait on the user, the lead's decisions, and the user rules. The state is in
 at the top of the lead's working tree, where the sandbox of each host lets a shell command write. The script stamps
 each change with the UTC time, appends it to events.jsonl, and refuses a transition that the life cycle does not
 allow. One T3 thread, the owner, changes the state; `takeover` moves it to the current thread.
-t3_project_lead_hook.py and cleanup_plan.py import this script and call its functions on the lead state.
+t3_project_lead_hook.py imports this script and calls its functions on the lead state. The modules of
+dev_skills_lib/lead hold the code: state.py the lead state, github.py the GitHub reads, and tiers.py the provider
+tiers.
 
 ADR 0008 of the cc-toolkit repository, "Keep the lead state in the step script", records why this script keeps the
 lead state. ADR 0007 gives the hook, ADR 0009 the owner thread, and ADR 0018 the batch cleanup. The docstrings and
@@ -23,23 +25,30 @@ comments of the functions give the other rules.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import datetime
-import hashlib
 import json
 import os
 import re
 import shlex
-import shutil
-import stat
-import subprocess
 import sys
 import urllib.parse
 
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import codex_usage
 import planning_folder
-from dev_skills_lib import gitx, jsonstate, mdparts
+from dev_skills_lib import mdparts
+# The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
+from dev_skills_lib.lead import state as lead_state
+from dev_skills_lib.lead.github import COMMIT, github_lines, show_issue
+# t3_project_lead_hook.py reads find_lead, load, lead_folders, current_thread, owner_session_ids, and
+# unmark_refusal of this script.
+from dev_skills_lib.lead.state import (
+    ACCEPTED, ACTIVE, CANCELLED, CLOSED_OUT, CONTINUE, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED,
+    PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, add_owner_session, append_event, check_owner, cmd_finish, cmd_init,
+    cmd_takeover, cmd_unmark, current_session, current_thread, find_lead, hook_recorded, lead_folders, load, locked,
+    other_lead_lines, owner_session_ids, parse_time, plural, recommendations, record_start, require_lead, save,
+    unmark_refusal, with_period, working_tree_top, worktree_tops)
+from dev_skills_lib.lead.tiers import cmd_tiers, load_tiers, step_tiers_lines, tier_entry
 
 # The step text is in this file of the plugin, one part for each step name and each name of BRIEF_PARTS. Only
 # print_step reads it, so that the hook can import this script when the file is missing.
@@ -105,37 +114,14 @@ SESSION_CHECK = ("Session check: the t3-project-lead hook has no record of this 
                  "command. When this line comes again, the hook cannot record this session: unless an item waits for "
                  "it, add one with wait.")
 DISCOVERY_TASK = "discover"
-STATE_FILE = "state.json"
-EVENTS_FILE = "events.jsonl"
-LOCK_FILE = ".lock"
-# Schema 1 keeps each later field optional, such as "owner", "takeover_due", "owner_sessions", and the
-# "recommend_lines" of an item, so that older code still reads it.
-SCHEMA = 1
-THREAD_VARIABLE = "T3CODE_THREAD_ID"
-# Codex sets it for shell commands; its hook payload's session_id has the same value (#672).
-SESSION_VARIABLE = "CODEX_SESSION_ID"
-OWNER_SESSION_LIMIT = 10
 TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with includeSubagents, and "
                  "pull_request_list. Record each worker with task add and task start, or add a waiting "
                  "item.")
-RECOVERY = ("Recovery of a flagged lead: start a new thread bound to this worktree with t3_thread_launch "
-            "and workspaceStrategy existing_worktree, on another model. In it, run start, then takeover. "
-            "Do not fork the flagged thread: a fork copies the flagged context. Do not delete the flagged "
-            "thread before the takeover.")
-# What the lookup, the init refusal, and a change refusal in another worktree say about a lead state there.
-CONTINUE = ("Continue that lead in its own worktree. A lead can continue in three ways: change the provider "
-            "of the lead thread; fork the lead thread; or start a thread with t3_thread_launch and "
-            "workspaceStrategy existing_worktree with the worktree that the list names. In a fork or a new "
-            "thread, run start, then takeover.")
-NOT_A_REPOSITORY = "not a git repository"
 TEXT_LIMIT = 200
 # T3 shows a failed thread start only after this start limit (#602).
 START_LIMIT = datetime.timedelta(minutes=10)
 LINK_LIMIT = 600
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
-SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-FOLDER = re.compile(r"\d{8}-lead-[a-z0-9][a-z0-9-]*")
-COMMIT = re.compile(r"[0-9a-f]{7,40}")
 # The link of a T3 thread, which delegate_task and t3_thread_read return, and the Markdown link around it
 # (#669): T3 opens [title](t3-thread://v2/<environmentId>/<threadId>).
 T3_LINK = re.compile(r"t3-thread://v2/[^/\s()\[\]]+/([^/\s()\[\]]+)")
@@ -172,32 +158,11 @@ FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that 
               'matt_automode.py finish." Then run task verified again.')
 # What task start and task add --kind closeout say about a batch that is not done (#644).
 OPEN_BATCH = "batch {} still has tasks that are not verified or cancelled"
-# task add shows each issue with gh, which the lead hook blocks for the lead itself (#725).
-ISSUE_FIELDS = "number,title,state,url"
-ISSUE_STATES = ("OPEN", "CLOSED")
-ISSUE_URL = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)")
-# gh runs for the working tree, not for a repository that one of these variables names.
-GH_REPOSITORY_VARIABLES = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
-GH_TIMEOUT = 60
-# start asks gh for the open issues with the needs-triage label (#800), and names each one that no unfinished task
-# and no waiting item names. A turn waits for start, so its call ends sooner than the check of task add.
-TRIAGE_LABEL = "needs-triage"
-TRIAGE_LIMIT = 1000
-START_GH_TIMEOUT = 20
-# start asks gh for the PRs of the branch of each running or pr-open task (#794): a worker's turn end can wake another
-# worker in place of the lead, so the lead missed a merge.
-PR_FIELDS = "number,state,mergedAt,mergeCommit"
-PR_LIMIT = 100
-# An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
-# names an issue only when it is the URL that gh gives.
-ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")
 # The item that task verified adds for a talk task (#854). The user still talks with its worker, so only the user
 # ends the item, and the worker keeps its pin until done.
 TALK_ITEM = "Talk with the worker in its thread; tell me when you are done"
 CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you start "
                 "a worker.")
-ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
-                 "one.")
 # A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
 # cannot start wakes no one either.
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
@@ -207,25 +172,6 @@ NO_WAKE = ("Each running or pr-open task waits on the user, and no task can star
 KINDS = ("work", "check", "closeout")
 # The step that makes a user rule due (#786), with the name of the command that shows it.
 RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task merged"}
-# The provider tiers (#682): one tiers file for each project under the home folder, and a default file for a
-# project without one. A tier lists delegate_task targets in the user's order; dispatch, flag, and task flag put its
-# Codex targets in order of weekly headroom.
-TIERS_FOLDER = os.path.join(".config", "cc-toolkit", "t3-project-lead")
-TIERS_FILE = "tiers.json"
-REQUIRED_KEYS = ("providerInstanceId", "model")
-TARGET_KEYS = REQUIRED_KEYS + ("options",)
-NO_TIERS = ("dispatch starts each worker on your own provider instance and model, or on the instance that the "
-            "user names for its task")
-# A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
-# tier 1. The script cannot read the lead's instance; the lead reads it. A flagged worker restarts as the flag
-# step says, not by this order.
-TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage limit, on the first instance in "
-              "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. In "
-              "dispatch, flag, and task flag, the Codex instances of a tier come in order of weekly headroom, and "
-              "an instance at its usage limit says until when: skip it. Your own thread runs outside tier 1: read its "
-              "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
-              "that one usage limit can then stop you and your workers. When the user names a provider instance "
-              "for a task, its worker starts on that instance, as dispatch says.")
 # The flag route (#756): a flagged worker restarts on the Codex targets of the tiers, then on SONNET on the Claude
 # Code targets, then the task waits on the user. A step that a flag of the task ran on is used. The kind of a target
 # is the driver of its instance in the T3 settings file, read for each route. Without that file or a record,
@@ -244,229 +190,8 @@ ROUTE_END = ("Start the next worker on the first target of step 1. When that tar
 ROUTE_USED_UP = ("Each step of the flag route flagged a worker: name a provider instance and model for this task, "
                  "or cancel it")
 
-PLANNED, PAUSED, RUNNING, PR_OPEN, MERGED = "planned", "paused", "running", "pr-open", "merged"
-VERIFIED, CLOSED_OUT, SETTLED, CANCELLED = "verified", "closed-out", "settled", "cancelled"
-# A task whose result the lead accepted.
-ACCEPTED = (VERIFIED, CLOSED_OUT, SETTLED)
-# A task whose worker may still run.
-ACTIVE = (RUNNING, PR_OPEN)
-# A task that needs no more work: accepted or cancelled.
-DONE = ACCEPTED + (CANCELLED,)
-# The states that the compact view counts, in life-cycle order.
-OTHER_STATES = (PLANNED, PAUSED, MERGED, VERIFIED, CLOSED_OUT, CANCELLED, SETTLED)
-
-
-class Refused(Exception):
-    """The command is not allowed in the current lead state."""
-
-
-class GhFailed(Exception):
-    """gh failed: it is missing, did not end in time, or exited with an error. The message is the reason."""
-
-
-# Time and files.
-
-def utc_now() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def parse_time(value: str) -> datetime.datetime:
-    return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-
-
-def working_tree_top() -> str:
-    """Return the top of the Git working tree that holds the current folder, or the folder."""
-    cwd = os.getcwd()
-    try:
-        result = gitx.run(cwd, "rev-parse", "--show-toplevel")
-    except (OSError, subprocess.SubprocessError):
-        return cwd
-    # git ends the path with a line break; the path itself can end in a space (#838).
-    top = result.stdout.rstrip("\n")
-    return top if result.returncode == 0 and top else cwd
-
-
-def outside_work_trees(folder: str) -> bool:
-    """Return whether Git says that no Git work tree holds `folder`. Another Git failure returns False."""
-    try:
-        result = gitx.run(folder, "rev-parse", "--show-toplevel")
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return result.returncode != 0 and NOT_A_REPOSITORY in result.stderr
-
-
-def lead_folders(top: str) -> list[str]:
-    """Return the lead folders in `top`: .scratch/<YYYYMMDD>-lead-<slug>/ with a state file.
-
-    planning_folder.py lists .scratch (#599). A missing .scratch or state file is no lead folder.
-    Raise planning_folder.Failed when .scratch or a lead folder cannot be read, also when .scratch is
-    a file, because a lead state may then exist; cleanup_plan.py keeps every worktree in that case.
-    """
-    found = []
-    for folder in planning_folder.list_folders(top):
-        if not FOLDER.fullmatch(os.path.basename(folder)):
-            continue
-        try:
-            if stat.S_ISREG(os.stat(os.path.join(folder, STATE_FILE)).st_mode):
-                found.append(folder)
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        except OSError as error:
-            raise planning_folder.Failed(f"cannot read {folder}: {error}") from None
-    return found
-
-
-def find_lead(top: str) -> str | None:
-    """Return the lead folder in `top`, or None. More than one is an error."""
-    try:
-        folders = lead_folders(top)
-    except planning_folder.Failed as error:
-        raise Refused(f"cannot look for a lead state: {error}") from None
-    if len(folders) > 1:
-        raise Refused(f"more than one lead state in {os.path.join(top, '.scratch')}: {', '.join(folders)}")
-    return folders[0] if folders else None
-
-
-def worktree_tops(top: str) -> list[str]:
-    """Return the top of each worktree of the repository that holds `top`; raise OSError on failure."""
-    try:
-        result = gitx.run(top, "worktree", "list", "--porcelain")
-    except subprocess.SubprocessError as error:
-        raise OSError(str(error)) from None
-    if result.returncode:
-        raise OSError((result.stderr.strip().splitlines() or [f"git exited {result.returncode}"])[0])
-    return [line[len("worktree "):] for line in result.stdout.splitlines() if line.startswith("worktree ")]
-
-
-def last_change(folder: str, state: dict) -> str:
-    """Return the time of the last event in the history, else the time that the state was created."""
-    try:
-        with open(os.path.join(folder, EVENTS_FILE), encoding="utf-8") as handle:
-            lines = [line for line in handle.read().splitlines() if line.strip()]
-        return json.loads(lines[-1])["time"]
-    except (OSError, IndexError, KeyError, TypeError, ValueError):
-        return state.get("created") or "unknown"
-
-
-def plural(count: int, noun: str) -> str:
-    return f"{count} {noun}{'' if count == 1 else 's'}"
-
-
-def summary_line(folder: str, tree: str) -> str:
-    """Return one line on the lead state in `folder` of worktree `tree`, for the lookup."""
-    try:
-        state = load(folder)
-        owner = state.get("owner") or "no owner"
-        open_tasks = sum(task["state"] not in (CLOSED_OUT, SETTLED) for task in state["tasks"])
-        return (f"- {folder}: slug {state['slug']}, owner {owner}, last change {last_change(folder, state)}, "
-                f"{plural(open_tasks, 'open task')}, {plural(len(state['items']), 'waiting item')}. "
-                f"Worktree: {tree}")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, Refused) as error:
-        return f"- {folder}: cannot read the lead state ({error!r}). Worktree: {tree}"
-
-
-def other_lead_lines(top: str) -> list[str]:
-    """Return one line for each lead state in the other worktrees of the repository, read-only.
-
-    A folder outside every Git work tree has no other worktree. Raise OSError when Git cannot list the
-    worktrees.
-    """
-    if outside_work_trees(top):
-        return []
-    lines = []
-    here = os.path.realpath(top)
-    for tree in worktree_tops(top):
-        if os.path.realpath(tree) == here:
-            continue
-        try:
-            folders = lead_folders(tree)
-        except planning_folder.Failed as error:
-            lines.append(f"- Cannot look for a lead state: {error}. Worktree: {tree}")
-            continue
-        if len(folders) > 1:
-            lines.append(f"- More than one lead state in {os.path.join(tree, '.scratch')}: "
-                         f"{', '.join(folders)}. Worktree: {tree}")
-        elif folders:
-            lines.append(summary_line(folders[0], tree))
-    return lines
-
-
-def load(folder: str) -> dict:
-    with open(os.path.join(folder, STATE_FILE), encoding="utf-8") as handle:
-        state = json.load(handle)
-    if state.get("schema") != SCHEMA:
-        raise Refused(f"unknown lead state schema in {folder}")
-    return state
-
-
-def save(folder: str, state: dict) -> None:
-    jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
-
-
-def append_event(folder: str, event: dict) -> None:
-    with open(os.path.join(folder, EVENTS_FILE), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(event, sort_keys=True) + "\n")
-
-
-def locked(folder: str):
-    return jsonstate.locked(folder, LOCK_FILE)
-
 
 # Checks of input.
-
-def current_thread() -> str:
-    """Return the T3 thread ID of this session, or an empty string."""
-    return os.environ.get(THREAD_VARIABLE, "").strip()
-
-
-def current_session() -> str:
-    """Return the Codex session ID of this shell command, or an empty string (#672)."""
-    return os.environ.get(SESSION_VARIABLE, "").strip()
-
-
-def owner_session_ids(state: dict) -> list[str] | None:
-    """Return the Codex session IDs that the lead state lists for its owner thread (#672), or None when the hook
-    cannot use the list. Only one form counts: an owner without white space around it, and the field
-    owner_sessions {"thread": <the owner>, "ids": [<ID>, ...]} with at least one ID, each a non-empty string. No
-    field, as from an older script or a lead that ran no step in Codex, the list of another thread, as after a
-    takeover of an older script, and each other form give None."""
-    field, owner = state.get("owner_sessions"), state.get("owner")
-    if (not isinstance(field, dict) or not isinstance(owner, str) or not owner or owner != owner.strip()
-            or field.get("thread") != owner):
-        return None
-    ids = field.get("ids")
-    if not isinstance(ids, list) or not ids or not all(isinstance(value, str) and value for value in ids):
-        return None
-    return ids
-
-
-def set_owner_sessions(state: dict, owner: str, ids: list[str]) -> None:
-    """Set the owner sessions of the lead state to the newest of `ids` (#672). Without an ID, remove the field: an
-    empty list would not tell a lead outside Codex from a Codex shell without CODEX_SESSION_ID."""
-    if ids:
-        state["owner_sessions"] = {"thread": owner, "ids": ids[-OWNER_SESSION_LIMIT:]}
-    else:
-        state.pop("owner_sessions", None)
-
-
-def require_thread(command: str) -> str:
-    thread = current_thread()
-    if not thread:
-        raise Refused(f"{command} needs {THREAD_VARIABLE}, the ID of the T3 Code thread; run it in the "
-                      "lead's T3 Code thread")
-    return thread
-
-
-def check_owner(state: dict) -> None:
-    """Refuse a change unless this thread owns the lead state."""
-    owner, thread = state.get("owner"), current_thread()
-    if owner and thread == owner:
-        return
-    who = f"thread {thread}" if thread else f"a session without {THREAD_VARIABLE}"
-    owned = f"its owner is thread {owner}" if owner else "it has no owner, because an older script made it"
-    raise Refused(f"{who} cannot change this lead state: {owned}. To move the lead to this thread, run "
-                  f"takeover. {RECOVERY}")
-
 
 def text(value: str, what: str) -> str:
     value = " ".join(value.split())
@@ -651,116 +376,6 @@ def settle_due(state: dict, task: dict) -> bool:
 
 # Commands that change the state.
 
-def cmd_init(args) -> str:
-    slug = args.slug
-    if not SLUG.fullmatch(slug):
-        raise Refused("a slug has lowercase letters, digits, and hyphens, at most 40 characters")
-    owner = require_thread("init")
-    top = working_tree_top()
-    existing = find_lead(top)
-    if existing:
-        raise Refused(f"a lead state already exists here: {existing}. Start this lead in its own "
-                      "T3 worktree.")
-    if not args.also:
-        confirm = f"Only after the user confirms a second lead state, run init {slug} --also."
-        try:
-            others = other_lead_lines(top)
-        except OSError as error:
-            raise Refused(f"could not list the worktrees, so another one may hold a lead state: {error}. "
-                          f"{confirm}") from None
-        if others:
-            raise Refused("\n".join(["another worktree holds a lead state:", *others,
-                                     f"{CONTINUE} {confirm}"]))
-    # planning_folder.py makes Git ignore .scratch/ and makes the folder (#599). A sandbox can refuse
-    # the write to Git's info/exclude file, as Codex 0.172.0 workspace-write does in a main checkout:
-    # then a .gitignore of * in the lead folder keeps it out of Git.
-    ignore_line, own_gitignore = None, False
-    if not outside_work_trees(top):
-        try:
-            ignore_line = planning_folder.ensure_ignored(top)
-        except planning_folder.Failed as error:
-            ignore_line = f"Ignore: {error}. A .gitignore of * keeps the lead folder out of Git."
-            own_gitignore = True
-    try:
-        folder, done = planning_folder.make_folder(top, f"lead-{slug}", None)
-    except planning_folder.Failed as error:
-        raise Refused(str(error)) from None
-    if done != "created":
-        raise Refused(f"{folder} already exists")
-    if own_gitignore:
-        with open(os.path.join(folder, ".gitignore"), "w", encoding="utf-8") as handle:
-            handle.write("*\n")
-    time = utc_now()
-    state = {"schema": SCHEMA, "slug": slug, "created": time, "owner": owner, "outcome": None,
-             "criteria": None, "tasks": [], "items": [], "next_item": 1, "decisions": [], "next_decision": 1}
-    session = current_session()
-    set_owner_sessions(state, owner, [session] if session else [])
-    save(folder, state)
-    append_event(folder, {"time": time, "command": "init", "slug": slug, "owner": owner})
-    return "\n".join(([ignore_line] if ignore_line else []) + [f"Lead state created: {folder}"])
-
-
-def cmd_takeover(args) -> str:
-    thread = require_thread("takeover")
-    folder = require_lead()
-    with locked(folder):
-        state = load(folder)
-        old = state.get("owner")
-        if old == thread:
-            return "This thread already owns the lead state; nothing changed."
-        state["owner"] = thread
-        session = current_session()
-        set_owner_sessions(state, thread, [session] if session else [])
-        # The takeover mark: the first start of the new owner prints the takeover due line.
-        state["takeover_due"] = True
-        time = utc_now()
-        save(folder, state)
-        append_event(folder, {"time": time, "command": "takeover", "old_owner": old, "owner": thread})
-    return f"Lead state taken over: owner {thread}, was {old or 'none'}. Run start."
-
-
-def unmark_refusal(top: str, thread: str, session: str | None = None) -> str | None:
-    """Return why a session of T3 thread `thread` in working tree `top` keeps its lead record, or None (#612).
-
-    The t3-project-lead hook and `unmark` remove the record only when they can tell that the thread is not
-    the lead: the thread has an ID, the worktrees of the repository of `top`, or `top` outside Git, hold a lead
-    state, and another thread owns each one. A lead state that this thread owns, one without an owner, and
-    one that cannot be read keep the record. So does a repository without a lead state, as after finish: a
-    finished lead thread is still a lead thread, and only the user settles it.
-
-    A Codex hook has no thread ID, but the Codex `session` of its payload (#672). Without `thread`, each lead
-    state must then list the sessions of its owner, and none may list `session`.
-    """
-    if not thread and not session:
-        return f"no {THREAD_VARIABLE}, so the thread is unknown"
-    try:
-        trees = [top] if outside_work_trees(top) else worktree_tops(top)
-        states = {folder: load(folder) for tree in trees for folder in lead_folders(tree)}
-        leads = {folder: (state.get("owner"), owner_session_ids(state)) for folder, state in states.items()}
-    except (OSError, ValueError, AttributeError, Refused, planning_folder.Failed) as error:
-        return f"cannot read the lead states: {error}"
-    if not leads:
-        return "no worktree of this repository holds a lead state, as after finish"
-    for folder, (owner, sessions) in leads.items():
-        if not isinstance(owner, str) or not owner.strip():
-            return f"the lead state {folder} has no owner"
-        if thread and owner.strip() == thread:
-            return f"this thread owns the lead state {folder}"
-        if not thread and sessions is None:
-            return f"no {THREAD_VARIABLE}, and the lead state {folder} lists no Codex session of its owner"
-        if not thread and session in sessions:
-            return f"the lead state {folder} lists this Codex session as its owner's"
-    return None
-
-
-def cmd_unmark(args) -> str:
-    refusal = unmark_refusal(working_tree_top(), current_thread())
-    if refusal:
-        raise Refused(f"unmark refused, so a lead record of this session stays: {refusal}")
-    return ("This session has no lead record now: the t3-project-lead hook removed it before this command "
-            "ran, if it had one. The lead state did not change.")
-
-
 def change_outcome(state, args, time):
     state["outcome"] = text(args.text, "outcome")
     return "Outcome set.", {"text": state["outcome"]}
@@ -824,50 +439,6 @@ def change_task_add(state, args, time):
     state["tasks"].append(task)
     message = " ".join([f"Task {name} added to batch {batch}.", *shown] + ([CHECK_TITLES] if shown else []))
     return message, event
-
-
-def run_gh(*args: str, timeout: int = GH_TIMEOUT):
-    """Run gh with `args` for the repository of the working tree, and return its JSON output, or None for output
-    that is not JSON. Raise GhFailed with the reason when gh is missing, does not end in `timeout` seconds, or
-    fails."""
-    env = {key: value for key, value in os.environ.items() if key not in GH_REPOSITORY_VARIABLES}
-    try:
-        result = subprocess.run(["gh", *args], capture_output=True, env=env, timeout=timeout, check=False)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise GhFailed(with_period(str(error))) from None
-    if result.returncode:
-        reason = " ".join(result.stderr.decode("utf-8", "replace").split()) or f"exit status {result.returncode}"
-        raise GhFailed(with_period(reason))
-    try:
-        return json.loads(result.stdout.decode("utf-8"))
-    except (ValueError, RecursionError):
-        return None
-
-
-def show_issue(number: int) -> str:
-    """Return the title and state of issue `number` from gh issue view in the working tree (#725).
-
-    The check fails closed: it takes only a JSON object with the number as an integer, a title on one line, the
-    state OPEN or CLOSED, and the URL of issue `number`. So a missing or failed gh, a pull request (gh 2.105.0
-    shows one for its number, with the URL /pull/N), and any other output raise Refused.
-    """
-    try:
-        issue = run_gh("issue", "view", str(number), "--json", ISSUE_FIELDS)
-    except GhFailed as failed:
-        raise Refused(f"gh issue view {number} failed: {failed} {ISSUE_REFUSAL}") from None
-    if not isinstance(issue, dict):
-        issue = {}
-    url, title = issue.get("url"), issue.get("title")
-    if isinstance(url, str) and url.endswith(f"/pull/{number}"):
-        raise Refused(f"#{number} is a pull request, not an issue. {ISSUE_REFUSAL}")
-    match = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
-    if not (type(issue.get("number")) is int and issue["number"] == number and isinstance(title, str)
-            and title.strip() and title.isprintable() and issue.get("state") in ISSUE_STATES
-            and match and match.group(1) == str(number)):
-        raise Refused(f"gh issue view {number} printed no issue #{number}: the check takes only a JSON object with "
-                      "its number, a title on one line, the state OPEN or CLOSED, and its issue URL. "
-                      f"{ISSUE_REFUSAL}")
-    return f"Issue #{number}: {title} ({issue['state']})."
 
 
 def move(task: dict, new: str, time: str, **fields) -> dict:
@@ -950,7 +521,7 @@ def open_failed_starts(state: dict) -> list[dict]:
     once T3's start limit passed without a failure: T3 shows a failed start only after that limit.
     """
     failed, trial = state.get("failed_starts") or [], state.get("start_trial")
-    if failed and trial and parse_time(utc_now()) >= trial_end(trial):
+    if failed and trial and parse_time(lead_state.utc_now()) >= trial_end(trial):
         return []
     return failed
 
@@ -1632,11 +1203,6 @@ def lead_recommendation(args, what: str) -> str | None:
     return text(args.recommend[0], "recommendation")
 
 
-def recommendations(item: dict) -> list[str]:
-    """Return the Recommended lines of an item: the worker's lines of a worker item, or the lead's one."""
-    return item.get("recommend_lines") or ([item["recommend"]] if item["recommend"] else [])
-
-
 def change_done(state, args, time):
     for item in state["items"]:
         if item["number"] == args.number:
@@ -1755,7 +1321,7 @@ def run_change(args) -> str:
     with locked(folder):
         state = load(folder)
         check_owner(state)
-        time = utc_now()
+        time = lead_state.utc_now()
         before = [item["number"] for item in state["items"]]
         results = [args.change(state, call, time) for call in calls]
         messages = [message for message, _ in results]
@@ -1771,44 +1337,7 @@ def run_change(args) -> str:
     return output
 
 
-def require_lead() -> str:
-    top = working_tree_top()
-    folder = find_lead(top)
-    if folder is not None:
-        return folder
-    try:
-        others = other_lead_lines(top)
-    except OSError as error:
-        raise Refused(f"no lead state in this working tree; the worktrees could not be listed: "
-                      f"{error}") from None
-    if others:
-        raise Refused("\n".join(["no lead state in this working tree. Lead states in other worktrees of this "
-                                 "repository:", *others, CONTINUE]))
-    raise Refused("no lead state in this working tree; run init <slug> first")
-
-
-def cmd_finish(args) -> str:
-    folder = require_lead()
-    with locked(folder):
-        state = load(folder)
-        check_owner(state)
-        open_tasks = [task["name"] for task in state["tasks"] if task["state"] != SETTLED]
-        if open_tasks or state["items"]:
-            items = [str(item["number"]) for item in state["items"]]
-            raise Refused(f"not finished: tasks not settled: {', '.join(open_tasks) or 'none'}; "
-                          f"items that wait: {', '.join(items) or 'none'}")
-    shutil.rmtree(folder)
-    # Only the user settles the lead thread (#645).
-    return (f"Lead state deleted: {folder}. Leave this thread open: only the user settles or archives the lead "
-            "thread.")
-
-
 # Views.
-
-def with_period(value: str) -> str:
-    """Return the text with a period added, unless it already ends in ".", "?", or "!"."""
-    return value if value.endswith((".", "?", "!")) else value + "."
-
 
 def item_text(item: dict, recommend: bool = True) -> str:
     """Return a waiting item without its number. An --answer-in item starts with its worker link (#611).
@@ -2160,7 +1689,7 @@ def end_lines(state: dict, compact: bool = False, more_due: list[str] | None = N
 def view_lines(state: dict, folder: str) -> list[str]:
     """Return the full view that `show` prints: every task that is not closed out or settled, and
     every decision."""
-    time = utc_now()
+    time = lead_state.utc_now()
     times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Tasks:"]
     shown = [task for task in state["tasks"] if task["state"] not in (CLOSED_OUT, SETTLED)]
@@ -2177,133 +1706,11 @@ def view_lines(state: dict, folder: str) -> list[str]:
     return lines + end_lines(state)
 
 
-def named_issues(state: dict, issues: list[dict]) -> set[int]:
-    """Return the numbers of `issues`, gh's list of numbers and URLs, that an unfinished task or a waiting item
-    names: an issue of the task, or "#N" in its title; "#N" or the issue's URL in an item's text,
-    Recommended lines, or link. A finished task does not count: when its issue still waits for triage, the triage
-    fell through."""
-    unfinished = [task for task in state["tasks"] if task["state"] not in DONE]
-    texts = [task["title"] for task in unfinished]
-    for item in state["items"]:
-        texts += [item["text"], item["link"] or "", *recommendations(item)]
-    numbers = {int(number) for value in texts for number in ISSUE_NUMBER.findall(value)}
-    numbers |= {issue for task in unfinished for issue in task["issues"]}
-    urls = {match.group(0) for value in texts for match in ISSUE_URL.finditer(value)}
-    return {issue["number"] for issue in issues if issue["number"] in numbers or issue["url"] in urls}
-
-
-def github_lines(state: dict) -> tuple[list[str], list[str]]:
-    """Return the due lines that start adds from GitHub, and at most one line when a lookup fails. Each
-    lookup of start runs here, keeps the due lines that it found, and shares that line. A failed lookup stops no
-    start."""
-    due, failed = pr_lines(state)
-    failures = [failed] if failed else []
-    try:
-        due += triage_lines(state)
-    except GhFailed as error:
-        failures.append(str(error))
-    if not failures:
-        return due, []
-    return due, [f"GitHub lookup failed: {' '.join(failures)} The due lines leave out what GitHub shows; the next "
-                 "start asks again."]
-
-
-def branch_prs(branch: str) -> list[dict]:
-    """Return gh's list of the PRs of head branch `branch`, each with an integer number and a state (#794). Raise
-    GhFailed for other output, as the lookup of the needs-triage issues does."""
-    try:
-        prs = run_gh("pr", "list", "--head", branch, "--state", "all", "--json", PR_FIELDS, "--limit", str(PR_LIMIT),
-                     timeout=START_GH_TIMEOUT)
-    except GhFailed as failed:
-        raise GhFailed(f"gh pr list --head {branch}: {failed}") from None
-    if not (isinstance(prs, list) and all(isinstance(pr, dict) and type(pr.get("number")) is int
-                                          and isinstance(pr.get("state"), str) for pr in prs)):
-        raise GhFailed("gh pr list printed no list of PRs with a number and a state.")
-    return prs
-
-
-def merge_commit(pr: dict) -> str:
-    """Return the merge commit of a PR from gh, or a placeholder when gh gives none."""
-    commit = pr.get("mergeCommit")
-    oid = commit.get("oid") if isinstance(commit, dict) else None
-    return oid if isinstance(oid, str) and COMMIT.fullmatch(oid) else "<commit>"
-
-
-def merged_since(pr: dict, started: str | None) -> bool:
-    """Return whether a merged PR merged at or after its task started; a time that cannot be read counts."""
-    try:
-        return parse_time(pr["mergedAt"]) >= parse_time(started)
-    except (KeyError, TypeError, ValueError):
-        return True
-
-
-def pr_lines(state: dict) -> tuple[list[str], str | None]:
-    """Return a due line for each open or merged PR of the branch of a running or pr-open task that the lead state
-    does not record (#794), and the reason of the first failed lookup, which stops the others.
-
-    A PR that any task records is known: two workers merged PRs of one branch. A merged PR counts only when it
-    merged after the task started, and a closed PR that did not merge gets no line. A task without a branch has
-    no lookup."""
-    known = {pr["number"] for task in state["tasks"] for pr in task["prs"]}
-    lines, shown, branch_lists = [], set(), {}
-    for task in state["tasks"]:
-        branch = task.get("branch")
-        if task["state"] not in ACTIVE or not branch:
-            continue
-        if branch not in branch_lists:
-            try:
-                branch_lists[branch] = branch_prs(branch)
-            except GhFailed as failed:
-                return lines, str(failed)
-        name, open_here = task["name"], {pr["number"] for pr in task["prs"] if not pr["merged"]}
-        for pr in sorted(branch_lists[branch], key=lambda pr: pr["number"]):
-            number, merged = pr["number"], pr["state"] == "MERGED"
-            if number in shown:
-                continue
-            if merged and number in open_here:
-                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state records it as open: run "
-                             f"task merged {name} {number} {merge_commit(pr)}.")
-            elif number in known:
-                continue
-            elif pr["state"] == "OPEN":
-                lines.append(f"PR #{number} of {name} is open on GitHub, and the lead state does not record it: run "
-                             f"task pr {name} {number}, with --package <name> when it raises a package version.")
-            elif merged and merged_since(pr, task.get("started")):
-                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state does not record it: run "
-                             f"task pr {name} {number}, then task merged {name} {number} {merge_commit(pr)}.")
-            else:
-                continue
-            shown.add(number)
-    return lines, None
-
-
-def triage_lines(state: dict) -> list[str]:
-    """Return the due line that names each open needs-triage issue that no unfinished task or waiting item names:
-    workers filed such issues, and no step of the lead planned their triage. Without an outcome, no lookup runs:
-    the discovery task lists the open work."""
-    if not state["outcome"]:
-        return []
-    try:
-        issues = run_gh("issue", "list", "--label", TRIAGE_LABEL, "--state", "open", "--json", "number,url",
-                        "--limit", str(TRIAGE_LIMIT), timeout=START_GH_TIMEOUT)
-    except GhFailed as failed:
-        raise GhFailed(f"gh issue list: {failed}") from None
-    if not (isinstance(issues, list) and all(isinstance(issue, dict) and type(issue.get("number")) is int
-                                             and isinstance(issue.get("url"), str) for issue in issues)):
-        raise GhFailed("gh issue list printed no list of issues with a number and a URL.")
-    numbers = sorted({issue["number"] for issue in issues} - named_issues(state, issues))
-    if not numbers:
-        return []
-    return [f"Issues with the {TRIAGE_LABEL} label that no unfinished task or waiting item names: "
-            f"{' '.join(f'#{number}' for number in numbers)}. Plan a read-only triage task with --issue for each, "
-            "or add a wait item that names each issue."]
-
-
 def compact_lines(state: dict, folder: str) -> list[str]:
     """Return the compact view that `start` prints (#555): a compact line for each running and pr-open task, and
     one line that counts the other tasks by state and the decisions, so that it does not grow with them. The due
     lines end with the needs-triage issues that nothing names."""
-    time = utc_now()
+    time = lead_state.utc_now()
     times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Running and pr-open tasks (report prints their worker links):"]
     active = [task for task in state["tasks"] if task["state"] in ACTIVE]
@@ -2406,7 +1813,7 @@ def with_relay_path(text: str) -> str:
 def write_hook_stamp(folder: str) -> None:
     """Write the hook stamp, with the UTC time, in the lead folder (#707); t3_project_lead_hook.py calls it."""
     with open(os.path.join(folder, HOOK_STAMP), "w", encoding="utf-8") as stamp:
-        stamp.write(utc_now() + "\n")
+        stamp.write(lead_state.utc_now() + "\n")
 
 
 def take_hook_stamp(folder: str) -> bool:
@@ -2488,57 +1895,6 @@ def print_step(name: str, steps: bool = False) -> None:
         record_start(folder, state, full)
 
 
-def add_owner_session(folder: str, state: dict, session: str) -> None:
-    """Add Codex session `session` of the owner's start to the owner sessions of the lead state (#672). A list
-    that the hook cannot use becomes a list of this session. A failed write changes nothing; the next start tries
-    again."""
-    owner = state.get("owner")
-    if session in (owner_session_ids(state) or []):
-        return
-    with contextlib.suppress(OSError, ValueError, Refused), locked(folder):
-        state = load(folder)
-        ids = owner_session_ids(state) or []
-        if state.get("owner") != owner or session in ids:
-            return
-        set_owner_sessions(state, owner, [*ids, session])
-        save(folder, state)
-        append_event(folder, {"time": utc_now(), "command": "start", "owner_session": session})
-
-
-def hook_recorded(session: str) -> bool:
-    """Return whether the t3-project-lead hook, this script's sibling, holds a record of Codex session `session`
-    (#672). A check that fails gives True: the hook check line covers a hook that does not run."""
-    try:
-        import t3_project_lead_hook
-
-        return t3_project_lead_hook.has_record(session)
-    except Exception:
-        return True
-
-
-def record_start(folder: str, state: dict, full: bool) -> None:
-    """Record that the owner saw the fixed lead steps (#603) and the takeover due line once. A failed write
-    only prints them again at the next start."""
-    owner = state.get("owner")
-    if not state.get("takeover_due") and not (full and state.get("steps_shown") != owner):
-        return
-    with contextlib.suppress(OSError), locked(folder):
-        state = load(folder)
-        if state.get("owner") != owner:
-            return
-        shown = []
-        if full and state.get("steps_shown") != owner:
-            state["steps_shown"] = owner
-            shown.append("lead steps")
-        if state.pop("takeover_due", None):
-            shown.append("takeover due line")
-        if shown:
-            save(folder, state)
-            time = utc_now()
-            for what in shown:
-                append_event(folder, {"time": time, "command": "start", "shown": what})
-
-
 def lookup_lines(top: str) -> list[str]:
     """Return what `start` prints when its own working tree holds no lead state."""
     init = (f"No lead state in {top}. On this first start, run: "
@@ -2553,167 +1909,6 @@ def lookup_lines(top: str) -> list[str]:
         return [init]
     return [f"No lead state in {top}. Lead states in other worktrees of this repository:", *others,
             f"{CONTINUE} Do not run init here."]
-
-
-# Provider tiers.
-
-def tiers_folder() -> str:
-    return os.path.join(os.path.expanduser("~"), TIERS_FOLDER)
-
-
-def default_tiers_file() -> str:
-    """Return the path of the default tiers file, which a project without its own file reads (#850)."""
-    return os.path.join(tiers_folder(), TIERS_FILE)
-
-
-def project_tiers_file(key: str) -> str:
-    """Return the path of the tiers file of the project `key` (#850): <name>-<hash>, the last part of the key and
-    the first 8 hexadecimal characters of its SHA-256, so that two projects with one folder name get two files."""
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
-    return os.path.join(tiers_folder(), "projects", f"{os.path.basename(key)}-{digest}", TIERS_FILE)
-
-
-def project_key() -> str:
-    """Return the key of the project of the current folder (#850): the real path of the main checkout of its
-    repository, which Git lists first, so that the main checkout and each worktree have one key. Outside Git, the
-    real path of the folder. Raise OSError when Git cannot name the main checkout."""
-    top = working_tree_top()
-    if outside_work_trees(top):
-        return os.path.realpath(top)
-    trees = worktree_tops(top)
-    if not trees:
-        raise OSError("git worktree list names no worktree")
-    return os.path.realpath(trees[0])
-
-
-def check_tiers(tiers) -> list:
-    """Return `tiers` when it is a non-empty list of tiers, and each tier a non-empty list of delegate_task
-    targets with no instance in two targets; else raise Refused."""
-    if not isinstance(tiers, list) or not tiers:
-        raise Refused("the tiers must be a non-empty JSON list of tiers")
-    seen = set()
-    for number, tier in enumerate(tiers, 1):
-        if not isinstance(tier, list) or not tier or not all(isinstance(target, dict) for target in tier):
-            raise Refused(f"tier {number} must be a non-empty list of JSON objects")
-        for target in tier:
-            unknown = sorted(set(target) - set(TARGET_KEYS))
-            if unknown:
-                raise Refused(f"tier {number} has the unknown key {', '.join(unknown)}; a target has "
-                              f"{', '.join(TARGET_KEYS)}")
-            for key in REQUIRED_KEYS:
-                value = target.get(key)
-                if not isinstance(value, str) or not value or any(char.isspace() for char in value):
-                    raise Refused(f"each target of tier {number} needs {key}, one word")
-            options = target.get("options", {})
-            if not isinstance(options, dict) or not all(isinstance(value, (str, bool)) for value in options.values()):
-                raise Refused(f"the options of tier {number} must be an object of string or boolean values")
-            if target["providerInstanceId"] in seen:
-                raise Refused(f"{target['providerInstanceId']} is in two targets")
-            seen.add(target["providerInstanceId"])
-    return tiers
-
-
-def read_tiers_file(path: str) -> list | None:
-    """Return the tiers of the tiers file `path`, or None when there is no file. Raise Refused when the file
-    cannot be read or is not a tiers file."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as error:
-        raise Refused(f"cannot read the tiers file {path}: {error}") from None
-    try:
-        return check_tiers(data.get("tiers") if isinstance(data, dict) else None)
-    except Refused as error:
-        raise Refused(f"the tiers file {path} is not valid: {error}") from None
-
-
-def load_tiers() -> tuple[list | None, list[str]]:
-    """Return the tiers of the project, and the lines that name their file (#850). A project file replaces the
-    default file as a whole. When Git cannot name the project, the default file applies, and the first line names
-    the Git error; so does the error of a default file that is not valid. Without tiers, the lines say what
-    dispatch does. Raise Refused when the file that applies cannot be read or is not a tiers file: a project file
-    that is not valid does not fall back to the default file."""
-    default = default_tiers_file()
-    try:
-        key = project_key()
-    except OSError as error:
-        note = f"Tiers: Git cannot name the project: {error}. The default file applies."
-        try:
-            tiers = read_tiers_file(default)
-        except Refused as refused:
-            raise Refused(f"Git cannot name the project: {error}; the default file applies: {refused}") from None
-        if tiers is None:
-            return None, [note, f"No tiers file at {default}, the default file: {NO_TIERS}."]
-        return tiers, [note, f"Tiers file: {default}, the default file."]
-    path = project_tiers_file(key)
-    tiers = read_tiers_file(path)
-    if tiers is not None:
-        return tiers, [f"Tiers file: {path}, the file of the project {key}."]
-    tiers = read_tiers_file(default)
-    if tiers is None:
-        return None, [f"No tiers file at {path}, the file of the project {key}, or at {default}, the default file: "
-                      f"{NO_TIERS}."]
-    return tiers, [f"Tiers file: {default}, the default file: the project {key} has no file at {path}."]
-
-
-def tier_entry(target: dict, usage: dict | None) -> str:
-    """Return a tier target as JSON, followed by the note on its Codex usage when `usage` has one (#694)."""
-    found = (usage or {}).get(target["providerInstanceId"])
-    note = codex_usage.describe(found) if found is not None else ""
-    return json.dumps(target) + (f" ({note})" if note else "")
-
-
-def tiers_lines(tiers: list | None, source: list[str], usage: dict | None = None) -> list[str]:
-    """Return the tiers lines that tiers, dispatch, and flag print, after the `source` lines of load_tiers. `usage`
-    gives the Codex usage of each instance that dispatch and flag read, which follows its target."""
-    if tiers is None:
-        return source
-    return (source
-            + [f"Tier {number}: {'; '.join(tier_entry(target, usage) for target in tier)}"
-               for number, tier in enumerate(tiers, 1)]
-            + [TIERS_RULE])
-
-
-def step_tiers_lines() -> list[str]:
-    """Return the tiers lines after the dispatch or flag text, with the Codex targets of each tier in order of
-    weekly headroom (#694). The lines on Codex targets without a weekly headroom come first, so a step without a
-    headroom prints the tiers as `tiers` does. A file that cannot be read does not stop the step."""
-    try:
-        tiers, source = load_tiers()
-    except Refused as error:
-        return [f"Tiers: {error}. Until the user fixes it, work as without a tiers file: {NO_TIERS}."]
-    if tiers is None:
-        return source
-    usage, notes = codex_usage.read_tiers(tiers)
-    ordered = [codex_usage.order(tier, usage) for tier in tiers]
-    return notes + ([""] if notes else []) + tiers_lines(ordered, source, usage)
-
-
-def cmd_tiers(args) -> str:
-    """Print the tiers of the project. `tiers set` writes the tiers file of the project, and `tiers set --default`
-    the default file (#850); both then print what `tiers` prints."""
-    if args.action == "set":
-        try:
-            tiers = check_tiers(json.loads(args.tiers))
-        except ValueError as error:
-            raise Refused(f"the tiers are not JSON: {error}") from None
-        if args.default:
-            path, data = default_tiers_file(), {"tiers": tiers}
-        else:
-            try:
-                key = project_key()
-            except OSError as error:
-                raise Refused(f"Git cannot name the project: {error}. Run tiers set --default to change the default "
-                              "file") from None
-            path, data = project_tiers_file(key), {"project": key, "tiers": tiers}
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            jsonstate.write_json(path, data)
-        except OSError as error:
-            raise Refused(f"cannot write the tiers file {path}: {error}") from None
-    return "\n".join(tiers_lines(*load_tiers()))
 
 
 # Arguments.

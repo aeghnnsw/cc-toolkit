@@ -1,13 +1,13 @@
 """Read the weekly usage of the Codex provider instances in a project lead's provider tiers (issue #694).
 
-t3_project_lead.py imports this module for `dispatch`, `flag`, and `task flag`. For each tier target whose instance
-has the Codex driver in the T3 settings file, the module reads the Codex home of the instance from that file, and
-the rate limits of its login with `account/rateLimits/read` of `codex app-server`. Inside each tier, the Codex
-targets with a weekly window then come in order of weekly headroom: the elapsed part of the weekly window minus
-the used part of its usage limit. Each other target keeps its place, so a Claude instance, whose weekly usage no
-supported source gives, and a Codex instance that the module cannot read stay in the user's order. A tier target
-without a record in the T3 settings file counts as a Codex instance when its ID starts with "codex", as T3 Code
-names an instance after its driver: its line names the missing record.
+t3_project_lead.py and dev_skills_lib/lead/tiers.py import this module for `dispatch`, `flag`, and `task flag`. For
+each tier target whose instance has the Codex driver in the T3 settings file, the module reads the Codex home of the
+instance from that file, and the rate limits of its login with `account/rateLimits/read` of `codex app-server`.
+Inside each tier, the Codex targets with a weekly window then come in order of weekly headroom: the elapsed part of
+the weekly window minus the used part of its usage limit. Each other target keeps its place, so a Claude instance,
+whose weekly usage no supported source gives, and a Codex instance that the module cannot read stay in the user's
+order. A tier target without a record in the T3 settings file counts as a Codex instance when its ID starts with
+"codex", as T3 Code names an instance after its driver: its line names the missing record.
 
 The module never refreshes, prints, or stores a login. It reads only the expiry claim of the stored access token,
 and it skips the read when the token expires within an hour: Codex refreshes a token that expires within minutes,
