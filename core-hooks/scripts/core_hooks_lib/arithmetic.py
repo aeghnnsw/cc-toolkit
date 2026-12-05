@@ -1,62 +1,56 @@
-"""How bash and zsh read a `((` on one line: as arithmetic, or as two subshells (#934).
+"""How bash and zsh read a `((`: as arithmetic, or as two subshells (#934).
 
-Each shell reads `((` as arithmetic only when the `(` inside it closes with `))`; else it reads `(` twice and runs the
-text as commands. zsh finds that `)` with quotes read as text (`dquote_parse` in zsh 5.9 `Src/lex.c`), and bash with
-quotes read as quotes, so the shells can differ.
+Each shell reads `((` as arithmetic only when the `(` inside it closes with `))`; else it reads `(` twice and runs
+the text as commands. zsh looks for that `)` with quotes read as text (`dquote_parse` in zsh 5.9 `Src/lex.c`), and
+bash with quotes read as quotes. So the guard reads a `((` only when the text before that `)` has forms that both
+shells read alike.
 """
 
+import re
 
-def double_paren_end(line, index, substitution_end):
-    """Return how both shells read the `((` at `line[index]`, or None.
-
-    The result is the index after its `))` when both read arithmetic that ends there, and `index` when both read two
-    subshells. It is None when the `(` inside does not close in `line`, the shells close it at different places, or the
-    text holds a part that zsh reads in a way that `_zsh_close` does not model. `substitution_end(text, start)` returns
-    the index of the `)` that closes a `(` before `text[start]`, with quotes read as quotes, as bash reads them, or None.
-    """
-    closes = (substitution_end(line, index + 2), _zsh_close(line, index + 2, substitution_end))
-    if None in closes:
-        return None
-    arithmetic = {line.startswith("))", close) for close in closes}
-    if arithmetic == {True}:
-        return closes[0] + 2 if closes[0] == closes[1] else None
-    return index if arithmetic == {False} else None
+# Parts that the shells read in other ways, or that can hide or add a `)`.
+UNREAD_PARTS = ("'", '"', "`", "\\", "$((", "$[", "$$")
+# In a command substitution, a part after which a `)` can close no command.
+UNREAD_COMMAND_RE = re.compile(r"[#(]|<<|\bcase\b")
+MAX_LINES = 16
 
 
-def _zsh_close(line, index, substitution_end):
-    """Return the index of the `)` from `line[index]` on that closes the `(` inside a `((`, as zsh finds it, or None.
+def read_double_paren(text, index):
+    """Return (kind, end) for the `((` at `text[index]`, as both shells read it, from the forms that they read alike.
 
-    Quotes are text. zsh skips `$(...)`, and in `${...}` it counts no parentheses or brackets. A backtick, `$[`, an
-    escaped `(`, `[`, or `]`, a quote in `${...}`, and a `]` or `)` that zsh reads as an error give None.
+    The kind is "arithmetic", with `end` after its `))`; "subshells", when the `)` of the `(` inside is on the line of
+    the `((` and no `)` follows it; "open", when that `(` does not close in `text`; or None, when the guard cannot
+    tell. `text` is one line, or the lines that the scan joins while a `((` is open.
     """
     depth = brackets = braces = 0
-    while index < len(line):
-        character = line[index]
-        if character == "`" or line.startswith("$[", index) or (
-            character == "\\" and line[index + 1:index + 2] in "([]"
-        ):
-            return None
-        if character == "\\" or line.startswith("$$", index):
-            index += 2
-        elif line.startswith("$(", index):
-            end = substitution_end(line, index + 2)
-            if end is None:
-                return None
-            index = end + 1
-        elif line.startswith("${", index):
+    position = index + 2
+    while position < len(text):
+        character = text[position]
+        if text.startswith(UNREAD_PARTS, position):
+            return None, None
+        if text.startswith("$(", position):
+            end = text.find(")", position)
+            inner = text[position + 2:end]
+            if end < 0 or UNREAD_COMMAND_RE.search(inner) or any(part in inner for part in UNREAD_PARTS):
+                return None, None
+            position = end
+        elif text.startswith("${", position):
             braces += 1
-            index += 2
+            position += 1
         elif braces:
-            if character == '"':
-                return None
+            if character in "()":
+                return None, None
             braces -= character == "}"
-            index += 1
         elif character == ")" and not depth:
-            return index if not brackets else None
+            if brackets:
+                return None, None
+            if text.startswith("))", position):
+                return "arithmetic", position + 2
+            return ("subshells" if "\n" not in text[index:position] else None), None
         elif character == "]" and not brackets:
-            return None
+            return None, None
         else:
             depth += (character == "(") - (character == ")")
             brackets += (character == "[") - (character == "]")
-            index += 1
-    return None
+        position += 1
+    return ("open" if text.count("\n", index) < MAX_LINES else None), None

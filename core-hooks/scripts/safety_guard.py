@@ -712,14 +712,14 @@ def _heredoc_operators(line, state):
     The guard cannot always tell where the shell reads a body (#867). Then
     the line gets an UNREADABLE_OPERATOR: for a `<<` inside `${...}` or
     `$[...]`, for such an expansion that is still open at the end of the
-    line, for a `((` that `arithmetic.double_paren_end` cannot read, for
-    an operator word that the shell reads past the end that the
-    guard finds (see `_whole_heredoc_word`), for a `$$` before a character
-    of AMBIGUOUS_AFTER_PID, and when the open quotes and substitutions at
-    the end of the line differ from those at the last operator. A quote or
-    a substitution that opens after the operator and is still open delays
-    the bodies until it closes, and one that closes after the operator
-    leaves the shells free to differ.
+    line, for a `((` that `arithmetic.read_double_paren` cannot read or that
+    stays open (with an "open" state), for an operator word that the shell
+    reads past the end that the guard finds (see `_whole_heredoc_word`), for
+    a `$$` before a character of AMBIGUOUS_AFTER_PID, and when the open
+    quotes and substitutions at the end of the line differ from those at
+    the last operator. A quote or a substitution that opens after the
+    operator and is still open delays the bodies until it closes, and one
+    that closes after the operator leaves the shells free to differ.
     """
     stack = list(state or ())
     operators = []
@@ -765,14 +765,14 @@ def _heredoc_operators(line, state):
             continue
         if line.startswith("((", index) or line.startswith("$((", index):
             start = index + (character == "$")
-            end = arithmetic.double_paren_end(line, start, _find_substitution_end)
-            if end is None:
-                return operators + [UNREADABLE_OPERATOR], tuple(stack) or None
-            if end > start:
+            kind, end = arithmetic.read_double_paren(line, start)
+            if kind in ("open", None):
+                state = (*stack, kind) if kind else tuple(stack) or None
+                return operators + [UNREADABLE_OPERATOR], state
+            if kind == "arithmetic":
                 closed_word_at, index = end - 1, end
                 continue
-            # Two subshells: the next pass reads the second `(`.
-            stack.append("$(" if character == "$" else "(")
+            stack.append("$(" if character == "$" else "(")  # two subshells
             index = start + 1
             continue
         if line.startswith("$(", index):
@@ -1001,10 +1001,10 @@ def _heredoc_delimiter_candidates(line, quote):
         if character == "#" and _can_start_comment(line, index):
             break
         if line.startswith("((", index):
-            end = arithmetic.double_paren_end(line, index, _find_substitution_end)
-            if end is None:
-                return delimiters + [UNREADABLE_OPERATOR], quote
-            index = max(end, index + 2)  # skip arithmetic, or read two subshells
+            kind, end = arithmetic.read_double_paren(line, index)
+            if kind in ("open", None):
+                return delimiters + [UNREADABLE_OPERATOR], kind or quote
+            index = end if kind == "arithmetic" else index + 2
             continue
         if line.startswith("<<<", index):
             index += 3
@@ -1128,9 +1128,11 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
 
     `scan(line, state)` returns the operators of one command line, each as
     (words that can end its body, a flag, its span in the line), and the
-    state for the next line. It runs once for each command line, in order.
+    state for the next line. It runs for each command line, in order.
     A line that ends in a line continuation outside a comment is joined
-    with the next line first, as the shell joins them (#867).
+    with the next line first, as the shell joins them (#867). A line on
+    which a `((` stays open (an "open" state) is joined with a newline, as
+    the shell reads the bodies after the line where the `((` closes.
     `body_end(lines, start, words, flag)` returns the index of the line that
     ends the body that starts at `lines[start]`, or None when it never ends.
     Return (code, bodies, unread), with each body as (text, flag, span):
@@ -1163,14 +1165,20 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
         offset += len(line) + 1
         index += 1
         joined = False
-        while index < len(lines) and _joins_next_line(code, lines[index - 1]):
-            line = line[:-1] + lines[index]
-            code = code[:-1] + lines[index]
+        while True:
+            if index < len(lines) and _joins_next_line(code, lines[index - 1]):
+                line, code, cut = line[:-1], code[:-1], ""
+            else:
+                operators, next_state = scan(line, state)
+                if index == len(lines) or "open" not in (next_state or ()):
+                    break
+                cut = "\n"
+            line, code = line + cut + lines[index], code + cut + lines[index]
             kept.append(lines[index])
             offset += len(lines[index]) + 1
             index += 1
             joined = True
-        operators, state = scan(line, state)
+        state = next_state
         if any(not words for words, _, _ in operators):
             return "\n".join(kept + lines[index:]), bodies, "\n".join(lines[index:])
         for words, flag, (start, stop) in operators:

@@ -306,12 +306,16 @@ ISSUE_934_TRAPS = [
     "((echo ' (x)) ' ; cat <<'X' ) )\nit's\nX\necho =ls # '",
     # A shift on the next line of open arithmetic is no heredoc operator.
     "(( 1 +\n2 <<X ))\necho =ls\nX",
+    # zsh starts a quote at `\"` in `${...}`; the quotes of `${a:-'}'}`.
+    "((${a:-\\\"} <<'X')) ; : \"} )\" # '\nit's\nX\necho =ls # '",
+    "((echo ${a:-'}'} ; cat <<'X' ) )\nit's\nX\necho =ls # '",
 ]
 ISSUE_934_SAFE = [
     "((x = 1 << 2)); echo ok",
     "((x = 1 <<\n2)); echo ok",
     "((cat <<'X'\nit's\nX\n) ); echo ok # '",
     "((cat <<'X'\nhello\nX\n) ); echo ok # '",
+    "while (( n > 0 &&\n  m > 0 )); do\n  n=$((n - 1))\ndone\ncat <<'EOF'\nit's done\nEOF",
 ]
 
 # Each denied command and its corrected command, which has a backslash

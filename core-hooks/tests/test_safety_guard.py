@@ -744,6 +744,12 @@ ISSUE_934_BLOCKED = (
     ("((echo '))' ; cat <<'X' ) )\nit's\nX\nrm -rf / # '", "root directory"),
     # A shift on the next line of open arithmetic is no heredoc operator.
     ("(( 1 +\n2 <<X ))\nrm -rf /\nX", "root directory"),
+    # zsh starts a quote at `\"` in `${...}`, reads a comment in `$(...)`,
+    # and reads quotes in a nested `$((` as text.
+    ("((${a:-\\\"}) <<X ; : \"} )) # \"\nrm -rf /\nX", "root directory"),
+    ("((${a:-\\\"} <<'X')) ; : \"} )\" # '\nit's\nX\nrm -rf / # '", "root directory"),
+    ("(( $(: # ) )) <<X\nrm -rf /\nX\n) ))", "root directory"),
+    ("(( $(( ' )) ) ; cat <<X ; ( ( ( : \\' ))))\nit's\nX\nrm -rf / # '", "root directory"),
 )
 ISSUE_934_ALLOWED = (
     "((x = 1 << 2)); echo ok",
@@ -754,6 +760,10 @@ ISSUE_934_ALLOWED = (
     "for (( i = 0; i < 3; i++ )); do\n  echo \"$i\"\ndone",
     "echo $(( $(wc -l < a.txt) + 1 ))\necho done",
     "((cd /tmp && ls) )\necho ok",
+    # The shells read the bodies after the line where a `((` closes.
+    "if (( a > 0 &&\n      b > 0 )); then\n  cat <<'EOF'\nit's fine\nEOF\nfi",
+    "while (( n > 0 &&\n  m > 0 )); do\n  n=$((n - 1))\ndone\ncat <<'EOF'\nit's done\nEOF",
+    "echo $(( $(echo 3) * 2 )) && cat <<EOF\nit's $((1+1))\nEOF",
 )
 
 

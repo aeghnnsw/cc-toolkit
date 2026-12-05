@@ -1333,10 +1333,15 @@ class PreGitHookTests(unittest.TestCase):
         # zsh reads a `((` whose inner `(` does not close with `))` as two
         # subshells, and runs the heredoc in them and the merge (#934).
         body = "((cat <<'X'\nit's\nX\n) ); "
-        result = run_blocked_hook(
-            {"tool_name": "Bash", "tool_input": {"command": body + "gh pr merge 5 --squash # '"}}
-        )
-        self.assertIn("--match-head-commit", result.stderr)
+        for command in (
+            body + "gh pr merge 5 --squash # '",
+            # bash reads the escape of `$'\''`, and zsh reads quotes as text.
+            "(($'\\'' ' )) ; : ' ; cat <<'X' ) ) # '\nit's\nX\ngh pr merge 5 --squash # '",
+            "((echo $'\\')' ; cat <<'X' ) )\nit's\nX\ngh pr merge 5 --squash # '",
+        ):
+            with self.subTest(command=command):
+                payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+                self.assertIn("--match-head-commit", run_blocked_hook(payload).stderr)
         command = body + f"gh pr merge 5 --squash --match-head-commit {SHA} # '"
         result = run_hook_process({"tool_name": "Bash", "tool_input": {"command": command}})
         self.assertEqual(result.returncode, 0, result.stderr)
