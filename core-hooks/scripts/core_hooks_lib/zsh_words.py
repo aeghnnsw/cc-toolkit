@@ -14,6 +14,7 @@ import shutil
 
 from safety_guard import (
     _find_backtick_end, _find_substitution_end, _reads_input_path, _shell_call,
+    _sudo_runs_shell,
 )
 
 
@@ -49,6 +50,9 @@ MAX_HEAD_LENGTH = 256
 # A `{NAME}` word before a redirection, as in `{fd}>f`, names the file
 # descriptor that zsh opens; it is no argument of the command.
 NAMED_FD_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
+# The whitespace and shell operators at which a word that a program runs as
+# a command, as in `env -S 'zsh -f'` or `bash -c 'cd x && zsh'`, splits.
+COMMAND_BREAK_RE = re.compile(r"[\s;&|()<>`]+")
 GLOB_RE = re.compile(r"[*?]|\[[^\]]+\]")
 # Quotes, escapes, expansions, and brace lists change what a glob matches,
 # so the glob check skips a word that holds one.
@@ -193,12 +197,12 @@ def _zsh_arguments(arguments):
     return joined
 
 
-def _readings(words):
+def _fd_word_readings(words):
     """Return the words of a command after quote removal, with and without
     each `{NAME}` word, which can name the file descriptor of a redirection
     after it."""
     words = [unquote(word) for word in words]
-    return words, [word for word in words if not NAMED_FD_RE.fullmatch(word)]
+    return [words, [word for word in words if not NAMED_FD_RE.fullmatch(word)]]
 
 
 def code_strings(words):
@@ -211,10 +215,11 @@ def code_strings(words):
     `-c`; and `zsh -c` reads its command string. Other shells do no `=`
     expansion. The hook reads such a word wherever it stands, because it
     cannot always tell which word is the command name, as after
-    `exec -a NAME`, `repeat 3`, or `env`. It reads each of `_readings`.
+    `exec -a NAME`, `repeat 3`, or `env`. It reads the words with and
+    without each `{NAME}` word (see `_fd_word_readings`).
     """
     codes = []
-    for words in _readings(words):
+    for words in _fd_word_readings(words):
         for position, name in enumerate(words):
             arguments = words[position + 1:]
             if name == "eval" and arguments:
@@ -234,27 +239,57 @@ def reads_input_code(words):
     """Report whether a word of the command `words` makes zsh read code
     from its standard input.
 
-    `words` are as written, without redirections. `zsh` with no `-c` reads
-    its input with `-s`, with no script operand, or with an operand that can
-    be its input, such as `/dev/stdin` (see `_reads_input_path`); so do
-    `source` and `.` with such a file. As in `code_strings`, the hook reads
-    such a word wherever it stands, and reads each of `_readings`.
+    `words` are as written, without redirections. A reader is `zsh` (see
+    `_zsh_reads_input`); `source` or `.` with a file that can be its input,
+    such as `/dev/stdin` (see `_reads_input_path`); or `sudo` with an option
+    that runs the user's shell, which is zsh. As in `code_strings`, the hook
+    reads such a word wherever it stands, with and without each `{NAME}`
+    word. A program such as `env -S` or `bash -c` can run a word as a
+    command, so the hook also reads the parts of each word, split at
+    whitespace and shell operators.
     """
-    for words in _readings(words):
-        for position, name in enumerate(words):
-            arguments = words[position + 1:]
-            if name in ("source", "."):
-                operands = arguments[1:] if arguments[:1] == ["--"] else arguments
-                if operands and _reads_input_path(operands[0]):
-                    return True
-            elif os.path.basename(name) == "zsh":
-                call = _shell_call("zsh", _zsh_arguments(arguments))
-                if not call.has_command and (
-                    call.reads_stdin or call.operand is None
-                    or _reads_input_path(call.operand)
-                ):
-                    return True
+    readings = _fd_word_readings(words)
+    readings += [
+        [part for word in reading for part in COMMAND_BREAK_RE.split(word) if part]
+        for reading in readings
+    ]
+    return any(_reading_reads_input(reading) for reading in readings)
+
+
+def _reading_reads_input(words):
+    """Do the work of `reads_input_code` for one reading of the words."""
+    for position, name in enumerate(words):
+        arguments = words[position + 1:]
+        if name in ("source", "."):
+            operands = arguments[1:] if arguments[:1] == ["--"] else arguments
+            if operands and _reads_input_path(operands[0]):
+                return True
+        elif name == "sudo" and _sudo_runs_shell(arguments):
+            return True
+        elif os.path.basename(name) == "zsh" and _zsh_reads_input(_zsh_arguments(arguments)):
+            return True
     return False
+
+
+def _zsh_reads_input(arguments):
+    """Report whether `zsh <arguments>` can read code from its standard input.
+
+    zsh with no `-c` reads its input with `-s`, with no script operand, or
+    with an operand that can be its input. An option by name, such as
+    `-o shinstdin` or `--shin-stdin`, can turn on the same mode and make the
+    operand an argument, so with an operand, zsh counts as a reader when an
+    option word before it names an option.
+    """
+    call = _shell_call("zsh", arguments)
+    if call.has_command:
+        return False
+    if call.reads_stdin or call.operand is None or _reads_input_path(call.operand):
+        return True
+    return any(
+        option.startswith(("-", "+")) and option not in ("-", "--")
+        and (option.startswith("--") or "o" in option[1:])
+        for option in arguments[:arguments.index(call.operand)]
+    )
 
 
 def _head_positions(text, index):

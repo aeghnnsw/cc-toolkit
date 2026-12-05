@@ -1080,8 +1080,10 @@ def _analyze(text, findings, depth, offset=0):
     timed_equals = []
     # True after the word `repeat`, whose next word is a count.
     repeat_count = False
-    # The code of each here string, and the flag of the enclosing text.
-    inputs, reads_input, findings.reads_input = [], findings.reads_input, False
+    # The code of each here string. The flag of the enclosing text waits
+    # while the analysis sets the flag of this text.
+    inputs, outer_reads_input = [], findings.reads_input
+    findings.reads_input = False
     code, heredocs, unread = split_heredoc_bodies(text, _zsh_body_end)
     if unread is not None:  # see `heredoc_readings.code_readings`
         starts, split_unread = [], unread
@@ -1235,7 +1237,7 @@ def _analyze(text, findings, depth, offset=0):
             _record_heredoc_body(body, findings, depth)
     if findings.reads_input:  # zsh reads its input, so each here string and body can be code
         _record_codes(inputs + [body for body, _ in heredocs], findings, depth, offset)
-    findings.reads_input = findings.reads_input or reads_input
+    findings.reads_input = findings.reads_input or outer_reads_input
 
 
 def _analyze_bodies(text, bodies, findings, depth, offset=0):

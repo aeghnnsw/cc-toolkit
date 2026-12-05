@@ -399,6 +399,13 @@ INPUT_CODE_TRAPS = [
     "( zsh ) <<< 'echo ==q9'",
     "if true; then zsh; fi <<< 'echo ==q9'",
     "cat <<< 'echo ==q9' | zsh",
+    # An option by name can make zsh read its input, also with an operand.
+    "zsh -o shinstdin x.zsh <<< 'echo ==q9'",
+    "zsh --shin-stdin x.zsh <<< 'echo ==q9'",
+    # Another program can run zsh from a word with spaces or operators.
+    "env -S 'zsh -f' <<< 'echo ==q9'",
+    "bash -c 'zsh -s' <<< 'echo ==q9'",
+    "bash -c 'cd . && zsh' <<< 'echo ==q9'",
 ]
 # zsh reads no `=word` from its input as code here.
 INPUT_CODE_SAFE = [
@@ -409,6 +416,10 @@ INPUT_CODE_SAFE = [
     "zsh <<< 'echo \"==q9\" \\==q9'",
     "zsh -c 'echo hi' <<< 'echo ==q9'",
     "zsh x.zsh <<< 'echo ==q9'",
+    "zsh -- x.zsh <<< 'echo ==q9'",
+    "zsh -o shinstdin -c 'echo hi' <<< 'echo ==q9'",
+    "env -S 'zsh -f x.zsh' <<< 'echo ==q9'",
+    "bash -c 'zsh -c \"echo hi\"' <<< 'echo ==q9'",
     "cat <<'EOF'\necho ==q9\nEOF",
     "zsh <<'EOF'\nprint -r -- \"==q9\" '==q9'\nEOF",
     "zsh <<'EOF'\n# ==q9\nEOF",
@@ -903,6 +914,10 @@ class ZshTrapTests(unittest.TestCase):
         traps = zsh_traps.zsh_traps("zsh <<< 'echo =ls'")
         self.assertEqual([trap.blocks for trap in traps], [True], traps)
         self.assertIn("path of the command `ls`", traps[0].message)
+        # `sudo -s` runs the user's shell, zsh, on its input. The test does
+        # not run it, because sudo asks for a password.
+        traps = zsh_traps.zsh_traps("sudo -s <<< 'echo ==q9'")
+        self.assertEqual([trap.blocks for trap in traps], [True], traps)
         for command in INPUT_CODE_SAFE:
             with self.subTest(command=command):
                 self.assertEqual(zsh_traps.zsh_traps(command), [])
