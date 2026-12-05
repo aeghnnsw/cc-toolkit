@@ -557,6 +557,12 @@ ISSUE_907_BLOCKED = (
     ("X=rm; command {fd}>/dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
     ("X=rm; exec {fd}>/dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
     ("X=env; command {fd}>/dev/null \"$X\"", HIDDEN_PROGRAM),
+    ("zsh -c 'env {f''d}>/dev/null'", ENV_REASON),
+    ("env {fd}\\\n>/dev/null", ENV_REASON),
+    # bash 3.2 reads the word, here as the value of an option, so the checks
+    # read the command as each shell does.
+    (f"echo a | xargs -I {{x}} >&2 {HOME_RM}", "home directory target"),
+    ("exec -a {x} >&2 env", ENV_REASON),
 )
 # A quoted or escaped brace, or other text next to the braces, keeps the word
 # a word, and a named file descriptor alone runs no blocked command (#907).
