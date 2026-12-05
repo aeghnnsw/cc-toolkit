@@ -252,8 +252,8 @@ def split_commands(command):
         if ch == '\\' and quote != "'" and command[i + 1:i + 2] != '\n':
             # A backslash escapes the next char except inside single quotes,
             # where bash reads it literally (#107). A line continuation is not
-            # escaped: each segment stays one command, because
-            # check_branch_names reads only the first verb of a segment.
+            # escaped: bash joins the lines, but each segment stays one
+            # command, as check_branch_names reads only its first verb.
             escaped = True
             buf.append(ch)
             continue
@@ -929,9 +929,9 @@ def check_tool_call(host):
 
 
 def main():
-    """Check the tool call. A command that the safety guard reads as
-    unreadable blocks with its reason: the guard blocks it too, so the hook
-    did not fail. Another error blocks it on every host (#710): Claude Code
+    """Check the tool call. A text that the heredoc split cannot read
+    (`UnreadableCommand`) blocks with the guard's unreadable reason, not as a
+    hook failure. Another error blocks it on every host (#710): Claude Code
     runs the hook with no wrapper and blocks only on status 2, and the Codex
     and Antigravity wrappers block on status 1 with their "hook failed"
     line; see `safety_guard.error_status`."""

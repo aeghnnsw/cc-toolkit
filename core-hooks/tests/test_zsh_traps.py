@@ -759,8 +759,9 @@ class ZshTrapTests(unittest.TestCase):
                     self.assertIn(zsh_traps.UNREADABLE_REASON, message)
                     self.assertNotIn("hook failed", result.stdout + result.stderr)
                     self.assertNotIn("To turn off", result.stdout + result.stderr)
-        allowed = run_hook("echo \\\n" + lines * 64 + " end", host="claude")
-        self.assertEqual((allowed.returncode, allowed.stdout), (0, ""), allowed.stderr)
+        for host in ("claude", "codex", "antigravity"):
+            allowed = run_hook("echo \\\n" + lines * 64 + " end", host=host)
+            self.assertEqual((allowed.returncode, allowed.stdout), (0, ""), allowed.stderr)
 
     def test_hook_keeps_the_denial_when_the_separator_correction_fails(self):
         command = next(iter(SEPARATOR_CORRECTIONS))

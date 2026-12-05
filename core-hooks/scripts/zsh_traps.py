@@ -126,8 +126,7 @@ OPERATOR_RE = re.compile(r";;&?|;&|;\||;|\|&|\|\||\||&&|&|\n|\(|\)")
 REDIRECTION_RE = re.compile(
     r"\d*(?:<<<|<<-?|<>|<&|<|&>>?[|!]?|>>&?[|!]?|>&?[|!]?)"
 )
-# The redirections whose target is a heredoc end word, which zsh does not
-# expand.
+# Redirections whose target is a heredoc end word, which zsh does not expand.
 HEREDOC_OPERATORS = {"<<", "<<-"}
 # `NAME=`, `NAME+=`, or an element assignment such as `NAME[1]=`.
 ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=")
@@ -355,6 +354,7 @@ class Findings:
         self.head_zero_counts = []
         # The GNU options of `cat`, such as `-A`.
         self.gnu_cat_options = []
+        # True when a command runs `timeout`.
         self.timeout = False
         # True when substitutions nest deeper than the analysis reads, and
         # the unread text holds an `=`.

@@ -1419,8 +1419,9 @@ class ScriptErrorTests(unittest.TestCase):
                     self.assertNotIn("To turn off", result.stderr)
         allowed = json.dumps({"tool_name": "Bash", "tool_input": {
             "command": "echo \\\n" + lines * 64 + " end"}})
-        result = self.run_script(allowed, "--host", "claude")
-        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+        for host in ("claude", "codex", "antigravity"):
+            result = self.run_script(allowed, "--host", host)
+            self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
     def test_a_missing_helper_module_blocks(self):
         # The hook imports its helpers before `main` runs (#710).
