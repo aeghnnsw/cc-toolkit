@@ -1329,6 +1329,23 @@ class PreGitHookTests(unittest.TestCase):
                 result = run_hook_process(payload)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_reads_a_merge_after_a_heredoc_in_two_subshells(self):
+        # zsh reads a `((` whose inner `(` does not close with `))` as two
+        # subshells, and runs the heredoc in them and the merge (#934).
+        body = "((cat <<'X'\nit's\nX\n) ); "
+        for command in (
+            body + "gh pr merge 5 --squash # '",
+            # bash reads the escape of `$'\''`, and zsh reads quotes as text.
+            "(($'\\'' ' )) ; : ' ; cat <<'X' ) ) # '\nit's\nX\ngh pr merge 5 --squash # '",
+            "((echo $'\\')' ; cat <<'X' ) )\nit's\nX\ngh pr merge 5 --squash # '",
+        ):
+            with self.subTest(command=command):
+                payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+                self.assertIn("--match-head-commit", run_blocked_hook(payload).stderr)
+        command = body + f"gh pr merge 5 --squash --match-head-commit {SHA} # '"
+        result = run_hook_process({"tool_name": "Bash", "tool_input": {"command": command}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_blocks_more_texts_after_such_lines_than_the_guard_reads(self):
         module = load_hook_module()
         limit = sys.modules[module.code_readings.__module__].MAX_UNREAD_LINES
