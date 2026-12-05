@@ -1,7 +1,5 @@
 """The merge gates of matt_automode.py (#754): the gate settings file and its modes, the verify gate, and the
-merge-permit gate. The automode hook, a Claude Code hook, records each session that runs the step script, each start
-of the verify skill, and each merge check, through the functions of the script. status and the hook share the
-verify check.
+merge-permit gate. status and the automode hook share the verify check.
 
 matt_automode.py imports this module. Python puts the folder of the script first on sys.path, so phase_gate.py, a
 sibling of the script, imports too.

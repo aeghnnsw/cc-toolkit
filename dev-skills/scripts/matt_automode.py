@@ -65,8 +65,7 @@ import sys
 import tempfile
 import unicodedata
 
-# Python puts the folder of this script on sys.path, so the sibling modules load. The modules of
-# dev_skills_lib/automode hold the run state (state.py), the GitHub reads (github.py), and the gates (gates.py).
+# Python puts the folder of this script on sys.path, so the sibling modules load.
 import phase_gate
 import planning_folder
 from dev_skills_lib import mdparts

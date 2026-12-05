@@ -23,8 +23,9 @@ from dev_skills_lib.automode.call_text import (
     strip_data_heredocs, strip_heredoc, text_check, word_check)
 
 SHA = re.compile(r"[0-9a-f]{40}")
-# The checks of the head commit of a merge (#793): GitHub's rollup state decides, as on the merge box of a PR. The
-# step script holds the rollup fields and the rules (#851), which its merge permit shares; %s takes its ROLLUP.
+# The checks of the head commit of a merge (#793): GitHub's rollup state decides, as on the merge box of a PR.
+# dev_skills_lib/automode/github.py holds the rollup fields and the rules (#851), which the merge permit of the step
+# script shares; %s takes its ROLLUP, which the hook reads through the step script.
 CHECKS_QUERY = ("query($owner: String!, $name: String!, $head: GitObjectID!) { repository(owner: $owner, "
                 "name: $name) { object(oid: $head) { ... on Commit { %s } } } }")
 CHECKS_WAIT = ("wait until each check of the head finishes, then merge again. When your host gives you no PR "
