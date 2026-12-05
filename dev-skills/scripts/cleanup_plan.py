@@ -138,9 +138,9 @@ from typing import NoReturn
 
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 from live_worktrees import WINDOW_MINUTES
-from matt_automode import (Refused as RunStateRefused, STATE_FILE as RUN_STATE_FILE,
-                           load as load_run_state)
 from planning_folder import Failed as PlanningFailed, entries as planning_entries
+from dev_skills_lib.automode.state import (Refused as RunStateRefused, STATE_FILE as RUN_STATE_FILE,
+                                          load as load_run_state)
 from dev_skills_lib.lead.state import (FOLDER as LEAD_FOLDER, SETTLED, STATE_FILE as LEAD_STATE_FILE,
                                       Refused as LeadStateRefused, lead_folders, load as load_lead_state)
 
