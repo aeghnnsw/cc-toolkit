@@ -1439,6 +1439,25 @@ class PreGitHookTests(unittest.TestCase):
             (f'echo $(git commit -m Fix -m "{trailer}")', "AI tool attribution"),
             ('echo $(gh pr create --title t --body "## Test plan")', "Test plan"),
             ("echo $(git grep -E '\\<foo')", "`git grep -E` reads `\\<`"),
+            # A `)` in a comment, a `$((` that is no arithmetic, an escaped
+            # backtick in backticks, and a `$'...'` string end no
+            # substitution early, and a `\$` in a string of `eval`, `trap`,
+            # or `sh -c` loses its backslash there.
+            (f'echo "$(echo hi # )\n{merge})"', "--match-head-commit"),
+            (f"echo $(({merge}) )", "--match-head-commit"),
+            ("echo $((git add .) )", "Bulk git add"),
+            (f"echo $(( $({merge}) + 1 ))", "--match-head-commit"),
+            (f"echo `echo \\`{merge}\\``", "--match-head-commit"),
+            (f"echo $'\\'' $({merge}) ''", "--match-head-commit"),
+            (f'eval "echo \\$({merge})"', "--match-head-commit"),
+            (f'sh -c "echo \\$({merge})"', "--match-head-commit"),
+            (f'trap "echo \\$({merge})" EXIT', "--match-head-commit"),
+            (f"eval echo \\$\\({merge}\\)", "--match-head-commit"),
+            ("trap echo\\ \\$\\(git\\ add\\ .\\) EXIT", "Bulk git add"),
+            # The patterns of `case` end in a `)` that closes nothing, and an
+            # unclosed substitution has no end.
+            (f'echo "$(case x in x) echo hi;; esac\n{merge})"', "cannot read this command"),
+            (f"echo $({merge}", "cannot read this command"),
         ]:
             with self.subTest(command=command):
                 result = run_blocked_hook({"tool_name": "Bash", "tool_input": {"command": command}})

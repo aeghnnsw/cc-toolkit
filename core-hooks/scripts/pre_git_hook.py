@@ -7,12 +7,14 @@
 import json
 import os
 import re
-import shlex
 import sys
 from collections import namedtuple
 
 try:
     from core_hooks_lib.command_texts import split_commands, substitution_texts
+    # The text that a command receives for a shell word, without its quotes and
+    # escapes. Expansions stay as written.
+    from core_hooks_lib.zsh_words import unquote as received_word
     from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
     from safety_guard import (
         CONTROL_PREFIXES,
@@ -101,7 +103,7 @@ GitOptions = namedtuple('GitOptions', 'letters names')
 # The words of a segment for option parsing: a redirection operator such as
 # `>`, `2>&`, or `<`, or a shell word, which can contain quoted text.
 REDIRECTION = r'\d*[<>]+&?'
-SHELL_WORD = r'''(?:"[^"]*"|'[^']*'|[^\s;|&()<>'"])+'''
+SHELL_WORD = r'''(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s;|&()<>'"\\])+'''
 REDIRECTION_RE = re.compile(REDIRECTION)
 WORD_RE = re.compile(REDIRECTION + '|' + SHELL_WORD)
 # One quoted part of a shell word; a group holds the text inside the quotes.
@@ -278,18 +280,6 @@ def shell_words(text):
     """
     for word in raw_shell_words(text):
         yield QUOTED_PART_RE.sub(r'\1\2', word)
-
-
-def received_word(word):
-    """Return the text that a command receives for the shell word `word`.
-
-    Unlike shell_words, this also applies backslash escapes, so an unquoted
-    `\\b` gives `b`. Variables are not expanded.
-    """
-    try:
-        return ''.join(shlex.split(word))
-    except ValueError:
-        return QUOTED_PART_RE.sub(r'\1\2', word)
 
 
 def short_option_letters(word):
