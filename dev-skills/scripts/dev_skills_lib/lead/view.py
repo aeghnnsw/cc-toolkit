@@ -1,0 +1,499 @@
+"""The views of t3_project_lead.py: the waiting list and the check of a final message against it, the task lines
+and times, the due lines, and the views of show, start, report, and closeout.
+
+t3_project_lead.py, items.py, and changes.py import this module.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import shlex
+
+from dev_skills_lib import mdparts
+# The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
+from dev_skills_lib.lead import state as lead_state
+from dev_skills_lib.lead.github import github_lines
+from dev_skills_lib.lead.state import (
+    ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, RUNNING, SETTLED, current_thread,
+    parse_time, recommendations, with_period, worktree_tops)
+from dev_skills_lib.lead.tasks import (
+    REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task, find_task,
+    idle_workers, merge_order, merged_prs, needs_closeout, open_failed_starts, order_text, ready_lines, rule_lines,
+    settle_due, settles_due, thread_link, trial_end, worker_text, worker_waits)
+
+# What the closeout step prints last: the cleanup line of the close-out brief, which the lead copies exactly
+# (#820). The cleanup plan sees only top-level T3 threads through the t3 CLI, so the close-out worker keeps each
+# worktree of an unsettled T3 thread, also of a delegate_task thread that no lead state records, and asks
+# nothing: a later run removes it. repo-cleanup --ended drops the session-log protection of each listed worktree.
+CLEANUP_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with includeSubagents true and '
+                 "settled false, and read the worktreePath of each listed thread with t3_thread_read and limit 1. "
+                 "Remove no linked worktree that such a thread uses, and nothing in it: report it as kept.")
+CLEANUP_ENDED = " Run repo-cleanup with --ended <path> for each path of this list that no such thread uses: {}\""
+CLEANUP_PLAIN = ' Run repo-cleanup."'
+# What closeout prints in place of the cleanup line while a task of a batch has a settle due: a list from before
+# the settles leaves out the batch's worktrees.
+SETTLE_FIRST = ("Cleanup line: none until the settles. Settle the workers of {} as the due lines say, then run "
+                "t3_project_lead.py closeout again.")
+# What each view of a thread that does not own the lead state prints: a lead that was not the owner reported the
+# owner's list as its own (#796).
+NOT_OWNER = ("This thread is not the owner: it can read the lead state but not change it. It leads nothing, and "
+             "the waiting list below is not its list. To move the lead to this thread, run takeover.")
+# The heading of the waiting items that the user answers in a worker's thread (#611).
+TYPED_HEADER = "Type in that thread ({count}): write each answer in the linked worker thread."
+DISCOVERY_TASK = "discover"
+TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with includeSubagents, and "
+                 "pull_request_list. Record each worker with task add and task start, or add a waiting "
+                 "item.")
+# What the check of a lead's final message reads past (#796): an HTML comment or HTML element, which the user does
+# not read as text, and the emphasis marks and bullet around a line of the list.
+HIDDEN_HTML = re.compile(r"<!--.*?(?:-->|\Z)|<([A-Za-z][\w-]*)\b[^>]*>.*?</\1\s*>", re.DOTALL)
+LIST_MARKS = re.compile(r"[*_`]")
+BULLET = re.compile(r"^[-+]\s+")
+# A link of an item in a line of the final message: the whole link, as the list prints it in a Markdown link or as
+# a word, and not the start of a longer link (#796).
+WHOLE_LINK = r"(?:^|[\s(]){}(?=[\s)]|$)"
+# A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
+# cannot start wakes no one either.
+NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
+           "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
+           "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
+           "label; read only its labels and title. When no work remains, report.")
+# The step that makes a user rule due (#786), with the name of the command that shows it.
+RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task merged"}
+
+
+def item_text(item: dict, recommend: bool = True) -> str:
+    """Return a waiting item without its number. An --answer-in item starts with its worker link (#611).
+    recommend=False leaves out the recommendation, which the waiting list prints on its own line."""
+    answer_in = item.get("answer_in")
+    if answer_in:
+        line = f"In {thread_link(item['link'], 'worker thread')}: "
+    else:
+        line = f"[{item['task']}] " if item["task"] else ""
+    line += with_period(item["text"])
+    if item["decisions"] and not item["text"].endswith(("decision", "decisions")):
+        line += f" Decisions: {item['decisions']}."
+    if recommend:
+        line += "".join(f" Recommended: {with_period(value)}" for value in recommendations(item))
+    if item["link"] and not answer_in:
+        label = f"{item['task']} thread" if item["task"] else "thread"
+        line += f" {thread_link(item['link'], label)}"
+    return line
+
+
+def waiting_lines(state: dict) -> list[str]:
+    """Return the waiting list. Each item is a bullet that keeps its number as text (#534): a
+    Markdown renderer renumbers a numbered list from its first number.
+
+    The items that the user answers in a worker's thread follow in their own section, whose heading says
+    where to answer. They keep their numbers, so that the user can name each item in a reply: an answer given
+    in the lead thread reaches the worker as an approval relay. The header counts every item and comes first
+    also when only such items wait, so that the lead's final message can always hold it (#796).
+    """
+    if not state["items"]:
+        return ["Waiting on you: nothing."]
+    items = [item for item in state["items"] if not item.get("answer_in")]
+    typed = [item for item in state["items"] if item.get("answer_in")]
+    lines = [f"Waiting on you ({len(state['items'])}):"]
+    for item in items:
+        lines += waiting_item_lines(f"- {item['number']}: ", item)
+    if typed:
+        lines += ["", TYPED_HEADER.format(count=len(typed))]
+        for item in typed:
+            lines += waiting_item_lines(f"- {item['number']}: ", item)
+    return lines
+
+
+def holds_waiting_list(state: dict, message: str) -> bool:
+    """Return whether `message`, the final message of a lead's turn, holds the waiting list of `state` (#796),
+    which t3_project_lead_hook.py checks at the end of each turn: the header with its count, the "Type in that
+    thread" header when such an item waits, and for each item a line that starts with its number and a colon and
+    holds its link as a whole link. Markdown emphasis, a heading mark, and a bullet do not count. Only the text
+    that the user reads counts: no line of a code block, an HTML comment, or an HTML element."""
+    lines = [(BULLET.sub("", LIST_MARKS.sub("", raw).strip().lstrip("#").strip()), raw)
+             for raw in read_text_lines(message)]
+
+    def starts(prefix: str, url: str | None = None) -> bool:
+        return any(line.startswith(prefix) and (url is None or re.search(WHOLE_LINK.format(re.escape(url)), raw))
+                   for line, raw in lines)
+
+    if not state["items"]:
+        return starts("Waiting on you: nothing.")
+    typed_count = sum(1 for item in state["items"] if item.get("answer_in"))
+    return (starts(f"Waiting on you ({len(state['items'])}):")
+            and (not typed_count or starts(TYPED_HEADER.format(count=typed_count).split(":")[0] + ":"))
+            and all(starts(f"{item['number']}:", item["link"]) for item in state["items"]))
+
+
+def read_text_lines(message: str) -> list[str]:
+    """Return the lines of Markdown `message` that a reader sees as text (#796): no line of a fenced code block,
+    which a closing fence or the end of the message ends, and no HTML comment or HTML element."""
+    lines, fence = [], None
+    for line in message.splitlines():
+        opening = mdparts.FENCE.match(line)
+        if fence is None and opening:
+            fence = opening.group(1)
+        elif fence is not None:
+            closing = line.strip()
+            if closing and set(closing) == {fence[0]} and len(closing) >= len(fence):
+                fence = None
+        else:
+            lines.append(line)
+    return HIDDEN_HTML.sub("", "\n".join(lines)).splitlines()
+
+
+def waiting_item_lines(bullet: str, item: dict) -> list[str]:
+    """Return the bullet line of a waiting item and, for each recommendation, a Recommended line below it: the
+    user can answer "go with recommended", and an approval relay cites the answer (#693). A worker item has
+    one line for each decision that the worker's report recommends."""
+    return [bullet + item_text(item, recommend=False)] + [f"  Recommended: {with_period(value)}"
+                                                          for value in recommendations(item)]
+
+
+def read_history(folder: str) -> list[dict]:
+    """Return the events of events.jsonl, each with its time as `at`. A line that is no JSON object with a UTC
+    time is left out, and a file that cannot be read gives none."""
+    try:
+        with open(os.path.join(folder, EVENTS_FILE), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except (OSError, ValueError):
+        return []
+    events = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+            event["at"] = parse_time(event["time"])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue
+        events.append(event)
+    return events
+
+
+def task_times(folder: str, state: dict, now: datetime.datetime) -> dict[str, tuple[int, int]]:
+    """Return, for each started task, its minutes from its start to now, or to its verified or cancelled time,
+    and the minutes in which at least one of its items waited on the user (#723).
+
+    events.jsonl keeps the items that done removed. An item counts for its task, and an --answer-in item for
+    the task whose worker held that thread then: from the task start or task worker that recorded the thread
+    to the next one. Only the time of the task counts, and overlapping items count once. An item that still
+    waits ends now; an item that waits no more and has no done line counts for nothing. A settle item does not
+    count, as in waiting_items.
+    """
+    opened, ended, workers, finished = {}, {}, {}, {}
+    for event in read_history(folder):
+        command, name = event.get("command"), event.get("task")
+        if command == "wait" and event.get("to") == "open" and not event.get("settles"):
+            opened[event.get("item")] = (event["at"], name, event.get("answer_in"))
+        elif command == "done" and event.get("to") == "done":
+            ended[event.get("item")] = event["at"]
+        elif command in ("task start", "task worker", "task start-failed"):
+            # A failed start records no worker: the task has none until its next start.
+            workers.setdefault(name, []).append((event["at"], event.get("worker")))
+        elif command in ("task verified", "task cancel"):
+            finished[name] = event["at"]
+    # An item that waits has its time in the state too, also when events.jsonl lost its line.
+    waiting = {item["number"] for item in state["items"]}
+    for item in state["items"]:
+        if not item.get("settles"):
+            opened.setdefault(item["number"], (parse_time(item["opened"]), item["task"],
+                                               item["link"] if item.get("answer_in") else None))
+    times = {}
+    for task in state["tasks"]:
+        if not task.get("started"):
+            continue
+        start = parse_time(task["started"])
+        end = (now if task["state"] in ACTIVE + (MERGED,)
+               else finished.get(task["name"], parse_time(task["changed"])))
+        changes = workers.get(task["name"]) or [(start, task["worker"])]
+        held = [(since, until, worker) for (since, worker), (until, _) in zip(changes, changes[1:] + [(end, None)])]
+        spans = []
+        for number, (begin, name, link) in opened.items():
+            stop = ended.get(number, now if number in waiting else None)
+            if stop is None:
+                continue
+            if name == task["name"]:
+                spans.append((begin, stop))
+            elif link:
+                spans += [(max(begin, since), min(stop, until)) for since, until, worker in held if worker == link]
+        waited, reach = datetime.timedelta(), start
+        for begin, stop in sorted(spans):
+            begin, stop = max(begin, reach), min(stop, end)
+            if stop > begin:
+                waited, reach = waited + (stop - begin), stop
+        times[task["name"]] = (minutes(end - start), minutes(waited))
+    return times
+
+
+def minutes(delta: datetime.timedelta) -> int:
+    return int(max(delta.total_seconds(), 0) // 60)
+
+
+def time_text(times: tuple[int, int]) -> str:
+    return f"{times[0]} min, {times[1]} min of it waiting on the user"
+
+
+def task_line(task: dict, times: dict[str, tuple[int, int]], compact: bool = False) -> str:
+    """Return the line of a task in a view. The `compact` line of start holds only the name, batch, state, times,
+    issues, PRs, and branch (#842): each start printed the title and worker link of each running task, and a long
+    lead session compacted often."""
+    kind = "" if task["kind"] == "work" else f", {task['kind']}"
+    of = f" of {task['of']}" if task["of"] else ""
+    line = f"- {task['name']} (batch {task['batch']}{kind}{of}) {task['state']}"
+    if task["name"] in times:
+        line += f", {time_text(times[task['name']])}"
+    line += "." if compact else f": {with_period(task['title'])}"
+    if task["scientific"] and not compact:
+        line += " Scientific."
+    if task.get("talk") and not compact:
+        line += " The user talks with its worker."
+    if task["issues"]:
+        line += " Issues: " + " ".join(f"#{issue}" for issue in task["issues"]) + "."
+    if task["after"] and not compact:
+        line += f" After: {', '.join(task['after'])}."
+    if task["prs"]:
+        line += " PRs: " + ", ".join(f"#{pr['number']} {'merged' if pr['merged'] else 'open'}"
+                                     for pr in task["prs"]) + "."
+    if task["branch"]:
+        line += f" Branch: {task['branch']}."
+    if compact:
+        return line
+    if task["worker"] and task["state"] != SETTLED:
+        line += f" Worker: {worker_text(task)}"
+    return line
+
+
+def failed_start_lines(state: dict) -> list[str]:
+    """Return the line on the open failed thread starts, or none (#602).
+
+    T3 shows a failed start only after its start limit of 10 minutes, and a lead that kept starting new
+    threads stalled four tasks for 35 to 50 minutes each.
+    """
+    failed = open_failed_starts(state)
+    if not failed:
+        return []
+    tasks = ", ".join(dict.fromkeys(record["task"] for record in failed))
+    threads = " ".join(dict.fromkeys(thread_link(record["thread"], f"{record['task']} thread")
+                                     for record in failed if record.get("thread")))
+    idle = " ".join(thread_link(worker, f"idle worker {number}")
+                    for number, worker in enumerate(idle_workers(state), 1))
+    idle = idle or "none: tell the user, and add the cause with wait"
+    trial = state.get("start_trial")
+    if trial:
+        end = (f"The new thread of {trial['task']}, recorded at {trial['time']}, closes this line at "
+               f"{trial_end(trial):%Y-%m-%dT%H:%M:%SZ} unless it fails to start; start no other new thread.")
+    else:
+        end = ("After the fix, a new thread closes this line once T3's start limit of 10 minutes passes "
+               "without a failure.")
+    return [f"A thread start failed for {tasks}, first at {failed[0]['time']}"
+            + (f"; failed threads: {threads}" if threads else "")
+            + ". Start no new thread until the cause is fixed. Give each next task to an idle worker: "
+            "t3_thread_send to its thread with freshContext true and the brief, then task start <name> <its "
+            f"link>. Ask an idle worker to find the cause. Idle workers: {idle}. {end}"]
+
+
+def due_lines(state: dict, compact: bool = False) -> list[str]:
+    """Return the due lines; `compact`, for start, gives the count of paused tasks in place of their names."""
+    # Only the owner can act on the takeover due line.
+    lines = [TAKEOVER_LINE] if state.get("takeover_due") and current_thread() == state.get("owner") else []
+    lines += failed_start_lines(state)
+    if not state["outcome"]:
+        # A wake after the discovery worker reports leads to the discover step, not to verify; after
+        # the report, only the user starts the work (#545).
+        if any(task["name"] == DISCOVERY_TASK and accepted(task) for task in state["tasks"]):
+            lines.append("No outcome yet, and discover is verified: start no second discovery. Wait until "
+                         "the user names the work.")
+        else:
+            lines.append("No outcome yet: run t3_project_lead.py discover.")
+    for batch in sorted({task["batch"] for task in state["tasks"]}):
+        if needs_closeout(state, batch):
+            prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
+            next_step = ("Settle its workers that the due lines below name, then run" if settles_due(state, batch)
+                         else "Run")
+            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
+                         "t3_project_lead.py closeout.")
+    lines += ready_lines(state)
+    # One line for each package with more than one open PR (#660): each merge makes the others conflict.
+    packages = dict.fromkeys(pr["package"] for task in state["tasks"] for pr in task["prs"] if pr.get("package"))
+    for package in packages:
+        order = merge_order(state, package)
+        if len(order) > 1:
+            first, first_pr = order[0]
+            lines.append(f"Merge order of {package}: {order_text(state, package)}. Resume only the worker of "
+                         f"#{first_pr['number']}, {worker_text(first)}, to merge; the others do not rebase until "
+                         f"their turn. {REBASE_CHECKS} For a PR that cannot merge now, run task later <name> "
+                         "<number>.")
+    # One line for all paused tasks, so that the view does not grow with them (#555).
+    paused = [task["name"] for task in state["tasks"] if task["state"] == PAUSED]
+    if paused:
+        # start gives the count (#707): a due line that named 28 paused tasks made a lead cut the output.
+        names = ", ".join(paused)
+        if compact:
+            names = f"{len(paused)} tasks; show lists them" if len(paused) > 1 else "1 task; show lists it"
+        lines.append(f"Paused: {names}. Run task resume <name>... to plan them again, or task cancel <name>.")
+    for task in state["tasks"]:
+        if task["state"] == SETTLED:
+            continue
+        if settle_due(state, task):
+            runner = busy_task(state, task["worker"], task) if task["worker"] else None
+            if runner is not None:
+                lines.append(f"Run task settled {task['name']}, and keep its worker's thread: "
+                             f"{runner['name']} runs on it now: {worker_text(runner)}")
+            elif task["worker"]:
+                lines.append(f"Unpin and settle the worker of {task['name']}, then run task settled "
+                             f"{task['name']}: {worker_text(task)}")
+            else:
+                lines.append(f"{task['name']} has no worker: run task settled {task['name']}.")
+        if task["kind"] == "check" and task["state"] in ACCEPTED:
+            target = find_task(state, task["of"])
+            if target["state"] not in DONE:
+                line = (f"Check {task['name']} is verified: run task verified {target['name']} --decisions <N> "
+                        "when its verdict passes.")
+                if target["state"] == RUNNING and not target["prs"]:
+                    # task verified refuses a running task with no recorded PR (#631).
+                    line += (" Record its PRs first with task pr and task merged, or add --no-pr when it makes "
+                             "no PR.")
+                lines.append(line)
+    tasks = {task["name"]: task for task in state["tasks"]}
+    for item in state["items"]:
+        if item.get("answer_in"):
+            lines.append(f"Item {item['number']} waits for the user's answer in "
+                         f"{thread_link(item['link'], 'worker thread')}: run done {item['number']} when that "
+                         "worker resumes.")
+        task = tasks.get(item["task"])
+        only_user = item.get("from_report") or item.get("settles")
+        if task is not None and task["state"] in DONE and not only_user:
+            lines.append(f"Item {item['number']}: task {task['name']} is {task['state']}. Run done "
+                         f"{item['number']}, or keep it.")
+    active = [task for task in state["tasks"] if task["state"] in ACTIVE]
+    # A planned task counts only when it can start (#791): one that waits for a waiting task wakes no one.
+    if (state["outcome"] and active and not any(can_start(state, task) for task in state["tasks"])
+            and all(worker_waits(state, task) for task in active)):
+        lines.append(NO_WAKE)
+    # A lead state without an outcome has not started its work: a settled discovery task is not the end.
+    if (state["outcome"] and state["tasks"] and not state["items"]
+            and all(task["state"] == SETTLED for task in state["tasks"])):
+        # The report step holds the rule for each decision that only the user can make (#567).
+        lines.append("Every task is settled and nothing waits. Add each decision that only the user can make "
+                     "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
+    return lines
+
+
+def is_owner(state: dict) -> bool:
+    """Return whether this thread owns the lead state; a state without an owner has none."""
+    return current_thread() == (state.get("owner") or None)
+
+
+def header_lines(state: dict, folder: str, time: str) -> list[str]:
+    """Return the lines that each view prints before its tasks."""
+    lines = [f"Lead state: {state['slug']}, {folder}", f"Owner: {state.get('owner') or 'none'}"]
+    if not is_owner(state):
+        lines.append(NOT_OWNER)
+    return lines + [f"Now: {time}", f"Outcome: {state['outcome'] or '(none)'}",
+                    f"Criteria: {state['criteria'] or '(none)'}"]
+
+
+def report_lines(state: dict, folder: str) -> list[str]:
+    """Return what the report step prints after its text: the Running lines with the worker links (#842), and the
+    waiting list, after the line of a thread that does not own the lead state."""
+    running = [f"- {task['name']} {task['state']}: {worker_text(task) if task['worker'] else 'no worker'}"
+               for task in state["tasks"] if task["state"] in ACTIVE]
+    return (([] if is_owner(state) else [NOT_OWNER, ""]) + (["Running:", *running, ""] if running else [])
+            + waiting_lines(state))
+
+
+def end_lines(state: dict, compact: bool = False, more_due: list[str] | None = None) -> list[str]:
+    """Return the due lines, then `more_due`, and the waiting list, which each view prints last."""
+    due = due_lines(state, compact) + (more_due or [])
+    lines = ["Due:", *(f"- {line}" for line in due)] if due else []
+    # The empty line ends the list above, so that Markdown does not join the waiting list to it.
+    return lines + [""] + waiting_lines(state)
+
+
+def view_lines(state: dict, folder: str) -> list[str]:
+    """Return the full view that `show` prints: every task that is not closed out or settled, and
+    every decision."""
+    time = lead_state.utc_now()
+    times = task_times(folder, state, parse_time(time))
+    lines = header_lines(state, folder, time) + ["Tasks:"]
+    shown = [task for task in state["tasks"] if task["state"] not in (CLOSED_OUT, SETTLED)]
+    lines += [task_line(task, times) for task in shown] or ["- (none)"]
+    closed = sum(task["state"] == CLOSED_OUT for task in state["tasks"])
+    if closed:
+        lines.append(f"Closed out, worker not settled: {closed} task{'s' if closed > 1 else ''}.")
+    lines.append("Decisions:")
+    lines += [f"- {decision['id']} {decision['text']}" for decision in state["decisions"]] or ["- (none)"]
+    rules = state.get("rules", [])
+    if rules:
+        lines.append("Rules:")
+        lines += [f"- {rule['id']} (at {RULE_STEPS[rule['when']]}) {rule['text']}" for rule in rules]
+    return lines + end_lines(state)
+
+
+def compact_lines(state: dict, folder: str) -> list[str]:
+    """Return the compact view that `start` prints (#555): a compact line for each running and pr-open task, and
+    one line that counts the other tasks by state and the decisions, so that it does not grow with them. The due
+    lines end with the needs-triage issues that nothing names."""
+    time = lead_state.utc_now()
+    times = task_times(folder, state, parse_time(time))
+    lines = header_lines(state, folder, time) + ["Running and pr-open tasks (report prints their worker links):"]
+    active = [task for task in state["tasks"] if task["state"] in ACTIVE]
+    lines += [task_line(task, times, compact=True) for task in active] or ["- (none)"]
+    others = [task["state"] for task in state["tasks"] if task["state"] not in ACTIVE]
+    counts = ", ".join(f"{others.count(name)} {name}" for name in OTHER_STATES if name in others)
+    rules = len(state.get("rules", []))
+    lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}."
+                 + (f" Rules: {rules}." if rules else "") + " Run show to list them.")
+    due, failed = github_lines(state)
+    return lines + failed + end_lines(state, compact=True, more_due=rule_lines(state, "start") + due)
+
+
+def ended_worktrees(state: dict, top: str) -> list[str]:
+    """Return each worktree path, as Git lists it, that a task of the lead state records while each task that
+    records it is settled. The paths of earlier batches count too. A recorded path matches a worktree by
+    its real path, as cleanup_plan.py --ended matches it. Raise OSError when Git cannot list the worktrees."""
+    listed = {os.path.realpath(path): path for path in worktree_tops(top)}
+    all_settled: dict[str, bool] = {}
+    for task in state["tasks"]:
+        for path in task.get("worktrees") or []:
+            real = os.path.realpath(path)
+            all_settled[real] = all_settled.get(real, True) and task["state"] == SETTLED
+    return [listed[real] for real, ended in all_settled.items() if ended and real in listed]
+
+
+def cleanup_lines(state: dict, folder: str, batches: list[int]) -> list[str]:
+    """Return the cleanup line of the close-out brief for the batches that need a close-out, or the line
+    that names the settles that come first."""
+    due = [name for batch in batches for name in settles_due(state, batch)]
+    if due:
+        return [SETTLE_FIRST.format(", ".join(due))]
+    try:
+        ended = ended_worktrees(state, folder)
+    except OSError as error:
+        # An empty list only keeps more worktrees.
+        return [f"Git cannot list the worktrees ({error}), so the cleanup line names no ended worktree.",
+                CLEANUP_CHECK + CLEANUP_PLAIN]
+    paths = " ".join(shlex.quote(path) for path in ended)
+    return [CLEANUP_CHECK + (CLEANUP_ENDED.format(paths) if ended else CLEANUP_PLAIN)]
+
+
+def closeout_lines(state: dict, folder: str) -> list[str]:
+    lines, batches = [], []
+    for batch in sorted({task["batch"] for task in state["tasks"]}):
+        closeout = closeout_task(state, batch)
+        if not merged_prs(state, batch) or not batch_done(state, batch) or batch_closed(state, batch):
+            continue
+        batches.append(batch)
+        workers = list(dict.fromkeys(task["worker"] for task in batch_tasks(state, batch)
+                                     if task["worker"] and task is not closeout))
+        # An older state has no worktree paths.
+        paths = dict.fromkeys(path for task in batch_tasks(state, batch) if task is not closeout
+                              for path in task.get("worktrees") or [])
+        prs = ", ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
+        lines += [f"Batch {batch}:", f"Workers: {' '.join(workers) or '(none)'}",
+                  f"Worktrees: {' '.join(shlex.quote(path) for path in paths) or '(none recorded)'}",
+                  f"Merged PRs in merge order: {prs}"]
+    if not lines:
+        return ["No batch needs a close-out."]
+    return lines + [f"History: {os.path.join(folder, EVENTS_FILE)}"] + cleanup_lines(state, folder, batches)

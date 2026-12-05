@@ -1,0 +1,537 @@
+"""The task commands of t3_project_lead.py: task add, start, start-failed, worker, flag with its flag route, pr,
+later, merged, verified, settled, cancel, pause, and resume, and the commands outcome and criteria.
+
+t3_project_lead.py imports this module. codex_usage.py, planning_folder.py, and matt_automode.py, siblings of the
+script, import through the sys.path of the script.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+import codex_usage
+import planning_folder
+from dev_skills_lib.lead.github import COMMIT, show_issue
+from dev_skills_lib.lead.items import add_item, worker_recommendations
+from dev_skills_lib.lead.state import (
+    ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
+    load, parse_time)
+from dev_skills_lib.lead.tasks import (
+    OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task, due_rules,
+    find_task, link, merge_order, merged_prs, move, next_place, note_new_thread, open_failed_starts, order_text,
+    require, reuse_refusal, same_thread, settle_refusal, settles_due, start_refusal, text, thread_worktree,
+    waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
+from dev_skills_lib.lead.tiers import load_tiers, tier_entry
+from dev_skills_lib.lead.view import failed_start_lines, item_text, task_times, time_text
+
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
+PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
+# What task verified tells the lead to send a worker whose matt-automode run can finish.
+FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
+              'matt_automode.py finish." Then run task verified again.')
+# The item that task verified adds for a talk task (#854). The user still talks with its worker, so only the user
+# ends the item, and the worker keeps its pin until done.
+TALK_ITEM = "Talk with the worker in its thread; tell me when you are done"
+CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you start "
+                "a worker.")
+# The flag route (#756): a flagged worker restarts on the Codex targets of the tiers, then on SONNET on the Claude
+# Code targets, then the task waits on the user. A step that a flag of the task ran on is used. The kind of a target
+# is the driver of its instance in the T3 settings file, read for each route. Without that file or a record,
+# the kind comes from the start of its providerInstanceId, as T3 Code names a new instance after its driverKind.
+SONNET = "claude-sonnet-5-5"
+CODEX_KIND, CLAUDE_KIND = "codex", "claudeAgent"
+# The label of each step of the flag route, in route order.
+ROUTE_LABELS = {CODEX_KIND: "Codex", CLAUDE_KIND: "Sonnet"}
+LINE_ONE = {CODEX_KIND: "the Codex form, $dev-skills:<skill>", CLAUDE_KIND: "the Claude Code form, /dev-skills:<skill>"}
+# A Sonnet target keeps only these options of its tier target: another option, such as fastMode, may not apply.
+SONNET_OPTIONS = ("effort",)
+ROUTE_END = ("Start the next worker on the first target of step 1. When that target has hit its usage limit, take "
+             "the next target of the step that has not; when none is free, wait for the reset that its message "
+             "names. Take the next step only when orchestrator_capabilities lists no target of a step. Then run "
+             "task worker {name} <new link> --worktree <path>.")
+ROUTE_USED_UP = ("Each step of the flag route flagged a worker: name a provider instance and model for this task, "
+                 "or cancel it")
+
+
+def change_outcome(state, args, time):
+    state["outcome"] = text(args.text, "outcome")
+    return "Outcome set.", {"text": state["outcome"]}
+
+
+def change_criteria(state, args, time):
+    state["criteria"] = text(args.text, "criteria")
+    return "Criteria set.", {"text": state["criteria"]}
+
+
+def change_task_add(state, args, time):
+    name = args.name
+    if not NAME.fullmatch(name):
+        raise Refused("a task name has lowercase letters, digits, and hyphens, at most 24 characters")
+    if any(task["name"] == name for task in state["tasks"]):
+        raise Refused(f"a task named {name} already exists")
+    title = text(args.title, "title")
+    highest = max((task["batch"] for task in state["tasks"]), default=1)
+    if args.batch is not None:
+        batch = args.batch
+    elif closeout_started(state, highest) or (args.kind == "work" and merged_prs(state, highest)):
+        # A batch stops growing when its first PR merges (#560), so its close-out waits only for the
+        # tasks that it had then. Check and close-out tasks keep the highest batch.
+        batch = highest + 1
+    else:
+        batch = highest
+    if not 1 <= batch <= highest + 1:
+        raise Refused(f"the batch must be from 1 to {highest + 1}")
+    if closeout_started(state, batch):
+        raise Refused(f"the close-out of batch {batch} has started; use --batch {highest + 1}")
+    if args.kind == "check":
+        if not args.of:
+            raise Refused("a check task needs --of <task>")
+        find_task(state, args.of)
+    elif args.of:
+        raise Refused("only a check task takes --of")
+    if args.kind == "closeout" and closeout_task(state, batch):
+        raise Refused(f"batch {batch} already has a close-out task")
+    if args.kind == "closeout" and not batch_done(state, batch):
+        # A lead starts the worker before task start, so a refusal there came after the worker ran (#644).
+        raise Refused(OPEN_BATCH.format(batch))
+    due = settles_due(state, batch) if args.kind == "closeout" else []
+    if due:
+        # The cleanup line names the worktrees of settled tasks only, so the settles come first.
+        raise Refused(f"batch {batch} has a settle due for {', '.join(due)}: unpin and settle each worker that a "
+                      "due line lists, run task settled <name>..., then add the close-out")
+    for other in args.after:
+        find_task(state, other)
+    if any(issue < 1 for issue in args.issue):
+        raise Refused("an issue number is positive")
+    issues = list(dict.fromkeys(args.issue))
+    shown = [show_issue(issue) for issue in issues]
+    task = {"name": name, "title": title, "kind": args.kind, "of": args.of, "batch": batch,
+            "after": list(dict.fromkeys(args.after)), "issues": issues,
+            "scientific": args.scientific, "state": PLANNED, "worker": None, "branch": None,
+            "worktrees": [], "started": None, "prs": [], "changed": time}
+    event = {"task": name, "to": PLANNED, "batch": batch, "kind": args.kind}
+    if args.talk:
+        # The user talks with the worker after its report (#854); an older state has no mark.
+        task["talk"] = event["talk"] = True
+    state["tasks"].append(task)
+    message = " ".join([f"Task {name} added to batch {batch}.", *shown] + ([CHECK_TITLES] if shown else []))
+    return message, event
+
+
+def change_task_start(state, args, time):
+    task = find_task(state, args.name)
+    require(task, (PLANNED,), "task start")
+    reason = start_refusal(state, task)
+    if reason:
+        raise Refused(reason)
+    worker = worker_link(args.worker)
+    reason = reuse_refusal(state, worker, task)
+    if reason:
+        raise Refused(reason)
+    # A reused idle worker keeps working in its worktree (#602).
+    worktree = worktree_path(args.worktree) if args.worktree else thread_worktree(state, worker, task)
+    task["worker"] = worker
+    task["branch"] = link(args.branch, "branch") if args.branch else None
+    # A task that failed to start keeps the path of the failed thread.
+    add_worktree(task, worktree)
+    task["started"] = time
+    event = move(task, RUNNING, time, worker=task["worker"], branch=task["branch"], worktree=worktree)
+    # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668).
+    return (f"{task['name']} is running. Pin its worker with t3_thread_organize."
+            f"{note_new_thread(state, worker, task, time, event)}{due_rules(state, 'task-start')}"), event
+
+
+def change_task_start_failed(state, args, time):
+    """Record a thread that did not start for a task (#602). A running task is planned again."""
+    task = find_task(state, args.name)
+    require(task, (PLANNED, RUNNING), "task start-failed")
+    if task["prs"]:
+        raise Refused(f"{task['name']} has a PR, so its worker started")
+    thread = worker_link(args.thread) if args.thread else None
+    if task["state"] == RUNNING:
+        if thread and thread != task["worker"]:
+            raise Refused(f"{task['name']} runs on {task['worker']}, not on {thread}")
+        thread = task["worker"]
+        task["worker"], task["branch"], task["started"] = None, None, None
+        event = move(task, PLANNED, time, failed_thread=thread)
+    else:
+        event = {"task": task["name"], "from": PLANNED, "to": PLANNED, "failed_thread": thread}
+    if not open_failed_starts(state):
+        # A record that a started thread closed holds no failure of this outage.
+        state["failed_starts"] = []
+    # A failure after a new thread ends that thread's trial.
+    state.pop("start_trial", None)
+    state.setdefault("failed_starts", []).append({"task": task["name"], "thread": thread, "time": time})
+    return f"{task['name']}: the thread start failed, and {task['name']} is planned. " + \
+        failed_start_lines(state)[0], event
+
+
+def change_task_worker(state, args, time):
+    task = find_task(state, args.name)
+    require(task, ACTIVE, "task worker")
+    worker = worker_link(args.worker)
+    reason = reuse_refusal(state, worker, task)
+    if reason:
+        raise Refused(reason)
+    # A thread that other tasks record keeps its worktree, as in task start, so that cleanup keeps it.
+    worktree = worktree_path(args.worktree) if args.worktree else thread_worktree(state, worker, task)
+    old, task["worker"] = task["worker"], worker
+    # The replaced worker's path stays: the close-out reads its sessions too (#556).
+    add_worktree(task, worktree)
+    event = {"task": task["name"], "from": task["state"], "to": task["state"], "old_worker": old,
+             "worker": task["worker"], "worktree": worktree}
+    # The thread is this task's now (#633): each accepted or cancelled task that records it has no thread
+    # of its own to settle, so it is settled here, also before its batch's close-out, and no due line names
+    # it. closeout_lines still reads its worker, worktrees, and PRs.
+    taken = [other for other in worker_tasks(state, worker, task)
+             if other["state"] in (VERIFIED, CLOSED_OUT, CANCELLED)]
+    for other in taken:
+        other["state"], other["changed"] = SETTLED, time
+    if taken:
+        event["settled"] = [other["name"] for other in taken]
+    taken_text = "".join(f" {other['name']} is settled: {task['name']} took its thread." for other in taken)
+    trial = note_new_thread(state, task["worker"], task, time, event)
+    return (f"{task['name']} has a new worker: pin it with t3_thread_organize. Unpin and settle the replaced "
+            f"worker now: {old}{taken_text}{trial}"), event
+
+
+def one_word(value: str, what: str) -> str:
+    if not value or any(char.isspace() for char in value):
+        raise Refused(f"the {what} must be one word; got {value!r}")
+    return value
+
+
+def instance_drivers() -> dict | None:
+    """Return the driver of each provider instance in the T3 settings file, or None when the file cannot be read
+    (#828)."""
+    try:
+        records = codex_usage.settings_records(codex_usage.settings_file())
+    except codex_usage.NotRead:
+        return None
+    return {instance: record["driver"] for instance, record in records.items()
+            if isinstance(record, dict) and isinstance(record.get("driver"), str)}
+
+
+def instance_kind(instance: str, drivers: dict | None) -> str | None:
+    """Return the kind of a provider instance: its driver in `drivers`, or without one, the step kind that its ID
+    starts with (#828)."""
+    if drivers is not None and instance in drivers:
+        return drivers[instance]
+    return next((kind for kind in ROUTE_LABELS if instance.casefold().startswith(kind.casefold())), None)
+
+
+def route_left(flags: list, drivers: dict | None) -> list[str]:
+    """Return the steps of the flag route that no flag of `flags` ran on: a flag on a Codex instance, by the driver
+    in `drivers`, or on SONNET."""
+    used = {CODEX_KIND for flag in flags if instance_kind(flag["instance"], drivers) == CODEX_KIND}
+    used |= {CLAUDE_KIND for flag in flags if flag["model"].casefold().startswith(SONNET)}
+    return [kind for kind in ROUTE_LABELS if kind not in used]
+
+
+def checked_flag(state: dict, args) -> tuple[dict, str, str]:
+    """Return the task of a flag, and the instance and model of its worker; refuse a flag that task flag cannot
+    record."""
+    task = find_task(state, args.name)
+    require(task, ACTIVE, "task flag")
+    instance, model = one_word(args.instance, "providerInstanceId"), one_word(args.model, "model")
+    flagged = worker_flag(state, task["worker"])
+    if flagged is not None:
+        raise Refused(f"{task['worker']} is flagged already (flag {flagged[1]} of {flagged[0]['name']}): send "
+                      "nothing more to it. Start the next worker as the flag route says, and run task worker "
+                      f"{task['name']} <new link> --worktree <path>")
+    return task, instance, model
+
+
+def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | None:
+    """Return the worker of the flag, the tiers, the Codex usage of their instances, and the lines on the reads for
+    the Codex step of the flag route. Return None when the change would refuse the flag, or its route has no Codex
+    step or no tiers (#784). The read takes up to about 25 seconds, 20 for the replies and 5 for the stop of the
+    app servers, and the hook waits on the state lock, so the read runs before the lock. The state file is
+    replaced in one step, so a read of it without the lock sees a whole file; the locked change checks the flag
+    again, refuses it when the worker changed, and uses the tiers that were read."""
+    try:
+        state = load(folder)
+        check_owner(state)
+        task, instance, model = checked_flag(state, args)
+        tiers = load_tiers()[0]
+    except (OSError, ValueError, Refused):
+        return None
+    flags = task.get("flags", []) + [{"instance": instance, "model": model}]
+    if tiers is None or CODEX_KIND not in route_left(flags, instance_drivers()):
+        return None
+    return (task["worker"], tiers, *codex_usage.read_tiers(tiers))
+
+
+def route_step(kind: str, tiers: list | None, usage: dict | None, drivers: dict | None) -> str:
+    """Return a step of the flag route: its tier targets in tier order, or without one, the driverKind to find in
+    orchestrator_capabilities. A target belongs to the step of its kind, by the driver in `drivers`. With
+    `usage`, the Codex targets of each tier come in order of weekly headroom, each with its usage note, as in
+    dispatch."""
+    if kind == CODEX_KIND and usage is not None:
+        tiers = [codex_usage.order(tier, usage) for tier in tiers or []]
+    targets = []
+    for target in (target for tier in tiers or [] for target in tier):
+        if instance_kind(target["providerInstanceId"], drivers) != kind:
+            continue
+        if kind == CLAUDE_KIND:
+            options = {key: value for key, value in target.get("options", {}).items() if key in SONNET_OPTIONS}
+            target = {"providerInstanceId": target["providerInstanceId"], "model": SONNET,
+                      **({"options": options} if options else {})}
+        targets.append(tier_entry(target, usage if kind == CODEX_KIND else None))
+    if targets:
+        where = "; ".join(targets)
+    elif kind == CODEX_KIND:
+        where = f"a provider instance of driverKind {kind} in orchestrator_capabilities, with its first model"
+    else:
+        where = f"{SONNET} on a provider instance of driverKind {kind} in orchestrator_capabilities"
+    return f"{ROUTE_LABELS[kind]}: {where}, with line 1 in {LINE_ONE[kind]}."
+
+
+def change_task_flag(state, args, time):
+    """Record a flag of the worker of a task, and print the rest of the flag route.
+
+    A worker is flagged once: a rephrased request in its thread is the same flagged session. A step of the route
+    is used when a flag of the task ran on it, so a worker that started on Codex or Sonnet skips that step. When
+    no step is left, the task waits on the user.
+    """
+    task, instance, model = checked_flag(state, args)
+    name, worker = task["name"], task["worker"]
+    flags = task.get("flags") or []
+    # run_change reads the tiers and the Codex usage before it takes the lock (#784). The instance and model name
+    # the worker of that read: a worker that the lead replaced during the read is not the flagged one.
+    read, tiers, usage, usage_lines = getattr(args, "usage", None) or (worker, None, None, [])
+    if read != worker:
+        raise Refused(f"the worker of {name} changed during the Codex usage read, from {read} to {worker}: run "
+                      f"task flag again with the instance and model of the worker that was flagged")
+    note = None
+    if usage is None:
+        try:
+            tiers = load_tiers()[0]
+        except Refused as error:
+            note = f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
+    task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
+    drivers = instance_drivers()
+    steps = route_left(task["flags"], drivers)
+    event = {"task": name, "from": task["state"], "to": task["state"], "flag": len(task["flags"]),
+             "worker": worker, "instance": instance, "model": model, "next": steps[0] if steps else "user"}
+    lines = [f"{name}: flag {len(task['flags'])} recorded: {model} on {instance}, worker {worker}. Send nothing "
+             "more to that thread."]
+    if steps:
+        lines.append(f"Flag route of {name}, from its next step:")
+        lines += [f"{number}. {route_step(kind, tiers, usage, drivers)}" for number, kind in enumerate(steps, 1)]
+        lines += [f"{len(steps) + 1}. The user: run wait --task {name}.", ROUTE_END.format(name=name)]
+        if note:
+            lines.append(note)
+        if CODEX_KIND in steps:
+            lines += usage_lines
+    else:
+        item = add_item(state, time, body=ROUTE_USED_UP, task=task)
+        event["item"] = item["number"]
+        lines.append(f"Flag route of {name}: used up, so {name} waits on the user. Item {item['number']} added: "
+                     f"{item_text(item)}")
+    return "\n".join(lines), event
+
+
+def change_task_pr(state, args, time):
+    task = find_task(state, args.name)
+    require(task, ACTIVE + (MERGED,), "task pr")
+    if args.package is not None and not PACKAGE.fullmatch(args.package):
+        raise Refused("a package name has letters, digits, and . _ @ / -, at most 64 characters")
+    recorded = next((pr for pr in task["prs"] if pr["number"] == args.number), None)
+    if recorded is not None and args.package is not None and not recorded["merged"] and not recorded.get("package"):
+        # A PR recorded without a package joins the end of the merge order (#660).
+        recorded["package"], recorded["place"] = args.package, next_place(state)
+        return (f"{task['name']}: PR #{args.number} is in the merge order of {args.package}: "
+                f"{order_text(state, args.package)}.", {"task": task["name"], "pr": args.number,
+                                                         "package": args.package})
+    if args.number < 1 or recorded is not None:
+        raise Refused(f"PR #{args.number} is not a new positive PR number for {task['name']}")
+    pr = {"number": args.number, "commit": None, "merged": None}
+    message = f"{task['name']}: PR #{args.number} is open."
+    if args.package is not None:
+        # The PRs of one package raise the same versions, so each merge makes the others conflict (#660).
+        pr["package"], pr["place"] = args.package, next_place(state)
+    task["prs"].append(pr)
+    event = move(task, PR_OPEN, time, pr=args.number)
+    if args.package is not None:
+        event["package"] = args.package
+        message += f" Merge order of {args.package}: {order_text(state, args.package)}."
+    return message, event
+
+
+def change_task_later(state, args, time):
+    """Move an open PR to the end of the merge order of its package (#660), such as a PR that waits on the
+    user, so that the next PR can merge."""
+    task = find_task(state, args.name)
+    pr = next((pr for pr in task["prs"] if pr["number"] == args.number and not pr["merged"]), None)
+    if pr is None or task["state"] == CANCELLED:
+        raise Refused(f"PR #{args.number} is not an open PR of {task['name']}")
+    if not pr.get("package"):
+        raise Refused(f"PR #{args.number} has no package, so it has no merge order; add it with task pr "
+                      f"{task['name']} {args.number} --package <name>")
+    pr["place"] = next_place(state)
+    package = pr["package"]
+    return (f"PR #{args.number} is last in the merge order of {package}: {order_text(state, package)}.",
+            {"task": task["name"], "pr": args.number, "package": package, "to": "last"})
+
+
+def change_task_merged(state, args, time):
+    task = find_task(state, args.name)
+    require(task, (PR_OPEN,), "task merged")
+    pr = next((pr for pr in task["prs"] if pr["number"] == args.number), None)
+    if pr is None or pr["merged"]:
+        raise Refused(f"PR #{args.number} is not an open PR of {task['name']}")
+    if not COMMIT.fullmatch(args.commit):
+        raise Refused("a commit is 7 to 40 lowercase hexadecimal characters")
+    pr["commit"], pr["merged"] = args.commit, time
+    new = MERGED if all(item["merged"] for item in task["prs"]) else PR_OPEN
+    event = move(task, new, time, pr=args.number, commit=args.commit)
+    message = f"{task['name']}: PR #{args.number} merged; the task is {new}."
+    order = merge_order(state, pr["package"]) if pr.get("package") else []
+    if order:
+        after, after_pr = order[0]
+        message += (f" Next in the merge order of {pr['package']}: #{after_pr['number']} ({after['name']}). "
+                    f"Resume only its worker, {worker_text(after)}, to rebase once and merge; the others wait. "
+                    f"{REBASE_CHECKS}")
+    return message + due_rules(state, "task-merged"), event
+
+
+def check_runs(task: dict) -> list[str]:
+    """Read the matt-automode run states in the worktrees that `task` records, and return a note for each open
+    run of its worker's thread that finish cannot end. Refuse an open run of that thread with the records of
+    phases 1 to 3, and a run state that cannot be read. A missing worktree holds no run state."""
+    # Imported here, so that the hook, which imports t3_project_lead.py and so this module, does not load it.
+    import matt_automode
+
+    notes = []
+    if not task["worker"]:
+        return notes
+    for worktree in task.get("worktrees") or []:
+        if not os.path.isdir(worktree):
+            continue
+        runs = []
+        try:
+            for folder in planning_folder.list_folders(worktree):
+                path = os.path.join(folder, matt_automode.STATE_FILE)
+                try:
+                    os.lstat(path)
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    # A folder that cannot be searched can hide a run state, so it fails closed.
+                    raise matt_automode.Refused(f"cannot read the run state {path}: {error}") from None
+                runs.append((path, matt_automode.load(folder)))
+        except (planning_folder.Failed, matt_automode.Refused) as error:
+            raise Refused(f"{task['name']}: {error}. Ask its worker {worker_text(task)} to fix it, then run task "
+                          "verified again.") from None
+        for path, run in runs:
+            owner = run.get("owner")
+            if run.get("finished") or not isinstance(owner, str) or not same_thread(task["worker"], owner):
+                continue
+            missing = matt_automode.first_missing(run)
+            if missing is None:
+                raise Refused(f"{task['name']}: the matt-automode run {path} of its worker {worker_text(task)} has "
+                              f"no finish time. {FINISH_RUN}")
+            notes.append(f"The matt-automode run {path} of its worker has no finish time and no record of phase "
+                         f"{matt_automode.PHASE_NUMBER[missing]} {missing}, so finish cannot end it.")
+    return notes
+
+
+def change_task_verified(state, args, time):
+    task = find_task(state, args.name)
+    if task["state"] == PR_OPEN:
+        raise Refused(f"{task['name']} has an open PR; verify it after task merged")
+    if task["state"] == RUNNING and task["prs"]:
+        raise Refused(f"{task['name']} has a PR that is not merged")
+    require(task, (RUNNING, MERGED), "task verified")
+    name = task["name"]
+    if args.no_pr and task["prs"]:
+        raise Refused(f"{name} has a recorded PR; --no-pr is for a task that makes no PR")
+    if task["state"] == RUNNING and not args.no_pr:
+        # A lead verified four running tasks whose workers had merged PRs, so the state recorded none (#631).
+        raise Refused(f"{name} is running with no recorded PR. Record each PR with task pr {name} <n>, "
+                      f"and its merge with task merged {name} <n> <commit>, then verify it. For a task that "
+                      "makes no PR, such as a read-only check, add --no-pr.")
+    recommend_lines = worker_recommendations(task, args.recommend, args.decisions)
+    notes = check_runs(task)
+    event = move(task, VERIFIED, time, decisions=args.decisions)
+    if args.no_pr:
+        event["no_pr"] = True
+    message = f"{task['name']} is verified."
+    times = task_times(args.folder, state, parse_time(time)).get(name)
+    if times:
+        message += f" Time: {time_text(times)}."
+    message += "".join(f" {note}" for note in notes)
+    # The user still talks with the worker of a talk task after its report (#854).
+    talk = bool(task.get("talk") and task["worker"])
+    # T3 settles an unpinned worker, also while an item of its task waits on the user (#679).
+    waits = bool(args.decisions or talk or waiting_items(state, task))
+    if task["worker"] and not waits:
+        # The worker waits on the user no more, so T3 may settle it (#668).
+        message += f" Unpin its worker {task['worker']} with t3_thread_organize."
+    if task["kind"] == "closeout":
+        closed = [other for other in batch_tasks(state, task["batch"])
+                  if other["state"] == VERIFIED and other["kind"] != "closeout"]
+        for other in closed:
+            other["state"], other["changed"] = CLOSED_OUT, time
+        event["closed_out"] = [other["name"] for other in closed]
+        message += f" Batch {task['batch']} is closed out: {', '.join(event['closed_out']) or 'no task'}."
+    if args.decisions:
+        # The report's numbered decisions wait on the user until the lead runs done (#567).
+        item = add_item(state, time, task=task, decisions=args.decisions, recommend_lines=recommend_lines)
+        event["item"] = item["number"]
+        message += f" Item {item['number']} added: {item_text(item)}"
+    if talk:
+        # Only the user ends the talk, so the item keeps the worker pinned until done.
+        item = add_item(state, time, body=TALK_ITEM, task=task)
+        event["talk_item"] = item["number"]
+        message += f" Item {item['number']} added: {item_text(item)}"
+    if task["worker"] and waits:
+        waiting = waiting_items(state, task)
+        verb = "waits" if len(waiting) == 1 else "wait"
+        message += (f" Keep its worker pinned while {waiting_numbers(waiting)} {verb} on the user: done of the "
+                    "last waiting item tells you to unpin it.")
+    return message, event
+
+
+def check_decisions(args) -> None:
+    """Refuse a task verified without a count of the report's decisions, or with one count for several
+    tasks (#567). The script cannot read a report, so the lead gives the count."""
+    if args.decisions is None:
+        raise Refused("task verified needs --decisions N: the number of decisions that its report numbers "
+                      "for the user, or 0")
+    if args.decisions < 0:
+        raise Refused("the number of decisions is 0 or more")
+    if args.decisions and len(set(args.name)) > 1:
+        raise Refused("a count above 0 takes one task name: verify each task with decisions by itself")
+
+
+def change_task_settled(state, args, time):
+    task = find_task(state, args.name)
+    reason = settle_refusal(state, task)
+    if reason:
+        raise Refused(reason)
+    return f"{task['name']} is settled.", move(task, SETTLED, time)
+
+
+def change_task_cancel(state, args, time):
+    task = find_task(state, args.name)
+    require(task, (PLANNED, PAUSED) + ACTIVE, "task cancel")
+    task["cancelled"] = True
+    if task["worker"] is None:
+        return (f"{task['name']} is cancelled. It has no worker: run task settled {task['name']}.",
+                move(task, CANCELLED, time))
+    return (f"{task['name']} is cancelled. Unpin and settle its worker: {task['worker']}",
+            move(task, CANCELLED, time))
+
+
+def change_task_pause(state, args, time):
+    task = find_task(state, args.name)
+    require(task, (PLANNED,), "task pause")
+    return f"{task['name']} is paused.", move(task, PAUSED, time)
+
+
+def change_task_resume(state, args, time):
+    task = find_task(state, args.name)
+    require(task, (PAUSED,), "task resume")
+    return f"{task['name']} is planned again.", move(task, PLANNED, time)
