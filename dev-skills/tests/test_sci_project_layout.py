@@ -30,6 +30,7 @@ ADDED = [
     "added docs/agents/layout-notes.md",
     "added docs/agents/experiment-README.md",
     "added src/demoproj/paths.py",
+    "added hooks/README.md",
 ]
 KEY = "042-docking-baseline"
 VERSION = "processed/kinase-actives/v2"
@@ -363,6 +364,31 @@ class SetUpScriptTest(unittest.TestCase):
                               cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual((grep.returncode, grep.stdout), (1, ""))
 
+    def test_fresh_set_up_gives_hooks_a_tracked_readme_and_no_hook(self) -> None:
+        self.assertIn("added hooks/README.md", self.run_set_up())
+        hooks = self.root / "hooks"
+        self.assertEqual(sorted(path.name for path in hooks.iterdir()), ["README.md"])
+        readme = hooks / "README.md"
+        self.assertEqual(readme.stat().st_mode & 0o111, 0)
+        text = readme.read_text(encoding="utf-8")
+        self.assertIn("src/demoproj/", text)
+        self.assertNotIn("myproj", text.lower())
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "init", "-q"], cwd=self.root, env=env, check=True)
+        ignored = subprocess.run(["git", "check-ignore", "-q", "hooks/README.md"], cwd=self.root, env=env)
+        self.assertEqual(ignored.returncode, 1)
+
+    def test_keeps_an_existing_hooks_folder(self) -> None:
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "README.md").write_text("# Our hooks\n", encoding="utf-8")
+        own = hooks / "check-own-rule.sh"
+        own.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        own.chmod(0o755)
+        before = {path.name: (path.read_bytes(), path.stat().st_mode) for path in hooks.iterdir()}
+        self.assertIn("skipped hooks/README.md: it exists", self.run_set_up())
+        self.assertEqual({path.name: (path.read_bytes(), path.stat().st_mode) for path in hooks.iterdir()}, before)
+
     def test_never_overwrites_a_file(self) -> None:
         for name in ("docs/agents/layout.md", "src/demoproj/paths.py"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -372,6 +398,7 @@ class SetUpScriptTest(unittest.TestCase):
             "added docs/agents/layout-notes.md",
             "added docs/agents/experiment-README.md",
             "skipped src/demoproj/paths.py: it exists",
+            "added hooks/README.md",
             "added .gitignore",
         ])
         for name in ("docs/agents/layout.md", "src/demoproj/paths.py"):
@@ -382,6 +409,7 @@ class SetUpScriptTest(unittest.TestCase):
             "skipped docs/agents/layout-notes.md: it exists",
             "skipped docs/agents/experiment-README.md: it exists",
             "skipped src/demoproj/paths.py: it exists",
+            "skipped hooks/README.md: it exists",
             "skipped .gitignore: it has every template line",
         ])
         self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}, before)
@@ -407,6 +435,7 @@ class SetUpScriptTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1, out.stderr)
         self.assertEqual(out.stdout.splitlines(), ADDED[:3] + [
             "error src/demoproj/paths.py: File exists",
+            "added hooks/README.md",
             "skipped .gitignore: it is a symbolic link",
         ])
         self.assertEqual(outside.read_text(encoding="utf-8"), "/data\n")
@@ -439,6 +468,18 @@ class SkillTextTest(unittest.TestCase):
         for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"):
             self.assertIn(f"`{name}`", body)
             self.assertIn(name, layout)
+
+    def test_each_mode_and_the_layout_give_hooks_their_tracked_folder(self) -> None:
+        body = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[2]
+        sections = dict(re.findall(r"^## (\S+(?: \S+)*)\n(.*?)(?=^## |\Z)", body, re.M | re.S))
+        for mode in ("Set up", "Adopt", "Place"):
+            with self.subTest(mode=mode):
+                self.assertIn("hooks/", sections[mode])
+        tracked = (TEMPLATES / "layout.md").read_text(encoding="utf-8").split("not tracked:")[0]
+        self.assertRegex(tracked, r"(?m)^├── hooks/ ")
+        readme = (TEMPLATES / "hooks-README.md").read_text(encoding="utf-8")
+        for field in ("Purpose:", "Event:", "Inputs:", "On failure:"):
+            self.assertIn(f"- {field}", readme)
 
     def test_templates_name_no_cc_toolkit_skill(self) -> None:
         # Set up copies the templates into projects that may not have these skills.
