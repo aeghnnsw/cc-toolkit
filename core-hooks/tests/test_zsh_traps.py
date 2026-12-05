@@ -717,7 +717,12 @@ class ZshTrapTests(unittest.TestCase):
 
     def test_denies_an_equals_word_after_a_body_that_the_split_cannot_read(self):
         later = "\ncat <<'X'\nit's\nX\necho =ls # '"
-        for command in (ISSUE_916_FIRST + later, "(\n" + ISSUE_916_FIRST + later + "\n)"):
+        for command in (
+            ISSUE_916_FIRST + later,
+            "(\n" + ISSUE_916_FIRST + later + "\n)",
+            # Neither heredoc scan reads the last operator line (#915).
+            ISSUE_916_FIRST + later + "\n" + "cat <<A ${x:-<<}\nit's\nA\necho hi # '",
+        ):
             with self.subTest(command=command):
                 traps = zsh_traps.zsh_traps(command)
                 self.assertEqual([trap.blocks for trap in traps], [True], traps)

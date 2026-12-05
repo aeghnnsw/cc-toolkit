@@ -22,6 +22,7 @@ try:
         SIMPLE_WRAPPERS,
         UNREADABLE_REASON,
         UnreadableCommand,
+        code_readings,
         exit_after_error,
         strip_heredoc_bodies,
     )
@@ -41,12 +42,8 @@ except Exception as import_error:
 
 VALID_PREFIXES = ['feat-', 'bugfix-', 'doc-', 'refactor-', 'chore-', 'test-']
 
-# AI tool attribution that must not appear in commit messages or PR
-# descriptions/comments.
-#
-# Match attribution forms, not product names. A tool's name on its own is
-# descriptive and legitimate: "Add a Claude Code hook" states what a commit
-# changes in a repository that develops Claude Code plugins (issue #236).
+# Match AI tool attribution forms, not product names: a tool's name alone is
+# descriptive, as in the commit subject "Add a Claude Code hook" (#236).
 AI_TOOL_NAME = r'\[?(?:Claude(?:[ \t]+Code)?|Codex(?:[ \t]+CLI)?|Anthropic|OpenAI)\b'
 CO_AUTHOR_TRAILER = r'Co-?Authored-?By:'
 ATTRIBUTION_PATTERNS = [
@@ -277,12 +274,17 @@ def split_commands(command):
 
 
 def command_segments(command):
-    """Split `command` into command segments after removing heredoc bodies.
+    """Split each text of `code_readings(command)` into command segments, each
+    once, after removing heredoc bodies; too many texts raise UnreadableCommand.
 
     A heredoc body is data, and a quoted argument stays inside its segment.
-    So text that only mentions a git command is not read as one (#262, #272).
+    So text that only mentions a git command is not read as one (#262).
     """
-    return split_commands(strip_heredoc_bodies(command))
+    texts = code_readings(command)
+    if texts is None:
+        raise UnreadableCommand(UNREADABLE_REASON)
+    parts = (part for text in texts for part in split_commands(strip_heredoc_bodies(text)))
+    return list(dict.fromkeys(parts))  # so a nested string is read once
 
 
 def raw_shell_words(text):
@@ -829,9 +831,8 @@ def check_tool_call(host):
                 host,
             )
 
-        # AI attribution is a hard block. Check it before the advisory handlers
-        # below so a compound command (e.g. `gh pr edit ... && gh pr merge`)
-        # cannot short-circuit the deny via an earlier advisory exit.
+        # AI attribution blocks before the reminders below, so that a reminder
+        # exit for `gh pr edit ... && gh pr merge` cannot skip the block.
         #
         # Once the command runs a contribution command, the whole command is
         # searched, heredoc bodies included, so a message built in an earlier
@@ -929,8 +930,8 @@ def check_tool_call(host):
 
 
 def main():
-    """Check the tool call. A text that the heredoc split cannot read
-    (`UnreadableCommand`) blocks with the guard's unreadable reason, not as a
+    """Check the tool call. A text that the hook cannot read, as the guard
+    (`UnreadableCommand`), blocks with the guard's unreadable reason, not as a
     hook failure. Another error blocks it on every host (#710): Claude Code
     runs the hook with no wrapper and blocks only on status 2, and the Codex
     and Antigravity wrappers block on status 1 with their "hook failed"

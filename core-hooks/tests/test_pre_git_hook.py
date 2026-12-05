@@ -14,6 +14,13 @@ SCRIPT = ROOT / "scripts" / "pre_git_hook.py"
 CODEX_HOOKS = ROOT / "hooks" / "hooks.codex.json"
 # A full head SHA for `gh pr merge --match-head-commit`.
 SHA = "0123456789abcdef0123456789abcdef01234567"
+# The heredoc split cannot read a line of each of these. Without the texts of
+# `code_readings`, the quote that `it's` opens hides a later line, which bash
+# and zsh run (#915). Neither heredoc scan reads UNREAD_LINE.
+UNREAD_LINE = "cat <<A ${x:-<<}\n"
+UNREAD_OPERATOR = UNREAD_LINE + "it's\nA\n"
+UNREAD_FIRST = "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\"\n"
+UNREAD_BODY = UNREAD_FIRST + "cat <<'X'\nit's\nX\n"
 
 
 def load_hook_module():
@@ -1298,6 +1305,46 @@ class PreGitHookTests(unittest.TestCase):
             with self.subTest(command=command):
                 result = run_hook_process({"tool_name": "Bash", "tool_input": {"command": command}})
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_reads_a_merge_after_a_heredoc_line_that_the_split_cannot_read(self):
+        for command in (
+            UNREAD_OPERATOR + "gh pr merge 5 --squash # '",
+            UNREAD_BODY + "gh pr merge 5 --squash # '",
+            UNREAD_BODY + "gh pr merge 5 --squash # '\n" + UNREAD_LINE + "A\necho hi",
+        ):
+            for payload in (
+                {"tool_name": "Bash", "tool_input": {"command": command}},
+                codex_payload(command),
+            ):
+                with self.subTest(command=command, tool=payload["tool_name"]):
+                    result = run_blocked_hook(payload)
+                    self.assertIn("--match-head-commit", result.stderr)
+        for command in (
+            UNREAD_OPERATOR + f"gh pr merge 5 --squash --match-head-commit {SHA} # '",
+            UNREAD_BODY + f"gh pr merge 5 --squash --match-head-commit {SHA} # '",
+            "cat <<'EOF'\ngh pr merge 5 --squash\nEOF",  # a body only mentions it
+        ):
+            with self.subTest(command=command):
+                payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+                result = run_hook_process(payload)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_blocks_more_texts_after_such_lines_than_the_guard_reads(self):
+        module = load_hook_module()
+        limit = sys.modules[module.code_readings.__module__].MAX_UNREAD_LINES
+        lines = UNREAD_LINE + "hi\n" * (limit - 1) + "A"
+        restart = UNREAD_FIRST + "echo ok\n"
+        for allowed, blocked in (
+            (lines, lines + "\necho done"),
+            (restart * limit, restart * (limit + 1)),
+        ):
+            with self.subTest(command=blocked):
+                payload = {"tool_name": "Bash", "tool_input": {"command": allowed}}
+                self.assertEqual(run_hook_process(payload).returncode, 0)
+                payload["tool_input"]["command"] = blocked
+                result = run_blocked_hook(payload)
+                self.assertIn("cannot read this command", result.stderr)
+                self.assertIn(module.UNREADABLE_REASON, result.stderr)
 
     def test_reads_commands_after_wrappers_launchers_and_program_paths(self):
         # A wrapper, a shell string, or a program path must not hide a

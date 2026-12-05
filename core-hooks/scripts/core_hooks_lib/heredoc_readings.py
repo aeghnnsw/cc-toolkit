@@ -24,9 +24,10 @@ def code_readings(command, split_unread, operators_unread, limit):
 
     `split_unread(text)` returns the unread text of the split of `text`, or None. `operators_unread(text, starts)`
     returns the unread text of `_heredoc_operators`, and adds to the list `starts` the index of each line where a
-    command line starts. When neither scan reads a line, the shell can end the bodies of that line at
-    any later line and read the next line as code, so the checks read each text from a later line on. When only the
-    split stops, they read the text from `restart_text`, and so on for each later stop.
+    command line starts. Where the split stops, the checks read the text from `restart_text`, also when
+    `_heredoc_operators` stops at a later line, and so on for each later stop. When no such line follows and neither
+    scan reads the line, the shell can end the bodies of that line at any later line and read the next line as code,
+    so the checks read each text from a later line on.
     """
     texts = [command]
     while len(texts) <= limit + 1:
@@ -35,12 +36,13 @@ def code_readings(command, split_unread, operators_unread, limit):
             return texts
         starts = []
         rest = operators_unread(texts[-1], starts)
-        if rest is not None:
+        later = restart_text(texts[-1], unread, starts)
+        if later is not None:
+            texts.append(later)
+        elif rest is None:
+            return texts
+        else:
             lines = rest.split("\n") if rest else []
             texts += ["\n".join(lines[index:]) for index in range(len(lines))]
             break
-        later = restart_text(texts[-1], unread, starts)
-        if later is None:
-            return texts
-        texts.append(later)
     return texts if len(texts) <= limit + 1 else None
