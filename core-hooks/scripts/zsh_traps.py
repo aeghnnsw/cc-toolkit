@@ -44,18 +44,17 @@ command, the command gets its path instead of the word. The word can start
 with parts that can expand to nothing, as in `""==a` or `$x=a`, and brace
 expansion can put the `=` first, as in `{=a,b}`. The check reads array
 elements, the parts after a `:` of an assignment value, `[[ ... ]]`
-operands, and the default word of `${name:-word}` too. Where a word can
-start with `=`, it also denies an unquoted `${~name}` or `$~name`: the `~`
-flag turns on GLOB_SUBST, so zsh replaces a value that starts with `=`, and
-the check cannot read the value. The denial of a word that names no command
-ends with the corrected command, which has a backslash before the `=` of
-each such word. The hook gives it only for a command with no heredoc and at
-most 1500 characters, and only when the hook does not block the corrected
-command. Where the check cannot read a command, it fails closed: it denies a
-command with substitutions nested deeper than it reads, with a command
-substitution whose end it cannot find, or with lines after a heredoc
-operator line that holds a part that it cannot read, such as a quote that
-stays open into the next line, when the unread text holds an `=`, and a
+operands, and the default word of `${name:-word}` too. It also denies an
+unquoted `${~name}` or `$~name` that can start a word: its `~` flag turns on
+GLOB_SUBST, which expands a leading `=` in the value. The denial of a word
+that names no command ends with the corrected command, which has a backslash
+before the `=` of each such word. The hook gives it only for a command with
+no heredoc and at most 1500 characters, and only when the hook does not
+block the corrected command. Where the check cannot read a command, it fails
+closed: it denies a command with substitutions nested deeper than it reads,
+with a command substitution whose end it cannot find, or with lines after a
+heredoc operator line that holds a part that it cannot read, such as a quote
+that stays open into the next line, when the unread text holds an `=`, and a
 command that it fails to read, with the unreadable reason of the safety
 guard when that reason applies. With `--host claude`, it denies a parameter
 flag, so that the agent reads how to replace it. For each other trap, it
@@ -63,10 +62,10 @@ gives the agent a warning as `additionalContext`. A warning sends no
 `systemMessage`, so the user sees no notice for it; a denial shows its
 reason to the user as `systemMessage`. It reads the command as shell words,
 so single-quoted text, heredoc bodies, and comments give no finding. For
-trap 1, it reads two more texts as commands, because zsh runs them: a
-command substitution of a heredoc body whose end word has no quote or
-backslash, such as `<<EOF`, and the code string of `eval`, `trap`, or
-`zsh -c`. Traps 1 to 3 also skip double-quoted text and `(( ... ))`
+trap 1, it also reads code that zsh runs: a command substitution of a
+heredoc body whose end word has no quote or backslash, such as `<<EOF`, and
+the code of a word `eval`, `trap`, `emulate -c`, or `zsh -c` at any
+position. Traps 1 to 3 also skip double-quoted text and `(( ... ))`
 arithmetic, and traps 2 and 3 skip `[[ ... ]]` tests; zsh expands traps 4
 and 5 in double quotes and tests too. This is a heuristic, not a full zsh
 parser. The `echo` quoting uses a separate strict recognizer for each `echo`
@@ -97,7 +96,7 @@ import sys
 from collections import namedtuple
 
 from core_hooks_lib.zsh_words import (
-    _brace_end, _names_no_command, _single_quote_end, code_string,
+    _brace_end, _names_no_command, _single_quote_end, code_strings,
     glob_subst_end,
 )
 from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
@@ -330,9 +329,10 @@ Word = namedtuple('Word', 'text quoted_space')
 Trap = namedtuple('Trap', 'message blocks')
 
 # One unquoted word that starts with `=`, or an expansion that turns on
-# GLOB_SUBST, such as `${~x}`, and the index of its start in the whole command. The index is correct only for a command with no heredoc,
-# because the analysis reads the command without its heredoc bodies, and
-# reads the substitutions of a body apart from the command.
+# GLOB_SUBST, such as `${~x}`, and the index of its start in the whole
+# command. The index is correct only for a command with no heredoc, because
+# the analysis reads the command without its heredoc bodies, and reads the
+# substitutions of a body apart from the command.
 EqualsWord = namedtuple('EqualsWord', 'start text')
 
 
@@ -670,10 +670,10 @@ def _only_expansions(text, start, end):
 
 def _empty_part_end(text, index):
     """Return the index after a part of a word that can expand to nothing,
-    such as `""`, `$''`, `$x`, `"$x"`, or `$(cmd)`, or None when the part at
-    `index` is literal text or an expansion that always gives text, such as
-    `$#` or `$((1))`."""
-    if text.startswith(('""', "''"), index):
+    such as `""`, `$''`, `$x`, `"$x"`, `$(cmd)`, or a backslash-newline, or
+    None when the part at `index` is literal text or an expansion that always
+    gives text, such as `$#` or `$((1))`."""
+    if text.startswith(('""', "''", "\\\n"), index):
         return index + 2
     if text.startswith("$''", index):
         return index + 3
@@ -716,7 +716,7 @@ def _brace_alternatives(text, index, end):
 def _leading_equals(text, spans, braces=True, memo=None):
     """Return (index, end) of the `=` that zsh reads as the start of
     `=name` in one word, or None; the `=` belongs to text[index:end]. An
-    expansion that turns on GLOB_SUBST, as `${~x}`, is text[index:end] then.
+    expansion that turns on GLOB_SUBST, such as `${~x}`, is text[index:end] then.
 
     `spans` are the (start, end) parts of `text` that zsh joins into the
     word. The `=` counts when only parts that can expand to nothing come
@@ -851,8 +851,8 @@ def _expansions(text):
 
 def _default_word_start(text, index):
     """Return the index where the word of the `${...}` expansion at `index`
-    starts, when zsh expands that word as a word, as in `${x:-word}` or
-    `${${x}:-word}`. Returns None for another expansion."""
+    starts, when zsh expands that word as a word, as in `${x:-word}`,
+    `${:-word}`, or `${${x}:-word}`. Returns None for another expansion."""
     match = PARAMETER_START_RE.match(text, index)
     if not match:
         return None
@@ -861,7 +861,7 @@ def _default_word_start(text, index):
         position = _expansion_end(text, position)
     else:
         name = PARAMETER_NAME_RE.match(text, position)
-        position = name and name.end()
+        position = name.end() if name else position
     if position is None:
         return None
     position = SUBSCRIPTS_RE.match(text, position).end()
@@ -1022,16 +1022,15 @@ def _end_command(words, operator, piped_test, findings, depth, offset):
     Returns the test word that the next command of the pipeline reads, or
     None.
     """
-    words = _command_words(words)
-    name = os.path.basename(words[0]) if words else ""
-    _record_bsd_options(words, findings)
-    code = code_string(words)
-    if code is not None:
+    for code in code_strings(words):
         # zsh reads this code again, as in `eval '...'`. Its `=word`s get the
         # index `offset`, outside the code, so they get no corrected command.
         code_findings = Findings()
         _analyze(code, code_findings, depth + 1)
         findings.add_equals_findings(code_findings, offset)
+    words = _command_words(words)
+    name = os.path.basename(words[0]) if words else ""
+    _record_bsd_options(words, findings)
     if name in ("set", "setopt", "unsetopt"):
         for previous, word in zip(words, words[1:]):
             if word.lower().replace("_", "") == "pipefail":

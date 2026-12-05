@@ -2,8 +2,9 @@
 
 The functions find the end of a quoted string or of a `${...}` expansion,
 remove the quotes of a word as zsh does, find the code that a command makes
-zsh read again, such as the string of `eval`, and find an expansion whose
-`~` flag turns on the GLOB_SUBST option.
+zsh read again, such as the string of `eval`, find an expansion whose `~`
+flag turns on the GLOB_SUBST option, and tell whether `=name` names a
+command.
 """
 import os
 import re
@@ -12,24 +13,35 @@ import shutil
 from safety_guard import _find_backtick_end, _find_substitution_end, _shell_call
 
 
-# Precommand modifiers, after which the next word is the command name.
-PRECOMMANDS = {"-", "builtin", "command", "exec", "noglob"}
-# A backslash escape of a `$'...'` string: an octal code, a `\x` code, or
-# one character, such as `n` for a newline.
-ANSI_ESCAPE_RE = re.compile(r"\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|(.))", re.DOTALL)
+# A backslash escape of a `$'...'` string, as zsh reads it: an octal code; a
+# `\x`, `\u`, or `\U` code; a meta or control character, such as `\M-a` or
+# `\C-j`; or one other character, such as `n` for a newline.
+ANSI_ESCAPE_RE = re.compile(
+    r"\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})"
+    r"|U([0-9A-Fa-f]{1,8})|(M-\\?)?(C-)?(.))",
+    re.DOTALL,
+)
 ANSI_LETTERS = {
     "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
     "r": "\r", "t": "\t", "v": "\v",
 }
 # The characters after which a backslash in a "..." string is a quote.
 DOUBLE_QUOTE_ESCAPES = {"$", "`", '"', "\\", "\n"}
-# The start of an expansion that can have the `~` flag: `${`, its flags in
-# parentheses, and the `^`, `=`, `~`, and `#` after them; or `$`, one or
-# more `~`, and a name or a special parameter, with subscripts.
-GLOB_SUBST_RE = re.compile(
-    r"\$(?:\{(?:\([^)]*\))?([\^=~#]*)"
-    r"|(~+)(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(?:\[[^\]]*\])*)"
+# The `^`, `=`, `~`, and `#` signs after `${` and its flags.
+BRACED_SIGNS_RE = re.compile(r"[\^=~#]*")
+# The `^`, `=`, and `~` signs after an unbraced `$`, and the name or special
+# parameter after them, with subscripts, as in `$~x[1]`.
+UNBRACED_SIGNS_RE = re.compile(
+    r"([\^=~]+)(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(?:\[[^\]]*\])*"
 )
+# Parameter flags that take an argument between delimiters, as in
+# `${(s:,:)x}`; `l` and `r` take up to three. The delimiter `(`, `[`, `{`,
+# or `<` closes with its pair.
+DELIMITED_FLAGS = set("gjlrsIZ_")
+CLOSING_DELIMITERS = {"(": ")", "[": "]", "{": "}", "<": ">"}
+# The expansion head that glob_subst_end reads has at most this many
+# characters; a longer flag list counts as one that turns on GLOB_SUBST.
+MAX_HEAD_LENGTH = 256
 
 
 def _brace_end(text, index):
@@ -73,11 +85,17 @@ def _names_no_command(word):
 
 
 def _ansi_character(match):
-    """Return the character of one backslash escape of a `$'...'` string."""
-    octal, hexadecimal, other = match.groups()
-    if octal or hexadecimal:
-        return chr(int(octal, 8) if octal else int(hexadecimal, 16))
-    return ANSI_LETTERS.get(other, other)
+    """Return the text of one backslash escape of a `$'...'` string."""
+    octal, hexadecimal, short, long, meta, control, other = match.groups()
+    number = octal or hexadecimal or short or long
+    if number:
+        code = int(number, 8 if octal else 16)
+        return chr(code) if code <= 0x10FFFF else ""
+    if not meta and not control:
+        return ANSI_LETTERS.get(other, other)
+    if control:
+        other = "\x7f" if other == "?" else chr(ord(other) & 0x1F)
+    return chr(ord(other) | 0x80) if meta else other
 
 
 def _expansion_text_end(word, index):
@@ -129,29 +147,77 @@ def unquote(word):
     return "".join(parts)
 
 
-def code_string(words):
-    """Return the code that the command `words` makes zsh read again as a
-    command, or None.
+def _zsh_arguments(arguments):
+    """Return the arguments of zsh with each `--emulate MODE` as one word,
+    so that `_shell_call`, which does not know this option, reads MODE as
+    its value."""
+    joined = []
+    for argument in arguments:
+        if joined and joined[-1] == "--emulate":
+            joined[-1] += "=" + argument
+        else:
+            joined.append(argument)
+    return joined
 
-    `words` are as written, from the command name on. Precommand modifiers,
-    such as `builtin`, can come first. `eval` reads its arguments, joined
-    with spaces; `trap` reads its first argument, after an optional `--`,
-    when a signal comes; and `zsh -c` reads its command string. Other shells
-    do no `=` expansion.
+
+def code_strings(words):
+    """Yield the code that a word of the command `words` makes zsh read
+    again as a command.
+
+    `words` are as written. `eval` reads its arguments, joined with spaces;
+    `trap` reads its first argument, after an optional `--`, when a signal
+    comes; `emulate` reads the word after `-c`; and `zsh -c` reads its
+    command string. Other shells do no `=` expansion. The hook reads such a
+    word wherever it stands, because it cannot always tell which word is the
+    command name, as after `exec -a NAME`, `repeat 3`, or `env`.
     """
     words = [unquote(word) for word in words]
-    while words and words[0] in PRECOMMANDS:
-        words = words[1:]
-    if not words:
-        return None
-    name, arguments = words[0], words[1:]
-    if name == "eval":
-        return " ".join(arguments)
-    if name == "trap":
-        arguments = arguments[1:] if arguments[:1] == ["--"] else arguments
-        return arguments[0] if arguments else None
-    if os.path.basename(name) == "zsh":
-        return _shell_call("zsh", arguments).command
+    for position, name in enumerate(words):
+        arguments = words[position + 1:]
+        if name == "eval" and arguments:
+            yield " ".join(arguments)
+        elif name == "trap":
+            arguments = arguments[1:] if arguments[:1] == ["--"] else arguments
+            yield from arguments[:1]
+        elif name == "emulate" and "-c" in arguments[:-1]:
+            yield arguments[arguments.index("-c") + 1]
+        elif os.path.basename(name) == "zsh":
+            command = _shell_call("zsh", _zsh_arguments(arguments)).command
+            if command is not None:
+                yield command
+
+
+def _head_positions(text, index):
+    """Return the indices of the characters of `text` from `index` on, at
+    most MAX_HEAD_LENGTH of them, without each backslash-newline, which zsh
+    removes first."""
+    positions = []
+    while index < len(text) and len(positions) < MAX_HEAD_LENGTH:
+        if text.startswith("\\\n", index):
+            index += 2
+            continue
+        step = 2 if text[index] == "\\" else 1
+        positions.extend(range(index, min(index + step, len(text))))
+        index += step
+    return positions
+
+
+def _flags_end(head, index):
+    """Return the index after the `(...)` flags at `index` of `head`, or
+    None when they do not end there."""
+    index += 1
+    while index < len(head):
+        flag = head[index]
+        index += 1
+        if flag == ")":
+            return index
+        count = 3 if flag in "lr" else int(flag in DELIMITED_FLAGS)
+        opening = head[index:index + 1]
+        while count and opening and head.startswith(opening, index):
+            closing = head.find(CLOSING_DELIMITERS.get(opening, opening), index + 1)
+            if closing < 0:
+                return None
+            index, count = closing + 1, count - 1
     return None
 
 
@@ -160,16 +226,23 @@ def glob_subst_end(text, index):
     turns on GLOB_SUBST, as in `${~x}` or `$~x`, or None.
 
     zsh then replaces a value that starts with `=` with the path of a
-    command. An odd number of `~` turns the flag on. Flags can come first,
-    as in `${(L)~x}`, and a `${...}` whose name is such an expansion counts
-    too, as in `${${~x}:-a}`.
+    command. An odd number of `~` turns the flag on. `^` and `=` signs and
+    flags in parentheses can come with it, as in `$=~x` or `${(s:,:)~x}`,
+    and a `${...}` whose name is such an expansion counts too, as in
+    `${${~x}:-a}`. Flags that do not end in the head count as such a flag.
     """
-    match = GLOB_SUBST_RE.match(text, index)
-    if match is None:
+    if not text.startswith("$", index):
         return None
-    flags = match.group(1)
-    if flags is None:
-        return match.end() if len(match.group(2)) % 2 else None
-    if flags.count("~") % 2 or glob_subst_end(text, match.end()) is not None:
-        return _brace_end(text, index + 2) + 1
-    return None
+    positions = _head_positions(text, index)
+    head = "".join(text[position] for position in positions)
+    if head.startswith("${"):
+        start = _flags_end(head, 2) if head.startswith("(", 2) else 2
+        if start is not None:
+            signs = BRACED_SIGNS_RE.match(head, start)
+            if signs.group().count("~") % 2 == 0 and glob_subst_end(head, signs.end()) is None:
+                return None
+        return _brace_end(text, positions[1] + 1) + 1
+    signs = UNBRACED_SIGNS_RE.match(head, 1)
+    if signs is None or signs.group(1).count("~") % 2 == 0:
+        return None
+    return positions[signs.end() - 1] + 1

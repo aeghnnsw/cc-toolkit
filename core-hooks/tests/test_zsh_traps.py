@@ -92,6 +92,8 @@ EQUALS_TRAPS = {
     "echo a${x:-==q9}": "==q9",
     "y=${x:-==q9}": "==q9",
     "echo ${x:-${y:-==q9}}": "==q9",
+    "echo ${:-==q9}": "==q9",
+    'echo ""\\\n==q9': "==q9",
     "cat <<< ${x:-==q9}": "==q9",
     "x=a:=q9": "=q9",
     "export P=/bin:=q9": "=q9",
@@ -328,6 +330,17 @@ CODE_STRING_TRAPS = [
     "trap -- 'echo ==q9' EXIT",
     "zsh -fc 'echo ==q9'",
     "zsh -f -o extendedglob -c 'echo ==q9'",
+    "zsh --emulate zsh -c 'echo ==q9'",
+    "emulate zsh -c 'echo ==q9'",
+    "eval $'echo \\u003d=q9'",
+    "eval $'echo a\\C-j==q9'",
+    "eval $'echo\\C-i==q9'",
+    # The check reads such a word wherever it stands, also after a wrapper.
+    "exec -a name zsh -c 'echo ==q9'",
+    "command -p zsh -c 'echo ==q9'",
+    "env zsh -c 'echo ==q9'",
+    "repeat 1 eval 'echo ==q9'",
+    "{ true; } always { eval 'echo ==q9'; }",
 ]
 # Code strings that zsh runs with no `=word`, and code that no zsh reads.
 CODE_STRING_SAFE = [
@@ -335,6 +348,7 @@ CODE_STRING_SAFE = [
     "trap 'echo done' EXIT",
     "eval 'echo \"==q9\"'",
     "eval 'echo \\==q9'",
+    "eval $'echo \\cJ==q9'",
     "zsh -fc 'echo \\==q9'",
     "bash -c 'echo ==q9'",
     "trap - EXIT",
@@ -371,6 +385,15 @@ GLOB_SUBST_TRAPS = {
     "echo {${~x},b}": "${~x}",
     "echo $(echo ${~x})": "${~x}",
     "eval 'echo ${~x}'": "${~x}",
+    "echo $=~x $^~x $~^x $~=x": "$=~x",
+    "echo ${(s:):)~x}": "${(s:):)~x}",
+    "echo ${(s(:))~x}": "${(s(:))~x}",
+    "echo ${(@)~x}": "${(@)~x}",
+    "echo ${:-${~x}}": "${~x}",
+    # zsh removes a backslash-newline first.
+    "echo $\\\n~x": "$\\\n~x",
+    'echo ""\\\n${~x}': "${~x}",
+    "eval 'echo $\\\n~x'": "$\\\n~x",
 }
 # Expansions that zsh does not replace after `x='==q9'`.
 GLOB_SUBST_SAFE = [
@@ -380,6 +403,7 @@ GLOB_SUBST_SAFE = [
     'echo "${u:-${~x}}"',
     "eval 'echo \"${~x}\"'",
     "cat <<EOF\n${~x}\nEOF",
+    "echo ${(j:)~:)x} $#~x $+~x",
 ]
 
 # Each command reads an unquoted variable that zsh does not split; the value
