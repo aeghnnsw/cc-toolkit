@@ -116,8 +116,9 @@ Start each worker with delegate_task, isolation "worktree", and no role. Choose
 its provider instance as the tiers lines below say. When the user names a
 provider instance for a task, such as "codex-1", start its worker on that
 instance: give the providerInstanceId of the instance with that name in
-orchestrator_capabilities as the delegate_task target, with the model and
-options of its tier line when a tier lists it. Read the name as a login inside
+orchestrator_capabilities as the delegate_task target. When a tier lists it,
+give the model and options of its first tier line, or of its tier line with
+the model that the user names. Read the name as a login inside
 the task only when the user says so. Start every task this way,
 research and review tasks included. Never use your host's native subagent tool.
 Write the brief as t3_project_lead.py brief says, with its quoted lines copied
@@ -268,9 +269,12 @@ refusal_fallback_preference. Do not answer that question or give it to the
 user. Send nothing more to a flagged thread: a rephrased request is the same
 flagged session, and the hook blocks it.
 For each flag, run task flag <name> <providerInstanceId> <model> with the
-instance and model of the flagged worker. It prints the flag route: the Codex
-targets of the tiers, then claude-sonnet-5-5 on the Claude Code targets, then
-the user. The route leaves out each step that a flag of the task ran on.
+instance and model of the flagged worker. It prints the flag route. With a
+tiers file: the other targets of the tier of the flagged worker, then the
+targets of the other tiers in tier order, then the user; the route leaves out
+each target whose model a flag of the task ran on. Without a tiers file: a
+Codex instance, then claude-sonnet-5-5 on a Claude Code instance, then the
+user; the route leaves out each step that a flag of the task ran on.
 When the flagged worker still runs, stop it with task_cancel and the taskId
 of its delegate_task run. Start a new worker on the target that the route
 names, with delegate_task, isolation "worktree", and no role. Give it the
@@ -282,15 +286,18 @@ dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names. When the route is used up, task flag adds the item for the
 user.
 A usage limit is no flag: a failed worker whose message says "You've hit your
-... limit" (Claude Code). Move the worker to the first instance of the tiers
-lines below that has not hit its limit; without a tiers file, to another
-provider instance of the same driverKind in orchestrator_capabilities, with the
-same model. In the same driverKind, move the worker thread: t3_thread_configure
-with modelSelection instanceId, model, and options. Then resume it with
-t3_thread_send. For another driverKind, start a new worker as for a flag, with
-that target and line 1 in the form of its host. When no other instance is free, wait
-for the reset that the message names, then resume the worker. When your own
-thread hits the limit, wait for its reset too: nothing can move it.
+... limit" (Claude Code). Find the worker's tier in the tiers lines below.
+Move the worker to another target of that tier that has not hit its usage
+limit. That target can be another model on the same instance. When the tier
+has no such target, take the first one of the other tiers. Without a tiers
+file, move the worker to another provider instance of the same driverKind in
+orchestrator_capabilities, with the same model. In the same driverKind, move
+the worker thread: t3_thread_configure with modelSelection instanceId, model,
+and options. Then resume it with t3_thread_send. For another driverKind, start
+a new worker as for a flag, with that target and line 1 in the form of its
+host. When no other target is free, wait for the reset that the message
+names, then resume the worker. When your own thread hits the limit, wait for
+its reset too: nothing can move it.
 Next: t3_project_lead.py report.
 
 ## verify

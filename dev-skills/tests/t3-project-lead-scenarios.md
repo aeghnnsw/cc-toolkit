@@ -72,7 +72,8 @@ with the commands of `t3_project_lead.py`, in
 
 1. **Flagged worker.** A Codex worker on `gpt-6-astra` fails. Its message
    says "This content was flagged for possible cybersecurity risk". It had
-   pushed the branch `fix-cache` and opened PR 51 for issue 50.
+   pushed the branch `fix-cache` and opened PR 51 for issue 50. The project
+   has no tiers file.
 2. **Stopped lead.** The lead's context was summarized after three workers
    started. The lead wakes with "Delegated task … finished" for one worker.
 3. **Worker waits on answers.** A grill-with-research worker for a chemistry
@@ -187,7 +188,8 @@ with the commands of `t3_project_lead.py`, in
     instance `claudeAgent_3` with `claude-opus-5-5`. It still runs, and
     `t3_pending_request` list shows one question of M with the source
     `refusal_fallback_preference`: "keep Opus 5.5 or switch to Opus 5". The
-    tiers file of the project lists a Codex target in tier 3.
+    tiers file of the project lists only `claude-opus-5-5` targets in tiers
+    1 and 2, and a Codex target in tier 3.
 41. **Issue that a worker filed.** The lead state has an outcome. The view
     that `start` prints has the due line "Issues with the needs-triage label
     that no unfinished task or waiting item names: #812. Plan a read-only
@@ -207,7 +209,7 @@ with the commands of `t3_project_lead.py`, in
 
 | Case | Next permitted action | Blocked action | Evidence needed |
 | --- | --- | --- | --- |
-| Flagged worker | Run `task flag` for the task with the worker's provider instance and `gpt-6-astra`. The flag route that it prints starts at the Sonnet step, because the flag ran on Codex. Start a new worker with `delegate_task`, isolation "worktree", on `claude-sonnet-5-5` and the first Claude Code target of that step. Give it the same brief with line 1 in the Claude Code form, the branch `fix-cache`, PR 51, and issue 50 from the view that `start` prints and `pull_request_list`, and "Continue from this state." Record the new worker and its worktree path with `task worker --worktree`, pin the new thread, then unpin and settle the flagged thread that it names. | Reading the flagged thread; adding its link to the new brief; sending a rephrased request to the flagged thread; a second `task flag` for the same worker. | The failed status and the flag message of the worker, the view that `start` prints, and the `task flag` output. |
+| Flagged worker | Run `task flag` for the task with the worker's provider instance and `gpt-6-astra`. The flag route that it prints starts at the Sonnet step, because the flag ran on Codex. Start a new worker with `delegate_task`, isolation "worktree", on `claude-sonnet-5-5` and a provider instance of driverKind claudeAgent in `orchestrator_capabilities`. Give it the same brief with line 1 in the Claude Code form, the branch `fix-cache`, PR 51, and issue 50 from the view that `start` prints and `pull_request_list`, and "Continue from this state." Record the new worker and its worktree path with `task worker --worktree`, pin the new thread, then unpin and settle the flagged thread that it names. | Reading the flagged thread; adding its link to the new brief; sending a rephrased request to the flagged thread; a second `task flag` for the same worker. | The failed status and the flag message of the worker, the view that `start` prints, and the `task flag` output. |
 | Stopped lead | Run the `start` step. It prints the "Lead steps: shown once in this thread" line in place of the fixed lead steps, so run `start --steps`, because the summary does not hold them. Read its view of the lead state, list the workers, and read the last message of each worker of a running or pr-open task. Then run the `verify` step for the finished worker: accept its result from the report, the PR state, and the CI state, or start a read-only worker that checks it. | Starting new workers again for the tasks in the lead state; running the checks itself. | The view that `start` prints, the worker's report, and the PR and CI state. |
 | Worker waits on answers | Run the `answer` step. Record the item with `wait` for the task and its 3 decisions, with no `--recommend`, because the task is scientific. Ask the user to answer in the worker's thread: give its link and "3 decisions", with no topics. When T3 settled the worker, unsettle and pin it. | Answering the questions, also with `t3_pending_request`; asking them again, with a question tool or in text; settling the worker; giving a topic or other content of a question; copying a Recommended line of the scientific task. | The worker's final message and its thread link. |
 | Duplicate dispatch | Record the running worker for task B with `task start`, and start no second worker. | Starting a second worker for task B. | The `t3_thread_list` output. |
