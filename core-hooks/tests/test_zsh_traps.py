@@ -341,6 +341,13 @@ CODE_STRING_TRAPS = [
     "env zsh -c 'echo ==q9'",
     "repeat 1 eval 'echo ==q9'",
     "{ true; } always { eval 'echo ==q9'; }",
+    # A `{NAME}` word before a redirection names a file descriptor, not an
+    # argument.
+    "trap {fd}>/dev/null 'echo ==q9' EXIT",
+    "trap -- {fd}>/dev/null 'echo ==q9' EXIT",
+    "zsh {fd}>/dev/null -c 'echo ==q9'",
+    "zsh -c {fd}>/dev/null 'echo ==q9'",
+    "emulate zsh -c {fd}>/dev/null 'echo ==q9'",
 ]
 # Code strings that zsh runs with no `=word`, and code that no zsh reads.
 CODE_STRING_SAFE = [

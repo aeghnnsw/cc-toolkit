@@ -42,6 +42,9 @@ CLOSING_DELIMITERS = {"(": ")", "[": "]", "{": "}", "<": ">"}
 # The expansion head that glob_subst_end reads has at most this many
 # characters; a longer flag list counts as one that turns on GLOB_SUBST.
 MAX_HEAD_LENGTH = 256
+# A `{NAME}` word before a redirection, as in `{fd}>f`, names the file
+# descriptor that zsh opens; it is no argument of the command.
+NAMED_FD_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
 def _brace_end(text, index):
@@ -164,27 +167,32 @@ def code_strings(words):
     """Yield the code that a word of the command `words` makes zsh read
     again as a command.
 
-    `words` are as written. `eval` reads its arguments, joined with spaces;
-    `trap` reads its first argument, after an optional `--`, when a signal
-    comes; `emulate` reads the word after `-c`; and `zsh -c` reads its
-    command string. Other shells do no `=` expansion. The hook reads such a
-    word wherever it stands, because it cannot always tell which word is the
-    command name, as after `exec -a NAME`, `repeat 3`, or `env`.
+    `words` are as written, without redirections. `eval` reads its
+    arguments, joined with spaces; `trap` runs one of its arguments when a
+    signal comes, so the hook reads each; `emulate` reads the word after
+    `-c`; and `zsh -c` reads its command string. Other shells do no `=`
+    expansion. The hook reads such a word wherever it stands, because it
+    cannot always tell which word is the command name, as after
+    `exec -a NAME`, `repeat 3`, or `env`. A `{NAME}` word can name the file
+    descriptor of a redirection after it, so the hook reads the words with
+    and without each such word.
     """
     words = [unquote(word) for word in words]
-    for position, name in enumerate(words):
-        arguments = words[position + 1:]
-        if name == "eval" and arguments:
-            yield " ".join(arguments)
-        elif name == "trap":
-            arguments = arguments[1:] if arguments[:1] == ["--"] else arguments
-            yield from arguments[:1]
-        elif name == "emulate" and "-c" in arguments[:-1]:
-            yield arguments[arguments.index("-c") + 1]
-        elif os.path.basename(name) == "zsh":
-            command = _shell_call("zsh", _zsh_arguments(arguments)).command
-            if command is not None:
-                yield command
+    codes = []
+    for words in (words, [word for word in words if not NAMED_FD_RE.fullmatch(word)]):
+        for position, name in enumerate(words):
+            arguments = words[position + 1:]
+            if name == "eval" and arguments:
+                codes.append(" ".join(arguments))
+            elif name == "trap":
+                codes.extend(arguments)
+            elif name == "emulate" and "-c" in arguments[:-1]:
+                codes.append(arguments[arguments.index("-c") + 1])
+            elif os.path.basename(name) == "zsh":
+                command = _shell_call("zsh", _zsh_arguments(arguments)).command
+                if command is not None:
+                    codes.append(command)
+    yield from dict.fromkeys(codes)
 
 
 def _head_positions(text, index):
