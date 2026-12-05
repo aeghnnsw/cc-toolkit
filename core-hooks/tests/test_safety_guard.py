@@ -580,8 +580,9 @@ ISSUE_907_ALLOWED = (
     "env \"{fd}\">/dev/null",
 )
 # Bash and zsh run the trap string, the first word after `trap` and one `--`,
-# as code; zsh has no trap options (#913). Each item: the command and the
-# block reason.
+# as code; zsh has no trap options. A zsh `{fd}>f` redirection or a brace
+# pattern can move the trap string to another word (#913). Each item: the
+# command and the block reason.
 ISSUE_913_BLOCKED = (
     ("trap 'rm -rf /' EXIT", "root directory"),
     ('trap "rm -rf /" EXIT', "root directory"),
@@ -590,6 +591,10 @@ ISSUE_913_BLOCKED = (
     ("trap '-;rm -rf /' EXIT", "root directory"),
     ("builtin trap 'rm -rf /' EXIT", "root directory"),
     ("trap >/dev/null 'rm -rf /' EXIT", "root directory"),
+    ("trap {fd}>/dev/null 'rm -rf /' EXIT", "root directory"),
+    ("trap {'rm -rf /',EXIT}", HIDDEN_CODE),
+    ("trap {,'rm -rf /'} EXIT", HIDDEN_CODE),
+    ("HOME='rm -rf /'; trap ~ EXIT", HIDDEN_CODE),
     ("trap 'env' EXIT", ENV_REASON),
     ('trap "$x" EXIT', HIDDEN_CODE),
     ("trap 'rm -rf \"$tmp\"' EXIT", HIDDEN_CODE),

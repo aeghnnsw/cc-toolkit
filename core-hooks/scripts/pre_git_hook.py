@@ -24,7 +24,6 @@ try:
         UnreadableCommand,
         exit_after_error,
         strip_heredoc_bodies,
-        trap_strings,
     )
 except Exception as import_error:
     if __name__ != "__main__":
@@ -561,9 +560,9 @@ def invocations(command, depth=0):
     """Yield the text of each command that `command` runs.
 
     The command after a wrapper such as `timeout 60` or `sudo`, and each
-    command in the string of `sh -c` or `eval`, counts too. A `git` or `gh`
-    that a path or a backslash names, such as `/usr/bin/git`, becomes
-    `git` or `gh`, so that the segment rules read it (#455).
+    command of a `sh -c` string, of `eval`, or of a `trap` word, counts too.
+    A `git` or `gh` that a path or a backslash names, such as `/usr/bin/git`,
+    becomes `git` or `gh`, so that the segment rules read it (#455).
     """
     if depth > MAX_NESTED_SHELL_DEPTH:
         return
@@ -576,7 +575,7 @@ def segment_program(segment):
 
     The program is a name without a folder. A wrapper such as `timeout 60`
     or `sudo` is skipped with its options and arguments, up to a git, gh,
-    shell, or eval word. Return (None, '') when no such word follows a
+    shell, eval, or trap word. Return (None, '') when no such word follows a
     wrapper.
     """
     start = COMMAND_PREFIX_RE.match(segment).end()
@@ -600,10 +599,11 @@ def segment_invocations(segment, depth):
     """Yield the text of each command that one segment runs (see
     invocations)."""
     name, rest = segment_program(segment)
-    if name in ('eval', 'trap'):
-        words = received_words(rest)
-        code = words if name == 'eval' else trap_strings(words)
-        yield from invocations(' '.join(code), depth + 1)
+    if name == 'eval':
+        yield from invocations(' '.join(received_words(rest)), depth + 1)
+    elif name == 'trap':  # Each word can be the trap string (#913).
+        for word in received_words(rest):
+            yield from invocations(word, depth + 1)
     elif name in SHELL_PROGRAMS:
         string = shell_command_string(received_words(rest))
         if string is not None:
@@ -662,9 +662,9 @@ def contribution_kind(segment):
 
 
 def runs_hidden_commands(segment):
-    """Report whether `segment` runs `eval`, `trap`, or a shell with no `-c`
-    string, which reads a script file or standard input, such as a heredoc,
-    so the hook cannot read its commands as segments (#455)."""
+    """Report whether `segment` runs `eval` or `trap`, whose words can hide
+    commands, or a shell with no `-c` string, which reads a script file or
+    standard input, such as a heredoc (#455)."""
     name, rest = segment_program(segment)
     return name in ('eval', 'trap') or (
         name in SHELL_PROGRAMS and shell_command_string(received_words(rest)) is None
@@ -836,8 +836,8 @@ def check_tool_call(host):
         # Once the command runs a contribution command, the whole command is
         # searched, heredoc bodies included, so a message built in an earlier
         # segment is checked too. When the text mentions a contribution
-        # command, `eval` or a shell with no `-c` string, which reads a script
-        # file or standard input, also starts the search (#455).
+        # command, `eval`, `trap`, or a shell with no `-c` string, which reads
+        # a script file or standard input, also starts the search (#455).
         contributions = []
         for text in invocations(command):
             kind = contribution_kind(text)

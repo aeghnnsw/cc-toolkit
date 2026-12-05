@@ -115,7 +115,7 @@ class GuardHarnessTests(unittest.TestCase):
             with self.subTest(command=command):
                 row = guard_harness.compare(command, None)
                 # An INT or TERM trap runs only when that signal comes.
-                if "$" not in command and command.endswith("EXIT"):
+                if "$" not in command and "EXIT" in command:
                     self.assertTrue(any(row[Path(shell).name]["ran"] for shell in SHELLS), row)
                 self.assertEqual((row["new"], row["miss"]), ("blocked", False), row)
 

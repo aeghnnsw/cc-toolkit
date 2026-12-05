@@ -1350,6 +1350,7 @@ class PreGitHookTests(unittest.TestCase):
             ("trap 'gh pr merge 5 --squash' EXIT", "--match-head-commit"),
             ("trap -- 'gh pr merge 5 --squash' INT TERM", "--match-head-commit"),
             ("builtin trap 'gh pr merge 5 --squash' EXIT", "--match-head-commit"),
+            ("trap {fd}>/dev/null 'gh pr merge 5 --squash' EXIT", "--match-head-commit"),
             (f"trap 'git commit -m Fix -m \"{trailer}\"' EXIT", "AI tool attribution"),
         ]:
             with self.subTest(command=command):

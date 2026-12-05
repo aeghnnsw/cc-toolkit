@@ -2235,7 +2235,7 @@ def _nested_launcher_commands(segment):
 
 def _shell_code_strings(segment):
     """Yield the code strings that the command of `segment` runs: the `-c`
-    strings of a shell, the words of `eval`, and the trap string."""
+    strings of a shell, and the words of `eval` and `trap`."""
     index = _command_index(segment)
     if index >= len(segment):
         return
@@ -2249,13 +2249,14 @@ def _shell_code_strings(segment):
     elif program == "eval":
         yield " ".join(segment[index + 1:])
     elif program == "trap":
-        yield from trap_strings(segment[index + 1:])
-
-
-def trap_strings(words):
-    """Return the trap string of `trap <words>` in a list: the first word
-    after one `--`, also one with a leading `-`, which zsh runs (#913)."""
-    return words[1:2] if words[:1] == ["--"] else words[:1]
+        # The shells run the first word after one `--`, but a word that the
+        # guard reads in another way, such as `{fd}` of zsh's `{fd}>f`, moves
+        # it, so each word is code. A word with an unquoted `$`, glob, or brace
+        # pattern, or a leading `~`, becomes code that the guard cannot read
+        # (#913).
+        for word in segment[index + 1:]:
+            hidden = getattr(word, "expands", True) or word.startswith("~")
+            yield SUBSTITUTION_WORD if hidden else word
 
 
 def _launcher_templates(segment):
