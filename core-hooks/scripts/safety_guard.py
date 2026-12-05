@@ -18,7 +18,7 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-from core_hooks_lib import heredoc_readings
+from core_hooks_lib import arithmetic, heredoc_readings
 from hook_logs import append_log, host_log_dir
 from hook_payload import ANTIGRAVITY, CODEX, block_status, get_shell_command, host_argument
 
@@ -706,14 +706,14 @@ def _heredoc_operators(line, state):
 
     Detection stays conservative, because a delimiter found where the shell
     reads none would drop the following commands from inspection. `<<` is not
-    a heredoc operator in a here string (`<<<`), in a comment, inside an
-    arithmetic expansion (`$((1 << 3))`), or where the delimiter it would name
-    closes one.
+    a heredoc operator in a here string (`<<<`), in a comment, in arithmetic
+    (`$((1 << 3))`), or where the delimiter it would name closes one.
 
     The guard cannot always tell where the shell reads a body (#867). Then
     the line gets an UNREADABLE_OPERATOR: for a `<<` inside `${...}` or
     `$[...]`, for such an expansion that is still open at the end of the
-    line, for an operator word that the shell reads past the end that the
+    line, for a `((` that `arithmetic.double_paren_end` cannot read, for
+    an operator word that the shell reads past the end that the
     guard finds (see `_whole_heredoc_word`), for a `$$` before a character
     of AMBIGUOUS_AFTER_PID, and when the open quotes and substitutions at
     the end of the line differ from those at the last operator. A quote or
@@ -741,14 +741,6 @@ def _heredoc_operators(line, state):
         if character == "\\":
             index += 2
             continue
-        if top == "((":
-            if line.startswith("))", index):
-                stack.pop()
-                closed_word_at = index + 1
-                index += 2
-            else:
-                index += 1
-            continue
         if top == '"' and character not in '"`$':
             index += 1
             continue
@@ -772,8 +764,16 @@ def _heredoc_operators(line, state):
             index = end
             continue
         if line.startswith("((", index) or line.startswith("$((", index):
-            stack.append("((")
-            index += 3 if character == "$" else 2
+            start = index + (character == "$")
+            end = arithmetic.double_paren_end(line, start, _find_substitution_end)
+            if end is None:
+                return operators + [UNREADABLE_OPERATOR], tuple(stack) or None
+            if end > start:
+                closed_word_at, index = end - 1, end
+                continue
+            # Two subshells: the next pass reads the second `(`.
+            stack.append("$(" if character == "$" else "(")
+            index = start + 1
             continue
         if line.startswith("$(", index):
             stack.append("$(")
@@ -952,11 +952,10 @@ def _heredoc_delimiter_candidates(line, quote):
     quote state at the end of the line, so a quoted string that spans lines
     cannot be read as a heredoc operator. It works as `_heredoc_operators`,
     but a `<<` in double quotes is no operator here, and at the end of the
-    line only a quote, a substitution, or a `((` that opens after an
-    operator and stays open gives an UNREADABLE_OPERATOR.
+    line only a quote or a substitution that opens after an operator and
+    stays open gives an UNREADABLE_OPERATOR.
     """
     delimiters = []
-    arithmetic_depth = 0
     index = 0
     while index < len(line):
         character = line[index]
@@ -1002,15 +1001,10 @@ def _heredoc_delimiter_candidates(line, quote):
         if character == "#" and _can_start_comment(line, index):
             break
         if line.startswith("((", index):
-            arithmetic_depth += 1
-            index += 2
-            continue
-        if arithmetic_depth and line.startswith("))", index):
-            arithmetic_depth -= 1
-            index += 2
-            continue
-        if arithmetic_depth:
-            index += 1
+            end = arithmetic.double_paren_end(line, index, _find_substitution_end)
+            if end is None:
+                return delimiters + [UNREADABLE_OPERATOR], quote
+            index = max(end, index + 2)  # skip arithmetic, or read two subshells
             continue
         if line.startswith("<<<", index):
             index += 3
@@ -1030,7 +1024,7 @@ def _heredoc_delimiter_candidates(line, quote):
             index = match.end()
             continue
         index += 1
-    if delimiters and (quote is not None or arithmetic_depth):
+    if delimiters and quote is not None:
         delimiters.append(UNREADABLE_OPERATOR)
     return delimiters, quote
 

@@ -1329,6 +1329,18 @@ class PreGitHookTests(unittest.TestCase):
                 result = run_hook_process(payload)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_reads_a_merge_after_a_heredoc_in_two_subshells(self):
+        # zsh reads a `((` whose inner `(` does not close with `))` as two
+        # subshells, and runs the heredoc in them and the merge (#934).
+        body = "((cat <<'X'\nit's\nX\n) ); "
+        result = run_blocked_hook(
+            {"tool_name": "Bash", "tool_input": {"command": body + "gh pr merge 5 --squash # '"}}
+        )
+        self.assertIn("--match-head-commit", result.stderr)
+        command = body + f"gh pr merge 5 --squash --match-head-commit {SHA} # '"
+        result = run_hook_process({"tool_name": "Bash", "tool_input": {"command": command}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_blocks_more_texts_after_such_lines_than_the_guard_reads(self):
         module = load_hook_module()
         limit = sys.modules[module.code_readings.__module__].MAX_UNREAD_LINES

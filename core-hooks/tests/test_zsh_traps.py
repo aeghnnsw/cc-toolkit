@@ -298,6 +298,21 @@ UNREAD_SAFE = [
     "echo \"$(cat <<'EOF'\nfix: shift with $[1<<2]\na=b\nEOF\n)\"",
     "cat <<A; (true\n); a=b\nA\n)",
 ]
+# zsh reads a `((` whose inner `(` does not close with `))` as two
+# subshells, and runs the heredoc in them and the line after it (#934).
+ISSUE_934_TRAPS = [
+    "((cat <<'X'\nit's\nX\n) ); echo =ls # '",
+    "echo $((cat <<'X'\nit's\nX\n) ); echo =ls # '",
+    "((echo ' (x)) ' ; cat <<'X' ) )\nit's\nX\necho =ls # '",
+    # A shift on the next line of open arithmetic is no heredoc operator.
+    "(( 1 +\n2 <<X ))\necho =ls\nX",
+]
+ISSUE_934_SAFE = [
+    "((x = 1 << 2)); echo ok",
+    "((x = 1 <<\n2)); echo ok",
+    "((cat <<'X'\nit's\nX\n) ); echo ok # '",
+    "((cat <<'X'\nhello\nX\n) ); echo ok # '",
+]
 
 # Each denied command and its corrected command, which has a backslash
 # before the `=` of each word that names no command.
@@ -788,6 +803,19 @@ class ZshTrapTests(unittest.TestCase):
                         result = run_zsh(command.replace("git commit -m", "echo", 1), temp_dir)
                     self.assertIn("/ls\n", result.stdout)
 
+    def test_denies_an_equals_word_after_a_heredoc_in_two_subshells(self):
+        for command in ISSUE_934_TRAPS:
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                if ZSH:
+                    with tempfile.TemporaryDirectory() as temp_dir:
+                        result = run_zsh(command, temp_dir)
+                    self.assertIn("/ls\n", result.stdout)
+        for command in ISSUE_934_SAFE:
+            with self.subTest(command=command):
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
+
     def test_substitution_end_skips_the_heredoc_lines_of_the_zsh_split(self):
         # The search for the `)` of a substitution blanks heredoc bodies; it
         # keeps the code lines that the zsh split keeps (#872).
@@ -800,7 +828,7 @@ class ZshTrapTests(unittest.TestCase):
                 if blanked is None:
                     # The split stops at an operator that it cannot read.
                     self.assertIn(
-                        command, UNREAD_TRAPS + UNREAD_SAFE
+                        command, UNREAD_TRAPS + UNREAD_SAFE + ISSUE_934_TRAPS + ISSUE_934_SAFE
                     )
                     continue
                 kept = blanked.split("\n")
