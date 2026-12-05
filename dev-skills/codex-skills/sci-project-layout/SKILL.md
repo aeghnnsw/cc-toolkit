@@ -45,8 +45,8 @@ In every mode, leave the files that other workflows own where they are:
    `src/<package>/paths.py`,
    [templates/hooks-README.md](templates/hooks-README.md) to
    `hooks/README.md`, and [templates/gitignore](templates/gitignore) to
-   `.gitignore` when the project has none. It adds no hook and connects
-   none: the README gives the rules for hooks. In the files that it copies,
+   `.gitignore` when the project has none. It adds no hook: the README
+   gives the rules for hooks. In the files that it copies,
    it replaces `myproj` with the package name and `MYPROJ` with the
    package name in capitals. It adds the template lines that an existing
    `.gitignore` does not have. It never overwrites a file, so you can run
@@ -91,9 +91,10 @@ commands.
 2. Compare them with [templates/layout.md](templates/layout.md). Report
    each difference: folders, data and results inside the repository, paths
    written in code, hooks outside `hooks/`, and names.
-3. Write a migration plan: each move, each new file, each code path to
-   change to `paths.DATA` or `paths.RESULTS`, and each setting that must
-   name the new path of a moved hook.
+3. Write a migration plan: each move, each new file, and each code path
+   to change to `paths.DATA` or `paths.RESULTS`. For each hook to move to
+   `hooks/`, give its new name, the files that name its old path, and its
+   entry for `hooks/README.md`.
 4. Move no file until the user approves the plan. Then do the Set up
    mode, and then the moves.
 

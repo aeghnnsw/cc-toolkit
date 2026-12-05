@@ -29,8 +29,7 @@ Reasons and rare cases are in [layout-notes.md](layout-notes.md).
 └── trees/               worktrees (desktop sessions use .claude/worktrees/)
 ```
 
-Set up makes `hooks/` with its README. Make each other folder when you
-first need it.
+Make each folder when you first need it.
 
 ## Rules
 
@@ -81,9 +80,8 @@ first need it.
     as `final_v2.csv`.
 11. **Hooks.** A hook is the project's entry point that a tool runs on an
     event, such as a commit. It goes in `hooks/` and only starts a check:
-    a script in `scripts/` that also runs by itself and in CI. Add an
-    entry for each hook to `hooks/README.md`. Set up connects no hook:
-    connect each one yourself in the settings of Git, an agent host, or CI.
+    a script in `scripts/` that also runs by itself and in CI. Follow the
+    rules in `hooks/README.md`, and add an entry there for each hook.
 
 ## Make a run
 
@@ -112,7 +110,7 @@ records the parameters: a copy of `config.yaml` and the command line.
 | Dataset card | `docs/data/` + the data path without the version + `.md` | `docs/data/raw/chembl/activities.md` |
 | Module | `snake_case.py` | `docking_scores.py` |
 | Script | `<verb>_<noun>.py` | `fetch_chembl.py` |
-| Hook | `<kebab-case-name>.<ext>`, for what it does; never renamed | `check-file-sizes.sh` |
+| Hook | `<kebab-case-name>.<ext>`, named for what it does | `check-file-sizes.sh` |
 | Branch | `<type>-<issue>-<slug>`, plain issue number | `feat-43-vina-docking` |
 | Cited figure copy | `figures/<run-id>_<name>.<ext>` | `20261020-143005_vina-exh16_enrichment.png` |
 

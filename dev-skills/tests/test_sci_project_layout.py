@@ -121,6 +121,18 @@ def install(root: Path) -> None:
         raise AssertionError(out.stderr)
 
 
+def git_init(root: Path) -> dict[str, str]:
+    """Make root a git repository that reads no user or system config; return the environment for git in it."""
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+    return env
+
+
+def skill_body() -> str:
+    """Return SKILL.md without its frontmatter."""
+    return (SKILL / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[2]
+
+
 def run_record(run_dir: Path) -> dict:
     return json.loads((run_dir / "run.json").read_text())
 
@@ -350,7 +362,8 @@ class SetUpScriptTest(unittest.TestCase):
 
     def test_copies_the_templates_with_the_package_name(self) -> None:
         self.assertEqual(self.run_set_up(), ADDED + ["added .gitignore"])
-        for template, name in (("layout.md", "docs/agents/layout.md"), ("paths.py", "src/demoproj/paths.py")):
+        for template, name in (("layout.md", "docs/agents/layout.md"), ("paths.py", "src/demoproj/paths.py"),
+                               ("hooks-README.md", "hooks/README.md")):
             text = (TEMPLATES / template).read_text(encoding="utf-8")
             self.assertEqual((self.root / name).read_text(encoding="utf-8"),
                              text.replace("myproj", "demoproj").replace("MYPROJ", "DEMOPROJ"))
@@ -358,8 +371,7 @@ class SetUpScriptTest(unittest.TestCase):
         self.assertEqual((self.root / ".gitignore").read_text(encoding="utf-8"),
                          (TEMPLATES / "gitignore").read_text(encoding="utf-8"))
         # The check of the last Set up step finds no template name in the untracked copies.
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        subprocess.run(["git", "init", "-q"], cwd=self.root, env=env, check=True)
+        env = git_init(self.root)
         grep = subprocess.run(["git", "grep", "--untracked", "-n", "-e", "myproj", "-e", "MYPROJ"],
                               cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual((grep.returncode, grep.stdout), (1, ""))
@@ -373,8 +385,7 @@ class SetUpScriptTest(unittest.TestCase):
         text = readme.read_text(encoding="utf-8")
         self.assertIn("src/demoproj/", text)
         self.assertNotIn("myproj", text.lower())
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        subprocess.run(["git", "init", "-q"], cwd=self.root, env=env, check=True)
+        env = git_init(self.root)
         ignored = subprocess.run(["git", "check-ignore", "-q", "hooks/README.md"], cwd=self.root, env=env)
         self.assertEqual(ignored.returncode, 1)
 
@@ -385,9 +396,12 @@ class SetUpScriptTest(unittest.TestCase):
         own = hooks / "check-own-rule.sh"
         own.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         own.chmod(0o755)
-        before = {path.name: (path.read_bytes(), path.stat().st_mode) for path in hooks.iterdir()}
+        def snapshot() -> dict[str, tuple[bytes, int]]:
+            return {path.name: (path.read_bytes(), path.stat().st_mode) for path in hooks.iterdir()}
+
+        before = snapshot()
         self.assertIn("skipped hooks/README.md: it exists", self.run_set_up())
-        self.assertEqual({path.name: (path.read_bytes(), path.stat().st_mode) for path in hooks.iterdir()}, before)
+        self.assertEqual(snapshot(), before)
 
     def test_never_overwrites_a_file(self) -> None:
         for name in ("docs/agents/layout.md", "src/demoproj/paths.py"):
@@ -463,14 +477,14 @@ class SetUpScriptTest(unittest.TestCase):
 
 class SkillTextTest(unittest.TestCase):
     def test_body_names_each_host_instruction_file(self) -> None:
-        body = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[2]
+        body = skill_body()
         layout = (TEMPLATES / "layout.md").read_text(encoding="utf-8")
         for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"):
             self.assertIn(f"`{name}`", body)
             self.assertIn(name, layout)
 
     def test_each_mode_and_the_layout_give_hooks_their_tracked_folder(self) -> None:
-        body = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[2]
+        body = skill_body()
         sections = dict(re.findall(r"^## (\S+(?: \S+)*)\n(.*?)(?=^## |\Z)", body, re.M | re.S))
         for mode in ("Set up", "Adopt", "Place"):
             with self.subTest(mode=mode):
