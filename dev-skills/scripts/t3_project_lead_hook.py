@@ -1,238 +1,33 @@
 #!/usr/bin/env python3
-"""Hold a t3-project-lead session to lead actions (issue #520).
+"""Hold a t3-project-lead session to lead actions.
 
 Claude Code, Codex, and Antigravity run this hook before a tool call
-(PreToolUse), and Claude Code and Codex also run it on each user message
+(PreToolUse); Claude Code and Codex also run it on each user message
 (UserPromptSubmit) and at the end of each turn (Stop). It reads the host's
-JSON payload on stdin. Run it as
-`python3 t3_project_lead_hook.py --host claude|codex|antigravity`.
+JSON payload on stdin:
 
-- Record: when a shell call runs `python3 <path>/t3_project_lead.py start`,
-  and the script is this hook's sibling or a copy outside every Git work
-  tree, the hook writes an empty file named by the session ID to the state
-  folder. The call can be one simple command, or a command list in which
-  one simple command is exactly these three words (issue #574), as in
-  `S=<script>; python3 $S start 2>&1 | head -80`. An assignment of an
-  earlier command in the list sets `$S`. A copy inside a Git work tree,
-  such as a developer's worktree, records nothing, and so do `start` with
-  more words and a script path that the hook cannot resolve. Each new
-  record deletes records older than 30 days. Issue #612, the next bullet,
-  limits which `start` records and adds `init` and `takeover`.
-- Lead threads only (issue #612): a worker ran `start`, and the hook blocked
-  its work. So `start` records a session only when `T3CODE_THREAD_ID` in the
-  hook's environment is the owner of the lead state in the Git working tree
-  of the call's cwd; a working tree without a lead state records nothing.
-  `init <slug>` with an optional `--also`, and `takeover`, record a session
-  in any thread, in the same command forms as `start`. The check fails closed: when a lead state may be there and
-  the hook cannot tell its owner, as without `T3CODE_THREAD_ID` or an
-  absolute cwd, or with a lead state that it cannot read or that has no
-  owner, `start` records the session.
-- Codex sessions (issue #672): a Codex hook has no `T3CODE_THREAD_ID`, so
-  a `start` of any Codex thread in the lead's working tree was recorded.
-  T3 Code gives the variable only to Codex shell commands, with Codex's own
-  `CODEX_SESSION_ID`, whose value is the hook payload's `session_id`. So the
-  step script lists the owner's Codex sessions in the lead state
-  (`owner_sessions`), and without `T3CODE_THREAD_ID`, a Codex hook records
-  a `start` only of a listed session. The hook uses only a list of at least
-  one session of the current owner. A lead state without one, as from an
-  older script or a lead that ran no step in Codex, records any session, as
-  before. The owner's `start` in Codex adds its session, and asks for one
-  more `start` when the hook has no record of the session (`has_record`).
-- Unmark (issue #612): in a recorded session, `python3 <script> unmark`
-  removes the record before the script runs, only when the hook can tell
-  that the thread is not the lead: `unmark_refusal` of the step script finds
-  a lead state in the worktrees of the repository of the session's cwd, and
-  another thread owns each one. A Codex hook without `T3CODE_THREAD_ID`
-  removes it when each lead state lists the sessions of its owner and none
-  lists this session (issue #672). Otherwise the hook blocks the call with the
-  reason and keeps the record, also when no lead state is left, as after
-  `finish` (only the user settles a lead thread), and when a Codex `workdir`
-  or an Antigravity `Cwd` names another folder.
-- Other sessions: without a record, the hook exits 0 with no output, even on
-  an error.
-- Gate (issue #530): in a recorded session, the hook allows one simple shell
-  command `python3 <script> <subcommand> [arguments...]`, where the script
-  passes the record check, and file reads in T3 Code's attachments folder,
-  also through one cat, head, tail, wc, ls, grep, or `sed -n` command. It
-  blocks every other shell command, every other file read, every file
-  edit, and native subagents, so only the script reads or writes the lead
-  state. Other tools pass, and so do MCP tools, except the reads of issue
-  and PR text, the questions, the thread reads, the settles and archives of
-  a lead thread, the calls of another project, the issues without a T3
-  thread link, and the sends to a flagged worker below. A blocked call
-  exits 2 with the reason on stderr. A call that the hook cannot check also
-  exits 2.
-- Issue and PR text (issue #545): a lead that read open issues itself was
-  flagged by the model provider's safeguards, and a flag stops the whole lead
-  thread. So in a recorded session, the hook blocks two T3 Code MCP tools:
-  `read_issue`, which always returns the body and the comments, and
-  `pull_request_read` unless its check parameter is exactly `["checks"]`.
-  T3 Code builds name that parameter `sections` (issue #604) or `include`
-  (issue #638); when a call has both, each must be `["checks"]`. A call
-  with neither blocks, because a default, such as `summary` and `checks`,
-  can return the PR body. Any other value blocks. The hook cannot tell
-  which name the host's build uses. Claude Code names the tools
-  `mcp__t3-code__<tool>`. Codex changes `-` to `_`, as in
-  `mcp__t3_code__<tool>`, puts a 12-character environment hash after
-  `mcp__` for a server of one environment, as in
-  `mcp__<hash>__t3_code__<tool>`, and its sessions also use the server key
-  `t3-code-direct`. A read-only worker reads the text instead. Antigravity
-  has no known hook payload for MCP calls, so there only the step text holds
-  the rule.
-- Questions (issue #554): a new-project lead asked the user to pick an
-  outcome with AskUserQuestion, and a lead read a worker's question with
-  `t3_pending_request` and asked it again with AskUserQuestion. The question
-  changed in meaning, and the worker removed a table that the user needed.
-  So in a recorded session, the hook blocks the question tools
-  `AskUserQuestion` (Claude Code) and `request_user_input` and
-  `request_user_input_async` (Codex): the lead lists in plain text and ends
-  its turn. It also blocks `t3_pending_request` unless its `action` is `list`
-  or `read`, so the lead answers no worker's question; the block names the
-  `answer` step. Codex 0.170.0 runs PreToolUse for `request_user_input` in
-  every mode (`codex-rs/core/src/tools/registry.rs`). Antigravity has no known
-  hook payload for its question tool, so there only the step text holds the
-  rule.
-- Thread reads (issue #632): without `maxCharsPerItem`, `t3_thread_read`
-  gives each item in pages of 500 characters, and a lead spent 8 calls on
-  one worker report and stopped before its end. So in a recorded session, the hook blocks
-  `t3_thread_read` unless `maxCharsPerItem` is a positive integer; the
-  block names 8000. In Antigravity, only the step text holds the rule.
-- Lead thread (issue #645): a lead settled its own thread because the
-  `finish` output told it to, and only the user settles a lead thread. So
-  in a recorded session, the hook blocks `t3_thread_organize` with `action`
-  `settle` when the call names no `threadId`, which settles the calling
-  thread, or names the calling thread (`T3CODE_THREAD_ID` in the hook's
-  environment) or the owner of the lead state in the Git working tree of
-  the call's `cwd`. A settle that names another thread, such as a worker's,
-  passes, and so do the other actions. The check fails closed: a tool input
-  that is not an object, an action that is not a string, and a settle that
-  names a thread when the hook knows no lead thread, the call has no
-  absolute `cwd`, or the lead state cannot be read block. The block's first
-  line says that only the user settles a lead thread, in place of the line
-  that gives the call to a worker. In Antigravity, only the step text holds
-  the rule.
-- Archive (issue #659): an archive also takes a thread off the user's
-  active list. So the hook checks `archive` as it checks `settle`, in the
-  same cases, and the block's first line says that only the user archives a
-  lead thread. `pin`, `unpin`, `unsettle`, and the other actions pass: a lead
-  pins each worker, because T3 Code settles a delegated worker by itself when
-  its turn ends (issue #668).
-- Project (issue #666): a lead offered the work of another project to the
-  user. A lead works only in its own project. So in a recorded session, the
-  hook blocks the T3 Code MCP calls that aim at another project:
-  `delegate_task` with `projectId` in `target`, `create_threads` with
-  `projectId` in the `target` of a thread, `t3_thread_launch` with
-  `projectId` or a `scratch` other than false, `t3_thread_list` with
-  `projectId` or an `allProjects` other than false, and `list_issues` with
-  `projectId`. The check looks for these keys in the input, in each thread
-  of `create_threads`, and in each `target`, for each of the five tools. A
-  call that names no project uses the project of the calling thread, and
-  passes. The hook cannot learn the project ID of the lead: no
-  environment variable names it, and the lead state records none. So the
-  check fails closed: a call that names a project blocks, also the lead's
-  own project, and so do an input, a `target`, or a thread that is not an
-  object, and `threads` that is not a list. The check reads no
-  `T3CODE_THREAD_ID`, so a Codex hook without it acts the same, as the
-  record rule of #612 and the settle check of #645 fail closed. The hook
-  does not check `t3_thread_send` or `t3_thread_search`, or the project of
-  `create_issue`: a report to another project's lead and an issue in its
-  tracker are allowed, and the lead finds the thread of that lead with
-  `t3_thread_search`. Issue #756 checks the thread of `t3_thread_send`, not
-  its project. The Claude Code and Codex matchers select the five
-  checked tools. The block's first line says that a lead works only in its
-  own project. In Antigravity, only the step text holds the rule.
-- Issues (issue #732): a lead of another project filed an issue that named
-  no source thread, the thread where the user asked for it, and added rules
-  that the user had not asked for. Its worker spent minutes to find the
-  user's request. So in a recorded session, the hook blocks `create_issue`
-  unless its `body` holds a T3 thread link,
-  `t3-thread://v2/<environmentId>/<threadId>`, whose two IDs each hold a
-  UUID, as the IDs of T3 Code do. The hook cannot tell which thread the link
-  names, because a Codex hook may lack `T3CODE_THREAD_ID` (#672). It cannot
-  learn the project of the issue either, so the check applies in every
-  project. It fails closed: an input that is not an object and a body that
-  is not a string block. A link only in the title does not count. No check
-  can tell a quote of the user's request from the lead's own words, so lead
-  action 9 of `start` asks for the quote and for a proposal mark on each
-  rule that the user did not ask for. The block's first line says that a
-  lead's issue names its source thread. In Antigravity, only the step text
-  holds the rule.
-- Flagged workers (issue #756): a Claude Code worker asked the user to
-  switch the model after a flag, and the lead sent a rephrased request to
-  the flagged thread, which is the same flagged session. So in a recorded
-  session, the hook checks `t3_thread_send` and
-  `t3_thread_send_attachments`. It accepts only one form of `threadId`: a
-  bare thread ID with the ID characters of T3 Code, the end of a worker
-  link. It compares the ID percent-decoded, because a delegated task's link
-  writes each ":" as %3A, and without regard to case. A call blocks when the
-  ID is the thread of a flagged worker that `task flag` recorded in the lead
-  state of the Git working tree of the call's `cwd`. It reads each lead
-  state there, also when there is more than one. A working tree without a
-  lead state, as after `finish`, records no flag, so its sends pass. The
-  check fails closed: an input that is not an object, a `threadId` in any
-  other form, such as a T3 link or an ID with spaces or punctuation, a call
-  without an absolute `cwd`, and a working tree, a lead state, or a flag
-  that it cannot read block. The block's first line
-  says to send nothing more to a flagged worker. In Antigravity, only the
-  step text holds the rule.
-- GTD (issue #531): the gate also allows the calls of a gtd-inbox capture:
-  reads of the GTD binding and of an installed Productivity Skills plugin
-  outside every Git work tree; one simple command `uv run --no-project
-  [uv options] python <plugin>/scripts/gtd_sql.py [arguments...]`; and a
-  whole-file write, with the file edit tool, of a `.json` file at an
-  absolute path outside every Git work tree and outside the binding's
-  folder, whose content is a GTD binding or a GTD request. The written file
-  must be new or hold a GTD binding or request already.
-- Relay check (issue #743): a lead could not see the relay form that a
-  worker's check accepts. So the gate also allows one simple command
-  `python3|python <copy> --help`, exactly these three words, and the reads
-  of a copy, with the read tools or one read command. A copy is an
-  absolute path of a file named `approval_relay.py` that is this hook's
-  sibling or is outside every Git work tree, as an installed copy is. In a
-  shell command, the words must be the same without any expansion, so a
-  `$NAME` or `~` that the shell can expand in another way blocks. Each
-  other run of the check, a copy in a Git work tree, and a listing of its
-  folder block.
-- Reads of a lead's own files (issue #621): the gate also allows reads of
-  the tool outputs that Claude Code saved for this session, in
-  `<folder>/<session>/tool-results/` next to the transcript
-  `<folder>/<session>.jsonl` that the payload names, and of a `.json` file
-  outside every Git work tree that holds a GTD binding or request, by the
-  content check of the write rule. A payload without such a transcript path, as from Codex
-  and Antigravity, allows no saved output.
-- Reminder: on a user message in a recorded session, Claude Code and Codex
-  get additional context that tells the lead to run `start` first and read
-  its whole output, and to end the turn with the sections of the `report`
-  step (issue #707) and the waiting list as the script printed it (issue
-  #796), and a thread that is not the lead to run `unmark`.
-- Stop check (issue #796): Codex leads rewrote the waiting list in each
-  turn. So at the end of a turn in a recorded session, Claude Code and Codex
-  give the hook the final message (`last_assistant_message`), and the hook
-  checks it with `holds_waiting_list` of the step script against the lead
-  state of the Git working tree of the payload's cwd. When the list is
-  missing, the hook returns `{"decision": "block", "reason": ...}` with the
-  list, and the host continues the turn. It blocks at most once in a turn:
-  with `stop_hook_active`, the turn ends, because Codex has no limit on
-  repeated blocks. A working tree without a lead state, and a thread that
-  the owner check of `start` (`owns_lead`) tells is not the owner, end the
-  turn. Where the hook cannot decide, as without a final message, an
-  absolute cwd, or a lead state that it can read, it blocks: it fails
-  closed. Antigravity gives a Stop hook no final message, so it gets no
-  Stop check.
-- Hook stamp (issue #707): Codex skipped the dev-skills hooks after a plugin
-  update, until the user trusted them again, and nothing showed it. So for
-  each shell call that runs `start` of a qualifying script, with or without
-  `--steps`, and that the hook allows, the hook writes the hook stamp, a file
-  with the UTC time, in the lead folder of the Git working tree of the
-  call's cwd. A working tree without a lead state gets none, and neither
-  does a `start` after a `cd`, whose folder the hook cannot follow. Each
-  `start` removes the stamp, and the owner's `start` without one prints the
-  hook check, which asks for one more `start` first. The stamp marks the
-  call, not the user message: a second `start` in one turn, and Antigravity,
-  which has no UserPromptSubmit hook, need no message.
+    python3 t3_project_lead_hook.py --host claude|codex|antigravity
 
-`T3_PROJECT_LEAD_STATE_DIR` sets the state folder; the default is
-`${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions`.
+- Record: `init <slug>`, `takeover`, or a `start` of the owner thread, run
+  with this hook's sibling t3_project_lead.py or a copy outside every Git work
+  tree, records the session: an empty file named by the session ID in the
+  state folder. `unmark` removes the record only when the hook can tell that
+  the thread is not the lead.
+- A session without a record passes: the hook exits 0 with no output.
+- Gate: in a recorded session, the hook allows the step-script commands, the
+  reads of the read rules, the gtd-inbox calls, and the --help of the relay
+  check. It blocks each other shell command, read, and file edit, native
+  subagents, the question tools, and the T3 Code calls that read issue or PR
+  text, read a thread without a page size, take a lead thread off the user's
+  active list, aim at another project, file an issue without its source
+  thread, or send to a flagged worker. A block, and a call that the hook
+  cannot check, exit 2 with the reason on stderr.
+- A user message gets the lead reminder, a Stop without the waiting list
+  continues the turn once, and an allowed `start` writes the hook stamp.
+
+ADR 0007 and ADR 0008 record each rule and its reason.
+T3_PROJECT_LEAD_STATE_DIR sets the state folder; the default is
+${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions.
 """
 
 from __future__ import annotations
@@ -327,8 +122,8 @@ PROJECT_TOOLS = frozenset({"delegate_task", "create_threads", "t3_thread_launch"
 # The T3 Code tools that send a message to a thread, which the send check reads (#756). The name does not end in
 # _TOOLS: the hook-file tests read such a table as native tool names.
 SENDS = frozenset({"t3_thread_send", "t3_thread_send_attachments"})
-# The T3 Code tools that the hook checks (#545, #554, #632, #645, #666, #732, #756). t3_tool reads no other T3
-# Code tool, so a check of a T3 Code tool runs only when this table names the tool (#692).
+# The T3 Code tools that the hook checks; ADR 0008 gives each check. t3_tool reads no other T3 Code tool, so a
+# check of a T3 Code tool runs only when this table names the tool (#692).
 T3_TOOLS = frozenset({"read_issue", "pull_request_read", "t3_pending_request", "t3_thread_read",
                       "t3_thread_organize", "create_issue"}) | PROJECT_TOOLS | SENDS
 PROJECT_KEY = "projectId"
@@ -931,9 +726,9 @@ def tool_paths(arguments, default):
 def check_reads(paths, cwd, saved_outputs, relay=True):
     """Raise Blocked unless `paths` is not empty and each path is in T3
     attachments, is the GTD binding, is in an installed Productivity Skills plugin,
-    is in `saved_outputs`, the folder of this session's saved tool outputs or None
-    (#621), is a gtd-inbox file (#621), or, when `relay` is true, is a relay check
-    copy (#743)."""
+    is in `saved_outputs`, the folder of this session's saved tool outputs or None,
+    is a gtd-inbox file (#621), or, when `relay` is true, is a relay check copy
+    (#743)."""
     if not paths:
         raise Blocked("read")
     for path in paths:

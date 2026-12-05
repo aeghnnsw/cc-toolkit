@@ -32,16 +32,14 @@ LINES = {
     'dev-skills/codex-skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/codex-skills/lean-tests/scripts/lt_mutate.py': 1250,
     'dev-skills/scripts/cleanup_plan.py': 873,
-    'dev-skills/scripts/matt_automode.py': 1791,
-    'dev-skills/scripts/matt_automode_hook.py': 1473,
-    'dev-skills/scripts/t3_project_lead_hook.py': 1386,
+    'dev-skills/scripts/matt_automode.py': 1727,
+    'dev-skills/scripts/matt_automode_hook.py': 1394,
+    'dev-skills/scripts/t3_project_lead_hook.py': 1181,
     'dev-skills/skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/skills/lean-tests/scripts/lt_mutate.py': 1250,
 }
 DOCSTRING_LINES = {
     'core-hooks/scripts/zsh_traps.py': 84,
-    'dev-skills/scripts/matt_automode_hook.py': 108,
-    'dev-skills/scripts/t3_project_lead_hook.py': 235,
 }
 # A plugin-relative path at the start of a word, or after the plugin root variable: ${CLAUDE_PLUGIN_ROOT}/scripts/x.py
 HOOK_SCRIPT = re.compile(r'(?:^|(?<=[\s"\'])|(?<=\}/))scripts/[\w/.-]+\.py\b')
