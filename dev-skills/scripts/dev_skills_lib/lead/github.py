@@ -1,6 +1,5 @@
 """The gh calls of t3_project_lead.py: the issue check of task add, and the lookups of start for the PRs of the
 running tasks and for the needs-triage issues."""
-
 from __future__ import annotations
 
 import json

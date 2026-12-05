@@ -1,10 +1,10 @@
-"""The lead state of t3_project_lead.py: its folder and files, the owner thread and its Codex sessions, and the
-commands init, takeover, unmark, and finish.
+"""The lead state of t3_project_lead.py: its folder and files, the life-cycle states of a task, the owner thread,
+its Codex sessions and the records of start, and the commands init, takeover, unmark, and finish. with_period and
+recommendations are here too, so that github.py imports them without the script.
 
-t3_project_lead.py and cleanup_plan.py import this module. Python puts the folder of the script first on sys.path,
-so planning_folder.py, a sibling of the script, imports too.
+t3_project_lead.py, the other modules of this package, and cleanup_plan.py import this module. Python puts the
+folder of the script first on sys.path, so planning_folder.py, a sibling of the script, imports too.
 """
-
 from __future__ import annotations
 
 import contextlib
@@ -428,8 +428,8 @@ def add_owner_session(folder: str, state: dict, session: str) -> None:
 
 
 def hook_recorded(session: str) -> bool:
-    """Return whether the t3-project-lead hook, this script's sibling, holds a record of Codex session `session`
-    (#672). A check that fails gives True: the hook check line covers a hook that does not run."""
+    """Return whether the t3-project-lead hook, a sibling of t3_project_lead.py, holds a record of Codex session
+    `session` (#672). A check that fails gives True: the hook check line covers a hook that does not run."""
     try:
         import t3_project_lead_hook
 

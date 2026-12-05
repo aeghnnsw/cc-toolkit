@@ -1,6 +1,6 @@
 """The provider tiers of t3_project_lead.py: the tiers file of each project and the default file, and the tiers
-lines that tiers, dispatch, and flag print."""
-
+lines that tiers, dispatch, and flag print. codex_usage.py, a sibling of the script, imports through the sys.path of
+the script."""
 from __future__ import annotations
 
 import hashlib

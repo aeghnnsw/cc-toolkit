@@ -156,7 +156,7 @@ BREAKS = re.compile("[\t\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029]")
 CANNOT_HOLD = "its path or name holds a tab or a line break, which a plan line cannot hold"
 # The t3 CLI prints this for a folder outside every T3 Code project (t3 v0.1.11).
 NO_T3_PROJECT = "No T3 Code project matches"
-# Seconds for each t3 call, as t3_project_lead.py waits for git.
+# Seconds for each t3 call, as dev_skills_lib/gitx.py waits for git.
 T3_TIMEOUT = 10
 
 
