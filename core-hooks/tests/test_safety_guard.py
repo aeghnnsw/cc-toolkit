@@ -607,6 +607,22 @@ ISSUE_913_ALLOWED = (
     "trap -p",
     'cleanup() { rm -rf "$tmp"; }; trap cleanup EXIT',
 )
+# The split cannot read a body line of a heredoc in `"$(...)"`, such as one
+# with `$[1<<2]`, but `_heredoc_operators` reads the body. A quote in a later
+# body cannot hide a later line from the checks, also in a subshell (#916).
+ISSUE_916_FIRST = "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\""
+ISSUE_916_BLOCKED = (
+    (ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nrm -rf / # '", "root directory"),
+    (ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nenv # '", ENV_REASON),
+    ("(\n" + ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nrm -rf / # '\n)", "root directory"),
+    ("( (cd /tmp && " + ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nenv # '\n) )", ENV_REASON),
+)
+ISSUE_916_ALLOWED = (
+    ISSUE_916_FIRST,
+    ISSUE_916_FIRST + "\ncat <<'X'\nhello\nX\necho ok",
+    "(\n" + ISSUE_916_FIRST + "\n)",
+    "(\n" + ISSUE_916_FIRST + "\ncat <<'X'\nhello\nX\necho ok\n)",
+)
 
 
 def run_hook(payload, env=None):
@@ -1623,6 +1639,24 @@ class SafetyGuardTests(unittest.TestCase):
         for command in ISSUE_913_ALLOWED:
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
+
+    def test_reads_the_code_after_a_body_that_the_split_cannot_read(self):
+        for command, reason in ISSUE_916_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(reason, result.stderr)
+        for command in ISSUE_916_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    def test_blocks_more_restarts_after_such_bodies_than_it_reads(self):
+        module = self.load_module()
+        part = ISSUE_916_FIRST + "\necho ok\n"
+        self.assert_allowed(part * module.MAX_UNREAD_LINES, tool_name="Bash")
+        self.assert_blocked(
+            part * (module.MAX_UNREAD_LINES + 1), module.UNREADABLE_REASON, tool_name="Bash"
+        )
 
     def test_blocks_more_lines_after_an_unreadable_heredoc_line_than_it_reads(self):
         module = self.load_module()
