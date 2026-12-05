@@ -187,6 +187,13 @@
 > or pr-open task as one compact line, without its title or worker link, and
 > the `report` step prints the Running lines with the worker links. Read
 > [Compact task lines in start](#compact-task-lines-in-start).
+>
+> **Superseded in part (2026-12-05, issue #942).** One provider instance can
+> be in two targets with different models. A worker at a usage limit moves
+> to another target of its tier first. With a tiers file, the flag route
+> takes the other targets of the flagged worker's tier, then the other tiers
+> in tier order. Read
+> [Two models on one instance](#two-models-on-one-instance).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -1129,7 +1136,9 @@ folder differs for each config folder, so neither holds one rule for every
 run. A tier is an ordered list of `delegate_task` targets: a provider
 instance ID, a model, and options. `tiers` prints the tiers, and `tiers set`
 checks a list and replaces the file; an instance is in one target only,
-because it has one usage limit. `dispatch` and `flag` print the tiers after
+because it has one usage limit. (Superseded by #942: an instance with one
+model is in one target only; read
+[Two models on one instance](#two-models-on-one-instance).) `dispatch` and `flag` print the tiers after
 their text. The worker of each new task, and a worker at a usage limit, get
 the first instance in tier order that has not hit its limit. A move in the
 same driverKind still uses `t3_thread_configure`. A move to another
@@ -1220,7 +1229,10 @@ again: the script compares two links by their thread key, the thread ID
 percent-decoded and in lower case, or by their text when a link has no key.
 (Superseded in part by #828: the kind of an instance comes from its driver in
 the T3 settings file; read
-[The driver of a route target](#the-driver-of-a-route-target).)
+[The driver of a route target](#the-driver-of-a-route-target).) (Superseded
+in part by #942: with a tiers file, the route takes the tier of the flagged
+worker first, then the other tiers; read
+[Two models on one instance](#two-models-on-one-instance).)
 
 In a recorded session, the hook checks `t3_thread_send` and
 `t3_thread_send_attachments`. It accepts only one form of `threadId`: a bare
@@ -1322,6 +1334,9 @@ Now the Codex step of the `task flag` route lists the Codex targets of each
 tier by the rules of [Codex usage in a tier](#codex-usage-in-a-tier), with
 the same note on each target. The lines on failed reads follow the route.
 The Sonnet step, and the route without a tiers file, do not change.
+(Superseded in part by #942: with a tiers file, the route has no Codex step,
+and the Codex targets of each tier come in order of weekly headroom; read
+[Two models on one instance](#two-models-on-one-instance).)
 
 A read can take 20 seconds, and the hook waits on the state lock, so the
 script reads the usage before it takes that lock. The state file is
@@ -1550,3 +1565,49 @@ the block names the `answer` step. Codex 0.170.0 runs PreToolUse for
 (`codex-rs/core/src/tools/registry.rs`). Antigravity has no known hook
 payload for its question tool, so there only the step text holds the rule.
 `dev-skills/tests/test_t3_project_lead_hook.py` checks the blocks.
+
+## Two models on one instance
+
+T3 Code lists two models, such as Opus and Sonnet, on one provider instance,
+and `tiers set` refused a tier that selected both
+([#942](https://github.com/aeghnnsw/cc-toolkit/issues/942)). The rule "an
+instance is in one target only, because it has one usage limit" assumed one
+limit for all models of an instance. A Claude plan can also have a weekly
+limit for Sonnet models only, so one model of an instance can be at its
+limit while another model still works.
+
+Now `tiers set` accepts one instance in two or more targets with different
+models, in one tier or in different tiers. It refuses one instance with one
+model in two targets, because the lead could never take the second: both
+share one usage limit. A model matches without regard to case or a
+context-window suffix such as `[1m]`.
+
+The user chose the order for a usage limit and for a flag. A worker at a
+usage limit moves to another target of its tier that has not hit its limit
+now, also another model on its instance; only when its tier has none, to the
+first such target of the other tiers. The lead learns the limit of a Claude
+Code model from the failed worker, so when the limit covers every model of
+the instance, one more worker fails at once and the lead moves on. Each
+target of a Codex instance whose usage note says that it is at its usage
+limit is skipped.
+
+With a tiers file, `task flag` prints the other targets of the tier that
+lists the flagged worker's instance and model, then the targets of the other
+tiers in tier order, then the user. A worker on no tier line, as on an
+instance that the user named, takes the tiers in order. The route leaves
+out each target whose model a flag of the task ran on, on any instance,
+because a content flag belongs to the model. Inside each tier, the Codex
+targets come in order of weekly headroom, as in `dispatch`, and the script
+reads the usage only when a Codex target is left. The route offers no target
+that the tiers do not list: a tiers file without a Sonnet or a Codex target
+has fewer flag fallbacks than the Codex and Sonnet steps gave, and the user
+adds such a target to the tiers. Without a tiers file, or with one that
+cannot be read, the route keeps the Codex step and the Sonnet step. The
+event of a flag names the first target as its instance and model.
+
+When the user names an instance that two tier lines list, its worker gets
+the first of them, or the tier line with the model that the user names.
+
+`dev-skills/tests/test_t3_project_lead.py`,
+`dev-skills/tests/test_t3_project_lead_state.py`, and
+`dev-skills/tests/test_codex_usage.py` check these rules.

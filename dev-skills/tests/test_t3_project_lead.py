@@ -370,8 +370,9 @@ REQUIRED = {
                  # another provider.
                  'When the user names a provider instance for a task, such as "codex-1", start its worker on that '
                  "instance: give the providerInstanceId of the instance with that name in "
-                 "orchestrator_capabilities as the delegate_task target, with the model and options of its tier "
-                 "line when a tier lists it. Read the name as a login inside the task only when the user says so.",
+                 "orchestrator_capabilities as the delegate_task target. When a tier lists it, give the model and "
+                 "options of its first tier line, or of its tier line with the model that the user names. "
+                 "Read the name as a login inside the task only when the user says so.",
                  # A lead wrote the brief of a redone task from memory, and the checks of the earlier worker were
                  # lost.
                  "When a task does the work of an earlier task again, such as a cancelled one, name the thread "
@@ -460,12 +461,14 @@ REQUIRED = {
              # The move follows the user's provider tiers, and keeps the instance of the same driverKind
              # without a tiers file (#682). No one tested a move of a thread to another driverKind.
              'A usage limit is no flag: a failed worker whose message says "You\'ve hit your ... limit" (Claude '
-             "Code). Move the worker to the first instance of the tiers lines below that has not hit its limit; "
-             "without a tiers file, to another provider instance of the same driverKind in "
+             "Code). Move the worker to another target of its tier in the tiers lines below that has not hit its "
+             "limit, also another model on its instance; only when its tier has none, to the first such target "
+             "of the other tiers. Without a tiers file, move it to another provider instance of the same "
+             "driverKind in "
              "orchestrator_capabilities, with the same model. In the same driverKind, move the worker thread: "
              "t3_thread_configure with modelSelection instanceId, model, and options. Then resume it with "
              "t3_thread_send. For another driverKind, start a new worker as for a flag, with that target and line "
-             "1 in the form of its host. When no other instance is free, wait for the reset that the message "
+             "1 in the form of its host. When no other target is free, wait for the reset that the message "
              "names, then resume the worker. When your own thread hits the limit, wait for its reset too: "
              "nothing can move it.",
              "Do not read the flagged thread or give its link.",
@@ -477,12 +480,14 @@ REQUIRED = {
              'to Opus 5", is flagged too: t3_pending_request list shows its source refusal_fallback_preference. Do '
              "not answer that question or give it to the user. Send nothing more to a flagged thread: a rephrased "
              "request is the same flagged session, and the hook blocks it.",
-             # The user's flag route (#756): Codex, then claude-sonnet-5-5, then the user; task flag records each
-             # flag and names the next target.
+             # The user's flag route (#756): task flag records each flag and names the next target. With tiers,
+             # the tier of the flagged worker comes first (#942).
              "For each flag, run task flag <name> <providerInstanceId> <model> with the instance and model of the "
-             "flagged worker. It prints the flag route: the Codex targets of the tiers, then claude-sonnet-5-5 on "
-             "the Claude Code targets, then the user. The route leaves out each step that a flag of the task ran "
-             "on.",
+             "flagged worker. It prints the flag route. With a tiers file: the other targets of the tier of the "
+             "flagged worker, then the targets of the other tiers in tier order, then the user; the route leaves "
+             "out each target whose model a flag of the task ran on. Without one: a Codex instance, then "
+             "claude-sonnet-5-5 on a Claude Code instance, then the user; the route leaves out each step that a "
+             "flag of the task ran on.",
              "When the flagged worker still runs, stop it with task_cancel and the taskId of its delegate_task run.",
              "When the route is used up, task flag adds the item for the user."],
     "verify": ["Use this step when a worker or a read-only worker reports PASS or ISSUES, and to start a panel "
@@ -1019,7 +1024,7 @@ class StepTests(unittest.TestCase):
 
     def test_flag_retries_on_the_claude_fallback_model(self) -> None:
         fallback = ALLOWED_MODELS["claude"]["fallback"]
-        self.assertIn(f"then {fallback} on the Claude Code targets", words(step("flag")))
+        self.assertIn(f"then {fallback} on a Claude Code instance", words(step("flag")))
         # task flag names the same model, a constant of the step script or its modules, in the Sonnet step of the
         # flag route (#756).
         self.assertIn(fallback, [text for path in (SCRIPT, *lead_modules()) for text in string_constants(path)])
@@ -1337,6 +1342,10 @@ class TiersTests(unittest.TestCase):
         ]
         self.assertEqual(result.stdout.splitlines()[:3], expected)
         self.assertEqual(self.lead("tiers").stdout, result.stdout)
+        # A worker at a usage limit takes another model or instance of its tier first (#942).
+        self.assertIn("Move a worker at a usage limit to another target of its tier that has not hit its limit, also "
+                      "another model on its instance; only when its tier has none, to the first such target of the "
+                      "other tiers in tier order.", words(result.stdout))
         # The lead runs outside tier 1, so that one usage limit cannot stop it and its workers (#680).
         self.assertIn("Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
                       "modelSelection. When tier 1 lists it, warn the user", words(result.stdout))
@@ -1347,6 +1356,22 @@ class TiersTests(unittest.TestCase):
             with self.subTest(step=name):
                 printed = self.lead(name).stdout
                 self.assertTrue(printed.endswith("\n\n" + result.stdout), printed)
+
+    def test_tiers_set_keeps_two_models_of_one_instance(self) -> None:
+        # One instance can be in two targets with two models, in one tier and in two tiers (#942).
+        same_tier = [[{"providerInstanceId": "claudeAgent_claude_3", "model": "claude-opus-5-5",
+                       "options": {"effort": "xhigh"}},
+                      {"providerInstanceId": "claudeAgent_claude_3", "model": "claude-sonnet-5-5",
+                       "options": {"effort": "xhigh"}}]]
+        two_tiers = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5"}],
+                     [{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]
+        for tiers in (same_tier, two_tiers):
+            with self.subTest(tiers=tiers):
+                output = self.ok("tiers", "set", json.dumps(tiers))
+                self.assertEqual(json.loads(self.project_file(self.home).read_text(encoding="utf-8"))["tiers"],
+                                 tiers)
+                self.assertIn("Tier 1: " + "; ".join(json.dumps(target) for target in tiers[0]),
+                              output.splitlines())
 
     def test_tiers_set_refuses_a_bad_list_and_keeps_the_file(self) -> None:
         good = '[[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]'
@@ -1361,14 +1386,18 @@ class TiersTests(unittest.TestCase):
                 ('[[{"instanceId": "claudeAgent_3", "model": "claude-opus-5-5"}]]',
                  "tier 1 has the unknown key instanceId"),
                 ('[[{"providerInstanceId": "claudeAgent_3"}]]', "each target of tier 1 needs model, one word"),
-                # A padded ID would escape the check of an instance in two targets.
+                # A padded ID would escape the check of an instance and model in two targets.
                 ('[[{"providerInstanceId": " claudeAgent_3", "model": "m"}]]',
                  "each target of tier 1 needs providerInstanceId, one word"),
                 ('[[{"providerInstanceId": "claudeAgent_3", "model": "m", "options": {"effort": 3}}]]',
                  "the options of tier 1 must be an object of string or boolean values"),
-                # An instance has one usage limit, so it is in one target only.
+                # Two targets with one instance and one model share one usage limit, so the lead never takes the
+                # second (#942). The model matches in any case.
+                ('[[{"providerInstanceId": "claudeAgent_3", "model": "m"}, '
+                 '{"providerInstanceId": "claudeAgent_3", "model": "M", "options": {"effort": "high"}}]]',
+                 "claudeAgent_3 with M is in two targets"),
                 ('[[{"providerInstanceId": "claudeAgent_3", "model": "m"}], '
-                 '[{"providerInstanceId": "claudeAgent_3", "model": "n"}]]', "claudeAgent_3 is in two targets")):
+                 '[{"providerInstanceId": "claudeAgent_3", "model": "m"}]]', "claudeAgent_3 with m is in two targets")):
             for default in ((), ("--default",)):
                 with self.subTest(tiers=bad, default=default):
                     result = self.lead("tiers", "set", *default, bad)

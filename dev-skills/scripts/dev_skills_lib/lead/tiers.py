@@ -23,10 +23,12 @@ NO_TIERS = ("dispatch starts each worker on your own provider instance and model
 # A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
 # tier 1. The script cannot read the lead's instance; the lead reads it. A flagged worker restarts as the flag
 # step says, not by this order.
-TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage limit, on the first instance in "
-              "tier order that has not hit its usage limit, with its providerInstanceId, model, and options. In "
-              "dispatch, flag, and task flag, the Codex instances of a tier come in order of weekly headroom, and "
-              "an instance at its usage limit says until when: skip it. Your own thread runs outside tier 1: read its "
+TIERS_RULE = ("Start the worker of each new task on the first target in tier order that has not hit its usage "
+              "limit, with its providerInstanceId, model, and options. Move a worker at a usage limit to another "
+              "target of its tier that has not hit its limit, also another model on its instance; only when its "
+              "tier has none, to the first such target of the other tiers in tier order. In dispatch, flag, and "
+              "task flag, the Codex instances of a tier come in order of weekly headroom, and an instance at its "
+              "usage limit says until when: skip each of its targets. Your own thread runs outside tier 1: read its "
               "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
               "for a task, its worker starts on that instance, as dispatch says.")
@@ -61,9 +63,15 @@ def project_key() -> str:
     return os.path.realpath(trees[0])
 
 
+def model_name(model: str) -> str:
+    """Return a model ID in lower case, without a context-window suffix such as [1m]."""
+    return model.casefold().split("[")[0]
+
+
 def check_tiers(tiers) -> list:
     """Return `tiers` when it is a non-empty list of tiers, and each tier a non-empty list of delegate_task
-    targets with no instance in two targets; else raise Refused."""
+    targets with no instance and model in two targets; else raise Refused. One instance can have two models
+    (#942); two targets with one model share one usage limit, so the lead never takes the second."""
     if not isinstance(tiers, list) or not tiers:
         raise Refused("the tiers must be a non-empty JSON list of tiers")
     seen = set()
@@ -82,9 +90,10 @@ def check_tiers(tiers) -> list:
             options = target.get("options", {})
             if not isinstance(options, dict) or not all(isinstance(value, (str, bool)) for value in options.values()):
                 raise Refused(f"the options of tier {number} must be an object of string or boolean values")
-            if target["providerInstanceId"] in seen:
-                raise Refused(f"{target['providerInstanceId']} is in two targets")
-            seen.add(target["providerInstanceId"])
+            pair = (target["providerInstanceId"], model_name(target["model"]))
+            if pair in seen:
+                raise Refused(f"{target['providerInstanceId']} with {target['model']} is in two targets")
+            seen.add(pair)
     return tiers
 
 

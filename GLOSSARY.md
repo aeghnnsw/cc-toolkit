@@ -337,12 +337,13 @@ no item. It never reuses a settled worker.
 _Avoid_: Subagent
 
 **Provider tier**:
-An ordered group of provider instances in the tiers file of a project's
-repository, each with a model and options. A repository without its own
+An ordered group of targets in the tiers file of a project's repository:
+each target is a provider instance with a model and options. One instance
+can be in two targets with different models. A repository without its own
 tiers file uses the user's default tiers file. A project lead starts each
-worker on the first instance,
-in tier order, that has not hit its usage limit, unless the user names an
-instance for the worker's task. The lead checks that its own
+worker on the first target, in tier order, that has not hit its usage limit,
+unless the user names an instance for the worker's task. A worker at a usage
+limit moves to another target of its tier first. The lead checks that its own
 thread runs outside the first tier, so that one usage limit cannot stop it
 and its workers together. Inside a tier, the Codex instances whose weekly
 headroom is known are in order of weekly headroom.
@@ -350,9 +351,11 @@ _Avoid_: Provider pool
 
 **Flag route**:
 The order of targets for the next worker after a flag of a project lead's
-worker: the Codex targets of the provider tiers, then claude-sonnet-5-5 on the
-Claude Code targets, then the user. A step that a flag of the task ran on drops
-out.
+worker: the other targets of the worker's provider tier, then the targets of
+the other tiers in tier order, then the user. A target whose model a flag of
+the task ran on drops out. Without provider tiers: a Codex instance, then
+claude-sonnet-5-5 on a Claude Code instance, then the user, without a step
+that a flag of the task ran on.
 _Avoid_: Fallback order, retry order
 
 **Weekly headroom**:

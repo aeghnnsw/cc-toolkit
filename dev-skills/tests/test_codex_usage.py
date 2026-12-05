@@ -197,7 +197,7 @@ class CodexUsageTests(unittest.TestCase):
         lines = self.step_lines("flag")
         note = f"weekly headroom -14%: 100% used, resets {when(weekly)}; at its usage limit until {when(weekly)}"
         self.assertIn(f"Tier 1: {self.entry('codex', note)}", lines)
-        self.assertIn("an instance at its usage limit says until when: skip it.", " ".join(lines))
+        self.assertIn("an instance at its usage limit says until when: skip each of its targets.", " ".join(lines))
 
     def test_each_failed_read_keeps_the_place_and_names_its_reason(self) -> None:
         idle = window(10, 3.5)
@@ -267,13 +267,14 @@ class CodexUsageTests(unittest.TestCase):
         for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("task", "start", "a", worker_link(1))):
             self.ok_in_repo(*args)
 
-    def flag_route(self, instance: str = "claudeAgent_3", worker: int = 1) -> list[str]:
-        """Start task a, or give it worker `worker`, flag that worker on `instance`, and return the route lines."""
+    def flag_route(self, instance: str = "claudeAgent_3", worker: int = 1, model: str = "w") -> list[str]:
+        """Start task a, or give it worker `worker`, flag that worker on `instance` and `model`, and return the route
+        lines. The targets of the tiers run model m, so a flag on model w keeps each of them in the route."""
         if worker == 1:
             self.started()
         else:
             self.ok_in_repo("task", "worker", "a", worker_link(worker))
-        return self.ok_in_repo("task", "flag", "a", instance, "m")[1:]
+        return self.ok_in_repo("task", "flag", "a", instance, model)[1:]
 
     def during(self, instance: str, *commands: list[str]) -> None:
         """Make the read of `instance` run lead commands in the repository of the test before it answers."""
@@ -285,8 +286,17 @@ class CodexUsageTests(unittest.TestCase):
     def ended(self, instance: str) -> list:
         return json.loads((self.codex_home(instance) / "during.json").read_text(encoding="utf-8"))
 
-    def codex_step(self, *entries: str) -> str:
-        return f"1. Codex: {'; '.join(entries)}, with line 1 in the Codex form, $dev-skills:<skill>."
+    @staticmethod
+    def route(*steps: str) -> list[str]:
+        return [f"{number}. {step}" for number, step in enumerate(steps, 1)]
+
+    @staticmethod
+    def codex(entry: str) -> str:
+        return f"{entry}, with line 1 in the Codex form, $dev-skills:<skill>."
+
+    @staticmethod
+    def claude(entry: str) -> str:
+        return f"{entry}, with line 1 in the Claude Code form, /dev-skills:<skill>."
 
     def test_task_flag_lists_the_codex_targets_in_order_of_weekly_headroom(self) -> None:
         # Inside each tier, by weekly headroom; tier 1 before tier 2, also when tier 2 has more headroom.
@@ -297,23 +307,23 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_b", limits(idle))
         self.set_tiers(["claudeAgent_3", "codex_first"], ["codex_a", "claudeAgent_2", "codex_b"])
         lines = self.flag_route()
-        self.assertEqual(lines[1:3], [
-            self.codex_step(self.entry("codex_first", f"weekly headroom 5%: 45% used, resets {when(full)}"),
-                            self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
-                            self.entry("codex_a", f"weekly headroom 10%: 40% used, resets {when(busy)}")),
-            # The Sonnet step does not change.
-            '2. Sonnet: {"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5"}; '
-            '{"providerInstanceId": "claudeAgent_2", "model": "claude-sonnet-5-5"}, with line 1 in the Claude Code '
-            'form, /dev-skills:<skill>.'])
+        # The other targets of each tier keep their places.
+        self.assertEqual(lines[1:7], self.route(
+            self.claude(self.entry("claudeAgent_3")),
+            self.codex(self.entry("codex_first", f"weekly headroom 5%: 45% used, resets {when(full)}")),
+            self.codex(self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}")),
+            self.claude(self.entry("claudeAgent_2")),
+            self.codex(self.entry("codex_a", f"weekly headroom 10%: 40% used, resets {when(busy)}")),
+            "The user: run wait --task a."))
         self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
-        # A flag that task flag refuses reads no usage, nor does a route without a Codex step: a flag of the next
-        # worker, on Codex, goes to Sonnet.
+        # A flag that task flag refuses reads no usage, nor does a route without a Codex target: a flag of the next
+        # worker on model m leaves no target.
         for instance in ("codex_first", "codex_a", "codex_b"):
             (self.codex_home(instance) / "started.json").unlink()
-        refused = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        refused = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "w")
         self.assertIn("is flagged already", refused.stderr)
-        lines = self.flag_route("codex_b", worker=2)
-        self.assertTrue(lines[1].startswith("1. Sonnet: "), lines)
+        lines = self.flag_route("codex_b", worker=2, model="m")
+        self.assertTrue(lines[0].startswith("Flag route of a: used up"), lines)
         self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
         for instance in ("codex_first", "codex_a", "codex_b"):
             self.assertFalse((self.codex_home(instance) / "started.json").exists(), instance)
@@ -326,17 +336,15 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("day-shift", driver="claudeAgent")
         self.instance("codex_on_claude", driver="claudeAgent")
         self.set_tiers(["day-shift", "night-shift"], ["codex_on_claude"])
-        self.assertEqual(self.flag_route()[1:3], [
-            self.codex_step(self.entry("night-shift", f"weekly headroom 30%: 20% used, resets {when(idle)}")),
-            '2. Sonnet: {"providerInstanceId": "day-shift", "model": "claude-sonnet-5-5"}; '
-            '{"providerInstanceId": "codex_on_claude", "model": "claude-sonnet-5-5"}, with line 1 in the Claude Code '
-            'form, /dev-skills:<skill>.'])
+        self.assertEqual(self.flag_route()[1:4], self.route(
+            self.claude(self.entry("day-shift")),
+            self.codex(self.entry("night-shift", f"weekly headroom 30%: 20% used, resets {when(idle)}")),
+            self.claude(self.entry("codex_on_claude"))))
 
     def test_a_flag_on_a_target_with_the_codex_driver_uses_the_codex_step(self) -> None:
-        # A worker on a Codex instance whose ID does not start with "codex" goes to Sonnet, and its flag reads no
-        # usage (#828).
+        # Without a tiers file, a worker on a Codex instance whose ID does not start with "codex" goes to Sonnet, and
+        # its flag reads no usage (#828).
         self.instance("night-shift", limits(window(20, 3.5)))
-        self.set_tiers(["night-shift"])
         lines = self.flag_route("night-shift")
         self.assertTrue(lines[1].startswith("1. Sonnet: "), lines)
         self.assertFalse([line for line in lines if line.startswith("Codex usage")], lines)
@@ -352,20 +360,20 @@ class CodexUsageTests(unittest.TestCase):
         # which replace the default tiers (#850).
         self.during("codex_a", ["task", "add", "b", "Task b"],
                     ["tiers", "set", json.dumps([[target("codex_new")]])])
-        lines = self.ok_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        lines = self.ok_in_repo("task", "flag", "a", "claudeAgent_3", "w")
         # A read under the lock would make the change wait 10 seconds for the lock, and fail.
         self.assertEqual(self.ended("codex_a"), [0, 0])
         self.assertTrue([line for line in self.ok_in_repo("show") if line.startswith("- b (batch ")])
         # The route uses the tiers that the script read, not the tiers file of the lock.
-        self.assertEqual(lines[2], self.codex_step(
-            self.entry("codex_a", f"weekly headroom 30%: 20% used, resets {when(idle)}")))
+        self.assertEqual(lines[2], self.route(self.codex(
+            self.entry("codex_a", f"weekly headroom 30%: 20% used, resets {when(idle)}")))[0])
 
     def test_task_flag_refuses_a_flag_when_the_worker_changes_during_the_usage_read(self) -> None:
         self.instance("codex_a", limits(window(20, 3.5)))
         self.set_tiers(["codex_a"])
         self.started()
         self.during("codex_a", ["task", "worker", "a", worker_link(2)])
-        result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "w")
         self.assertEqual(self.ended("codex_a"), [0])
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f"the worker of a changed during the Codex usage read, from {worker_link(1)} to "
@@ -381,7 +389,7 @@ class CodexUsageTests(unittest.TestCase):
         self.set_tiers(["codex_a"])
         self.started()
         self.env["T3CODE_THREAD_ID"] = "thread-other"
-        result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "m")
+        result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "w")
         self.assertIn("cannot change this lead state", result.stderr)
         self.assertFalse((self.codex_home("codex_a") / "started.json").exists())
 
@@ -391,9 +399,9 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_2", limits(idle))
         self.set_tiers(["codex", "codex_2"])
         note = f"weekly headroom -14%: 100% used, resets {when(weekly)}; at its usage limit until {when(weekly)}"
-        self.assertEqual(self.flag_route()[1], self.codex_step(
-            self.entry("codex_2", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
-            self.entry("codex", note)))
+        self.assertEqual(self.flag_route()[1:3], self.route(
+            self.codex(self.entry("codex_2", f"weekly headroom 30%: 20% used, resets {when(idle)}")),
+            self.codex(self.entry("codex", note))))
 
     def test_task_flag_keeps_the_place_of_a_failed_read_and_names_its_reason(self) -> None:
         busy, idle = window(40, 3.5), window(20, 3.5)
@@ -401,10 +409,10 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_b", limits(idle))
         self.set_tiers(["codex_norecord", "codex_a", "codex_b"])
         lines = self.flag_route()
-        self.assertEqual(lines[1], self.codex_step(
-            self.entry("codex_norecord"),
-            self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}"),
-            self.entry("codex_a", f"weekly headroom 10%: 40% used, resets {when(busy)}")))
+        self.assertEqual(lines[1:4], self.route(
+            self.codex(self.entry("codex_norecord")),
+            self.codex(self.entry("codex_b", f"weekly headroom 30%: 20% used, resets {when(idle)}")),
+            self.codex(self.entry("codex_a", f"weekly headroom 10%: 40% used, resets {when(busy)}"))))
         self.assertEqual([line for line in lines if line.startswith("Codex usage")], [
             f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
             "codex_norecord. Its place in the tier order stays."])
