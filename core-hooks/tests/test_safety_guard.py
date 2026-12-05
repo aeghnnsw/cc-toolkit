@@ -579,6 +579,34 @@ ISSUE_907_ALLOWED = (
     "echo {fd}x>/dev/null",
     "env \"{fd}\">/dev/null",
 )
+# Bash and zsh run the trap string, the first word after `trap` and one `--`,
+# as code; zsh has no trap options. A zsh `{fd}>f` redirection or a brace
+# pattern can move the trap string to another word (#913). Each item: the
+# command and the block reason.
+ISSUE_913_BLOCKED = (
+    ("trap 'rm -rf /' EXIT", "root directory"),
+    ('trap "rm -rf /" EXIT', "root directory"),
+    ("trap -- 'rm -rf /' EXIT", "root directory"),
+    ("trap 'rm -rf /' INT TERM", "root directory"),
+    ("trap '-;rm -rf /' EXIT", "root directory"),
+    ("builtin trap 'rm -rf /' EXIT", "root directory"),
+    ("trap >/dev/null 'rm -rf /' EXIT", "root directory"),
+    ("trap {fd}>/dev/null 'rm -rf /' EXIT", "root directory"),
+    ("trap {'rm -rf /',EXIT}", HIDDEN_CODE),
+    ("trap {,'rm -rf /'} EXIT", HIDDEN_CODE),
+    ("HOME='rm -rf /'; trap ~ EXIT", HIDDEN_CODE),
+    ("trap 'env' EXIT", ENV_REASON),
+    ('trap "$x" EXIT', HIDDEN_CODE),
+    ("trap 'rm -rf \"$tmp\"' EXIT", HIDDEN_CODE),
+    ('trap "$(cat f)" EXIT', HIDDEN_CODE),
+)
+ISSUE_913_ALLOWED = (
+    "trap 'echo done' EXIT",
+    "trap - EXIT",
+    "trap '' INT",
+    "trap -p",
+    'cleanup() { rm -rf "$tmp"; }; trap cleanup EXIT',
+)
 
 
 def run_hook(payload, env=None):
@@ -842,6 +870,9 @@ class SafetyGuardTests(unittest.TestCase):
         self.assertIn("run the commands of an `eval` or `sh -c` string directly", result.stderr)
         self.assertIn("To run a downloaded script, save it to a file", result.stderr)
         self.assertIn("give `{}` to a program as an argument", result.stderr)
+        result = self.run_command("trap 'rm -rf \"$tmp\"' EXIT", tool_name="Bash")
+        self.assertIn("a shell, `source`, `eval`, `trap`, `watch`", result.stderr)
+        self.assertIn('as in `cleanup() { rm -rf "$tmp"; }; trap cleanup EXIT`', result.stderr)
 
     def test_allows_rm_text_in_nonexecuting_arguments(self):
         commands = (
@@ -1577,6 +1608,19 @@ class SafetyGuardTests(unittest.TestCase):
                 self.assertIn("BLOCKED", result.stderr)
                 self.assertIn(reason, result.stderr)
         for command in ISSUE_890_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    # --- #913: the trap string is code ---
+
+    def test_reads_the_trap_string_as_code(self):
+        for command, reason in ISSUE_913_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("BLOCKED", result.stderr)
+                self.assertIn(reason, result.stderr)
+        for command in ISSUE_913_ALLOWED:
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
 

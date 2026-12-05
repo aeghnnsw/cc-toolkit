@@ -354,10 +354,10 @@ FIND_WORD_REASON = (
     "it into `-exec` and a program; quote the word, as in `find \"$DIR\"`"
 )
 HIDDEN_CODE_REASON = (
-    "hidden code: a shell, `source`, `eval`, `watch`, or `parallel` runs code "
-    "from `$`, a backtick, a word that `xargs`, `find`, or `parallel` "
-    "replaces, a pipe, a process substitution, or an expanded heredoc or "
-    "here string, so the guard cannot read the code"
+    "hidden code: a shell, `source`, `eval`, `trap`, `watch`, or `parallel` "
+    "runs code from `$`, a backtick, a word that `xargs`, `find`, or "
+    "`parallel` replaces, a pipe, a process substitution, or an expanded "
+    "heredoc or here string, so the guard cannot read the code"
 )
 UNREADABLE_REASON = (
     "unreadable command: the guard cannot split the command into words, or "
@@ -2152,10 +2152,7 @@ def _invocation_segments(segment):
         if segment[marker_index] not in {"-exec", "-execdir", "-ok", "-okdir"}:
             continue
         command_end = marker_index + 1
-        while (
-            command_end < len(segment)
-            and segment[command_end] not in {";", "+"}
-        ):
+        while command_end < len(segment) and segment[command_end] not in {";", "+"}:
             command_end += 1
         yield segment[marker_index + 1:command_end]
 
@@ -2182,29 +2179,20 @@ def _find_substituted_rm_targets(segment):
 
     find_paths = []
     for argument in segment[argument_index:]:
-        if (
-            argument.startswith("-")
-            or argument in {"!", "(", ")", ","}
-        ):
+        if argument.startswith("-") or argument in {"!", "(", ")", ","}:
             break
         find_paths.append(argument)
     if not find_paths:
         find_paths.append(".")
 
-    first_segment = True
-    for invocation in _invocation_segments(segment):
-        if first_segment:
-            first_segment = False
-            continue
+    invocations = _invocation_segments(segment)
+    next(invocations)  # The `find` command itself.
+    for invocation in invocations:
         arguments = _rm_arguments(invocation)
-        if arguments is None:
-            continue
-        if any(
-            target.startswith("{}")
-            for target in _rm_targets(arguments)
+        if arguments is not None and any(
+            target.startswith("{}") for target in _rm_targets(arguments)
         ):
-            for path in find_paths:
-                yield path
+            yield from find_paths
 
 
 def _fish_shell_commands(segment):
@@ -2247,7 +2235,7 @@ def _nested_launcher_commands(segment):
 
 def _shell_code_strings(segment):
     """Yield the code strings that the command of `segment` runs: the `-c`
-    strings of a shell, and the words of `eval`."""
+    strings of a shell, and the words of `eval` and `trap`."""
     index = _command_index(segment)
     if index >= len(segment):
         return
@@ -2260,6 +2248,15 @@ def _shell_code_strings(segment):
             yield shell_command
     elif program == "eval":
         yield " ".join(segment[index + 1:])
+    elif program == "trap":
+        # The shells run the first word after one `--`, but a word that the
+        # guard reads in another way, such as `{fd}` of zsh's `{fd}>f`, moves
+        # it, so each word is code. A word with an unquoted `$`, glob, or brace
+        # pattern, or a leading `~`, becomes code that the guard cannot read
+        # (#913).
+        for word in segment[index + 1:]:
+            hidden = getattr(word, "expands", True) or word.startswith("~")
+            yield SUBSTITUTION_WORD if hidden else word
 
 
 def _launcher_templates(segment):
@@ -3309,10 +3306,11 @@ def exit_hidden_command(reason, host):
     print(
         "Write the program and its code in the command itself: run "
         "`python3 x.py`, not `\"$PY\" x.py`, and run the commands of an "
-        "`eval` or `sh -c` string directly. To run a downloaded script, save "
-        "it to a file, read the file, and then run it. With `find -exec`, "
-        "`xargs`, or `parallel`, give `{}` to a program as an argument, not "
-        "inside `sh -c` code.",
+        "`eval` or `sh -c` string directly, and give `trap` a function, as in "
+        "`cleanup() { rm -rf \"$tmp\"; }; trap cleanup EXIT`. To run a "
+        "downloaded script, save it to a file, read the file, and then run "
+        "it. With `find -exec`, `xargs`, or `parallel`, give `{}` to a "
+        "program as an argument, not inside `sh -c` code.",
         file=sys.stderr,
     )
     sys.exit(block_status(host))

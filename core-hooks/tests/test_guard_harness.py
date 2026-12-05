@@ -18,6 +18,7 @@ from test_safety_guard import (
     ISSUE_890_BLOCKED,
     ISSUE_907_ALLOWED,
     ISSUE_907_BLOCKED,
+    ISSUE_913_BLOCKED,
 )
 
 
@@ -108,6 +109,15 @@ class GuardHarnessTests(unittest.TestCase):
             with self.subTest(command=command):
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertFalse(any(ran), ran)
+
+    def test_a_shell_runs_each_literal_issue_913_trap_case_and_the_guard_blocks_it(self):
+        for command, _ in ISSUE_913_BLOCKED:
+            with self.subTest(command=command):
+                row = guard_harness.compare(command, None)
+                # An INT or TERM trap runs only when that signal comes.
+                if "$" not in command and "EXIT" in command:
+                    self.assertTrue(any(row[Path(shell).name]["ran"] for shell in SHELLS), row)
+                self.assertEqual((row["new"], row["miss"]), ("blocked", False), row)
 
 
 if __name__ == "__main__":
