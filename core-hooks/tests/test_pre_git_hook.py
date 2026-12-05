@@ -1346,12 +1346,20 @@ class PreGitHookTests(unittest.TestCase):
             (f"eval 'git commit -m Fix -m \"{trailer}\"'", "AI tool attribution"),
             ("bash -o pipefail -c 'gh pr merge 1 --squash'", "--match-head-commit"),
             ("bash -c -- 'gh pr merge 1 --squash'", "--match-head-commit"),
+            # The shell runs the trap string as code (#913).
+            ("trap 'gh pr merge 5 --squash' EXIT", "--match-head-commit"),
+            ("trap -- 'gh pr merge 5 --squash' INT TERM", "--match-head-commit"),
+            ("builtin trap 'gh pr merge 5 --squash' EXIT", "--match-head-commit"),
+            (f"trap 'git commit -m Fix -m \"{trailer}\"' EXIT", "AI tool attribution"),
         ]:
             with self.subTest(command=command):
                 result = run_blocked_hook(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
                 self.assertIn(reason, result.stderr)
+        # A pinned merge in a trap string stays allowed.
+        run_hook_raw({"tool_name": "Bash", "tool_input": {
+            "command": f"trap 'gh pr merge 5 --squash --match-head-commit {SHA}' EXIT"}})
 
 
 class ScriptErrorTests(unittest.TestCase):

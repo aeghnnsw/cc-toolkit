@@ -24,6 +24,7 @@ try:
         UnreadableCommand,
         exit_after_error,
         strip_heredoc_bodies,
+        trap_strings,
     )
 except Exception as import_error:
     if __name__ != "__main__":
@@ -137,7 +138,7 @@ BULK_PATHSPECS = {'.', './', ':/'}
 WRAPPER_PROGRAMS = (
     set(SIMPLE_WRAPPERS) | set(PROCESS_WRAPPERS) | {'builtin', 'env', 'sudo', 'xargs'}
 )
-LAUNCHER_PROGRAMS = SHELL_PROGRAMS | {'eval'}
+LAUNCHER_PROGRAMS = SHELL_PROGRAMS | {'eval', 'trap'}
 # A mention of a contribution command anywhere in the text.
 CONTRIBUTION_MENTION_RE = re.compile(
     r'\b(?:commit|pr[ \t]+(?:create|edit|comment|review|merge)'
@@ -599,8 +600,10 @@ def segment_invocations(segment, depth):
     """Yield the text of each command that one segment runs (see
     invocations)."""
     name, rest = segment_program(segment)
-    if name == 'eval':
-        yield from invocations(' '.join(received_words(rest)), depth + 1)
+    if name in ('eval', 'trap'):
+        words = received_words(rest)
+        code = words if name == 'eval' else trap_strings(words)
+        yield from invocations(' '.join(code), depth + 1)
     elif name in SHELL_PROGRAMS:
         string = shell_command_string(received_words(rest))
         if string is not None:
@@ -659,15 +662,13 @@ def contribution_kind(segment):
 
 
 def runs_hidden_commands(segment):
-    """Report whether `segment` runs `eval`, or a shell with no `-c` string.
-
-    Such a shell reads a script file or standard input, such as a heredoc,
-    so the hook cannot read its commands as segments (#455).
-    """
+    """Report whether `segment` runs `eval`, `trap`, or a shell with no `-c`
+    string, which reads a script file or standard input, such as a heredoc,
+    so the hook cannot read its commands as segments (#455)."""
     name, rest = segment_program(segment)
-    if name == 'eval':
-        return True
-    return name in SHELL_PROGRAMS and shell_command_string(received_words(rest)) is None
+    return name in ('eval', 'trap') or (
+        name in SHELL_PROGRAMS and shell_command_string(received_words(rest)) is None
+    )
 
 
 def git_directory(segment, cwd):
@@ -733,11 +734,10 @@ def pinned_merge(segment):
 
     gh uses the last `--match-head-commit` value, so each one must be a
     literal full 40-digit SHA. The value of another option, such as
-    `--body`, and each word after `--` is not a pin. A word that the hook
-    cannot read, such as `"$SHA"`, `$EXTRA`, or `"$(git rev-parse HEAD)"`,
-    can add a pin or an option, so the merge blocks (#710). A word after
-    `--` is an argument, such as the PR number. `--disable-auto` merges
-    nothing.
+    `--body`, and each word after `--`, such as the PR number, is not a
+    pin. A word that the hook cannot read, such as `"$SHA"`, `$EXTRA`, or
+    `"$(git rev-parse HEAD)"`, can add a pin or an option, so the merge
+    blocks (#710). `--disable-auto` merges nothing.
     """
     words = shell_words(segment[GH_RE.match(segment).end():])
     pins = []
