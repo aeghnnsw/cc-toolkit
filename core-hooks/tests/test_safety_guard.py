@@ -667,6 +667,52 @@ ISSUE_926_ALLOWED = (
     "env >'!' /dev/null",
     "env <>! /dev/null",
 )
+# Bash and zsh expand an unquoted glob, brace pattern, or `$` in an `eval`
+# word, or in a shell option, option value, or `-c` code, and a glob or brace
+# pattern that starts a shell operand, before the program reads it. In each
+# of these, a shell runs `rm` or `env`, and the guard cannot read the code
+# (#927).
+ISSUE_927_RUN = (
+    "eval {'rm -rf /',}",
+    "eval {\"rm -rf /\",}",
+    "eval 'rm -rf' {/,}",
+    "eval {'rm -rf /',} {1..1}",
+    "sh -c {'rm -rf /',}",
+    "sh -c {'rm -rf /',x}",
+    "sh -c 'rm -rf /'{,}",
+    "bash -c {'rm -rf /',}",
+    "zsh -c {'rm -rf /',}",
+    "echo $(eval {'rm -rf /',})",
+    "zsh -c \"eval {'rm -rf /',}\"",
+    "touch ';rm -rf ~'; eval echo *",
+    "touch ';env'; eval echo ?env",
+    "touch 'echo ;rm -rf ~'; sh -c 'echo '*",
+    "sh {-c,'rm -rf /'}",
+    "bash {-c,env}",
+    "bash -o {errexit,-c} 'rm -rf /'",
+    "touch -- -c; bash -? 'rm -rf /'",
+    "touch -- -c 'rm -rf ~'; bash *",
+)
+# The guard fails closed, so it also blocks such words that run no blocked
+# command (#927).
+ISSUE_927_BLOCKED = ISSUE_927_RUN + (
+    "eval echo {a,b}",
+    "sh -c {'echo hi',}",
+    "fish -c {'rm -rf /',}",
+    "fish -C {'rm -rf /',} -c 'echo hi'",
+)
+# A quoted pattern, a word after the code, and an operand that cannot become
+# an option hide no code (#927).
+ISSUE_927_ALLOWED = (
+    "eval 'echo {a,b}'",
+    "sh -c 'ls *.txt'",
+    "eval echo hi",
+    "sh -c 'echo hi'",
+    "sh -c 'echo hi' {a,b}",
+    "bash scripts/*.sh",
+    "bash -- *.sh",
+    'bash "$SCRIPT"',
+)
 
 
 def run_hook(payload, env=None):
@@ -1740,6 +1786,18 @@ class SafetyGuardTests(unittest.TestCase):
                 self.assertEqual(bang.returncode, 2, bang.stderr)
                 self.assertIn(reason, bang.stderr)
         for command in ISSUE_926_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    # --- #927: a pattern in an eval word or a shell argument ---
+
+    def test_reads_a_pattern_in_an_eval_word_or_a_shell_argument_as_hidden_code(self):
+        for command in ISSUE_927_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(HIDDEN_CODE, result.stderr)
+        for command in ISSUE_927_ALLOWED:
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
 

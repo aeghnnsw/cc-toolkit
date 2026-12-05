@@ -1763,10 +1763,12 @@ def _shell_call(program, arguments):
     Each `o` or `O` of a short option, as in `-o errexit` or `-eo errexit`,
     takes the next word, and so does a fish `C`. `--init-file` and
     `--rcfile` name a startup file, and a fish `--init-command` takes a
-    value. `-s` reads the commands from standard input.
+    value. `-s` reads the commands from standard input. A `$`, glob, or brace
+    pattern outside quotes in an option, its value, or the command string, or
+    a glob or brace pattern that starts the operand, can hide code (#927).
     """
     value_letters = "oOC" if program == "fish" else "oO"
-    has_command = reads_stdin = False
+    has_command = reads_stdin = may_be_option = False
     startup_files = []
     index = 0
     while index < len(arguments):
@@ -1786,6 +1788,7 @@ def _shell_call(program, arguments):
                 has_command = True
             continue
         if argument[:1] not in ("-", "+") or len(argument) == 1:
+            may_be_option = argument[:1] in "*?[{"
             index -= 1
             break
         letters = argument[1:]
@@ -1793,6 +1796,9 @@ def _shell_call(program, arguments):
         reads_stdin = reads_stdin or "s" in letters
         index += sum(letter in value_letters for letter in letters)
     word = arguments[index] if index < len(arguments) else None
+    read = arguments[:index + (has_command or may_be_option)]
+    if any(getattr(argument, "expands", False) for argument in read):
+        return ShellCall(True, SUBSTITUTION_WORD, None, startup_files, reads_stdin)
     if has_command:
         return ShellCall(True, word, None, startup_files, reads_stdin)
     return ShellCall(False, None, word, startup_files, reads_stdin)
@@ -2077,23 +2083,11 @@ def _initial_command_index(segment):
 def _next_wrapped_command_index(segment, index):
     program = _program_name(segment[index])
     if program in SIMPLE_WRAPPERS:
-        return _skip_wrapper_options(
-            segment,
-            index + 1,
-            SIMPLE_WRAPPERS[program],
-        )
+        return _skip_wrapper_options(segment, index + 1, SIMPLE_WRAPPERS[program])
     if program == "env":
-        return _skip_wrapper_options(
-            segment,
-            index + 1,
-            ENV_VALUE_OPTIONS,
-        )
+        return _skip_wrapper_options(segment, index + 1, ENV_VALUE_OPTIONS)
     if program == "sudo":
-        return _skip_wrapper_options(
-            segment,
-            index + 1,
-            SUDO_VALUE_OPTIONS,
-        )
+        return _skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
     if program in PROCESS_WRAPPERS:
         value_options, positional_arguments = PROCESS_WRAPPERS[program]
         command_index = _skip_wrapper_options(
@@ -2239,14 +2233,17 @@ def _shell_code_strings(segment):
     if index >= len(segment):
         return
     program = _program_name(segment[index])
-    if program == "fish":
-        yield from _fish_shell_commands(segment)
-    elif program in SHELL_PROGRAMS:
-        shell_command = _shell_call(program, segment[index + 1:]).command
-        if shell_command is not None:
-            yield shell_command
+    if program in SHELL_PROGRAMS:
+        command = _shell_call(program, segment[index + 1:]).command
+        if program == "fish" and command != SUBSTITUTION_WORD:
+            yield from _fish_shell_commands(segment)
+        elif command is not None:
+            yield command
     elif program == "eval":
         yield " ".join(segment[index + 1:])
+        # A `$`, glob, or brace pattern can turn the words into other code.
+        if any(getattr(word, "expands", False) for word in segment[index + 1:]):
+            yield SUBSTITUTION_WORD
     elif program == "trap":
         # The shells run the first word after one `--`, but a word that the
         # guard reads in another way, such as `{fd}` of zsh's `{fd}>f`, moves
