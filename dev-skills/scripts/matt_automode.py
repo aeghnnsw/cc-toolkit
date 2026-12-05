@@ -22,93 +22,33 @@ The run state is automode.json, with the event history automode-events.jsonl
 and the lock .automode.lock, in the planning folder that planning_folder.py
 makes in the Git working tree of the current folder. The script finds the
 state by a search of .scratch/*/automode.json, so a rename of the folder at
---issue does not lose it. A working tree has at most one open run: init holds
-a lock on .scratch while it looks for one. The state changes only through
-these commands, one UTC-stamped event for each change. It records
-T3CODE_THREAD_ID as the owner when the variable is set.
+--issue does not lose it. A working tree has at most one open run. The state
+changes only through these commands, one UTC-stamped event for each change.
+It records T3CODE_THREAD_ID as the owner when the variable is set.
 
-- init makes or reuses the planning folder and starts a run. It refuses
-  while the working tree has an open run.
-- status changes no run state. It prints each phase record with its
-  evidence, the spec and each ticket with their state, label, and merged PRs
-  as GitHub reports them at this call, the gates part, one Current: line,
-  the steps of the current position, and one Next: line with the command to
-  run, which is the last line. The value that GitHub reports wins over a
-  stored value. When gh fails, the Next: line says that the script cannot
-  decide. The gates part (#754) gives the mode of each gate, the session
-  records of the Claude Code hook, a Verify: line for HEAD, the verify runs,
-  and each merge check of matt_automode_hook.py.
-- The sandbox probes (#874) run at init and status: one write of a file in
-  the Git common folder, which the probe then removes, and one GitHub read
-  that times out after 10 s. A failure or a timeout counts as "cannot".
-  When a probe fails, the view prints one Sandbox: block before the rules.
-  It names each command of the current and later phases that writes Git or
-  uses the network, as the probe blocks it, with its phase and "each" for a
-  repeated command, from the table SANDBOX_COMMANDS beside the steps. When
-  the GitHub probe fails, status reads no other GitHub fact.
-- The steps (#766) are the fixed steps of the current position: phase 1, 2,
-  or 3, phase 4 of a planned ticket, phases 4 to 6 of a ticket in
-  implementation, or phases 7 and 8. Each says what to do, the skill to load,
-  the file to write with its form, and the condition to leave the position,
-  with the facts of the run filled in. Each command that prints the view
-  prints them, so that an agent can do the current phase without the text of
-  the skill, also after a context summary. A finished run has no steps.
-- The phase rules (#773) are the text of each phase, word for word as the
-  skill held it, in the one file references/matt-automode-rules.md of the
-  plugin for the three hosts. Each level 2 heading starts a part. Each view
-  prints the parts of the current position before the Current: line, with
-  each <plugin-root> replaced by the root of this plugin. A finished run has
-  no rules.
-- rules prints the parts that it names, by key or by phase number, without
-  a run and outside a Git working tree, so that a leader can run only the
-  retrospective. Without a part, it lists the parts.
-- pass records an attested fact: the agent states that a judgment phase is
-  complete and names its evidence. The script checks only the structure of
-  the evidence, and needs the record of the earlier phase:
-  - grilling: the evidence is a research file, as grill-with-research writes
-    it. Each section under a heading of level 2 or more that has text has a
-    status line, and each status line has the form "Status: <word>", with an
-    optional list marker and bold label. The word is verified or assumed, and
-    the rest of the line does not name pending or unresolved. A line that
-    holds the word status with no word before it is a status line (#779):
-    in another form, in a heading, or inside a code block, the script cannot
-    read it, so it refuses. A line with a word before the word status is
-    prose.
-  - spec: issue N exists in the current repository, is open, and has the
-    ready-for-agent label.
-  - tickets: each sub-issue of the spec has the ## Parent, ## What to build,
-    ## Acceptance criteria, and ## Blocked by sections, a ## Parent section
-    that references the spec, and the ready-for-agent label. A spec without
-    sub-issues is its own ticket. pass tickets can run again to add a new
-    sub-issue.
-- ticket start needs the records of phases 1 to 3 and a planned ticket N of
-  the run. It runs the checks of phase_gate.py in the work tree (the working
-  tree of --worktree, by default of the current folder) and prints their
-  lines. When all pass, it records the full SHA of HEAD as the comparison
-  commit, and the ticket becomes implementing. A stopped ticket can start
-  again: the start removes its stop and its phase 5 record (#851).
-- pass review records phase 5 of an implementing ticket (#851): the full SHA
-  of the reviewed head, and a review record file that names the comparison
-  commit and that head by full SHA. The head is a commit of the work tree
-  with the comparison commit as an ancestor, and is not the comparison
-  commit.
-- ticket permit stores the merge permit of ticket N (#851). It needs an
-  implementing ticket with a phase 5 record, and reads the PR of --pr on
-  GitHub: the PR is open and its body names #N, the last commit is its head,
-  the check rollup of the head passed or the head has no check, and a review
-  at the head names the comparison commit and the reviewed head by full SHA.
-  In the work tree of the ticket, the head does not change the gate settings
-  file since its merge base with the default branch, as Git compares the
-  files without renames. It stores the permit with the merge command, and
-  prints the command. It merges nothing; the agent merges in a call of its
-  own.
-- ticket stop records the reason that a ticket of the run stops before its
-  merge, such as a blocking problem of phase 5 (#851).
-- finish needs the records of phases 1 to 3, and each ticket done or
-  stopped, as GitHub reports it, and closes the run (#851).
+- init starts a run. status changes no run state. It prints each phase, the
+  spec and each ticket as GitHub reports them at this call, the gates, the
+  steps and the phase rules of the current position, and a Next: line with
+  the command to run.
+- init and status run the sandbox probes: one write in the Git common folder
+  and one GitHub read. When a probe fails, the view prints a Sandbox: block
+  with each command of the current and later phases that the sandbox blocks.
+- pass grilling, pass spec, and pass tickets record that a judgment phase is
+  complete; the script checks only the structure of the evidence. pass
+  review records the full review of a ticket, phase 5.
+- ticket start runs the checks of phase_gate.py and records the comparison
+  commit. ticket permit checks the PR of a reviewed ticket and stores its
+  merge permit; it merges nothing. ticket stop records why a ticket stops
+  before its merge.
+- finish closes the run when each ticket is done or stopped.
+- rules prints the parts of references/matt-automode-rules.md that it names,
+  by key or by phase number, also without a run; without a part, it lists
+  the parts.
 
-The first output line names this script, so that an agent can run it again.
-A refusal prints the reason and a Next: line with the command to run.
+ADR 0015 and ADR 0016 record the run state, the phases, and the gates, with
+their reasons. The first output line names this script, so that an agent can
+run it again. A refusal prints the reason and a Next: line with the command to
+run.
 
 Exit status: 0 on success; 1 when the script refuses a command or a check
 fails or cannot be decided, with the reason on stderr; 2 for a usage error.
@@ -147,7 +87,8 @@ GATES = ("verify", "permit")
 MODES = ("off", "observe", "enforce")
 DEFAULT_MODE = "observe"
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
-# The lists of the run state that the automode hook adds (#754). A state without one reads as empty.
+# The lists of the run state: the automode hook adds sessions, verify_runs, and merge_checks, and ticket permit
+# adds permits. A state without one reads as empty.
 RECORD_LISTS = ("sessions", "verify_runs", "merge_checks", "permits")
 DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt")
 DOC_FOLDERS = frozenset({"docs", "doc"})
@@ -395,7 +336,8 @@ ROLLUP = ("statusCheckRollup { state contexts(first: 100) { nodes { __typename .
 PENDING_STATES = frozenset({"PENDING", "EXPECTED"})
 CHECK_STATES = PENDING_STATES | {"SUCCESS", "FAILURE", "ERROR"}
 PASSED_RUNS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
-# The PR of a merge permit (#851): its state, body, head, changed files, reviews, and the checks of its last commit.
+# The PR of a merge permit (#851): the merge methods of the repository, and the state, body, head, and reviews of
+# the PR, with the checks of its last commit.
 PULL = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner

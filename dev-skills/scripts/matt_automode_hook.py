@@ -1,111 +1,32 @@
 #!/usr/bin/env python3
 """The automode hook: point a session that loads matt-automode to its run, and record, remind, and gate the run.
 
-It records the session of an automode run, reminds it after a compaction, and
-gates its merge (#754). It also adds one line of context when a session loads
-the matt-automode skill (#767).
+Claude Code runs this hook; Codex and Antigravity do not. It reads the hook's
+JSON payload on stdin. Its gates and its reminder act only in a session that
+has a session record for an open automode run that the session owns; in each
+other session, it blocks nothing and exits 0.
 
-Claude Code runs this hook; Codex and Antigravity do not (issue #754;
-Antigravity stays off until #746). It reads the hook's JSON payload on stdin.
-Its gates and its reminder act only in a session that has a session record for
-an open automode run that the session owns. In each other session, the hook
-writes nothing, blocks nothing, and exits 0; it adds only the line of a skill
-load.
+- Skill load: a Skill tool call or a typed command of matt-automode gets one
+  line of context with the init or status command of the sibling step script,
+  in each session.
+- Session record: a shell call that runs `init`, `status`, `pass`, `ticket`,
+  or `finish` of the sibling matt_automode.py records the session with the Git
+  working tree of the call, in MATT_AUTOMODE_STATE_DIR or
+  ${XDG_STATE_HOME:-~/.local/state}/dev-skills/matt-automode/sessions. The
+  hook adds the session to each open run of the record that it owns.
+- Reminder: SessionStart after a compaction or a resume adds one line of
+  context that names the open run.
+- Verify run: a start of the project's verify skill stores a verify run.
+- Merge check: a merge, as `gh pr merge` in a shell call or the T3 merge
+  tool, needs an up-to-date default branch, no change to the gate settings
+  file, and a head whose checks passed or that has no check, in every mode.
+  The merge-permit and verify gates follow their gate mode. The hook accepts
+  a merge only in the exact forms of ACCEPTED, and passes the gh calls that
+  cannot merge. It blocks each other call that may merge, and each merge
+  that it cannot check. A block exits 2 with the reason and the next step on
+  stderr; an observation prints PreToolUse JSON with additionalContext.
 
-- Skill load (#767): when a session loads the matt-automode skill, as a Skill
-  tool call that did not fail (PostToolUse) or as a typed skill command
-  (UserPromptExpansion), with the exact name matt-automode or
-  dev-skills:matt-automode, the hook adds one line of context in each
-  session, also without a session record. With no open run in the Git
-  working tree of the call, the line says to run `init <slug>` from the
-  checkout where the session started, then `status`, with the command of the
-  sibling step script; with an open run, it
-  names the run and says to run `status`. When the hook cannot tell, such as
-  outside Git or with two open runs, it says to run `status`, which names
-  `init` when no run is open. The line reads only: it writes no session record
-  and no run state, blocks nothing, and is never a merge call.
-- Session record: when a shell call (Bash or Monitor) runs
-  `python3 <script> init|status|pass|ticket|finish ...`, and the script is this
-  hook's sibling matt_automode.py, the hook records the session ID with the Git
-  working tree of the call, and adds the session to the run state of each
-  open run of the record. The record is a file named by the session ID in the
-  state folder: MATT_AUTOMODE_STATE_DIR, or
-  ${XDG_STATE_HOME:-~/.local/state}/dev-skills/matt-automode/sessions. Claude
-  Code keeps the session ID after a compaction and a resume, so the record
-  holds. A run with an owner (a T3 thread) counts only when T3CODE_THREAD_ID
-  is that owner. When the session has open runs in several work trees, the
-  hook uses the run of the work tree of the call.
-- Reminder: SessionStart with the source compact or resume adds one line of
-  context: the run is open, and the agent runs `status` before the next step.
-- Verify run: when the project's verify skill starts, the hook stores a verify
-  run in the run state: the time, HEAD, and the content of each file that
-  differs from HEAD. The skill starts as a typed /verify (UserPromptExpansion
-  with the source projectSettings) or as a Skill tool call (PostToolUse) when
-  no personal skill has the same name. A nested project skill, such as
-  `apps/web:verify`, counts when its folder has .claude/skills/verify/SKILL.md.
-- Merge check: the guarded command is a merge, as `gh pr merge` in a shell
-  call or the T3 merge tool. The hook compares the local default branch,
-  such as origin/master, with the branch on origin, then reads the gate
-  settings file
-  .dev-skills/automode-gates.json at that branch, in the work tree of the
-  merge. It blocks a merge of a PR that changes that file in every mode: the
-  user merges such a PR. Then it reads the check rollup of the head commit
-  (GitHub's combined state of all the checks of a commit) on github.com, by
-  its SHA, in the GitHub repository of origin (#793). In every
-  mode, it blocks the merge while a check of the head is pending or failed;
-  a head with no check passes. Then the merge-permit gate (#851) needs a
-  merge permit of `ticket permit` for the head, and for the PR number when
-  the merge names one (matt_automode.permit_for), and the verify gate needs a
-  verify run. In observe mode, a failed gate stores an observation and
-  allows the merge; in enforce mode, it blocks the merge; off skips it.
-  matt_automode.verify_check decides the verify gate. The hook stores each
-  merge check in the run state.
-- Accept rule: the hook reads a shell call that names gh with exact forms.
-  It accepts `gh pr merge [<PR>] --match-head-commit <40-hex SHA>` with the
-  known options of gh pr merge, each as a word of its own, the SHA as a
-  literal after the option, no --auto, no GH_REPO or GH_HOST, a known folder
-  (no cd before it), and origin as the repository. It allows the gh calls
-  that cannot merge: `gh pr <subcommand>` with a known subcommand other than
-  merge, `gh api` reads, `gh api` writes that name no merge and read no file,
-  and the other gh commands, which must name no merge when they can run a
-  merge. A call that names `gh event` passes only when no pipe, shell, or
-  interpreter of the call can run text, and the call has no command or
-  process substitution, because `gh event` prints the text of its --jq or
-  --template option. The words of a data command, such as
-  `echo`, `grep`, or `git commit -m`, are data when no pipe, shell, or
-  interpreter of the call can run them.
-  The body of a commit message or a PR body in a here-document with a quoted
-  delimiter, in the exact form of TEXT_HEREDOC, is data too. So is the body
-  of each here-document with a quoted delimiter in a call of an exact form
-  (#824): commands such as `cat`, `tee`, and `mkdir` with one-letter
-  variables, as in `P=...; cat > $P/notes.md <<'EOF'`, or one `git commit`
-  or `gh issue`/`gh pr` call that reads the body as text. `git merge-base`
-  is a data command; in a call that the hook cannot read as plain words, it
-  names no merge when each command of the call only reads. It accepts the
-  T3 merge tool with a 40-hex expectedHeadSha, an integer number or none,
-  origin or no repository, and no stack, auto, environmentId, or other key.
-- Fail closed: in a recorded session, the hook blocks each other call that
-  may merge, in every mode. These calls are:
-  - an unknown gh command (an alias or an extension), and `gh extension exec`;
-  - a gh call through another command that is not a complete safe form, and
-    a gh call that takes words from its input, as through xargs;
-  - a command that runs code from its input or from a word that names gh;
-  - a call that names `gh event` when a pipe, a shell, or an interpreter of
-    the call can run text, or when the call has a command or process
-    substitution;
-  - a command that the hook cannot read as plain words and that names gh in
-    a form that may merge;
-  - a gh word that the hook finds in no command: after exec, in a comment,
-    or in a redirect.
-  The hook also blocks a merge when the local repository lacks the head
-  commit, or the local default branch differs from origin. It blocks when it
-  cannot read the default branch, the gate settings file, the checks of the
-  head (gh fails, GitHub lacks the head, or origin is not on GitHub), the
-  session record, or the state folder, and when the hook has an error. The agent
-  cannot override a block.
-
-A block exits 2 with the reason and the next step on stderr. An observation
-prints PreToolUse JSON with additionalContext and no permission decision.
+ADR 0015 and ADR 0016 record each rule and its reason.
 """
 
 from __future__ import annotations
@@ -867,11 +788,12 @@ def pr_merge(words: list[str | None], cwd: str | None, command: str) -> tuple[st
 
 
 def api_options(words: list[str | None]) -> list[tuple[str, str]]:
-    """Return the options of a `gh api` call as (long name, value), and each argument as ("", word).
+    """Return the options of a `gh api` call as (name, value), and each argument as ("", word).
 
-    Short options group as gh reads them: `-iXPUT` is --include and --method
-    PUT. Raise Unreadable for an unknown option or a word that the hook
-    cannot know.
+    The name is the long name of an option that takes a value, also of its
+    short form, and the name as written of a flag: `-iXPUT` gives ("-i", "")
+    and ("--method", "PUT"). Short options group as gh reads them. Raise
+    Unreadable for an unknown option or a word that the hook cannot know.
     """
     found, rest, index = [], words[2:], 0
     while index < len(rest):

@@ -1531,3 +1531,22 @@ changed the logic of the script read all of that text, and a change of the
 text changed the largest script. Text in its own file keeps the script to its
 state and its commands, and one reader gives both step scripts the same file
 rules.
+
+## Questions go to the user in plain text
+
+A new-project lead asked the user to pick an outcome with `AskUserQuestion`,
+and a lead read a worker's question with `t3_pending_request` and asked it
+again with `AskUserQuestion`
+([#554](https://github.com/aeghnnsw/cc-toolkit/issues/554)). The question
+changed in meaning, and the worker removed a table that the user needed.
+
+So in a recorded session, the hook blocks the question tools:
+`AskUserQuestion` of Claude Code, and `request_user_input` and
+`request_user_input_async` of Codex. The lead lists its questions in plain
+text and ends its turn. The hook also blocks `t3_pending_request` unless its
+`action` is `list` or `read`, so that the lead answers no worker's question;
+the block names the `answer` step. Codex 0.170.0 runs PreToolUse for
+`request_user_input` in every mode
+(`codex-rs/core/src/tools/registry.rs`). Antigravity has no known hook
+payload for its question tool, so there only the step text holds the rule.
+`dev-skills/tests/test_t3_project_lead_hook.py` checks the blocks.
