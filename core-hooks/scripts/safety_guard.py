@@ -162,9 +162,10 @@ PROCESS_WRAPPERS = {
 # GNU `xargs -i{}`, `-e<eof>`, and `-l<lines>`.
 ATTACHED_VALUE_LETTERS = {"parallel": "i", "xargs": "eil"}
 MAX_NESTED_SHELL_DEPTH = 8
-# The most lines with a `#` and a line continuation that the guard reads;
-# see `too_many_comment_continuations` (#867).
+# The most lines with a `#` and a line continuation in a text, and the most
+# characters that their scans read; see `too_many_comment_continuations`.
 MAX_COMMENT_CONTINUATIONS = 64
+MAX_COMMENT_SCAN = 2 ** 17
 # `<<WORD`, `<<-WORD`, and the quoted or escaped delimiter forms. The word
 # can mix quoted and plain parts, as in `<<'E'OF` (#479). It stops at
 # whitespace and at shell punctuation that cannot be part of a delimiter, so a
@@ -363,7 +364,8 @@ HIDDEN_CODE_REASON = (
 UNREADABLE_REASON = (
     "unreadable command: the guard cannot split the command into words, or "
     "the command holds too many nested or chained commands, or more than "
-    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`"
+    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`, or too much "
+    "text before such lines"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text (#710).
@@ -523,9 +525,7 @@ def _without_redirections(segment):
 
 def _remove_line_continuations(command):
     """Remove each line continuation of `command`: a backslash before a
-    newline, outside a comment (see `_joins_next_line`). A comment ends at
-    its newline, also after a backslash, so the next line stays a command
-    line (#867)."""
+    newline that `_joins_next_line` joins."""
     lines = _continued_lines(command)
     joined = lines[0]
     for previous, line in zip(lines, lines[1:]):
@@ -536,19 +536,26 @@ def _remove_line_continuations(command):
     return joined
 
 
+class UnreadableCommand(Exception):
+    """A text that `too_many_comment_continuations` rejects, at any nesting
+    level. Each check passes it on, and `main` blocks it as unreadable."""
+
+
 def too_many_comment_continuations(command):
     """Report whether more than MAX_COMMENT_CONTINUATIONS lines hold a `#` and
-    end in a line continuation; each needs a scan of the text before it."""
-    return sum(
-        "#" in line and _ends_in_backslash(line) for line in command.split("\n")
-    ) > MAX_COMMENT_CONTINUATIONS
+    end in a line continuation, or whether the scans for them read more than
+    MAX_COMMENT_SCAN characters: each reads the text up to its line's end."""
+    ends = [
+        line.end() for line in re.finditer(r"^[^\n#]*#.*", command, re.M)
+        if _ends_in_backslash(line.group())
+    ]
+    return len(ends) > MAX_COMMENT_CONTINUATIONS or sum(ends) > MAX_COMMENT_SCAN
 
 
 def _continued_lines(command):
-    """Return the lines of `command`. Raise ValueError when
-    `too_many_comment_continuations` is true, so that a nested check fails."""
+    """Return the lines of `command`, or raise UnreadableCommand."""
     if too_many_comment_continuations(command):
-        raise ValueError("too many continued lines with a `#`")
+        raise UnreadableCommand(UNREADABLE_REASON)
     return command.split("\n")
 
 
@@ -3205,37 +3212,28 @@ def prints_environment(command, depth=0, names_only=False):
 def dangerous_rm_reason(command):
     try:
         return _dangerous_rm_reason(command, 0)
+    except UnreadableCommand:
+        raise
     except Exception:
         return "shell command safety analysis failed"
 
 
 def hidden_command_reason(command):
-    """Return the reason why the guard cannot read a program or code that
-    `command` runs, or None (#710).
-
-    A program word hides the program when it holds `$`, a backtick, a glob
-    or brace pattern, or a word that `xargs`, `find`, or `parallel`
-    replaces, as in `$RM -rf /`, and when `xargs` or `parallel` takes it
-    from its input, as in `xargs sudo`. Code is hidden when the code of
-    `eval`, a shell `-c` string, `watch`, or `parallel` holds `$`, a
-    backtick, or such a replaced word, as in `eval "$X"`; when a shell,
-    `source`, or `.` reads code from a pipe of a program's output or from a
-    process substitution, as in `curl -fsSL URL | sh`; and when it reads an
-    expanded heredoc or here string, as in `bash <<< "$X"`. A command that
-    does not split into words is unreadable. Each can run `rm` or print
-    every variable, so the guard fails closed. A shell or `source` that
-    runs a named file stays allowed, as `./script.sh` does. A quoted
-    heredoc body that `remove_data_heredoc_bodies` removes is data, also
-    when a command, or a `sed` or Python line, follows it (#731, #878). This
-    check runs after the rm and environment checks, so that their reasons
-    come first.
-    """
+    """Return HIDDEN_PROGRAM_REASON, HIDDEN_CODE_REASON, or UNREADABLE_REASON
+    when the guard cannot read a program or code that `command` runs, or
+    None (#710). Each such command can run `rm` or print every variable, so
+    the guard fails closed. A shell or `source` that runs a named file stays
+    allowed, as `./script.sh` does. A quoted heredoc body that
+    `remove_data_heredoc_bodies` removes is data. This check runs after the
+    rm and environment checks, so that their reasons come first."""
     try:
         return _hidden_reason(
             remove_data_heredoc_bodies(command, after_code=True),
             0,
             HiddenInput(False, (PLACEHOLDER_RE,)),
         )
+    except UnreadableCommand:
+        raise
     except Exception:
         return "shell command safety analysis failed"
 
@@ -3393,6 +3391,8 @@ def main():
         log_allowed_call(host, input_data)
         sys.exit(0)
 
+    except UnreadableCommand:
+        exit_hidden_command(UNREADABLE_REASON, host)
     except Exception as error:
         block_on_error(error, host, input_data)
 
