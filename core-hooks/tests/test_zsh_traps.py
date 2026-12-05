@@ -736,6 +736,32 @@ class ZshTrapTests(unittest.TestCase):
                 self.assertIn("failed to read the command (RecursionError", message)
                 self.assertIn(steps, message)
 
+    def test_hook_denies_an_unreadable_command_with_the_guard_reason(self):
+        # The safety guard blocks such a command too, so the hook did not fail.
+        lines = " a#b \\\n"
+        commands = (
+            "echo \\\n" + lines * 65 + " end",
+            "echo " + "x" * 2000 + " \\\n" + lines * 64 + " end\necho hi",
+        )
+        for command in commands:
+            for host in ("claude", "codex", "antigravity"):
+                with self.subTest(host=host, lines=command.count("\n")):
+                    result = run_hook(command, host=host)
+                    if host == "antigravity":
+                        self.assertEqual(result.returncode, 3, result.stderr)
+                        self.assertEqual(result.stdout, "")
+                        message = result.stderr
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        output = json.loads(result.stdout)["hookSpecificOutput"]
+                        self.assertEqual(output["permissionDecision"], "deny")
+                        message = output["permissionDecisionReason"]
+                    self.assertIn(zsh_traps.UNREADABLE_REASON, message)
+                    self.assertNotIn("hook failed", result.stdout + result.stderr)
+                    self.assertNotIn("To turn off", result.stdout + result.stderr)
+        allowed = run_hook("echo \\\n" + lines * 64 + " end", host="claude")
+        self.assertEqual((allowed.returncode, allowed.stdout), (0, ""), allowed.stderr)
+
     def test_hook_keeps_the_denial_when_the_separator_correction_fails(self):
         command = next(iter(SEPARATOR_CORRECTIONS))
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})

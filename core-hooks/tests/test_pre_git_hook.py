@@ -1396,6 +1396,31 @@ class ScriptErrorTests(unittest.TestCase):
             hook.main()
         self.assertEqual(raised.exception.code, 2)
         self.assertIn("RuntimeError: boom", stderr.getvalue())
+        self.assertIn("git policy hook failed", stderr.getvalue())
+
+    def test_an_unreadable_command_blocks_with_the_guard_reason(self):
+        # The safety guard blocks such a command too, so the hook did not fail.
+        reason = load_hook_module().UNREADABLE_REASON
+        lines = " a#b \\\n"
+        commands = (
+            "echo \\\n" + lines * 65 + " end",
+            "echo " + "x" * 2000 + " \\\n" + lines * 64 + " end\necho hi",
+        )
+        for command in commands:
+            data = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+            for host, status in (("claude", 2), ("codex", 3), ("antigravity", 3)):
+                with self.subTest(host=host, lines=command.count("\n")):
+                    result = self.run_script(data, "--host", host)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
+                    self.assertIn(f"Reason: {reason}", result.stderr)
+                    self.assertNotIn("hook failed", result.stderr)
+                    self.assertNotIn("To turn off", result.stderr)
+        allowed = json.dumps({"tool_name": "Bash", "tool_input": {
+            "command": "echo \\\n" + lines * 64 + " end"}})
+        result = self.run_script(allowed, "--host", "claude")
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
     def test_a_missing_helper_module_blocks(self):
         # The hook imports its helpers before `main` runs (#710).
