@@ -19,9 +19,7 @@ from collections import namedtuple
 from pathlib import Path
 
 from hook_logs import append_log, host_log_dir
-from hook_payload import (
-    ANTIGRAVITY, CODEX, block_status, get_shell_command, host_argument,
-)
+from hook_payload import ANTIGRAVITY, CODEX, block_status, get_shell_command, host_argument
 
 
 SHELL_PUNCTUATION = ";&|()<>\n`"
@@ -221,6 +219,7 @@ DATA_PIPELINE_PROGRAMS = {"cat", "grep", "head", "tail", "wc"}
 REDIRECTION_OPERATORS = {
     "<", ">", ">>", "<<", "<<<", "<>", ">|", ">&", "<&", "&>", "&>>",
 }
+ZSH_FD_WORD_RE = re.compile(r"[0-9]+|\{\w+\}")
 # Separators of a plain list, without newlines: those in a pipeline, and
 # those between pipelines.
 PIPE_OPERATORS = {"|", "|&"}
@@ -503,36 +502,34 @@ def _restore_quoted_punctuation(token):
 
 
 def _is_redirection(token):
-    return (
-        token
-        and ("<" in token or ">" in token)
-        and all(character in SHELL_PUNCTUATION for character in token)
-    )
+    return not token.strip(SHELL_PUNCTUATION) and ("<" in token or ">" in token)
 
 
 def _is_boundary(token):
-    return token and all(
-        character in COMMAND_BOUNDARY_PUNCTUATION
-        for character in token
-    )
+    return token and not token.strip(COMMAND_BOUNDARY_PUNCTUATION)
 
 
-def _without_redirections(segment):
+def _without_redirections(segment, fd_word=str.isdigit):
+    """Return the words of `segment` without redirections and their fd words."""
     result = []
-    index = 0
-    while index < len(segment):
-        if (
-            segment[index].isdigit()
-            and index + 1 < len(segment)
-            and _is_redirection(segment[index + 1])
-        ):
-            index += 1
-        if _is_redirection(segment[index]):
-            index += 2
-            continue
-        result.append(_restore_quoted_punctuation(segment[index]))
-        index += 1
+    targets = 0
+    for word, following in zip(segment, segment[1:] + [""]):
+        if targets:
+            targets -= 1
+        elif _is_redirection(word):
+            targets = 1
+        elif not (fd_word(word) and _is_redirection(following)):
+            result.append(_restore_quoted_punctuation(word))
     return result
+
+
+def _redirection_readings(segment):
+    """Return the words of `segment` as bash 3.2 reads them and, when they
+    differ, as zsh reads them. zsh reads `{NAME}` before a redirection
+    operator, also after a space, as a named file descriptor (#907)."""
+    words = _without_redirections(segment)
+    zsh_words = _without_redirections(segment, ZSH_FD_WORD_RE.fullmatch)
+    return [words] if zsh_words == words else [words, zsh_words]
 
 
 def _remove_line_continuations(command):
@@ -1593,7 +1590,7 @@ def _bounded_segments(tokens):
 
 def _command_segments(tokens):
     for segment, _ in _bounded_segments(tokens):
-        yield _without_redirections(segment)
+        yield from _redirection_readings(segment)
 
 
 def _without_substitutions(command):
@@ -1967,16 +1964,16 @@ def _writes_program_output(segment, input_is_program):
 
 
 def _segments_with_boundaries(tokens):
-    """Yield each command segment with the list of boundary tokens before
-    it, such as `["|"]`, `[")", "|"]`, or `["(("]`. A boundary token loses
-    its newlines, and a token of only newlines is left out, so that a `|`
-    at the end of a line reads as `|`."""
+    """Yield the `_redirection_readings` of each command segment with the
+    list of boundary tokens before it, such as `["|"]`, `[")", "|"]`, or
+    `["(("]`. A boundary token loses its newlines, and a token of only
+    newlines is left out, so that a `|` at the end of a line reads as `|`."""
     before = []
     segment = []
     for token in tokens:
         if _is_boundary(token):
             if segment:
-                yield _without_redirections(segment), before
+                yield _redirection_readings(segment), before
                 segment = []
                 before = []
             token = token.replace("\n", "")
@@ -1985,11 +1982,11 @@ def _segments_with_boundaries(tokens):
         else:
             segment.append(token)
     if segment:
-        yield _without_redirections(segment), before
+        yield _redirection_readings(segment), before
 
 
 def _segment_inputs(segments, program_input):
-    """Yield (segment, boundary tokens before it, input_is_program) for
+    """Yield (readings, boundary tokens before it, input_is_program) for
     each item of `segments` (#710).
 
     A segment after a pipe reads a program's output, unless the pipe comes
@@ -2002,14 +1999,15 @@ def _segment_inputs(segments, program_input):
     `curl URL | sh -c 'cat | sh'`, each segment reads one.
     """
     writes_program_output = False
-    for segment, before in segments:
+    for readings, before in segments:
         boundary = "".join(before)
         if PIPE_RE.search(boundary) and (
             boundary not in ("|", "|&") or writes_program_output
         ):
             program_input = True
-        yield segment, before, program_input
-        writes_program_output = _writes_program_output(segment, program_input)
+        yield readings, before, program_input
+        writes_program_output = any(
+            _writes_program_output(words, program_input) for words in readings)
 
 
 def _program_name(token):
@@ -2699,14 +2697,15 @@ def _hidden_reason(command, depth, context):
     segments = _segment_inputs(
         _segments_with_boundaries(tokens), context.program_input
     )
-    for segment, before, input_is_program in segments:
+    for readings, before, input_is_program in segments:
         if before and before[-1].endswith("(("):
             continue  # Arithmetic text, such as `(( $n > 1 ))`, runs no program.
-        reason = _hidden_segment_reason(
-            segment, depth, context._replace(program_input=input_is_program)
-        )
-        if reason:
-            return reason
+        for words in readings:
+            reason = _hidden_segment_reason(
+                words, depth, context._replace(program_input=input_is_program)
+            )
+            if reason:
+                return reason
     return None
 
 
@@ -3196,14 +3195,14 @@ def prints_environment(command, depth=0, names_only=False):
         else:
             output_names_only = names_only
         output_names_only = output_names_only and not _moves_output(segment)
-        words = _without_redirections(segment)
-        starts = list(_command_starts(words))
-        if len(starts) > MAX_COMMAND_STARTS or any(
-            _invocation_prints_environment(invocation, depth, output_names_only)
-            for start in starts
-            for invocation in _invocation_segments(words[start:])
-        ):
-            return True
+        for words in _redirection_readings(segment):
+            starts = list(_command_starts(words))
+            if len(starts) > MAX_COMMAND_STARTS or any(
+                _invocation_prints_environment(invocation, depth, output_names_only)
+                for start in starts
+                for invocation in _invocation_segments(words[start:])
+            ):
+                return True
     return False
 
 
