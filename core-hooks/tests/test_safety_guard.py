@@ -532,6 +532,47 @@ ISSUE_890_ALLOWED = (
     "echo \"$(cat <<'EOF'\nuse ${a:-\nmore\nEOF\n)\"",
     "echo t \"$(cat <<'EOF'\nafter `cat <<A ${x:-<<}`.\n\nCloses #890.\nEOF\n)\"",
 )
+# zsh reads `{NAME}` before a redirection operator, also after a space, as a
+# named file descriptor, not as a word of the command (#907). So zsh runs a
+# blocked command in each of these. `test_guard_harness.py` runs them in bash
+# and zsh. Each item: the command and the reason.
+ISSUE_907_BLOCKED = (
+    ("env {fd}>/dev/null", ENV_REASON),
+    ("printenv {fd}>/dev/null", ENV_REASON),
+    ("env {x}<&0", ENV_REASON),
+    ("env {fd} >/dev/null", ENV_REASON),
+    ("env {_x9}>/dev/null", ENV_REASON),
+    ("env {fd}>>/dev/null", ENV_REASON),
+    ("env {fd}>|/dev/null", ENV_REASON),
+    ("env {fd}<<<x", ENV_REASON),
+    ("set {fd}>/dev/null", ENV_REASON),
+    ("export {fd}>/dev/null", ENV_REASON),
+    ("typeset {fd}>/dev/null", ENV_REASON),
+    ("declare {fd}>/dev/null", ENV_REASON),
+    ("noglob env {fd}>/dev/null", ENV_REASON),
+    ("env {fd}>/dev/null 2>&1", ENV_REASON),
+    ("find . -maxdepth 0 -exec env {fd}>/dev/null \\;", ENV_REASON),
+    ("zsh -c 'env {fd}>/dev/null'", ENV_REASON),
+    ("env {fd}>/dev/null >&2 | cut -d= -f1", ENV_REASON),
+    ("X=rm; command {fd}>/dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
+    ("X=rm; exec {fd}>/dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
+    ("X=env; command {fd}>/dev/null \"$X\"", HIDDEN_PROGRAM),
+)
+# A quoted or escaped brace, or other text next to the braces, keeps the word
+# a word, and a named file descriptor alone runs no blocked command (#907).
+ISSUE_907_ALLOWED = (
+    "exec {fd}>/dev/null",
+    "echo {fd}>/dev/null",
+    "git status {fd}>/dev/null",
+    "ls {a,b}>/dev/null",
+    "env | cut -d= -f1",
+    "echo {a-b}>/dev/null",
+    "echo \"{fd}\">/dev/null",
+    "echo \\{fd\\}>/dev/null",
+    "echo x{fd}>/dev/null",
+    "echo {fd}x>/dev/null",
+    "env \"{fd}\">/dev/null",
+)
 
 
 def run_hook(payload, env=None):
@@ -1541,6 +1582,22 @@ class SafetyGuardTests(unittest.TestCase):
         self.assert_blocked(
             command + "\necho done", module.UNREADABLE_REASON, tool_name="Bash"
         )
+
+    # --- #907: a zsh named file descriptor before a redirection operator ---
+
+    def test_reads_a_named_file_descriptor_as_part_of_its_redirection(self):
+        for command, reason in ISSUE_907_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("BLOCKED", result.stderr)
+                self.assertIn(reason, result.stderr)
+        # In a UTF-8 locale, zsh also reads a non-ASCII letter as part of NAME.
+        # The harness runs the shells in the C locale, so the list leaves it out.
+        self.assert_prints_environment(("env {fé}>/dev/null",))
+        for command in ISSUE_907_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
 
     def test_blocks_malformed_rm_shell_text(self):
         self.assert_blocked(

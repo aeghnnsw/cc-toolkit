@@ -521,8 +521,9 @@ def _without_redirections(segment):
     result = []
     index = 0
     while index < len(segment):
+        # zsh reads `{NAME}` before an operator as a named file descriptor (#907).
         if (
-            segment[index].isdigit()
+            (segment[index].isdigit() or re.fullmatch(r"\{\w+\}", segment[index]))
             and index + 1 < len(segment)
             and _is_redirection(segment[index + 1])
         ):
