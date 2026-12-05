@@ -635,6 +635,11 @@ def string_constants(path: Path) -> list[str]:
     return [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
 
 
+def lead_modules() -> list[Path]:
+    """Return the modules of the step script in dev_skills_lib/lead, which hold the output of most commands."""
+    return sorted((SCRIPT.parent / "dev_skills_lib" / "lead").glob("*.py"))
+
+
 def words(text: str) -> str:
     """Return the text on one line, so that line wrapping does not change a match."""
     return " ".join(text.split())
@@ -861,7 +866,7 @@ class StepTests(unittest.TestCase):
         # of the two scripts and of the modules of the step script hold the output of each command and of the hook.
         texts = {f"step {name}": words(step(name)) for name in STEPS}
         texts |= {f"copy {host}": words(split_skill(host)[1]) for host in HOSTS}
-        modules = sorted((SCRIPT.parent / "dev_skills_lib" / "lead").glob("*.py"))
+        modules = lead_modules()
         self.assertTrue(modules, "no module in dev_skills_lib/lead")
         for script in (SCRIPT, SCRIPT.with_name("t3_project_lead_hook.py"), *modules):
             texts[str(script.relative_to(SCRIPT.parent))] = words(" ".join(string_constants(script)))
@@ -908,8 +913,8 @@ class StepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "dev-skills" / "0.9.1"
             (root / "scripts").mkdir(parents=True)
-            # The script imports its siblings planning_folder.py and codex_usage.py, and the package
-            # dev_skills_lib, and reads the step file in references, as an installed copy has them.
+            # The script and its modules in dev_skills_lib import the siblings planning_folder.py and
+            # codex_usage.py, and the script reads the step file in references, as an installed copy has them.
             for script in (SCRIPT, SCRIPT.with_name("planning_folder.py"), SCRIPT.with_name("codex_usage.py")):
                 (root / "scripts" / script.name).write_bytes(script.read_bytes())
             shutil.copytree(SCRIPT.with_name("dev_skills_lib"), root / "scripts" / "dev_skills_lib",
@@ -1015,8 +1020,9 @@ class StepTests(unittest.TestCase):
     def test_flag_retries_on_the_claude_fallback_model(self) -> None:
         fallback = ALLOWED_MODELS["claude"]["fallback"]
         self.assertIn(f"then {fallback} on the Claude Code targets", words(step("flag")))
-        # task flag names the same model, a constant of the script, in the Sonnet step of the flag route (#756).
-        self.assertIn(fallback, string_constants(SCRIPT))
+        # task flag names the same model, a constant of the step script or its modules, in the Sonnet step of the
+        # flag route (#756).
+        self.assertIn(fallback, [text for path in (SCRIPT, *lead_modules()) for text in string_constants(path)])
         for name in STEPS:
             with self.subTest(step=name):
                 self.assertLessEqual(set(MODEL_ID.findall(step(name))), {fallback})
