@@ -488,8 +488,8 @@ def check_merges(hook, automode, runs: list, session: str, merges) -> int:
             else:
                 hook.store_check(automode, folder, session, pr, head, "blocked", "permit", mode, text)
                 return hook.block(f"the merge-permit gate failed for {head}: {text}",
-                             f"get the merge permit of the ticket: {automode.COMMAND} ticket permit <N> --pr <PR>, "
-                             "then merge with the command that it prints")
+                                  f"get the merge permit of the ticket: {automode.COMMAND} ticket permit <N> "
+                                  "--pr <PR>, then merge with the command that it prints")
         mode = modes["verify"]
         if mode == "off":
             hook.store_check(automode, folder, session, pr, head, "passed", "verify", mode, "the verify gate is off")
@@ -505,8 +505,8 @@ def check_merges(hook, automode, runs: list, session: str, merges) -> int:
         else:
             hook.store_check(automode, folder, session, pr, head, "blocked", "verify", mode, text)
             return hook.block(f"the verify gate failed for {head}: {text}",
-                         "run the project's verify skill on the content that you merge, commit and push any "
-                         "change, then merge again with the new head SHA")
+                              "run the project's verify skill on the content that you merge, commit and push any "
+                              "change, then merge again with the new head SHA")
     if notes:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                  "additionalContext": " ".join(notes)}}))

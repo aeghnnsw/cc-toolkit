@@ -123,8 +123,8 @@ SENDS = frozenset({"t3_thread_send", "t3_thread_send_attachments"})
 # check of a T3 Code tool runs only when this table names the tool (#692).
 T3_TOOLS = frozenset({"read_issue", "pull_request_read", "t3_pending_request", "t3_thread_read",
                       "t3_thread_organize", "create_issue"}) | PROJECT_TOOLS | SENDS
-# The question tools of Claude Code and Codex (#554), and the t3_pending_request actions that answer
-# nothing. Codex 0.170.0 runs PreToolUse for request_user_input in every mode (codex-rs/core/src/tools/registry.rs).
+# The question tools of Claude Code and Codex (#554). Codex 0.170.0 runs PreToolUse for request_user_input in
+# every mode (codex-rs/core/src/tools/registry.rs).
 QUESTION_TOOLS = frozenset({"AskUserQuestion", "request_user_input", "request_user_input_async"})
 # The whole-file write tools of a gtd-inbox file, with their path and content arguments (#531).
 WRITE_TOOLS = {"Write": ("file_path", "content"), "write_file": ("Path", "Content"),
@@ -478,7 +478,6 @@ def write_record(folder, session):
                 os.unlink(entry.path)
         except OSError:
             pass
-
 
 
 def start_commands(arguments, key, cwd):

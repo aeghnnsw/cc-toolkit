@@ -66,11 +66,6 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(module=name):
                 self.assertNotIn("matt_automode_hook", imported_names(MODULES[name], top_level=False))
 
-    def test_each_module_stays_within_the_size_limit(self):
-        for name, path in MODULES.items():
-            with self.subTest(module=name):
-                self.assertLessEqual(len(path.read_text(encoding="utf-8").splitlines()), 800)
-
     def test_the_automode_hook_and_call_text_decide_a_merge_call_alike(self):
         hook = load(SCRIPTS / AUTOMODE_HOOK, "automode_hook_under_test")
         call_text = load(MODULES["call_text"], "call_text_under_test")

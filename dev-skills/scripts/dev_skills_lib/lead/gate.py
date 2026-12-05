@@ -316,7 +316,7 @@ def check_reads(hook, paths, cwd, saved_outputs, relay=True):
 
 def relay_copy(hook, path):
     """Return whether `path`, as written, is a copy of the relay check (#743): the absolute path of a file named
-    approval_relay.py that is this hook's sibling, or that is outside every Git work tree, as an installed copy
+    approval_relay.py that is a sibling of the hook, or that is outside every Git work tree, as an installed copy
     is. A path that needs `~` or the working folder is none: a command in list form does not expand `~`."""
     if not isinstance(path, str) or not os.path.isabs(path) or os.path.basename(path) != RELAY_NAME:
         return False
