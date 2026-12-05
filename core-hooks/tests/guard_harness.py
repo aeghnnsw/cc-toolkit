@@ -65,19 +65,28 @@ printf '%s\\n' "{name} $*" >> "$GUARD_HARNESS_MARKERS"
 """
 
 
+def git_output(*arguments):
+    """Return the output of a git command in the plugin folder."""
+    return subprocess.run(
+        ["git", *arguments],
+        cwd=PLUGIN,
+        capture_output=True,
+        text=True,
+        check=True,
+        stdin=subprocess.DEVNULL,
+        timeout=TIMEOUT,
+    ).stdout
+
+
 def old_guard(revision, folder):
-    """Write the guard files of `revision` to `folder`; return the script."""
+    """Write the guard files of `revision`, with its `core_hooks_lib`
+    package when it has one, to `folder`; return the script."""
     folder = Path(folder)
-    for name in GUARD_FILES:
-        text = subprocess.run(
-            ["git", "show", f"{revision}:core-hooks/scripts/{name}"],
-            cwd=PLUGIN,
-            capture_output=True,
-            text=True,
-            check=True,
-            stdin=subprocess.DEVNULL,
-            timeout=TIMEOUT,
-        ).stdout
+    library = git_output("ls-tree", "-r", "--name-only", revision, "scripts/core_hooks_lib/")
+    names = [*GUARD_FILES, *(path[len("scripts/"):] for path in library.split())]
+    for name in names:
+        text = git_output("show", f"{revision}:core-hooks/scripts/{name}")
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(text)
     return folder / "safety_guard.py"
 

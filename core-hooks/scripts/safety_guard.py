@@ -18,6 +18,7 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
+from core_hooks_lib import heredoc_readings
 from hook_logs import append_log, host_log_dir
 from hook_payload import ANTIGRAVITY, CODEX, block_status, get_shell_command, host_argument
 
@@ -364,8 +365,8 @@ UNREADABLE_REASON = (
     "the command holds too many nested or chained commands, more than "
     f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`, such lines whose "
     f"text up to each of them adds up to more than {MAX_COMMENT_SCAN} "
-    "characters, or lines after a heredoc operator line that the guard cannot "
-    f"read: more than {MAX_UNREAD_LINES}, or any in nested code"
+    "characters, or lines after a heredoc line that the guard cannot read: "
+    f"more than {MAX_UNREAD_LINES}, or any in nested code"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text (#710).
@@ -1129,7 +1130,7 @@ def _body_end_line(lines, start, word, operator, first_line_tabs):
     return None
 
 
-def _read_heredoc_lines(command, scan, body_end):
+def _read_heredoc_lines(command, scan, body_end, starts=None):
     """Split `command` into its command lines and heredoc bodies.
 
     `scan(line, state)` returns the operators of one command line, each as
@@ -1141,7 +1142,8 @@ def _read_heredoc_lines(command, scan, body_end):
     ends the body that starts at `lines[start]`, or None when it never ends.
     Return (code, bodies, unread), with each body as (text, flag, span):
     `span` is the start and end of the operator and its word in `code`, or
-    None when the operator line was joined from several lines.
+    None when the operator line was joined from several lines. A `starts`
+    list gets the index of each code line where the scan state is None.
 
     The split fails closed (#867). When the guard cannot place the bodies
     of a line (an UNREADABLE_OPERATOR, and then `unread` is the rest, else
@@ -1158,6 +1160,8 @@ def _read_heredoc_lines(command, scan, body_end):
     offset = 0
     index = 0
     while index < len(lines):
+        if starts is not None and state is None:
+            starts.append(index)
         line = lines[index]
         line_offset = offset
         code = line if code is None else code + "\n" + line
@@ -1211,27 +1215,22 @@ def split_heredoc_bodies(command, body_end=None):
 
 
 def code_readings(command):
-    """Return the texts that the checks read for `command`, or None (#890).
-
-    The shell can end the bodies of a heredoc operator line that neither
-    `split_heredoc_bodies` nor `_heredoc_operators` can read (each alone
-    fails at some lines that the shells read) at any later line, and read
-    the next line as code with no quote open. So the checks also read each
-    text from a later line on. More than MAX_UNREAD_LINES such lines give
-    None, so the time stays linear.
-    """
-    lines = []
-    if split_heredoc_bodies(command)[2] is not None:
-        unread = _placed_heredoc_bodies(command, _heredoc_operators)[2]
-        lines = unread.split("\n") if unread else []
-    if len(lines) <= MAX_UNREAD_LINES:
-        return [command] + ["\n".join(lines[i:]) for i in range(len(lines))]
-    return None
+    """Return the texts that the checks read for `command`, or None; see
+    `heredoc_readings.code_readings`. More than MAX_UNREAD_LINES texts after
+    `command` give None, so the time stays linear."""
+    return heredoc_readings.code_readings(
+        command,
+        lambda text: split_heredoc_bodies(text)[2],
+        lambda text, starts: _placed_heredoc_bodies(
+            text, _heredoc_operators, starts=starts
+        )[2],
+        MAX_UNREAD_LINES,
+    )
 
 
-def _placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end):
-    """Split `command` as `_read_heredoc_lines` does with `scan` and
-    `body_end`, and give each body the place of its operator (#844).
+def _placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end, starts=None):
+    """Split `command` as `_read_heredoc_lines` does with `scan`, `body_end`,
+    and `starts`, and give each body the place of its operator (#844).
 
     Return (code, bodies, unread), with each body as (text, flag, span):
     `span` is the start and end of its operator and word in `code`, or None
@@ -1255,7 +1254,7 @@ def _placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end):
             placed[2] = False
         return end
 
-    code, bodies, rest = _read_heredoc_lines(command, placed_scan, placed_end)
+    code, bodies, rest = _read_heredoc_lines(command, placed_scan, placed_end, starts)
     return code, [
         (text, flag, span if exact else None)
         for text, (flag, _, exact), span in bodies

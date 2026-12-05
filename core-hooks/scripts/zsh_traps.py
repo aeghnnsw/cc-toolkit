@@ -95,6 +95,7 @@ import shutil
 import sys
 from collections import namedtuple
 
+from core_hooks_lib.heredoc_readings import restart_text
 from core_hooks_lib.zsh_words import (
     _brace_end, _names_no_command, _single_quote_end, code_strings,
     glob_subst_end,
@@ -115,7 +116,6 @@ from safety_guard import (
 )
 
 
-# A backslash and the character after it, which can be a newline.
 ESCAPE_RE = re.compile(r"\\.", re.DOTALL)
 # Words after which the next word is a command, e.g. `if`, `do`, or `!`.
 COMMAND_PREFIXES = CONTROL_PREFIXES | {"coproc", "nocorrect", "time"}
@@ -163,7 +163,6 @@ DECLARATION_PRECOMMANDS = {"-", "builtin", "exec", "noglob"}
 BARE_VARIABLE_RE = re.compile(
     r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})"
 )
-# An unquoted `*`, `?`, or `[...]` makes a word a glob.
 GLOB_RE = re.compile(r"[*?]|\[[^\]]+\]")
 # Quotes, escapes, expansions, and brace lists change what a glob matches,
 # so the glob check skips a word that holds one.
@@ -1083,11 +1082,12 @@ def _analyze(text, findings, depth, offset=0):
     # True after the word `repeat`, whose next word is a count.
     repeat_count = False
     code, heredocs, unread = split_heredoc_bodies(text, _zsh_body_end)
-    # zsh can end the bodies of a heredoc operator line that the hook cannot
-    # read at any later line, so an `=` after that line can start an `=word`
-    # (#890). See `code_readings` for why both scans must fail at the line.
-    if unread is not None:
-        unread = _placed_heredoc_bodies(text, _heredoc_operators, _zsh_body_end)[2]
+    if unread is not None:  # see `heredoc_readings.code_readings`
+        starts, split_unread = [], unread
+        unread = _placed_heredoc_bodies(text, _heredoc_operators, _zsh_body_end, starts)[2]
+        later = None if unread is not None else restart_text(text, split_unread, starts)
+        if later is not None:  # a restart counts as a depth, so restarts stay bounded
+            _analyze(later, findings, depth + 1, offset + len(text) - len(later))
     findings.unread = findings.unread or "=" in (unread or "")
     for kind, token, start, _ in _spanned_tokens(code, bodies):
         if kind == "word":
