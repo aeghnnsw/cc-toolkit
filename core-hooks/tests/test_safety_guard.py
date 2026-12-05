@@ -609,11 +609,15 @@ ISSUE_913_ALLOWED = (
 )
 # The split cannot read a body line of a heredoc in `"$(...)"`, such as one
 # with `$[1<<2]`, but `_heredoc_operators` reads the body. A quote in a later
-# body cannot hide a later line from the checks, also in a subshell (#916).
+# body cannot hide a later line from the checks, also in a subshell, or before
+# a line that neither heredoc scan reads (#916).
 ISSUE_916_FIRST = "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\""
 ISSUE_916_BLOCKED = (
     (ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nrm -rf / # '", "root directory"),
     (ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nenv # '", ENV_REASON),
+    (ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nrm -rf / # '\ncat <<A ${x:-<<}\nA\necho hi",
+     "root directory"),
+    (ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nenv # '\ncat <<A ${x:-<<}\nA\necho hi", ENV_REASON),
     ("(\n" + ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nrm -rf / # '\n)", "root directory"),
     ("( (cd /tmp && " + ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\nenv # '\n) )", ENV_REASON),
 )

@@ -14,14 +14,13 @@ SCRIPT = ROOT / "scripts" / "pre_git_hook.py"
 CODEX_HOOKS = ROOT / "hooks" / "hooks.codex.json"
 # A full head SHA for `gh pr merge --match-head-commit`.
 SHA = "0123456789abcdef0123456789abcdef01234567"
-# The heredoc split cannot read a line of each of these, and `it's` opens a
-# quote that hides a later line from the split (#915). bash and zsh run that
-# later line.
-UNREAD_OPERATOR = "cat <<A ${x:-<<}\nit's\nA\n"
-UNREAD_BODY = (
-    "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\"\n"
-    "cat <<'X'\nit's\nX\n"
-)
+# The heredoc split cannot read a line of each of these. Without the texts of
+# `code_readings`, the quote that `it's` opens hides a later line, which bash
+# and zsh run (#915). Neither heredoc scan reads UNREAD_LINE.
+UNREAD_LINE = "cat <<A ${x:-<<}\n"
+UNREAD_OPERATOR = UNREAD_LINE + "it's\nA\n"
+UNREAD_FIRST = "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\"\n"
+UNREAD_BODY = UNREAD_FIRST + "cat <<'X'\nit's\nX\n"
 
 
 def load_hook_module():
@@ -1311,6 +1310,7 @@ class PreGitHookTests(unittest.TestCase):
         for command in (
             UNREAD_OPERATOR + "gh pr merge 5 --squash # '",
             UNREAD_BODY + "gh pr merge 5 --squash # '",
+            UNREAD_BODY + "gh pr merge 5 --squash # '\n" + UNREAD_LINE + "A\necho hi",
         ):
             for payload in (
                 {"tool_name": "Bash", "tool_input": {"command": command}},
@@ -1331,11 +1331,12 @@ class PreGitHookTests(unittest.TestCase):
 
     def test_blocks_more_texts_after_such_lines_than_the_guard_reads(self):
         module = load_hook_module()
-        lines = "cat <<A ${x:-<<}\n" + "hi\n" * 15 + "A"
-        restart = UNREAD_BODY.split("cat <<'X'")[0] + "echo ok\n"
+        limit = sys.modules[module.code_readings.__module__].MAX_UNREAD_LINES
+        lines = UNREAD_LINE + "hi\n" * (limit - 1) + "A"
+        restart = UNREAD_FIRST + "echo ok\n"
         for allowed, blocked in (
             (lines, lines + "\necho done"),
-            (restart * 16, restart * 17),
+            (restart * limit, restart * (limit + 1)),
         ):
             with self.subTest(command=blocked):
                 payload = {"tool_name": "Bash", "tool_input": {"command": allowed}}

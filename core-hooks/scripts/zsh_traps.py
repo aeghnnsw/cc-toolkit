@@ -1085,7 +1085,7 @@ def _analyze(text, findings, depth, offset=0):
     if unread is not None:  # see `heredoc_readings.code_readings`
         starts, split_unread = [], unread
         unread = _placed_heredoc_bodies(text, _heredoc_operators, _zsh_body_end, starts)[2]
-        later = None if unread is not None else restart_text(text, split_unread, starts)
+        later = restart_text(text, split_unread, starts)
         if later is not None:  # a restart counts as a depth, so restarts stay bounded
             _analyze(later, findings, depth + 1, offset + len(text) - len(later))
     findings.unread = findings.unread or "=" in (unread or "")
