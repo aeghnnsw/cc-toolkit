@@ -67,8 +67,11 @@ SIMPLE_WRAPPERS = {
     "nohup": set(),
     "time": {"-f", "--format", "-o", "--output"},
     "builtin": set(),
+    "noglob": set(),  # zsh precommand modifiers
+    "nocorrect": set(),
 }
 SHELL_PROGRAMS = {"bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
+FIND_PROGRAMS = {"bfs", "find", "gfind"}
 ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SUDO_VALUE_OPTIONS = {
     "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
@@ -330,7 +333,8 @@ PROCESS_SUBSTITUTION_WORD = "/dev/fd/_substitution_"
 # command that the guard reads too, because the guard cannot tell whether the
 # program before it runs it, as `doas rm -rf /` does (#710).
 READ_PROGRAMS = (
-    {"rm", "find", "eval", "env", "sudo", "source"}
+    {"rm", "eval", "env", "printenv", "sudo", "source"}
+    | FIND_PROGRAMS
     | SHELL_PROGRAMS
     | set(SIMPLE_WRAPPERS)
     | set(PROCESS_WRAPPERS)
@@ -1562,22 +1566,22 @@ def _mentions_removal(command):
 
 
 def _bounded_segments(tokens):
-    """Yield each command segment with the boundary token after it, or None."""
+    """Yield each raw segment and the boundary token after it, or None."""
     segment = []
     for token in tokens:
         if _is_boundary(token):
             if segment:
-                yield _without_redirections(segment), token
+                yield segment, token
                 segment = []
         else:
             segment.append(token)
     if segment:
-        yield _without_redirections(segment), None
+        yield segment, None
 
 
 def _command_segments(tokens):
     for segment, _ in _bounded_segments(tokens):
-        yield segment
+        yield _without_redirections(segment)
 
 
 def _without_substitutions(command):
@@ -2117,7 +2121,7 @@ def _invocation_segments(segment):
     """
     yield segment
     index = _command_index(segment)
-    if index >= len(segment) or _program_name(segment[index]) != "find":
+    if index >= len(segment) or _program_name(segment[index]) not in FIND_PROGRAMS:
         return
     for marker_index in range(index + 1, len(segment)):
         if segment[marker_index] not in {"-exec", "-execdir", "-ok", "-okdir"}:
@@ -2133,9 +2137,8 @@ def _invocation_segments(segment):
 
 def _find_substituted_rm_targets(segment):
     index = _command_index(segment)
-    if index >= len(segment) or _program_name(segment[index]) != "find":
+    if index >= len(segment) or _program_name(segment[index]) not in FIND_PROGRAMS:
         return
-
     argument_index = index + 1
     while argument_index < len(segment):
         argument = segment[argument_index]
@@ -2331,12 +2334,11 @@ def _env_split_invocations(segment):
                 argument_index += 1
         if split_string is None or remaining_index is None:
             continue
-        split_arguments = shlex.split(
-            split_string,
-            comments=False,
-            posix=True,
-        )
-        yield split_arguments + segment[remaining_index:]
+        # `env -S` also splits at `\_` and drops the text after `\c`, but
+        # not in single quotes. Each check reads both splits: it fails closed.
+        with_escapes = split_string.split("\\c")[0].replace("\\_", " ")
+        for text in dict.fromkeys((split_string, with_escapes)):
+            yield shlex.split(text, posix=True) + segment[remaining_index:]
 
 
 def _find_backtick_end(command, start):
@@ -2577,14 +2579,10 @@ def _dangerous_target_reason(target):
 
 
 def _command_starts(segment):
-    """Yield the index of each word of `segment` that starts a command that
-    the guard reads (#710).
-
-    The first is 0. When the program of `segment` is not in
-    `NO_COMMAND_PROGRAMS`, each later word that names a program of
-    `READ_PROGRAMS` starts one too, because the guard cannot tell whether
-    the program runs it, as `doas rm -rf /` does.
-    """
+    """Yield 0, the start of the command of `segment`, and, unless its
+    program is in `NO_COMMAND_PROGRAMS`, each later word that names a program
+    of `READ_PROGRAMS`: the guard cannot tell whether the program runs it,
+    as `doas rm -rf /` does (#710)."""
     yield 0
     index = _command_index(segment)
     if index < len(segment) and _program_name(segment[index]) in NO_COMMAND_PROGRAMS:
@@ -3054,12 +3052,8 @@ QUOTED_AWK_NAMES_ONLY_RE = re.compile(f"'{AWK_NAMES_ONLY_PROGRAM}'")
 
 def _shows_help_or_version(segment, start, value_options):
     """Report whether an option word from `segment[start]` on is `--help`
-    or `--version`, which print no variable.
-
-    A word counts only where the `_skip_wrapper_options` scan would stop
-    at a plain word, so the value of an option before it, as in
-    `env -u --help`, does not count.
-    """
+    or `--version`, which print no variable. The value of an option before
+    it, as in `env -u --help`, does not count."""
     return any(
         segment[index] in HELP_OR_VERSION_OPTIONS
         and _skip_wrapper_options(
@@ -3070,13 +3064,10 @@ def _shows_help_or_version(segment, start, value_options):
 
 
 def _prints_environment(segment):
-    """Report whether `segment` prints every environment variable.
-
-    These forms print every value: `env` with only options and
-    assignments, `printenv` with no variable name, `export`, `declare`, or
-    `typeset` with only option words, and `set` with no argument. `env -S`
-    runs a command, `--help` and `--version` print no variable, and
-    `command -v env` only looks the command up.
+    """Report whether `segment` prints every environment variable: `env`
+    with only options and assignments, `printenv` with no name, `export`,
+    `declare`, or `typeset` with only options, or `set` with no argument.
+    `env -S` runs a command, and `command -v env` only looks it up.
     """
     positions, index = _command_analysis(segment)
     if any(
@@ -3113,11 +3104,9 @@ def _prints_environment(segment):
 def _keeps_names_only(segment, text):
     """Report whether `segment` keeps only the name before the first `=` of
     each line: `cut -d= -f1` in any option form, or `awk -F= '{print $1}'`.
-
-    Tokens lose their quotes, so the awk form counts only when each `$1` in
-    the command `text` is in a single-quoted `{print $1}`. The shell
-    expands `$1` in other text, usually to nothing, and awk then prints
-    each whole line.
+    Tokens lose their quotes, so the awk form counts only when each `$1` of
+    `text` is in a single-quoted `{print $1}`. The shell expands any other
+    `$1`, usually to nothing, and awk then prints each whole line.
     """
     index = _command_index(segment)
     if index >= len(segment):
@@ -3145,31 +3134,41 @@ def _keeps_names_only(segment, text):
     return options == {"d": "=", "f": "1"}
 
 
-def _invocation_prints_environment(invocation, depth):
-    """Report whether the command of `invocation` prints every environment
-    variable, also through the command that it runs: `bash -c env`,
-    `eval env`, and `env -S env` print too (#479)."""
-    return (
-        _prints_environment(invocation)
-        or any(
-            _prints_environment(nested_invocation)
-            for nested_invocation in _env_split_invocations(invocation)
+def _moves_output(segment):
+    """Report whether a redirection of `segment` can move its standard
+    output. Only `2>/dev/null` and `2>&1` cannot: tokens lose their spaces,
+    so the `2` can be an argument, and these two keep the output then too."""
+    return any(
+        ">" in word and _is_redirection(word)
+        and not (
+            segment[index - 1:index] == ["2"]
+            and segment[index:index + 2] in ([">", "/dev/null"], [">&", "1"])
         )
-        or any(
-            prints_environment(nested, depth + 1)
-            for nested in _nested_launcher_commands(invocation)
-        )
+        for index, word in enumerate(segment)
     )
 
 
-def prints_environment(command, depth=0):
+def _invocation_prints_environment(invocation, depth, names_only):
+    """Report whether the command of `invocation` prints every environment
+    variable, also through the command that it runs, as `bash -c env` and
+    `env -S '-u X sh -c env'` do: an `env -S` split holds `env` arguments.
+    With `names_only`, the output goes to a names-only pipe."""
+    nested = list(_nested_launcher_commands(invocation)) + [
+        shlex.join(["env", *words]) for words in _env_split_invocations(invocation)
+    ]
+    return (not names_only and _prints_environment(invocation)) or any(
+        prints_environment(command, depth + 1, names_only) for command in nested
+    )
+
+
+def prints_environment(command, depth=0, names_only=False):
     """Report whether `command` prints every environment variable (#391).
 
     A value can be a token. Output piped straight into `cut -d= -f1` or
-    `awk -F= '{print $1}'` is allowed, because it keeps the names only.
-    Command substitutions are checked too, also inside double quotes, and
-    so are the other nested commands of `_nested_commands` and each command
-    of `_invocation_segments`.
+    `awk -F= '{print $1}'` keeps the names only, and so does nested code
+    with `names_only`. A redirection that can move the output ends the
+    exception: of its segment for a pipe, and of all the text for
+    `names_only`, as in `{ env; } >&2`. Command substitutions count too.
     """
     if depth > MAX_NESTED_SHELL_DEPTH:
         return False
@@ -3180,25 +3179,26 @@ def prints_environment(command, depth=0):
     try:
         segments = list(_bounded_segments(_shell_tokens(text)))
     except ValueError:
-        # Fail closed as the rm check does: text that the tokenizer rejects,
-        # such as `$'it\'s'`, blocks when it names `env` or `printenv`, or
-        # `export`, `declare`, `typeset`, or `set` alone as a command (#479).
+        # Fail closed as the rm check does: rejected text, such as `$'it\'s'`,
+        # blocks when it names a program or builtin that prints (#479).
         collapsed = re.sub(r"[\\'\"]", "", _remove_line_continuations(text))
         return VARIABLE_LISTING_MENTION_RE.search(collapsed) is not None
+    names_only = names_only and not any(_moves_output(raw) for raw, _ in segments)
     for index, (segment, boundary) in enumerate(segments):
-        # Each `find -exec` command counts, as in `find -exec env \;` (#871).
-        if not any(
-            _invocation_prints_environment(invocation, depth)
-            for invocation in _invocation_segments(segment)
+        if boundary in PIPE_OPERATORS:
+            following = segments[index + 1][0] if index + 1 < len(segments) else []
+            output_names_only = _keeps_names_only(_without_redirections(following), text)
+        else:
+            output_names_only = names_only
+        output_names_only = output_names_only and not _moves_output(segment)
+        words = _without_redirections(segment)
+        starts = list(_command_starts(words))
+        if len(starts) > MAX_COMMAND_STARTS or any(
+            _invocation_prints_environment(invocation, depth, output_names_only)
+            for start in starts
+            for invocation in _invocation_segments(words[start:])
         ):
-            continue
-        if (
-            boundary in ("|", "|&")
-            and index + 1 < len(segments)
-            and _keeps_names_only(segments[index + 1][0], text)
-        ):
-            continue
-        return True
+            return True
     return False
 
 
