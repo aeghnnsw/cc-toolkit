@@ -312,6 +312,76 @@ UNCORRECTED_COMMANDS = [
     "echo =sh ====",
 ]
 
+# zsh reads the code string of `eval`, `trap`, or `zsh -c` again as a
+# command, and stops at `==q9` there.
+CODE_STRING_TRAPS = [
+    "eval 'echo ==q9'",
+    'eval "echo ==q9"',
+    "eval echo\\ ==q9",
+    "eval $'echo \\x3d=q9'",
+    "eval $'echo a\\n==q9'",
+    "builtin eval 'echo ==q9'",
+    "eval 'eval \"echo ==q9\"'",
+    "x=$(eval 'echo ==q9')",
+    "if true; then eval 'echo ==q9'; fi",
+    "trap 'echo ==q9' EXIT",
+    "trap -- 'echo ==q9' EXIT",
+    "zsh -fc 'echo ==q9'",
+    "zsh -f -o extendedglob -c 'echo ==q9'",
+]
+# Code strings that zsh runs with no `=word`, and code that no zsh reads.
+CODE_STRING_SAFE = [
+    "eval 'echo hi'",
+    "trap 'echo done' EXIT",
+    "eval 'echo \"==q9\"'",
+    "eval 'echo \\==q9'",
+    "zsh -fc 'echo \\==q9'",
+    "bash -c 'echo ==q9'",
+    "trap - EXIT",
+    "trap '' INT",
+    "echo 'eval echo ==q9'",
+    "printf '%s\\n' \"trap 'echo ==q9' EXIT\"",
+]
+
+# After `x='==q9'`, the `~` flag of each expansion turns on GLOB_SUBST, so
+# zsh replaces the value `==q9` and stops there. The value is the expansion
+# that the denial names.
+GLOB_SUBST_TRAPS = {
+    "echo ${~x}": "${~x}",
+    "echo $~x": "$~x",
+    "echo ${(L)~x} ${^~x} ${=~x}": "${(L)~x}",
+    "echo ${~~~x}": "${~~~x}",
+    "echo $~x[1,4]": "$~x[1,4]",
+    'set -- "$x"; echo $~1': "$~1",
+    "echo ${${~x}:-a}": "${${~x}:-a}",
+    "echo ${~${x}}": "${~${x}}",
+    "echo ${u:-${~x}}": "${~x}",
+    "echo ${u:-$~x}": "$~x",
+    "y=; echo $y${~x}": "${~x}",
+    'echo ""${~x}': "${~x}",
+    "echo ${~x}a": "${~x}",
+    "y=${~x}": "${~x}",
+    "y=a:${~x}": "${~x}",
+    "a=(${~x})": "${~x}",
+    "echo hi >${~x}": "${~x}",
+    "cat <<< ${~x}": "${~x}",
+    "[[ ${~x} == a ]]": "${~x}",
+    "case a in ${~x}) ;; esac": "${~x}",
+    "for i in ${~x}; do :; done": "${~x}",
+    "echo {${~x},b}": "${~x}",
+    "echo $(echo ${~x})": "${~x}",
+    "eval 'echo ${~x}'": "${~x}",
+}
+# Expansions that zsh does not replace after `x='==q9'`.
+GLOB_SUBST_SAFE = [
+    'echo "${~x}" a${~x} ${x} $x',
+    "echo ${~~x} $~~x ${(~)x} $~{x}",
+    "echo '${~x}' \\${~x}",
+    'echo "${u:-${~x}}"',
+    "eval 'echo \"${~x}\"'",
+    "cat <<EOF\n${~x}\nEOF",
+]
+
 # Each command reads an unquoted variable that zsh does not split; the value
 # is the word that the warning names.
 SPLIT_TRAPS = {
@@ -692,6 +762,75 @@ class ZshTrapTests(unittest.TestCase):
                 self.assertIn(f"path of the command `{word[1:]}`", traps[0].message)
                 self.assertIn(f"`$(command -v {word[1:]})`", traps[0].message)
                 self.assertIsNone(zsh_traps.corrected_command(command))
+
+    def test_denies_an_equals_word_in_the_code_string_of_eval_trap_or_zsh(self):
+        for command in CODE_STRING_TRAPS:
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn("`==q9` starts with `=`", traps[0].message)
+                # A backslash does not reach the code that zsh reads again.
+                self.assertIsNone(zsh_traps.corrected_command(command))
+        for command in ("eval 'echo =ls'", 'eval "echo =ls"', "trap 'echo =ls' EXIT",
+                        "zsh -c 'echo =ls'"):
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn("path of the command `ls`", traps[0].message)
+        # `eval` reads `\=====` again, so a backslash corrects nothing.
+        self.assertIsNone(zsh_traps.corrected_command("eval echo =====; echo after"))
+        for command in CODE_STRING_SAFE:
+            with self.subTest(command=command):
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
+        if ZSH:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                for command in CODE_STRING_TRAPS + CODE_STRING_SAFE:
+                    with self.subTest(command=command, shell="zsh"):
+                        result = run_zsh(command, temp_dir)
+                        self.assertEqual(
+                            "=q9 not found" in result.stderr,
+                            command in CODE_STRING_TRAPS, result.stderr,
+                        )
+
+    def test_denies_an_expansion_that_turns_on_glob_subst(self):
+        for command, word in GLOB_SUBST_TRAPS.items():
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn(f"`{word}`", traps[0].message)
+                self.assertIn("a value that starts with `=`", traps[0].message)
+                self.assertIsNone(zsh_traps.corrected_command(command))
+        for command in GLOB_SUBST_SAFE:
+            with self.subTest(command=command):
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
+        if ZSH:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                for command in [*GLOB_SUBST_TRAPS, *GLOB_SUBST_SAFE]:
+                    with self.subTest(command=command, shell="zsh"):
+                        result = run_zsh(f"x='==q9'; {command}", temp_dir)
+                        self.assertEqual(
+                            " not found" in result.stderr,
+                            command in GLOB_SUBST_TRAPS, result.stderr,
+                        )
+
+    def test_hook_denies_a_code_string_or_glob_subst_trap_with_no_rewrite(self):
+        # `=====` is a separator word, but a backslash in the command does
+        # not reach the code that `trap` runs, so no host rewrites it.
+        cases = {"trap 'echo =====' EXIT": "`=====` starts with `=`",
+                 "x='==q9'; echo ${~x}": "`~` flag of the unquoted expansion `${~x}`"}
+        for command, text in cases.items():
+            for host in (None, "claude", "codex"):
+                with self.subTest(command=command, host=host):
+                    result = run_hook(command, host=host)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    response = json.loads(result.stdout)
+                    output = response["hookSpecificOutput"]
+                    self.assertEqual(output["permissionDecision"], "deny")
+                    self.assertNotIn("updatedInput", output)
+                    reason = output["permissionDecisionReason"]
+                    self.assertIn(text, reason)
+                    self.assertNotIn("Corrected command", reason)
+                    self.assertEqual(response["systemMessage"], reason)
 
     def test_denies_substitutions_nested_deeper_than_the_check_reads(self):
         depth = zsh_traps.MAX_NESTED_SHELL_DEPTH + 2
