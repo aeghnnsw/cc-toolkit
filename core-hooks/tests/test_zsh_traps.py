@@ -283,12 +283,14 @@ UNREAD_TRAPS = [
     "echo $(cat <<-'EOF'\nmsg\n\tEOF\n)\n\tEOF\necho ==x",
 ]
 # zsh reads the body of a heredoc in `"$(...)"` that the split cannot read,
-# so a quote in a later body does not hide a later line (#916).
+# so a quote in a later body does not hide a later line, also in a subshell
+# (#916).
 ISSUE_916_FIRST = "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\""
 # Without an `=` in the unread text, nothing can start an `=word`.
 UNREAD_SAFE = [
     ISSUE_916_FIRST,
     ISSUE_916_FIRST + "\ncat <<'X'\nhello\nX\necho ok",
+    "(\n" + ISSUE_916_FIRST + "\ncat <<'X'\nhello\nX\necho ok\n)",
     "echo $(cat <<A; echo $[1<<2]\nit's\nA\n); echo x",
     "cat <<A ${x:-<<}\nit's\nA\necho hi # '",
     # zsh reads the lines of a body in `"$(...)"` as body lines, and the
@@ -714,14 +716,16 @@ class ZshTrapTests(unittest.TestCase):
                 self.assertEqual(zsh_traps.zsh_traps(command), [])
 
     def test_denies_an_equals_word_after_a_body_that_the_split_cannot_read(self):
-        command = ISSUE_916_FIRST + "\ncat <<'X'\nit's\nX\necho =ls # '"
-        traps = zsh_traps.zsh_traps(command)
-        self.assertEqual([trap.blocks for trap in traps], [True], traps)
-        self.assertIn("`=ls`", traps[0].message)
-        if ZSH:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                result = run_zsh(command.replace("git commit -m", "echo", 1), temp_dir)
-            self.assertIn("/ls\n", result.stdout)
+        later = "\ncat <<'X'\nit's\nX\necho =ls # '"
+        for command in (ISSUE_916_FIRST + later, "(\n" + ISSUE_916_FIRST + later + "\n)"):
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn("`=ls`", traps[0].message)
+                if ZSH:
+                    with tempfile.TemporaryDirectory() as temp_dir:
+                        result = run_zsh(command.replace("git commit -m", "echo", 1), temp_dir)
+                    self.assertIn("/ls\n", result.stdout)
 
     def test_substitution_end_skips_the_heredoc_lines_of_the_zsh_split(self):
         # The search for the `)` of a substitution blanks heredoc bodies; it

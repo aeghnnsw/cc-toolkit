@@ -365,8 +365,8 @@ UNREADABLE_REASON = (
     "the command holds too many nested or chained commands, more than "
     f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`, such lines whose "
     f"text up to each of them adds up to more than {MAX_COMMENT_SCAN} "
-    "characters, or lines after a heredoc line that the guard cannot read: "
-    f"more than {MAX_UNREAD_LINES}, or any in nested code"
+    "characters, or heredoc lines that the guard cannot read and the lines "
+    f"after them: more than {MAX_UNREAD_LINES} in all, or any in nested code"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text (#710).
@@ -1143,7 +1143,8 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
     Return (code, bodies, unread), with each body as (text, flag, span):
     `span` is the start and end of the operator and its word in `code`, or
     None when the operator line was joined from several lines. A `starts`
-    list gets the index of each code line where the scan state is None.
+    list gets the index of each code line where the scan state holds no
+    open quote or substitution, only subshells: there a command line starts.
 
     The split fails closed (#867). When the guard cannot place the bodies
     of a line (an UNREADABLE_OPERATOR, and then `unread` is the rest, else
@@ -1160,7 +1161,7 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
     offset = 0
     index = 0
     while index < len(lines):
-        if starts is not None and state is None:
+        if starts is not None and set(state or ()) <= {"("}:
             starts.append(index)
         line = lines[index]
         line_offset = offset

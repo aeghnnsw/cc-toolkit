@@ -29,7 +29,8 @@
         {"path": "scripts/pre_git_hook.py", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/safety_guard.py", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/system_notification.py", "hosts": ["claude", "codex", "antigravity"]},
-        {"path": "scripts/zsh_traps.py", "hosts": ["claude", "codex", "antigravity"]}
+        {"path": "scripts/zsh_traps.py", "hosts": ["claude", "codex", "antigravity"]},
+        {"path": "scripts/core_hooks_lib/", "hosts": ["claude", "codex", "antigravity"]}
       ]
     },
     "creator-skills": {
