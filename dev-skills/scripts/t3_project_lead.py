@@ -32,8 +32,8 @@ import shlex
 import sys
 
 # Python puts the folder of this script on sys.path, so the modules of dev_skills_lib/lead import its siblings
-# planning_folder.py and codex_usage.py. The script imports planning_folder.py too: the lead lists folders only
-# through it (#599).
+# planning_folder.py and codex_usage.py. Only state.py and changes.py call planning_folder.py; the script keeps the
+# import, as test_planning_folder.py checks in this script and in cleanup_plan.py.
 import planning_folder
 from dev_skills_lib import mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
@@ -139,7 +139,7 @@ def run_change(args) -> str:
     return output
 
 
-# Views.
+# Steps.
 
 
 def version_line() -> str:

@@ -913,8 +913,8 @@ class StepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "dev-skills" / "0.9.1"
             (root / "scripts").mkdir(parents=True)
-            # The script imports its siblings planning_folder.py and codex_usage.py, and the package
-            # dev_skills_lib, and reads the step file in references, as an installed copy has them.
+            # The script and its modules in dev_skills_lib import the siblings planning_folder.py and
+            # codex_usage.py, and the script reads the step file in references, as an installed copy has them.
             for script in (SCRIPT, SCRIPT.with_name("planning_folder.py"), SCRIPT.with_name("codex_usage.py")):
                 (root / "scripts" / script.name).write_bytes(script.read_bytes())
             shutil.copytree(SCRIPT.with_name("dev_skills_lib"), root / "scripts" / "dev_skills_lib",
