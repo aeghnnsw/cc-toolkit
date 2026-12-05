@@ -141,8 +141,8 @@ from live_worktrees import WINDOW_MINUTES
 from matt_automode import (Refused as RunStateRefused, STATE_FILE as RUN_STATE_FILE,
                            load as load_run_state)
 from planning_folder import Failed as PlanningFailed, entries as planning_entries
-from t3_project_lead import (FOLDER as LEAD_FOLDER, SETTLED, STATE_FILE as LEAD_STATE_FILE,
-                             Refused as LeadStateRefused, lead_folders, load as load_lead_state)
+from dev_skills_lib.lead.state import (FOLDER as LEAD_FOLDER, SETTLED, STATE_FILE as LEAD_STATE_FILE,
+                                      Refused as LeadStateRefused, lead_folders, load as load_lead_state)
 
 LIVE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_worktrees.py")
 ISSUE_KEY = re.compile(r"(\d+)-")
@@ -463,7 +463,7 @@ def find_lead_folders(root: str) -> tuple[list[str], str | None]:
     """Return (the lead folders at the top of root, None), or ([], the error).
 
     A lead folder is .scratch/<YYYYMMDD>-lead-<slug>/ with a state file.
-    lead_folders of t3_project_lead.py finds them with planning_folder.py
+    lead_folders of dev_skills_lib/lead/state.py finds them with planning_folder.py
     (#599). It fails when .scratch or a lead folder cannot be read, because the
     plan then cannot tell whether root holds a lead state.
     """

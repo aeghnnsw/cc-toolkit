@@ -36,9 +36,10 @@ SOURCE:LINE:PATTERN, from `git check-ignore -v`. The Planning folder line ends w
 --list prints the absolute path of each folder in .scratch/ of the checkout,
 one for each line, sorted by name. It creates and changes nothing.
 
-t3_project_lead.py and cleanup_plan.py of repo-cleanup import this module
-(#599): `init` makes the lead folder with make_folder and ensure_ignored, and
-both scripts find the folders with list_folders and entries.
+t3_project_lead.py, its module dev_skills_lib/lead/state.py, and
+cleanup_plan.py of repo-cleanup import this module (#599): `init` makes the
+lead folder with make_folder and ensure_ignored, and they find the folders
+with list_folders and entries.
 
 Exit status: 0 on success; 1 when Git fails, when the folder cannot be made,
 when .scratch/ has more than one dated folder for the slug, or when Git still

@@ -359,7 +359,7 @@ class LeadStateTests(unittest.TestCase):
     def ok_at(self, minute: int, *args: str) -> str:
         """Run a command at 10:00Z on 2026-12-02 plus `minute` minutes, as the script's clock gives it (#723)."""
         time = datetime.datetime(2026, 12, 2, 10, tzinfo=datetime.timezone.utc) + datetime.timedelta(minutes=minute)
-        with mock.patch.object(LEAD, "utc_now", return_value=time.strftime("%Y-%m-%dT%H:%M:%SZ")):
+        with mock.patch("dev_skills_lib.lead.state.utc_now", return_value=time.strftime("%Y-%m-%dT%H:%M:%SZ")):
             return self.ok(*args)
 
     def test_the_command_line_runs_as_a_process(self) -> None:

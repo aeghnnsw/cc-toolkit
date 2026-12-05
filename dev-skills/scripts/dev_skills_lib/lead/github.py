@@ -1,0 +1,204 @@
+"""The gh calls of t3_project_lead.py: the issue check of task add, and the lookups of start for the PRs of the
+running tasks and for the needs-triage issues."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+
+from dev_skills_lib.lead.state import ACTIVE, DONE, Refused, parse_time, recommendations, with_period
+
+COMMIT = re.compile(r"[0-9a-f]{7,40}")
+# task add shows each issue with gh, which the lead hook blocks for the lead itself (#725).
+ISSUE_FIELDS = "number,title,state,url"
+ISSUE_STATES = ("OPEN", "CLOSED")
+ISSUE_URL = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)")
+# gh runs for the working tree, not for a repository that one of these variables names.
+GH_REPOSITORY_VARIABLES = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+GH_TIMEOUT = 60
+# start asks gh for the open issues with the needs-triage label (#800), and names each one that no unfinished task
+# and no waiting item names. A turn waits for start, so its call ends sooner than the check of task add.
+TRIAGE_LABEL = "needs-triage"
+TRIAGE_LIMIT = 1000
+START_GH_TIMEOUT = 20
+# start asks gh for the PRs of the branch of each running or pr-open task (#794): a worker's turn end can wake another
+# worker in place of the lead, so the lead missed a merge.
+PR_FIELDS = "number,state,mergedAt,mergeCommit"
+PR_LIMIT = 100
+# An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
+# names an issue only when it is the URL that gh gives.
+ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")
+ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
+                 "one.")
+
+
+class GhFailed(Exception):
+    """gh failed: it is missing, did not end in time, or exited with an error. The message is the reason."""
+
+
+def run_gh(*args: str, timeout: int = GH_TIMEOUT):
+    """Run gh with `args` for the repository of the working tree, and return its JSON output, or None for output
+    that is not JSON. Raise GhFailed with the reason when gh is missing, does not end in `timeout` seconds, or
+    fails."""
+    env = {key: value for key, value in os.environ.items() if key not in GH_REPOSITORY_VARIABLES}
+    try:
+        result = subprocess.run(["gh", *args], capture_output=True, env=env, timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GhFailed(with_period(str(error))) from None
+    if result.returncode:
+        reason = " ".join(result.stderr.decode("utf-8", "replace").split()) or f"exit status {result.returncode}"
+        raise GhFailed(with_period(reason))
+    try:
+        return json.loads(result.stdout.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+
+
+def show_issue(number: int) -> str:
+    """Return the title and state of issue `number` from gh issue view in the working tree (#725).
+
+    The check fails closed: it takes only a JSON object with the number as an integer, a title on one line, the
+    state OPEN or CLOSED, and the URL of issue `number`. So a missing or failed gh, a pull request (gh 2.105.0
+    shows one for its number, with the URL /pull/N), and any other output raise Refused.
+    """
+    try:
+        issue = run_gh("issue", "view", str(number), "--json", ISSUE_FIELDS)
+    except GhFailed as failed:
+        raise Refused(f"gh issue view {number} failed: {failed} {ISSUE_REFUSAL}") from None
+    if not isinstance(issue, dict):
+        issue = {}
+    url, title = issue.get("url"), issue.get("title")
+    if isinstance(url, str) and url.endswith(f"/pull/{number}"):
+        raise Refused(f"#{number} is a pull request, not an issue. {ISSUE_REFUSAL}")
+    match = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
+    if not (type(issue.get("number")) is int and issue["number"] == number and isinstance(title, str)
+            and title.strip() and title.isprintable() and issue.get("state") in ISSUE_STATES
+            and match and match.group(1) == str(number)):
+        raise Refused(f"gh issue view {number} printed no issue #{number}: the check takes only a JSON object with "
+                      "its number, a title on one line, the state OPEN or CLOSED, and its issue URL. "
+                      f"{ISSUE_REFUSAL}")
+    return f"Issue #{number}: {title} ({issue['state']})."
+
+
+def named_issues(state: dict, issues: list[dict]) -> set[int]:
+    """Return the numbers of `issues`, gh's list of numbers and URLs, that an unfinished task or a waiting item
+    names: an issue of the task, or "#N" in its title; "#N" or the issue's URL in an item's text,
+    Recommended lines, or link. A finished task does not count: when its issue still waits for triage, the triage
+    fell through."""
+    unfinished = [task for task in state["tasks"] if task["state"] not in DONE]
+    texts = [task["title"] for task in unfinished]
+    for item in state["items"]:
+        texts += [item["text"], item["link"] or "", *recommendations(item)]
+    numbers = {int(number) for value in texts for number in ISSUE_NUMBER.findall(value)}
+    numbers |= {issue for task in unfinished for issue in task["issues"]}
+    urls = {match.group(0) for value in texts for match in ISSUE_URL.finditer(value)}
+    return {issue["number"] for issue in issues if issue["number"] in numbers or issue["url"] in urls}
+
+
+def github_lines(state: dict) -> tuple[list[str], list[str]]:
+    """Return the due lines that start adds from GitHub, and at most one line when a lookup fails. Each
+    lookup of start runs here, keeps the due lines that it found, and shares that line. A failed lookup stops no
+    start."""
+    due, failed = pr_lines(state)
+    failures = [failed] if failed else []
+    try:
+        due += triage_lines(state)
+    except GhFailed as error:
+        failures.append(str(error))
+    if not failures:
+        return due, []
+    return due, [f"GitHub lookup failed: {' '.join(failures)} The due lines leave out what GitHub shows; the next "
+                 "start asks again."]
+
+
+def branch_prs(branch: str) -> list[dict]:
+    """Return gh's list of the PRs of head branch `branch`, each with an integer number and a state (#794). Raise
+    GhFailed for other output, as the lookup of the needs-triage issues does."""
+    try:
+        prs = run_gh("pr", "list", "--head", branch, "--state", "all", "--json", PR_FIELDS, "--limit", str(PR_LIMIT),
+                     timeout=START_GH_TIMEOUT)
+    except GhFailed as failed:
+        raise GhFailed(f"gh pr list --head {branch}: {failed}") from None
+    if not (isinstance(prs, list) and all(isinstance(pr, dict) and type(pr.get("number")) is int
+                                          and isinstance(pr.get("state"), str) for pr in prs)):
+        raise GhFailed("gh pr list printed no list of PRs with a number and a state.")
+    return prs
+
+
+def merge_commit(pr: dict) -> str:
+    """Return the merge commit of a PR from gh, or a placeholder when gh gives none."""
+    commit = pr.get("mergeCommit")
+    oid = commit.get("oid") if isinstance(commit, dict) else None
+    return oid if isinstance(oid, str) and COMMIT.fullmatch(oid) else "<commit>"
+
+
+def merged_since(pr: dict, started: str | None) -> bool:
+    """Return whether a merged PR merged at or after its task started; a time that cannot be read counts."""
+    try:
+        return parse_time(pr["mergedAt"]) >= parse_time(started)
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+def pr_lines(state: dict) -> tuple[list[str], str | None]:
+    """Return a due line for each open or merged PR of the branch of a running or pr-open task that the lead state
+    does not record (#794), and the reason of the first failed lookup, which stops the others.
+
+    A PR that any task records is known: two workers merged PRs of one branch. A merged PR counts only when it
+    merged after the task started, and a closed PR that did not merge gets no line. A task without a branch has
+    no lookup."""
+    known = {pr["number"] for task in state["tasks"] for pr in task["prs"]}
+    lines, shown, branch_lists = [], set(), {}
+    for task in state["tasks"]:
+        branch = task.get("branch")
+        if task["state"] not in ACTIVE or not branch:
+            continue
+        if branch not in branch_lists:
+            try:
+                branch_lists[branch] = branch_prs(branch)
+            except GhFailed as failed:
+                return lines, str(failed)
+        name, open_here = task["name"], {pr["number"] for pr in task["prs"] if not pr["merged"]}
+        for pr in sorted(branch_lists[branch], key=lambda pr: pr["number"]):
+            number, merged = pr["number"], pr["state"] == "MERGED"
+            if number in shown:
+                continue
+            if merged and number in open_here:
+                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state records it as open: run "
+                             f"task merged {name} {number} {merge_commit(pr)}.")
+            elif number in known:
+                continue
+            elif pr["state"] == "OPEN":
+                lines.append(f"PR #{number} of {name} is open on GitHub, and the lead state does not record it: run "
+                             f"task pr {name} {number}, with --package <name> when it raises a package version.")
+            elif merged and merged_since(pr, task.get("started")):
+                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state does not record it: run "
+                             f"task pr {name} {number}, then task merged {name} {number} {merge_commit(pr)}.")
+            else:
+                continue
+            shown.add(number)
+    return lines, None
+
+
+def triage_lines(state: dict) -> list[str]:
+    """Return the due line that names each open needs-triage issue that no unfinished task or waiting item names:
+    workers filed such issues, and no step of the lead planned their triage. Without an outcome, no lookup runs:
+    the discovery task lists the open work."""
+    if not state["outcome"]:
+        return []
+    try:
+        issues = run_gh("issue", "list", "--label", TRIAGE_LABEL, "--state", "open", "--json", "number,url",
+                        "--limit", str(TRIAGE_LIMIT), timeout=START_GH_TIMEOUT)
+    except GhFailed as failed:
+        raise GhFailed(f"gh issue list: {failed}") from None
+    if not (isinstance(issues, list) and all(isinstance(issue, dict) and type(issue.get("number")) is int
+                                             and isinstance(issue.get("url"), str) for issue in issues)):
+        raise GhFailed("gh issue list printed no list of issues with a number and a URL.")
+    numbers = sorted({issue["number"] for issue in issues} - named_issues(state, issues))
+    if not numbers:
+        return []
+    return [f"Issues with the {TRIAGE_LABEL} label that no unfinished task or waiting item names: "
+            f"{' '.join(f'#{number}' for number in numbers)}. Plan a read-only triage task with --issue for each, "
+            "or add a wait item that names each issue."]
