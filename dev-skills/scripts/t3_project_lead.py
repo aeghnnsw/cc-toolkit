@@ -1,231 +1,23 @@
 #!/usr/bin/env python3
 """Print the steps of the t3-project-lead skill, and keep the lead state.
 
-The skill runs `t3_project_lead.py start`, and each step names the next one.
-The first line of a step gives the script's path, so that an agent can run the
-next step after a context summary. The step text, in
-references/t3-project-lead-steps.md, is the same for Claude Code, Codex, and
-Antigravity.
+Usage: t3_project_lead.py <step> | init <slug> | show | waiting | <change> ... | takeover | unmark | finish | tiers;
+-h lists each command, and `task -h`, `decision -h`, and `rule -h` list their actions.
 
-The other commands keep the lead state (issue #530): the outcome the user
-named, the tasks and their life cycle, the items that wait on the user, and the lead's
-decisions. The state is in .scratch/<YYYYMMDD>-lead-<slug>/ at the top of the
-lead's working tree, where each host's sandbox lets a shell command write. A
-`.gitignore` of `*` keeps the folder out of Git. The script stamps each change
-with the UTC time, appends it to events.jsonl, and refuses a transition that
-the life cycle does not allow and text over 200 characters. The state is
-independent of GTD.
+The skill runs `start`, and each step names the next one. The first line of a step gives the script's path, so that
+an agent can run the next step after a context summary. The step text, in references/t3-project-lead-steps.md, is
+the same for Claude Code, Codex, and Antigravity.
 
-The lead state belongs to one T3 thread, its owner (issue #544): `init`
-records `T3CODE_THREAD_ID`, and only the owner changes or deletes the state.
-`takeover` moves the state to the current thread, such as a fork or a new
-thread in the lead's worktree. The first `start` of the new owner prints the
-takeover due line once, and appends that to events.jsonl. A Codex hook has no
-`T3CODE_THREAD_ID`, but a Codex shell command has `CODEX_SESSION_ID`, the
-`session_id` of the hook payload (issue #672). So `init`, `takeover`, and the
-owner's `start` list the owner's Codex sessions in `owner_sessions`, the
-newest 10, for the t3-project-lead hook; without `CODEX_SESSION_ID` they
-write no list. When the hook has no record of the owner's Codex session,
-`start` prints the session check line, which asks for one more `start`.
-When `start` finds no lead state in its own
-working tree, it lists the lead states of the other worktrees, read-only.
+The other commands keep the lead state: the outcome that the user named, the tasks and their life cycle, the items
+that wait on the user, the lead's decisions, and the user rules. The state is in .scratch/<YYYYMMDD>-lead-<slug>/
+at the top of the lead's working tree, where the sandbox of each host lets a shell command write. The script stamps
+each change with the UTC time, appends it to events.jsonl, and refuses a transition that the life cycle does not
+allow. One T3 thread, the owner, changes the state; `takeover` moves it to the current thread.
+t3_project_lead_hook.py and cleanup_plan.py import this script and call its functions on the lead state.
 
-With no lead state in any worktree, `start` tells a new lead to run `init` at
-once and then the discovery task (issue #545): a read-only task whose worker
-lists all open work in groups, with links only, so that no issue or PR text
-reaches the lead. The lead shows the list and asks no question. While the
-lead state has no outcome, a due line names the `discover` step, and no due
-line names `finish`.
-
-`start` prints a compact view (issue #555): the running and pr-open tasks, one
-line of counts, the due lines, and the waiting list; `show` prints every task
-and decision. Each running or pr-open task is one line with its name, batch,
-state, times, issues, PRs, and branch, and no title or worker link; the
-`report` step prints the Running lines with the worker links (issue #842).
-Before the view, `start` prints one line with the dev-skills version in each
-host manifest of its plugin root, so that each session shows the installed
-copy that it runs (issue #576). `done` and
-`task pause|resume|verified|settled` take several
-arguments and make all changes under one lock, or none. `task start` and
-`task worker` record each worker's worktree, and `closeout` prints the paths
-for `retro_sessions.py --worktree` (issue #556). Without `--batch`, a work task
-joins a new batch once a PR of the highest batch merged (issue #560).
-
-`task verified` needs the count of decisions that the report numbers for the
-user, and adds them as one worker item (issue #567). It reads the
-matt-automode run states in the worktrees that the task records (issue #875):
-it refuses an open run of its worker's thread that can finish, and a run state
-that cannot be read. `wait --task` also takes
-the task of a finished worker. Only the user ends such an item, so `finish`
-waits for it, and the due line of `finish` names the rule of the `report` step
-for decisions first.
-
-`init` makes the lead folder with planning_folder.py, which is next to this
-script, and the lead folders are found with it (issue #599). planning_folder.py
-makes Git ignore .scratch/; when it cannot write Git's info/exclude file, a
-`.gitignore` of `*` in the lead folder does it.
-
-`task start-failed` records a worker thread that did not start (issue #602).
-While such a record is open, `start` and `dispatch` print one line: start no
-new thread, give each next task to an idle worker, the worker of a verified
-task that no busy task uses and that waits on the user for no item (issue
-#679), and ask one to find the cause; no due line then settles an idle
-worker, so it does not hold the close-out of its batch. A new thread, a link
-that no other task records in `task start` or `task worker`, closes the record
-once T3's start limit of 10 minutes passes without a failure. `task start`
-refuses a worker that a running, pr-open, or merged task uses, or a settled
-one. It also refuses a worker thread while an item waits on the user in it,
-such as a talk or decisions item of an earlier task or an `--answer-in` item,
-and names the items (issue #868): a new brief would replace the user's talk
-or answer there.
-
-`start` prints the fixed lead steps once in each thread (issue #603): without a
-lead state, on the owner's first start after `init` or `takeover`, and with
-`start --steps`. The state records the thread that saw them. Other `start`
-calls print one line that names `start --steps`, then the state.
-
-`task verified` refuses a running task with no recorded PR unless the lead
-gives `--no-pr`, and the refusal names `task pr` and `task merged` (issue
-#631). `task worker` takes a thread with the rules of `task start`, and
-settles each verified, closed-out, or cancelled task that recorded the thread,
-so that no due line settles a thread that another task runs on (issue #633).
-`wait --settles <task>` gives the settle of a worker to the user when T3
-refuses it: while the item waits, no due line names that settle and no task
-reuses the worker, and `done` records the task as settled.
-
-`task -h` and `decision -h` list each action with its help (issue #613).
-`decision start <N>` sets the number of the next decision ID, so that the IDs
-continue the user's numbers; the number only moves forward (issue #642).
-`decision add` removes a label such as `D7:` at the start of the text when it
-is the next ID, and refuses another label (issue #614). `task add --kind
-closeout` refuses a batch with a task that is not verified or cancelled, as
-`task start` does (issue #644). The lead settles the workers of a batch before
-its close-out (issue #820): `task add --kind closeout` also refuses while a
-task of the batch has a settle due. A settled thread stays readable, and its
-session logs stay on disk for the retrospective. The `closeout` step prints
-the close-out rule after its text, and then the cleanup line of the brief: it
-names each worktree that only settled tasks record and that Git still lists,
-for repo-cleanup `--ended`. `wait <text> --answer-in <worker link>` adds an
-item that the user answers in a worker's thread (issue #611). The waiting list
-prints it in the section "Type in that thread", with its number (issue #783).
-
-The t3-project-lead hook records a session as the lead at `init`, at
-`takeover`, and at a `start` of the thread that owns the lead state (issue
-#612). `unmark` is for a thread that is not the lead, such as a worker that
-the hook recorded: the hook removes the record before the command runs, and
-the script makes the same check, `unmark_refusal`, and changes no lead state.
-
-T3 Code 0.1.13 settles a delegated worker by itself when its turn ends, also
-while it waits on the user, unless the thread is pinned (issue #668). So the
-`dispatch` step and `task start` tell the lead to pin each worker; `task
-cancel` and each settle tell it to unpin; and `answer` tells it to unsettle and
-pin a waiting worker that T3 settled. While an item of a task waits on the user,
-its worker keeps its pin, and no settle accepts it (issue #679): `task verified`
-tells the lead to unpin the worker only when no item of the task waits, `done`
-of the last waiting item of a finished task tells it to unpin the worker, and
-`wait --task` on a finished task tells it to pin the worker again. `task add
---talk` marks a task whose worker the user talks with after its report (issue
-#854): `task verified` adds an item that only the user ends, so the worker
-keeps its pin until `done` of that item. The `flag`
-step moves a worker at a Claude Code usage limit, which is no flag, to another
-provider instance (issue #680). A worker link is the T3 link that `delegate_task` returns,
-`t3-thread://v2/<environmentId>/<threadId>`, or the Markdown link around it
-(issue #669): the lists print it as a Markdown link that T3 opens. `task pr --package` puts the open PRs of one package, such
-as a plugin, in one merge order, and `task later` moves a PR to its end (issue
-#660): only the first PR rebases and merges, so the others do not rebase and
-start CI again after each merge.
-
-`tiers` prints the provider tiers of the project, and `tiers set` replaces
-them (issue #682). Each project has its own tiers file under the home folder,
-keyed by the real path of the main checkout of its repository, so the main
-checkout and each worktree read one file; a project without its own file
-reads the default file, which `tiers set --default` replaces (issue #850).
-When Git cannot name the main checkout, the default file applies, and one
-line names the error. `dispatch` and
-`flag` print the tiers after their text: the worker of a new task, and a worker
-at a usage limit, get the first instance in tier order that has not hit its
-limit, and the lead checks that its own instance is outside tier 1. Without a
-tiers file, `dispatch` keeps the lead's own provider instance and model. A
-task whose provider instance the user names starts on that instance (issue
-#714). Inside a tier, `dispatch` and `flag` list the Codex instances in order
-of weekly headroom, which codex_usage.py, next to this script, reads with
-`account/rateLimits/read` of each instance's login, and they mark an instance
-at its usage limit (issue #694). A Claude instance, and a Codex instance that
-the script cannot read, keep their places, and one line names each failed read.
-
-`task flag` records a flag of a task's worker and prints the flag route of its
-next worker (issue #756): the Codex targets of the tiers, then
-claude-sonnet-5-5 on the Claude Code targets, then the user. Its Codex step
-lists the Codex targets as `dispatch` does (issue #784), with a usage read
-before the script takes the state lock. A step that a
-flag of the task ran on drops out, and a used-up route adds a waiting item.
-A worker is flagged once, a flagged thread is never a worker again, and the
-hook blocks `t3_thread_send` to it.
-
-The user's answer to any decision, given in another thread, counts for a
-worker as an approval relay that approval_relay.py, next to this script,
-accepts (issue #693): the brief and the close-out rule name it by its absolute
-path, and the `answer` step gives the lead the relay form. No step is banned
-from a relay, and a voice approval that another session sends counts (issue
-#727). Each worker report, also a close-out, marks one recommended option of each decision, and a close-out files its
-proposal issues only after the user's yes (issue #690). It adds evidence to an existing issue as a comment only
-after the user's yes too, and asks for both in one numbered message (issue #733).
-
-An issue in another project's tracker gives the T3 thread link of its source thread, the thread where the user
-asked for it. It quotes the user's request, and marks each rule that the user did not ask for as a proposal
-(issue #732). Lead action 9 of `start` says so, and the lead hook blocks a lead's `create_issue` whose body has
-no T3 thread link.
-
-A Codex lead ended its turns without the report sections, cut the `start`
-output, and ran no dev-skills hook after a plugin update (issue #707). So each
-`start` prints the report form second, after the script's path: a cut keeps
-the first lines. The `report` step gives the form as a template, and `start`
-gives only the count of paused tasks. The PreToolUse hook writes a hook stamp
-in the lead folder for each `start` call that it allows. Each `start` removes
-it, and the owner's `start` without one prints the hook check after the
-version line.
-
-The lead hook blocks the lead's own `gh issue view`, and a lead started a
-worker for an issue that did not exist (issue #725). So `task add --issue N`
-runs `gh issue view N --json number,title,state` in the working tree and
-prints the title and state of each issue. It refuses the task, and fails
-closed, when gh does not show issue N: gh fails, is missing, shows a pull
-request, or prints anything else. A worker that waits on the user ends no turn, so no wake comes
-while each running or pr-open task waits on the user (issue #706) and no
-planned task can start (issue #791): a due line then tells the lead to plan
-the next work before it ends its turn. `show`, `start`, and `task verified`
-give the minutes of each started task and the minutes in which an item of the
-task waited on the user, from events.jsonl (issue #723).
-
-The lead state keeps user rules, the rules that the user gives for all later
-work, each with the step that makes it due (issue #786): `rule add <text> --when start|task-start|task-merged`.
-`task start` and `task merged` print their rules after their own line,
-`start` prints each `start` rule as a due line and counts the rules, and
-`show` lists them. A context summary had dropped such a rule from the
-decisions, which no step prints. `start` also asks gh for the PRs of the
-branch of each running or pr-open task, and a due line names the `task pr` or
-`task merged` command for an open or merged PR that the state does not record
-(issue #794): a worker's turn end can wake another worker in place of the
-lead.
-
-A lead did not turn new work into a task or a waiting item by itself (issue
-#800). So a worker item takes the worker's Recommended lines, copied word for
-word, at most one for each decision: `task verified --recommend` and `wait
---task --recommend`. It still takes no text of a decision (#554). When the lead
-state has an outcome, `start` asks gh for the open issues with the
-needs-triage label, and a due line names each one that no unfinished task and
-no waiting item names; a failed lookup prints one line, and `start` goes on.
-`task add --issue` and this lookup share one gh runner.
-
-Leads did not end their turns with the waiting list as the script printed it
-(issue #796). So the report form of `start`, the `report` step, the skill,
-and the hook's reminder say to copy it: the header with its count, each item
-number, and each link. Each command that adds or removes a waiting item
-prints the list after its own line. `wait` warns for an item with no task and
-no link, and refuses a text that starts with `Item <N>:` (issue #783). The
-views of a thread that does not own the lead state say that the list is not
-its list. At the end of each Claude Code and Codex turn of a lead session,
-the hook checks the final message with `holds_waiting_list`.
+ADR 0008 of the cc-toolkit repository, "Keep the lead state in the step script", records why this script keeps the
+lead state. ADR 0007 gives the hook, ADR 0009 the owner thread, and ADR 0018 the batch cleanup. The docstrings and
+comments of the functions give the other rules.
 """
 
 from __future__ import annotations
@@ -276,8 +68,8 @@ RELAY_MARK = "{relay}"
 # The close-out step names matt_automode.py, next to this script, in place of this mark, so that the close-out
 # worker prints the phase rules of the retrospective without a run (#773).
 AUTOMODE_MARK = "{automode}"
-# What each view of a thread that does not own the lead state prints (#544). A lead that was not the owner reported
-# the owner's list as its own (#796).
+# What each view of a thread that does not own the lead state prints: a lead that was not the owner reported the
+# owner's list as its own (#796).
 NOT_OWNER = ("This thread is not the owner: it can read the lead state but not change it. It leads nothing, and "
              "the waiting list below is not its list. To move the lead to this thread, run takeover.")
 # The heading of the waiting items that the user answers in a worker's thread (#611).
@@ -290,7 +82,7 @@ STEPS_SHOWN =("Lead steps: shown once in this thread. Run start --steps when you
                "flag, or report.")
 # What each start prints second, after the script's path (#707): a Codex lead cut the start output, so a later
 # line did not reach it, and ended its turns without the report sections. Leads rewrote the waiting list, and only
-# the report step said to copy it (#796).
+# the report step said to copy it.
 REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
                "on you, as t3_project_lead.py report says, also when your host's style prefers prose. End with the "
                '"Waiting on you" list as the script printed it last, copied as it is: the header with its count, '
@@ -316,9 +108,8 @@ DISCOVERY_TASK = "discover"
 STATE_FILE = "state.json"
 EVENTS_FILE = "events.jsonl"
 LOCK_FILE = ".lock"
-# Schema 1 gained the optional fields "owner" and "takeover_due" in #544, "owner_sessions" in #672, and the
-# "recommend_lines" of an item in #800, so older
-# code still reads it.
+# Schema 1 keeps each later field optional, such as "owner", "takeover_due", "owner_sessions", and the
+# "recommend_lines" of an item, so that older code still reads it.
 SCHEMA = 1
 THREAD_VARIABLE = "T3CODE_THREAD_ID"
 # Codex sets it for shell commands; its hook payload's session_id has the same value (#672).
@@ -408,7 +199,7 @@ CHECK_TITLES = ("Check that each title matches the user's request; when one does
 ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the right "
                  "one.")
 # A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
-# cannot start wakes no one either (#791).
+# cannot start wakes no one either.
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
            "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
            "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
@@ -417,13 +208,12 @@ KINDS = ("work", "check", "closeout")
 # The step that makes a user rule due (#786), with the name of the command that shows it.
 RULE_STEPS = {"start": "start", "task-start": "task start", "task-merged": "task merged"}
 # The provider tiers (#682): one tiers file for each project under the home folder, and a default file for a
-# project without one (#850). A tier lists delegate_task targets in the user's order; dispatch, flag, and task flag
-# put its Codex targets in order of weekly headroom (#694, #784).
+# project without one. A tier lists delegate_task targets in the user's order; dispatch, flag, and task flag put its
+# Codex targets in order of weekly headroom.
 TIERS_FOLDER = os.path.join(".config", "cc-toolkit", "t3-project-lead")
 TIERS_FILE = "tiers.json"
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
-# What dispatch does without tiers: the behavior before #682.
 NO_TIERS = ("dispatch starts each worker on your own provider instance and model, or on the instance that the "
             "user names for its task")
 # A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
@@ -438,7 +228,7 @@ TIERS_RULE = ("Start the worker of each new task, and move a worker at a usage l
               "for a task, its worker starts on that instance, as dispatch says.")
 # The flag route (#756): a flagged worker restarts on the Codex targets of the tiers, then on SONNET on the Claude
 # Code targets, then the task waits on the user. A step that a flag of the task ran on is used. The kind of a target
-# is the driver of its instance in the T3 settings file, read for each route (#828). Without that file or a record,
+# is the driver of its instance in the T3 settings file, read for each route. Without that file or a record,
 # the kind comes from the start of its providerInstanceId, as T3 Code names a new instance after its driverKind.
 SONNET = "claude-sonnet-5-5"
 CODEX_KIND, CLAUDE_KIND = "codex", "claudeAgent"
@@ -794,7 +584,7 @@ def needs_closeout(state: dict, batch: int) -> bool:
 def waiting_items(state: dict, task: dict) -> list[dict]:
     """Return the open items that wait on the user in the task's worker thread (#679): the items of the task and
     of each other task that is not cancelled and records the same worker, other than a settle item, and each
-    --answer-in item in that thread. A pin belongs to the thread, which a later task can reuse (#602)."""
+    --answer-in item in that thread. A pin belongs to the thread, which a later task can reuse."""
     names = {task["name"]} | {other["name"] for other in state["tasks"]
                               if task["worker"] and other["worker"] == task["worker"] and not other.get("cancelled")}
     return thread_items(state, task["worker"], names)
@@ -845,13 +635,13 @@ def settle_refusal(state: dict, task: dict) -> str | None:
 
 
 def settles_due(state: dict, batch: int) -> list[str]:
-    """Return the names of the tasks of the batch that have a settle due (#820)."""
+    """Return the names of the tasks of the batch that have a settle due."""
     return [task["name"] for task in batch_tasks(state, batch) if settle_due(state, task)]
 
 
 def settle_due(state: dict, task: dict) -> bool:
-    """Return whether a due line asks the lead to settle the task (#820): nothing refuses its settle, the lead did
-    not give it to the user (#633), and no open failed start keeps its worker as an idle worker (#602)."""
+    """Return whether a due line asks the lead to settle the task: nothing refuses its settle, the lead did not
+    give it to the user, and no open failed start keeps its worker as an idle worker."""
     if task["state"] not in (VERIFIED, CLOSED_OUT, CANCELLED) or settle_refusal(state, task) is not None:
         return False
     if any(item.get("settles") and item["task"] == task["name"] for item in state["items"]):
@@ -1014,7 +804,7 @@ def change_task_add(state, args, time):
         raise Refused(OPEN_BATCH.format(batch))
     due = settles_due(state, batch) if args.kind == "closeout" else []
     if due:
-        # The cleanup line names the worktrees of settled tasks only, so the settles come first (#820).
+        # The cleanup line names the worktrees of settled tasks only, so the settles come first.
         raise Refused(f"batch {batch} has a settle due for {', '.join(due)}: unpin and settle each worker that a "
                       "due line lists, run task settled <name>..., then add the close-out")
     for other in args.after:
@@ -1039,7 +829,7 @@ def change_task_add(state, args, time):
 def run_gh(*args: str, timeout: int = GH_TIMEOUT):
     """Run gh with `args` for the repository of the working tree, and return its JSON output, or None for output
     that is not JSON. Raise GhFailed with the reason when gh is missing, does not end in `timeout` seconds, or
-    fails. task add (#725) and the lookups of start (#800, #794) use it."""
+    fails."""
     env = {key: value for key, value in os.environ.items() if key not in GH_REPOSITORY_VARIABLES}
     try:
         result = subprocess.run(["gh", *args], capture_output=True, env=env, timeout=timeout, check=False)
@@ -1132,9 +922,9 @@ def busy_task(state: dict, worker: str, task: dict | None = None) -> dict | None
 
 
 def idle_workers(state: dict) -> list[str]:
-    """Return the workers of verified tasks that no busy task uses (#602), whose settle the lead did not give
-    to the user (#633), and that wait on the user for no item (#679). A close-out keeps the worktree of each task
-    that is not settled (#820), so a started close-out does not end an idle worker."""
+    """Return the workers of verified tasks that no busy task uses, whose settle the lead did not give to the
+    user, and that wait on the user for no item (#679). A close-out keeps the worktree of each task that is not
+    settled, so a started close-out does not end an idle worker."""
     links = [task["worker"] for task in state["tasks"]
              if task["state"] == VERIFIED and task["worker"] and not waiting_items(state, task)]
     given = settle_items(state)
@@ -1184,7 +974,7 @@ def settle_items(state: dict) -> dict[str, dict]:
 
 def thread_key(value: str, links: bool = True) -> str | None:
     """Return the thread ID of a T3 link, or of a bare thread ID, percent-decoded and in lower case; None for any
-    other form (#756). With links=False, only a bare thread ID has a key. Two forms with one key name one thread."""
+    other form. With links=False, only a bare thread ID has a key. Two forms with one key name one thread."""
     match = EXACT_LINK.fullmatch(value) if links else None
     key = match.group(1) if match else value
     if not THREAD_ID.fullmatch(key):
@@ -1206,7 +996,7 @@ def same_thread(first: str, second: str) -> bool:
 
 
 def flagged_keys(state: dict) -> set[str]:
-    """Return the thread_key of each flagged worker of the lead state, for the hook's send check (#756). Raise
+    """Return the thread_key of each flagged worker of the lead state, for the hook's send check. Raise
     ValueError when a task or a flag is in another form, or a flagged worker has no key: the hook then fails
     closed."""
     tasks = state.get("tasks")
@@ -1227,7 +1017,7 @@ def flagged_keys(state: dict) -> set[str]:
 
 
 def worker_flag(state: dict, worker: str) -> tuple[dict, int] | None:
-    """Return the task that recorded a flag of the thread `worker` and the number of that flag, or None (#756)."""
+    """Return the task that recorded a flag of the thread `worker` and the number of that flag, or None."""
     for task in state["tasks"]:
         for number, flag in enumerate(task.get("flags") or [], 1):
             if same_thread(flag["worker"], worker):
@@ -1236,9 +1026,9 @@ def worker_flag(state: dict, worker: str) -> tuple[dict, int] | None:
 
 
 def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
-    """Return why `task` cannot take `worker`, a thread that other tasks may record, or None (#602). A flagged
-    thread is never a worker again (#756), and a thread in which an item waits on the user is no worker until done
-    of that item (#868)."""
+    """Return why `task` cannot take `worker`, a thread that other tasks may record, or None. A flagged thread is
+    never a worker again, and a thread in which an item waits on the user is no worker until done of that item
+    (#868)."""
     flagged = worker_flag(state, worker)
     if flagged is not None:
         return f"{worker} is a flagged worker of {flagged[0]['name']}; never reuse a flagged thread"
@@ -1253,7 +1043,7 @@ def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
     if item is not None:
         return (f"item {item['number']} gives the settle of {worker} to the user; never reuse a worker that "
                 "the user settles")
-    # A new brief replaces the user's talk or answer in the thread (#868).
+    # A new brief replaces the user's talk or answer in the thread.
     waiting = thread_items(state, worker, {other["name"] for other in others if not other.get("cancelled")})
     if waiting:
         return (f"{worker} waits on the user for {waiting_numbers(waiting)}; give {task['name']} to an idle worker "
@@ -1363,15 +1153,15 @@ def instance_drivers() -> dict | None:
 
 def instance_kind(instance: str, drivers: dict | None) -> str | None:
     """Return the kind of a provider instance: its driver in `drivers`, or without one, the step kind that its ID
-    starts with (#756, #828)."""
+    starts with (#828)."""
     if drivers is not None and instance in drivers:
         return drivers[instance]
     return next((kind for kind in ROUTE_LABELS if instance.casefold().startswith(kind.casefold())), None)
 
 
 def route_left(flags: list, drivers: dict | None) -> list[str]:
-    """Return the steps of the flag route that no flag of `flags` ran on (#756): a flag on a Codex instance, by the
-    driver in `drivers` (#828), or on SONNET."""
+    """Return the steps of the flag route that no flag of `flags` ran on: a flag on a Codex instance, by the driver
+    in `drivers`, or on SONNET."""
     used = {CODEX_KIND for flag in flags if instance_kind(flag["instance"], drivers) == CODEX_KIND}
     used |= {CLAUDE_KIND for flag in flags if flag["model"].casefold().startswith(SONNET)}
     return [kind for kind in ROUTE_LABELS if kind not in used]
@@ -1379,7 +1169,7 @@ def route_left(flags: list, drivers: dict | None) -> list[str]:
 
 def checked_flag(state: dict, args) -> tuple[dict, str, str]:
     """Return the task of a flag, and the instance and model of its worker; refuse a flag that task flag cannot
-    record (#756)."""
+    record."""
     task = find_task(state, args.name)
     require(task, ACTIVE, "task flag")
     instance, model = one_word(args.instance, "providerInstanceId"), one_word(args.model, "model")
@@ -1395,7 +1185,7 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
     """Return the worker of the flag, the tiers, the Codex usage of their instances, and the lines on the reads for
     the Codex step of the flag route. Return None when the change would refuse the flag, or its route has no Codex
     step or no tiers (#784). The read takes up to about 25 seconds, 20 for the replies and 5 for the stop of the
-    app servers (#828), and the hook waits on the state lock, so the read runs before the lock. The state file is
+    app servers, and the hook waits on the state lock, so the read runs before the lock. The state file is
     replaced in one step, so a read of it without the lock sees a whole file; the locked change checks the flag
     again, refuses it when the worker changed, and uses the tiers that were read."""
     try:
@@ -1413,9 +1203,9 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
 
 def route_step(kind: str, tiers: list | None, usage: dict | None, drivers: dict | None) -> str:
     """Return a step of the flag route: its tier targets in tier order, or without one, the driverKind to find in
-    orchestrator_capabilities (#756). A target belongs to the step of its kind, by the driver in `drivers` (#828).
-    With `usage`, the Codex targets of each tier come in order of weekly headroom, each with its usage note, as in
-    dispatch (#784)."""
+    orchestrator_capabilities. A target belongs to the step of its kind, by the driver in `drivers`. With
+    `usage`, the Codex targets of each tier come in order of weekly headroom, each with its usage note, as in
+    dispatch."""
     if kind == CODEX_KIND and usage is not None:
         tiers = [codex_usage.order(tier, usage) for tier in tiers or []]
     targets = []
@@ -1437,7 +1227,7 @@ def route_step(kind: str, tiers: list | None, usage: dict | None, drivers: dict 
 
 
 def change_task_flag(state, args, time):
-    """Record a flag of the worker of a task, and print the rest of the flag route (#756).
+    """Record a flag of the worker of a task, and print the rest of the flag route.
 
     A worker is flagged once: a rephrased request in its thread is the same flagged session. A step of the route
     is used when a flag of the task ran on it, so a worker that started on Codex or Sonnet skips that step. When
@@ -1482,7 +1272,7 @@ def change_task_flag(state, args, time):
 
 
 def next_place(state: dict) -> int:
-    """Return the next place in a merge order (#660), and count it. A state from before #660 starts at 1."""
+    """Return the next place in a merge order (#660), and count it. An older state without the count starts at 1."""
     place = state.get("next_place", 1)
     state["next_place"] = place + 1
     return place
@@ -1736,7 +1526,7 @@ def change_wait_answer_in(state, args, time):
 
     The waiting list prints the item in its own section, whose heading tells the user to answer in the worker's
     thread, with its number, so that the user can name it (#783); a due line tells the lead when to run done. An
-    answer that the user gives elsewhere still reaches the worker as an approval relay (#727).
+    answer that the user gives elsewhere still reaches the worker as an approval relay.
     """
     if args.task or args.decisions is not None or args.link or args.settles is not None:
         raise Refused("an --answer-in item takes only a text and --recommend: it points to the worker's thread")
@@ -1793,12 +1583,12 @@ def add_item(state: dict, time: str, body: str | None = None, task: dict | None 
              recommend: str | None = None, settles: bool = False, answer_in: bool = False,
              recommend_lines: list[str] | None = None) -> dict:
     """Add a waiting item. A worker item points to the worker's thread, and `recommend_lines` are the worker's
-    Recommended lines (#800). They go in a field of their own: an older script reads "recommend" as one text.
+    Recommended lines. They go in a field of their own: an older script reads "recommend" as one text.
 
     An item for a task that is verified, closed out, cancelled, or settled holds decisions of the
-    worker's final report (#567), or the talk of a talk task (#854): no due line offers done for it, because
-    only the user ends it. A settle item gives the settle of the task's worker to the user (#633); only the user
-    ends it too. An --answer-in item waits for the user's answer in a worker's thread (#611).
+    worker's final report, or the talk of a talk task: no due line offers done for it, because only the user
+    ends it. A settle item gives the settle of the task's worker to the user; only the user ends it too. An
+    --answer-in item waits for the user's answer in a worker's thread.
     """
     if body is None:
         body = plural(decisions, "decision") if decisions else "waits on you"
@@ -1819,7 +1609,7 @@ def add_item(state: dict, time: str, body: str | None = None, task: dict | None 
 
 
 def worker_recommendations(task: dict, given: list[str] | None, decisions: int | None) -> list[str]:
-    """Return the worker's Recommended lines of a worker item (#800): at most one for each decision, each
+    """Return the worker's Recommended lines of a worker item: at most one for each decision, each
     copied word for word from the worker's report. A leading "Recommended:", in any case and with Markdown
     emphasis, is removed. The worker of a scientific task keeps the scientific detail, so its item takes none."""
     lines = given or []
@@ -1834,7 +1624,7 @@ def worker_recommendations(task: dict, given: list[str] | None, decisions: int |
 
 
 def lead_recommendation(args, what: str) -> str | None:
-    """Return the one --recommend of an item of the lead, or None. Only a worker item takes several (#800)."""
+    """Return the one --recommend of an item of the lead, or None. Only a worker item takes several."""
     if not args.recommend:
         return None
     if len(args.recommend) > 1:
@@ -1843,7 +1633,7 @@ def lead_recommendation(args, what: str) -> str | None:
 
 
 def recommendations(item: dict) -> list[str]:
-    """Return the Recommended lines of an item: the worker's lines of a worker item (#800), or the lead's one."""
+    """Return the Recommended lines of an item: the worker's lines of a worker item, or the lead's one."""
     return item.get("recommend_lines") or ([item["recommend"]] if item["recommend"] else [])
 
 
@@ -1922,7 +1712,7 @@ def change_decision_drop(state, args, time):
 
 
 def rule_lines(state: dict, when: str) -> list[str]:
-    """Return a line for each user rule that `when` makes due (#786). A state from before #786 has no rules."""
+    """Return a line for each user rule that `when` makes due (#786). An older state has no rules."""
     return [f"Rule {rule['id']}: {with_period(rule['text'])}" for rule in state.get("rules", [])
             if rule["when"] == when]
 
@@ -2043,11 +1833,10 @@ def waiting_lines(state: dict) -> list[str]:
     """Return the waiting list. Each item is a bullet that keeps its number as text (#534): a
     Markdown renderer renumbers a numbered list from its first number.
 
-    The items that the user answers in a worker's thread follow in their own section (#611), whose heading
-    says where to answer. They keep their numbers, so that the user can name each item in a reply (#783): an
-    answer given in the lead thread reaches the worker as an approval relay (#727). The header counts every
-    item and comes first also when only such items wait, so that the lead's final message can always hold it
-    (#796).
+    The items that the user answers in a worker's thread follow in their own section, whose heading says
+    where to answer. They keep their numbers, so that the user can name each item in a reply: an answer given
+    in the lead thread reaches the worker as an approval relay. The header counts every item and comes first
+    also when only such items wait, so that the lead's final message can always hold it (#796).
     """
     if not state["items"]:
         return ["Waiting on you: nothing."]
@@ -2104,7 +1893,7 @@ def read_text_lines(message: str) -> list[str]:
 def waiting_item_lines(bullet: str, item: dict) -> list[str]:
     """Return the bullet line of a waiting item and, for each recommendation, a Recommended line below it: the
     user can answer "go with recommended", and an approval relay cites the answer (#693). A worker item has
-    one line for each decision that the worker's report recommends (#800)."""
+    one line for each decision that the worker's report recommends."""
     return [bullet + item_text(item, recommend=False)] + [f"  Recommended: {with_period(value)}"
                                                           for value in recommendations(item)]
 
@@ -2266,7 +2055,6 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     for batch in sorted({task["batch"] for task in state["tasks"]}):
         if needs_closeout(state, batch):
             prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
-            # The settles come before the close-out (#820).
             next_step = ("Settle its workers that the due lines below name, then run" if settles_due(state, batch)
                          else "Run")
             lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
@@ -2354,7 +2142,7 @@ def header_lines(state: dict, folder: str, time: str) -> list[str]:
 
 def report_lines(state: dict, folder: str) -> list[str]:
     """Return what the report step prints after its text: the Running lines with the worker links (#842), and the
-    waiting list, after the line of a thread that does not own the lead state (#796)."""
+    waiting list, after the line of a thread that does not own the lead state."""
     running = [f"- {task['name']} {task['state']}: {worker_text(task) if task['worker'] else 'no worker'}"
                for task in state["tasks"] if task["state"] in ACTIVE]
     return (([] if is_owner(state) else [NOT_OWNER, ""]) + (["Running:", *running, ""] if running else [])
@@ -2391,7 +2179,7 @@ def view_lines(state: dict, folder: str) -> list[str]:
 
 def named_issues(state: dict, issues: list[dict]) -> set[int]:
     """Return the numbers of `issues`, gh's list of numbers and URLs, that an unfinished task or a waiting item
-    names (#800): an issue of the task, or "#N" in its title; "#N" or the issue's URL in an item's text,
+    names: an issue of the task, or "#N" in its title; "#N" or the issue's URL in an item's text,
     Recommended lines, or link. A finished task does not count: when its issue still waits for triage, the triage
     fell through."""
     unfinished = [task for task in state["tasks"] if task["state"] not in DONE]
@@ -2405,9 +2193,9 @@ def named_issues(state: dict, issues: list[dict]) -> set[int]:
 
 
 def github_lines(state: dict) -> tuple[list[str], list[str]]:
-    """Return the due lines that start adds from GitHub, and at most one line when a lookup fails (#800). Each
-    lookup of start runs here, keeps the due lines that it found, and shares that line (#794). A failed lookup stops
-    no start."""
+    """Return the due lines that start adds from GitHub, and at most one line when a lookup fails. Each
+    lookup of start runs here, keeps the due lines that it found, and shares that line. A failed lookup stops no
+    start."""
     due, failed = pr_lines(state)
     failures = [failed] if failed else []
     try:
@@ -2490,9 +2278,9 @@ def pr_lines(state: dict) -> tuple[list[str], str | None]:
 
 
 def triage_lines(state: dict) -> list[str]:
-    """Return the due line that names each open needs-triage issue that no unfinished task or waiting item names
-    (#800): workers filed such issues, and no step of the lead planned their triage. Without an outcome, no lookup
-    runs: the discovery task lists the open work (#545)."""
+    """Return the due line that names each open needs-triage issue that no unfinished task or waiting item names:
+    workers filed such issues, and no step of the lead planned their triage. Without an outcome, no lookup runs:
+    the discovery task lists the open work."""
     if not state["outcome"]:
         return []
     try:
@@ -2512,9 +2300,9 @@ def triage_lines(state: dict) -> list[str]:
 
 
 def compact_lines(state: dict, folder: str) -> list[str]:
-    """Return the compact view that `start` prints (#555): a compact line for each running and pr-open task (#842),
-    and one line that counts the other tasks by state and the decisions, so that it does not grow with
-    them. The due lines end with the needs-triage issues that nothing names (#800)."""
+    """Return the compact view that `start` prints (#555): a compact line for each running and pr-open task, and
+    one line that counts the other tasks by state and the decisions, so that it does not grow with them. The due
+    lines end with the needs-triage issues that nothing names."""
     time = utc_now()
     times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Running and pr-open tasks (report prints their worker links):"]
@@ -2531,7 +2319,7 @@ def compact_lines(state: dict, folder: str) -> list[str]:
 
 def ended_worktrees(state: dict, top: str) -> list[str]:
     """Return each worktree path, as Git lists it, that a task of the lead state records while each task that
-    records it is settled (#820). The paths of earlier batches count too. A recorded path matches a worktree by
+    records it is settled. The paths of earlier batches count too. A recorded path matches a worktree by
     its real path, as cleanup_plan.py --ended matches it. Raise OSError when Git cannot list the worktrees."""
     listed = {os.path.realpath(path): path for path in worktree_tops(top)}
     all_settled: dict[str, bool] = {}
@@ -2543,7 +2331,7 @@ def ended_worktrees(state: dict, top: str) -> list[str]:
 
 
 def cleanup_lines(state: dict, folder: str, batches: list[int]) -> list[str]:
-    """Return the cleanup line of the close-out brief for the batches that need a close-out (#820), or the line
+    """Return the cleanup line of the close-out brief for the batches that need a close-out, or the line
     that names the settles that come first."""
     due = [name for batch in batches for name in settles_due(state, batch)]
     if due:
@@ -2567,7 +2355,7 @@ def closeout_lines(state: dict, folder: str) -> list[str]:
         batches.append(batch)
         workers = list(dict.fromkeys(task["worker"] for task in batch_tasks(state, batch)
                                      if task["worker"] and task is not closeout))
-        # A state from before #556 has no worktree paths.
+        # An older state has no worktree paths.
         paths = dict.fromkeys(path for task in batch_tasks(state, batch) if task is not closeout
                               for path in task.get("worktrees") or [])
         prs = ", ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
@@ -2609,8 +2397,8 @@ def steps_due(state: dict | None) -> bool:
 
 
 def with_relay_path(text: str) -> str:
-    """Return the text with the absolute paths of approval_relay.py (#693) and matt_automode.py (#773), next to
-    this script, for their marks."""
+    """Return the text with the absolute paths of approval_relay.py and matt_automode.py, next to this script, for
+    their marks."""
     return (text.replace(RELAY_MARK, shlex.quote(os.path.join(HERE, "approval_relay.py")))
             .replace(AUTOMODE_MARK, shlex.quote(os.path.join(HERE, "matt_automode.py"))))
 
@@ -2664,7 +2452,7 @@ def print_step(name: str, steps: bool = False) -> None:
         print(texts[BRIEF_PARTS[name]])
     if name in ("dispatch", "flag"):
         # dispatch adds the failed start line (#602); a lead state that it cannot read is for start. Both add
-        # the user's provider tiers (#682).
+        # the user's provider tiers.
         failed = failed_start_lines(state) if state is not None else []
         for lines in (failed, step_tiers_lines()):
             if lines:
@@ -2774,7 +2562,7 @@ def tiers_folder() -> str:
 
 
 def default_tiers_file() -> str:
-    """Return the path of the default tiers file, which a project without its own file reads (#682, #850)."""
+    """Return the path of the default tiers file, which a project without its own file reads (#850)."""
     return os.path.join(tiers_folder(), TIERS_FILE)
 
 
