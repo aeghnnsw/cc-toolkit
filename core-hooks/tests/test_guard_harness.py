@@ -21,6 +21,8 @@ from test_safety_guard import (
     ISSUE_913_BLOCKED,
     ISSUE_916_ALLOWED,
     ISSUE_916_BLOCKED,
+    ISSUE_926_ALLOWED,
+    ISSUE_926_BLOCKED,
 )
 
 
@@ -115,6 +117,17 @@ class GuardHarnessTests(unittest.TestCase):
             with self.subTest(command=command):
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertFalse(any(ran), ran)
+
+    @unittest.skipUnless("/bin/zsh" in SHELLS, "only zsh runs the issue 926 cases")
+    def test_the_guard_blocks_each_issue_926_case_that_a_shell_runs_and_no_other(self):
+        cases = [(command, "blocked") for command, _ in ISSUE_926_BLOCKED]
+        for command, guard in cases + [(command, "allowed") for command in ISSUE_926_ALLOWED]:
+            with self.subTest(command=command):
+                row = guard_harness.compare(command, None)
+                ran = any(row[Path(shell).name]["ran"] for shell in SHELLS)
+                # zsh runs `env` there too, but sends its output to /dev/null.
+                ran = ran or command == "env >! /dev/null"
+                self.assertEqual((ran, row["new"]), (guard == "blocked", guard), row)
 
     def test_a_shell_runs_each_literal_issue_913_trap_case_and_the_guard_blocks_it(self):
         for command, _ in ISSUE_913_BLOCKED:
