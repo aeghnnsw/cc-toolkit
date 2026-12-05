@@ -7,8 +7,9 @@ The script does the copy step of the Set up mode in the project at DIR, by
 default the current folder:
 
 - Copies layout.md, layout-notes.md, and experiment-README.md to
-  docs/agents/, paths.py to src/<package>/paths.py, and the gitignore
-  template to .gitignore when the project has no .gitignore. In each file
+  docs/agents/, paths.py to src/<package>/paths.py, hooks-README.md to
+  hooks/README.md, and the gitignore template to .gitignore when the
+  project has no .gitignore. It adds no hook. In each file
   that it copies, it replaces myproj with the package name and MYPROJ with
   the package name in capitals.
 - Adds to an existing .gitignore each template line that the file does not
@@ -44,6 +45,7 @@ def template_targets(package: str) -> list[tuple[str, str]]:
         ("layout-notes.md", "docs/agents/layout-notes.md"),
         ("experiment-README.md", "docs/agents/experiment-README.md"),
         ("paths.py", f"src/{package}/paths.py"),
+        ("hooks-README.md", "hooks/README.md"),
     ]
 
 

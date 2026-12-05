@@ -11,7 +11,8 @@ Reasons and rare cases are in [layout-notes.md](layout-notes.md).
 ├── uv.lock              tracked; uv run writes it
 ├── src/myproj/          reusable code; paths.py finds the store
 ├── tests/               tests; tiny inputs in tests/fixtures/
-├── scripts/             reusable commands: fetch_*, build_*
+├── scripts/             reusable commands: fetch_*, build_*, check_*
+├── hooks/               project hooks; README.md has their rules and entries
 ├── experiments/
 │   └── 042-docking-baseline/
 │       ├── README.md    Status, Question, Method, Runs, Result
@@ -77,6 +78,10 @@ Make each folder when you first need it.
 10. **Names.** Use lowercase ASCII, no spaces, and ISO dates
     (`2026-10-21`). Put versions in folder names, never in file names such
     as `final_v2.csv`.
+11. **Hooks.** A hook is the project's entry point that a tool runs on an
+    event, such as a commit. It goes in `hooks/` and only starts a check:
+    a script in `scripts/` that also runs by itself and in CI. Follow the
+    rules in `hooks/README.md`, and add an entry there for each hook.
 
 ## Make a run
 
@@ -105,6 +110,7 @@ records the parameters: a copy of `config.yaml` and the command line.
 | Dataset card | `docs/data/` + the data path without the version + `.md` | `docs/data/raw/chembl/activities.md` |
 | Module | `snake_case.py` | `docking_scores.py` |
 | Script | `<verb>_<noun>.py` | `fetch_chembl.py` |
+| Hook | `<kebab-case-name>.<ext>`, named for what it does | `check-file-sizes.sh` |
 | Branch | `<type>-<issue>-<slug>`, plain issue number | `feat-43-vina-docking` |
 | Cited figure copy | `figures/<run-id>_<name>.<ext>` | `20261020-143005_vina-exh16_enrichment.png` |
 

@@ -203,6 +203,10 @@ _Avoid_: Job, output folder
 A run that is read-only and listed under Runs in its experiment README.
 _Avoid_: Key result folder, final run
 
+**Project hook**:
+A research project's own entry point that a tool runs on an event, such as a
+commit.
+
 ## Model language
 
 **Allowed model**:

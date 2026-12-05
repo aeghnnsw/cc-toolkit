@@ -1,6 +1,6 @@
 ---
 name: sci-project-layout
-description: This skill should be used when the user asks to set up or adopt the layout of a scientific Python research project, such as a computational chemistry or drug discovery project, or asks where datasets, experiment runs, results, or scratch files go in such a project.
+description: This skill should be used when the user asks to set up or adopt the layout of a scientific Python research project, such as a computational chemistry or drug discovery project, or asks where datasets, experiment runs, results, project hooks, or scratch files go in such a project.
 ---
 
 # Scientific Project Layout
@@ -42,8 +42,11 @@ In every mode, leave the files that other workflows own where they are:
    [templates/layout-notes.md](templates/layout-notes.md), and
    [templates/experiment-README.md](templates/experiment-README.md) to
    `docs/agents/`, [templates/paths.py](templates/paths.py) to
-   `src/<package>/paths.py`, and [templates/gitignore](templates/gitignore)
-   to `.gitignore` when the project has none. In the files that it copies,
+   `src/<package>/paths.py`,
+   [templates/hooks-README.md](templates/hooks-README.md) to
+   `hooks/README.md`, and [templates/gitignore](templates/gitignore) to
+   `.gitignore` when the project has none. It adds no hook: the README
+   gives the rules for hooks. In the files that it copies,
    it replaces `myproj` with the package name and `MYPROJ` with the
    package name in capitals. It adds the template lines that an existing
    `.gitignore` does not have. It never overwrites a file, so you can run
@@ -87,17 +90,25 @@ commands.
    and `pyproject.toml`.
 2. Compare them with [templates/layout.md](templates/layout.md). Report
    each difference: folders, data and results inside the repository, paths
-   written in code, and names.
-3. Write a migration plan: each move, each new file, and each code path to
-   change to `paths.DATA` or `paths.RESULTS`.
+   written in code, hooks outside `hooks/`, and names.
+3. Write a migration plan: each move, each new file, and each code path
+   to change to `paths.DATA` or `paths.RESULTS`. For each hook to move to
+   `hooks/`, give its new name, each file that names its old path, and
+   each setting that the project has now that runs it. For each such
+   setting, say what the move breaks, such as a setting that names the
+   old folder, or that finds the hook by its old file name. Give an entry
+   for `hooks/README.md` for each hook in `hooks/`: each moved hook, and
+   each hook that is already there.
 4. Move no file until the user approves the plan. Then do the Set up
-   mode, and then the moves.
+   mode and the moves. Then make the planned changes to the files and
+   settings that name each moved hook, and write the planned entries in
+   `hooks/README.md`.
 
 ## Place
 
 1. Read the project's `docs/agents/layout.md`. If it does not answer the
    question, read the section of `docs/agents/layout-notes.md` for the
-   situation.
+   situation. For a hook, also read `hooks/README.md`.
 2. Answer with the path and the rule that sets it.
 3. If the project has no `docs/agents/layout.md`, answer from
    [templates/layout.md](templates/layout.md), and say that the project
