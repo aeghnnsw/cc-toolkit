@@ -364,8 +364,9 @@ HIDDEN_CODE_REASON = (
 UNREADABLE_REASON = (
     "unreadable command: the guard cannot split the command into words, or "
     "the command holds too many nested or chained commands, or more than "
-    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`, or too much "
-    "text before such lines"
+    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`, or such lines "
+    "whose text up to each of them adds up to more than "
+    f"{MAX_COMMENT_SCAN} characters"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text (#710).
@@ -537,8 +538,7 @@ def _remove_line_continuations(command):
 
 
 class UnreadableCommand(Exception):
-    """A text that `too_many_comment_continuations` rejects, at any nesting
-    level. Each check passes it on, and `main` blocks it as unreadable."""
+    """A text, at any depth, that `main` blocks with UNREADABLE_REASON."""
 
 
 def too_many_comment_continuations(command):
@@ -546,8 +546,8 @@ def too_many_comment_continuations(command):
     end in a line continuation, or whether the scans for them read more than
     MAX_COMMENT_SCAN characters: each reads the text up to its line's end."""
     ends = [
-        line.end() for line in re.finditer(r"^[^\n#]*#.*", command, re.M)
-        if _ends_in_backslash(line.group())
+        match.end() for match in re.finditer(r"^[^\n#]*#.*", command, re.M)
+        if _ends_in_backslash(match.group())
     ]
     return len(ends) > MAX_COMMENT_CONTINUATIONS or sum(ends) > MAX_COMMENT_SCAN
 

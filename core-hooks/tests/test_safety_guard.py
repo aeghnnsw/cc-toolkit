@@ -1548,16 +1548,20 @@ class SafetyGuardTests(unittest.TestCase):
         return f'{program} "' + inner.replace("\\", "\\\\") + '"' + after
 
     @staticmethod
-    def long_continued_command(length, word="a#b", depth=0):
+    def in_sh_c(text):
+        """Return `sh -c` with `text` in double quotes."""
+        for character in '\\"$`':
+            text = text.replace(character, "\\" + character)
+        return f'sh -c "{text}"'
+
+    def long_continued_command(self, length, word="a#b", depth=0):
         """Return an `echo` of `length` characters `x` that continues over
         64 lines with `word`, inside `depth` nested `sh -c` levels. Each
         level adds 64 such lines after its nested text."""
         lines = f" {word} \\\n" * 64 + " end"
         command = "echo " + "x" * length + " \\\n" + lines
         for _ in range(depth):
-            for character in '\\"$`':
-                command = command.replace(character, "\\" + character)
-            command = f'sh -c "{command}" \\\n' + lines
+            command = self.in_sh_c(command) + " \\\n" + lines
         return command
 
     def run_on_host(self, command, host):
@@ -1589,14 +1593,22 @@ class SafetyGuardTests(unittest.TestCase):
         )
         cases = itertools.product(
             (("claude", 2), ("codex", 3), ("antigravity", 3)),
-            ("sh -c", "bash -c", "eval"),
+            ("sh -c", "bash -c", "eval", "budget"),
             ("echo hi", "env", "rm -rf ~"),
             ("inside", "after"),
         )
         for (host, status), program, line, where in cases:
-            command = self.nested_continued_command(
-                program, limit + 1, **{where: "\n" + line}
-            )
+            if program == "budget":
+                # Under the cap, but the inner scans read the 2 KB line 64
+                # times, more than MAX_COMMENT_SCAN.
+                inner = self.long_continued_command(2048)
+                command = self.in_sh_c(
+                    inner + ("\n" + line if where == "inside" else "")
+                ) + ("\n" + line if where == "after" else "")
+            else:
+                command = self.nested_continued_command(
+                    program, limit + 1, **{where: "\n" + line}
+                )
             with self.subTest(host=host, program=program, line=line, where=where):
                 result, logged = self.run_on_host(command, host)
                 self.assertEqual(result.returncode, status, result.stderr)
