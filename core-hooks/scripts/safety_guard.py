@@ -33,24 +33,23 @@ COMMAND_BOUNDARY_PUNCTUATION = ";&|()\n`"
 # redirection; bash reads each of them as a syntax error. The list leaves
 # out separators such as `;;` and `;&`: the split joins adjacent separator
 # pieces into one token.
-JOINED_OPERATORS = sorted(
-    {
-        "&&", "||", "|&", "<<<", "<<", ">>", "<>", "&>", "&>>", ">&", "<&",
-        ">|", "<(", ">(", ">&|", "&>|", ">>|", ">>&", ">>&|", "&>>|",
-    },
-    key=len,
-    reverse=True,
-)
+JOINED_OPERATORS = sorted({
+    "&&", "||", "|&", "<<<", "<<", ">>", "<>", "&>", "&>>", ">&", "<&",
+    ">|", "<(", ">(", ">&|", "&>|", ">>|", ">>&", ">>&|", "&>>|",
+}, key=len, reverse=True)
 # Quoted `$` and glob and brace characters stay protected too, so that each
 # `ShellWord` can tell whether the shell expands it.
 QUOTED_PUNCTUATION = {
     character: chr(0xE000 + index)
     for index, character in enumerate(SHELL_PUNCTUATION + "$*?[{")
 }
-RESTORED_PUNCTUATION = {
-    protected: character
-    for character, protected in QUOTED_PUNCTUATION.items()
-}
+# zsh reads an unquoted `!` right after an operator that ends in `>` or `>&`,
+# but not `<>`, as part of the operator, as in `2>! FILE`; bash 3.2 reads it
+# as a word (#926). The tokens hold this mark in place of such a `!`.
+ZSH_CLOBBER_MARK = "\ue101"
+ZSH_CLOBBER_START_RE = re.compile(r"(?:^|[^<])>&?$")
+RESTORED_PUNCTUATION = {protected: character for character, protected in [
+    *QUOTED_PUNCTUATION.items(), ("!", ZSH_CLOBBER_MARK)]}
 # The forms of a `$` in double quotes that stay one word. Other forms, such
 # as `"$@"`, `"${a[@]}"`, and the zsh `"${(f)a}"`, can make several words.
 ONE_WORD_EXPANSION_RE = re.compile(
@@ -405,11 +404,7 @@ SYSTEM_TEMP_DIRS = ("/tmp", "/private/tmp")
 
 def _shell_tokens(command):
     command = _protect_quoted_punctuation(command)
-    lexer = shlex.shlex(
-        command,
-        posix=True,
-        punctuation_chars=SHELL_PUNCTUATION,
-    )
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=SHELL_PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -483,6 +478,8 @@ def _protect_quoted_punctuation(command):
             and not ONE_WORD_EXPANSION_RE.match(command, index)
         ):
             result.append(QUOTED_PUNCTUATION[character])
+        elif character == "!" and not quote and ZSH_CLOBBER_START_RE.search("".join(result[-2:])):
+            result.append(ZSH_CLOBBER_MARK)
         else:
             result.append(character)
         index += 1
@@ -510,15 +507,18 @@ def _is_boundary(token):
     return token and not token.strip(COMMAND_BOUNDARY_PUNCTUATION)
 
 
-def _without_redirections(segment, fd_word=str.isdigit):
-    """Return the words of `segment` without redirections and their fd words."""
+def _without_redirections(segment, zsh=False):
+    """Return the words of `segment` without redirections and fd words, as
+    bash 3.2 reads them or, with `zsh`, as zsh does: `{NAME}` is an fd word
+    (#907), and a lone `ZSH_CLOBBER_MARK` is part of the operator before it."""
+    fd_word = ZSH_FD_WORD_RE.fullmatch if zsh else str.isdigit
     result = []
-    targets = 0
+    target = False
     for word, following in zip(segment, segment[1:] + [""]):
-        if targets:
-            targets -= 1
+        if target:
+            target = zsh and word == ZSH_CLOBBER_MARK
         elif _is_redirection(word):
-            targets = 1
+            target = True
         elif not (fd_word(word) and _is_redirection(following)):
             result.append(_restore_quoted_punctuation(word))
     return result
@@ -526,10 +526,9 @@ def _without_redirections(segment, fd_word=str.isdigit):
 
 def _redirection_readings(segment):
     """Return the words of `segment` as bash 3.2 reads them and, when they
-    differ, as zsh reads them. zsh reads `{NAME}` before a redirection
-    operator, also after a space, as a named file descriptor (#907)."""
+    differ, as zsh reads them."""
     words = _without_redirections(segment)
-    zsh_words = _without_redirections(segment, ZSH_FD_WORD_RE.fullmatch)
+    zsh_words = _without_redirections(segment, zsh=True)
     return [words] if zsh_words == words else [words, zsh_words]
 
 
@@ -3188,7 +3187,8 @@ def prints_environment(command, depth=0, names_only=False):
     for index, (segment, boundary) in enumerate(segments):
         if boundary in PIPE_OPERATORS:
             following = segments[index + 1][0] if index + 1 < len(segments) else []
-            output_names_only = _keeps_names_only(_without_redirections(following), text)
+            output_names_only = all(_keeps_names_only(words, text)
+                                    for words in _redirection_readings(following))
         else:
             output_names_only = names_only
         output_names_only = output_names_only and not _moves_output(segment)

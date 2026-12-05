@@ -627,6 +627,46 @@ ISSUE_916_ALLOWED = (
     "(\n" + ISSUE_916_FIRST + "\n)",
     "(\n" + ISSUE_916_FIRST + "\ncat <<'X'\nhello\nX\necho ok\n)",
 )
+# zsh reads `>!`, `>>!`, `&>!`, `>&!`, `&>>!`, and `>>&!` as the clobber
+# operators that end in `|`; bash 3.2 reads the operator and the word `!`
+# (#926). So zsh runs a blocked command in each of these. Each item: the
+# command and the reason, which its form with `|` for `!` also gives.
+ISSUE_926_BLOCKED = (
+    ("env 2>! /dev/null", ENV_REASON),
+    ("env 2>>! /dev/null", ENV_REASON),
+    ("env >! /dev/null", ENV_REASON),
+    ("env >! out.txt", ENV_REASON),
+    ("env &>! out.txt", ENV_REASON),
+    ("env >&! out.txt", ENV_REASON),
+    ("env &>>! out.txt", ENV_REASON),
+    ("env >>&! out.txt", ENV_REASON),
+    ("env 2>! err.txt", ENV_REASON),
+    ("env {fd}>! /dev/null", ENV_REASON),
+    ("eval 'env 2>! /dev/null'", ENV_REASON),
+    ("zsh -c 'env 2>! /dev/null'", ENV_REASON),
+    ("X=rm; command 2>! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
+    ("X=rm; command >! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
+    ("X=rm; command {fd}>! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
+    ("env 2>!/dev/null", ENV_REASON),
+    # zsh takes `-d=` or `-F=` as the target, so the pipe keeps each value.
+    ("env | cut 2>! -d= -f1", ENV_REASON),
+    ("env | cut >! -d= -f1", ENV_REASON),
+    ("env | awk 2>! -F= '{print $1}'", ENV_REASON),
+)
+# A `!` after a space, a quoted `!`, and a `!` after `<>` are the target in
+# both shells, and these runs print nothing (#926).
+ISSUE_926_ALLOWED = (
+    "echo hi >! out.txt",
+    "echo hi >>! out.txt",
+    "ls 2>! /dev/null",
+    "git status >! /dev/null",
+    "test ! -e x && echo ok",
+    "! git diff --quiet",
+    "env > ! /dev/null",
+    "env >\\! /dev/null",
+    "env >'!' /dev/null",
+    "env <>! /dev/null",
+)
 
 
 def run_hook(payload, env=None):
@@ -1684,6 +1724,22 @@ class SafetyGuardTests(unittest.TestCase):
         # The harness runs the shells in the C locale, so the list leaves it out.
         self.assert_prints_environment(("env {fé}>/dev/null",))
         for command in ISSUE_907_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    # --- #926: the zsh clobber operators `>!` and `>>!` ---
+
+    def test_reads_a_zsh_bang_redirection_as_its_form_with_a_bar(self):
+        for command, reason in ISSUE_926_BLOCKED:
+            with self.subTest(command=command):
+                bang, bar = (
+                    self.run_command(form, tool_name="Bash")
+                    for form in (command, command.replace("!", "|"))
+                )
+                self.assertEqual((bang.returncode, bang.stderr), (bar.returncode, bar.stderr))
+                self.assertEqual(bang.returncode, 2, bang.stderr)
+                self.assertIn(reason, bang.stderr)
+        for command in ISSUE_926_ALLOWED:
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
 
