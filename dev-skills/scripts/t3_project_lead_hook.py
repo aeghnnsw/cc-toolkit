@@ -10,23 +10,23 @@ JSON payload on stdin:
 
 - Record: `init <slug>`, `takeover`, or a `start` of the owner thread, run
   with this hook's sibling t3_project_lead.py or a copy outside every Git work
-  tree, records the session: an empty file named by the session ID in the
-  state folder. `unmark` removes the record only when the hook can tell that
-  the thread is not the lead.
+  tree, records the session in the state folder. `unmark` removes the record
+  only when the hook can tell that the thread is not the lead.
 - A session without a record passes: the hook exits 0 with no output.
-- Gate: in a recorded session, the hook allows the step-script commands, the
-  reads of the read rules, the gtd-inbox calls, and the --help of the relay
-  check. It blocks each other shell command, read, and file edit, native
-  subagents, the question tools, and the T3 Code calls that read issue or PR
-  text, read a thread without a page size, take a lead thread off the user's
-  active list, aim at another project, file an issue without its source
-  thread, or send to a flagged worker. A block, and a call that the hook
-  cannot check, exit 2 with the reason on stderr.
+- Gate: a recorded session may run the step-script commands, the gtd-inbox
+  calls, and the --help of the relay check. It may read T3 attachments, the
+  GTD files, the installed Productivity Skills plugin, the relay check, and
+  its saved tool outputs. The hook blocks each other shell command, read, and
+  file edit, and native subagents. It blocks the question tools and the T3
+  Code calls that answer a worker's question, read issue or PR text, read a
+  thread without a page size, take a lead thread off the user's active list,
+  aim at another project, file an issue without its source thread, or send
+  to a flagged worker. A block, and a call that the hook cannot check, exit 2.
 - A user message gets the lead reminder, a Stop without the waiting list
   continues the turn once, and an allowed `start` writes the hook stamp.
 
-ADR 0007 and ADR 0008 record each rule and its reason.
-T3_PROJECT_LEAD_STATE_DIR sets the state folder; the default is
+ADR 0007 and ADR 0008 record each rule and its reason. The state folder is
+T3_PROJECT_LEAD_STATE_DIR, by default
 ${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions.
 """
 
@@ -136,7 +136,7 @@ LEAVE_PROJECT_KEYS = ("allProjects", "scratch")
 THREAD_LINK = r"(?<![A-Za-z0-9+.-])t3-thread://v2/([A-Za-z0-9._~:%-]+)/([A-Za-z0-9._~:%-]+)(?![A-Za-z0-9._~:%/-])"
 UUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 # The question tools of Claude Code and Codex (#554), and the t3_pending_request actions that answer
-# nothing.
+# nothing. Codex 0.170.0 runs PreToolUse for request_user_input in every mode (codex-rs/core/src/tools/registry.rs).
 QUESTION_TOOLS = frozenset({"AskUserQuestion", "request_user_input", "request_user_input_async"})
 PENDING_READS = frozenset({"list", "read"})
 # T3 Code MCP servers, with "-" read as "_" (issue #545): Claude Code and Codex name a tool

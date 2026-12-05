@@ -12,18 +12,19 @@ other session, it blocks nothing and exits 0.
 - Session record: a shell call that runs `init`, `status`, `pass`, `ticket`,
   or `finish` of the sibling matt_automode.py records the session with the Git
   working tree of the call, in MATT_AUTOMODE_STATE_DIR or
-  ${XDG_STATE_HOME:-~/.local/state}/dev-skills/matt-automode/sessions, and
-  adds the session to each open run of that tree.
+  ${XDG_STATE_HOME:-~/.local/state}/dev-skills/matt-automode/sessions. The
+  hook adds the session to each open run of the record that it owns.
 - Reminder: SessionStart after a compaction or a resume adds one line of
   context that names the open run.
 - Verify run: a start of the project's verify skill stores a verify run.
 - Merge check: a merge, as `gh pr merge` in a shell call or the T3 merge
-  tool, needs an up-to-date default branch, a head whose checks passed, no
-  change to the gate settings file, and the merge permit and verify gates.
-  The hook reads a shell call that names gh only in exact forms (ACCEPTED);
-  it blocks each other call that may merge, and each merge that it cannot
-  check. A block exits 2 with the reason and the next step on stderr; an
-  observation prints PreToolUse JSON with additionalContext.
+  tool, needs an up-to-date default branch, no change to the gate settings
+  file, and a head whose checks passed or that has no check, in every mode.
+  The merge-permit and verify gates follow their gate mode. The hook accepts
+  a merge only in the exact forms of ACCEPTED, and passes the gh calls that
+  cannot merge. It blocks each other call that may merge, and each merge
+  that it cannot check. A block exits 2 with the reason and the next step on
+  stderr; an observation prints PreToolUse JSON with additionalContext.
 
 ADR 0015 and ADR 0016 record each rule and its reason.
 """

@@ -20,17 +20,22 @@ automode hook writes a session record only for the step script installed beside 
 
 The run state is automode.json, with the event history automode-events.jsonl
 and the lock .automode.lock, in the planning folder that planning_folder.py
-makes in the Git working tree of the current folder. A working tree has at
-most one open run. The state changes only through these commands, one
-UTC-stamped event for each change. It records T3CODE_THREAD_ID as the owner
-when the variable is set.
+makes in the Git working tree of the current folder. The script finds the
+state by a search of .scratch/*/automode.json, so a rename of the folder at
+--issue does not lose it. A working tree has at most one open run. The state
+changes only through these commands, one UTC-stamped event for each change.
+It records T3CODE_THREAD_ID as the owner when the variable is set.
 
-- init starts a run. status changes no run state: it prints each phase, the
+- init starts a run. status changes no run state. It prints each phase, the
   spec and each ticket as GitHub reports them at this call, the gates, the
   steps and the phase rules of the current position, and a Next: line with
   the command to run.
-- pass records that a judgment phase is complete; the script checks only
-  the structure of its evidence.
+- init and status run the sandbox probes: one write in the Git common folder
+  and one GitHub read. When a probe fails, the view prints a Sandbox: block
+  with each command of the current and later phases that the sandbox blocks.
+- pass grilling, pass spec, and pass tickets record that a judgment phase is
+  complete; the script checks only the structure of the evidence. pass
+  review records the full review of a ticket, phase 5.
 - ticket start runs the checks of phase_gate.py and records the comparison
   commit. ticket permit checks the PR of a reviewed ticket and stores its
   merge permit; it merges nothing. ticket stop records why a ticket stops
@@ -40,9 +45,10 @@ when the variable is set.
   by key or by phase number, also without a run; without a part, it lists
   the parts.
 
-ADR 0015 and ADR 0016 record each rule and its reason. The first output line
-names this script, so that an agent can run it again. A refusal prints the
-reason and a Next: line with the command to run.
+ADR 0015 and ADR 0016 record the run state, the phases, and the gates, with
+their reasons. The first output line names this script, so that an agent can
+run it again. A refusal prints the reason and a Next: line with the command to
+run.
 
 Exit status: 0 on success; 1 when the script refuses a command or a check
 fails or cannot be decided, with the reason on stderr; 2 for a usage error.
@@ -330,8 +336,8 @@ ROLLUP = ("statusCheckRollup { state contexts(first: 100) { nodes { __typename .
 PENDING_STATES = frozenset({"PENDING", "EXPECTED"})
 CHECK_STATES = PENDING_STATES | {"SUCCESS", "FAILURE", "ERROR"}
 PASSED_RUNS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
-# The PR of a merge permit (#851): the merge methods of the repository, and the state, body, head, reviews, and
-# checks of the last commit of the PR.
+# The PR of a merge permit (#851): the merge methods of the repository, and the state, body, head, and reviews of
+# the PR, with the checks of its last commit.
 PULL = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
