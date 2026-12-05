@@ -648,6 +648,10 @@ ISSUE_926_BLOCKED = (
     ("X=rm; command >! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
     ("X=rm; command {fd}>! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
     ("env 2>!/dev/null", ENV_REASON),
+    # zsh takes `-d=` or `-F=` as the target, so the pipe keeps each value.
+    ("env | cut 2>! -d= -f1", ENV_REASON),
+    ("env | cut >! -d= -f1", ENV_REASON),
+    ("env | awk 2>! -F= '{print $1}'", ENV_REASON),
 )
 # A `!` after a space, a quoted `!`, and a `!` after `<>` are the target in
 # both shells, and these runs print nothing (#926).

@@ -47,7 +47,7 @@ QUOTED_PUNCTUATION = {
 # but not `<>`, as part of the operator, as in `2>! FILE`; bash 3.2 reads it
 # as a word (#926). The tokens hold this mark in place of such a `!`.
 ZSH_CLOBBER_MARK = "\ue101"
-ZSH_CLOBBER_BEFORE_RE = re.compile(r"(?:^|[^<])>&?$")
+ZSH_CLOBBER_START_RE = re.compile(r"(?:^|[^<])>&?$")
 RESTORED_PUNCTUATION = {protected: character for character, protected in [
     *QUOTED_PUNCTUATION.items(), ("!", ZSH_CLOBBER_MARK)]}
 # The forms of a `$` in double quotes that stay one word. Other forms, such
@@ -478,7 +478,7 @@ def _protect_quoted_punctuation(command):
             and not ONE_WORD_EXPANSION_RE.match(command, index)
         ):
             result.append(QUOTED_PUNCTUATION[character])
-        elif character == "!" and not quote and ZSH_CLOBBER_BEFORE_RE.search("".join(result[-2:])):
+        elif character == "!" and not quote and ZSH_CLOBBER_START_RE.search("".join(result[-2:])):
             result.append(ZSH_CLOBBER_MARK)
         else:
             result.append(character)
@@ -508,10 +508,9 @@ def _is_boundary(token):
 
 
 def _without_redirections(segment, zsh=False):
-    """Return the words of `segment` without redirections and their fd
-    words, as bash 3.2 reads them or, with `zsh`, as zsh does: `{NAME}`
-    before an operator, also after a space, is an fd word (#907), and a lone
-    `ZSH_CLOBBER_MARK` ends the operator before it."""
+    """Return the words of `segment` without redirections and fd words, as
+    bash 3.2 reads them or, with `zsh`, as zsh does: `{NAME}` is an fd word
+    (#907), and a lone `ZSH_CLOBBER_MARK` is part of the operator before it."""
     fd_word = ZSH_FD_WORD_RE.fullmatch if zsh else str.isdigit
     result = []
     target = False
@@ -3188,7 +3187,8 @@ def prints_environment(command, depth=0, names_only=False):
     for index, (segment, boundary) in enumerate(segments):
         if boundary in PIPE_OPERATORS:
             following = segments[index + 1][0] if index + 1 < len(segments) else []
-            output_names_only = _keeps_names_only(_without_redirections(following), text)
+            output_names_only = all(_keeps_names_only(words, text)
+                                    for words in _redirection_readings(following))
         else:
             output_names_only = names_only
         output_names_only = output_names_only and not _moves_output(segment)
