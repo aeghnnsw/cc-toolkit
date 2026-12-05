@@ -54,8 +54,8 @@ with substitutions nested deeper than it reads, with a command
 substitution whose end it cannot find, or with lines after a heredoc
 operator line that holds a part that it cannot read, such as a quote that
 stays open into the next line, when the unread text holds an `=`, and a
-command that the hook fails to read because of an error.
-With `--host claude`, it denies a
+command that it fails to read, with the unreadable reason of the safety
+guard when that reason applies. With `--host claude`, it denies a
 parameter flag, so that the agent reads how to replace it. For each other
 trap, it gives the agent a warning as `additionalContext`. A warning sends
 no `systemMessage`, so the user sees no notice for it; a denial shows its
@@ -100,6 +100,8 @@ from safety_guard import (
     CONTROL_PREFIXES,
     MAX_NESTED_SHELL_DEPTH,
     TURN_OFF_PLUGIN_STEPS,
+    UNREADABLE_REASON,
+    UnreadableCommand,
     _body_end_line,
     _find_backtick_end,
     _find_substitution_end,
@@ -124,8 +126,7 @@ OPERATOR_RE = re.compile(r";;&?|;&|;\||;|\|&|\|\||\||&&|&|\n|\(|\)")
 REDIRECTION_RE = re.compile(
     r"\d*(?:<<<|<<-?|<>|<&|<|&>>?[|!]?|>>&?[|!]?|>&?[|!]?)"
 )
-# The redirections whose target is a heredoc end word, which zsh does not
-# expand.
+# Redirections whose target is a heredoc end word, which zsh does not expand.
 HEREDOC_OPERATORS = {"<<", "<<-"}
 # `NAME=`, `NAME+=`, or an element assignment such as `NAME[1]=`.
 ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=")
@@ -197,6 +198,7 @@ READ_ERROR_DENIAL = (
     "simpler form, and quote each word that starts with `=`. To turn off the "
     "core-hooks plugin, {steps}, then start a new session."
 )
+UNREADABLE_DENIAL = "zsh trap: the hook cannot read this command.\nReason: " + UNREADABLE_REASON
 EQUALS_DENIAL = (
     "zsh trap: the unquoted word `{word}` starts with `=`, and no command "
     "`{name}` is on PATH. zsh would stop the whole command line at this "
@@ -1039,10 +1041,8 @@ def _end_command(words, operator, piped_test, findings):
 
 
 def _analyze(text, findings, depth, offset=0):
-    """Add the traps of `text` and its command substitutions to `findings`.
-
-    `offset` is the index of `text` in the whole command.
-    """
+    """Add the traps of `text` and its command substitutions to `findings`;
+    `offset` is the index of `text` in the whole command."""
     if depth > MAX_NESTED_SHELL_DEPTH:
         # The analysis reads no deeper. An `=` in the unread text can start
         # an `=word`, so the check fails closed.
@@ -1512,22 +1512,22 @@ def main():
     except Exception:
         # Without a command, the hook has nothing to check.
         sys.exit(0)
-    read_failed = False
+    read_failed = True
     try:
         traps = zsh_traps(command, cwd, host)
+        read_failed = False
+    except UnreadableCommand:
+        traps = [Trap(UNREADABLE_DENIAL, True)]
     except Exception as error:
         # The check cannot tell whether zsh would stop the command line, so
         # it blocks the command: it fails closed.
-        read_failed = True
         steps = TURN_OFF_PLUGIN_STEPS.get(host, TURN_OFF_PLUGIN_STEPS[None])
         reason = f"{type(error).__name__}: {error}"
         traps = [Trap(READ_ERROR_DENIAL.format(error=reason, steps=steps), True)]
-    updated_input = None
-    corrected = None
+    updated_input = corrected = None
     try:
         # Both current hosts supply Bash.command. Compatibility payloads
         # keep their existing decisions and never select a rewrite contract.
-        # A command that the hook failed to read gets no rewrite.
         if read_failed:
             pass
         elif (

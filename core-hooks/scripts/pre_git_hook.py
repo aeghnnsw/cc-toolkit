@@ -20,6 +20,8 @@ try:
         SHELL_PROGRAMS,
         SHELL_VALUE_OPTIONS,
         SIMPLE_WRAPPERS,
+        UNREADABLE_REASON,
+        UnreadableCommand,
         exit_after_error,
         strip_heredoc_bodies,
     )
@@ -237,8 +239,6 @@ def split_commands(command):
     does not prematurely close the surrounding string. `&` splits only as a
     control operator, not when it is part of a redirection token such as
     `2>&1` or `&>file`. This is a heuristic, not a full shell parser.
-
-    Returned segments are stripped of surrounding whitespace.
     """
     segments = []
     buf = []
@@ -250,14 +250,10 @@ def split_commands(command):
             escaped = False
             continue
         if ch == '\\' and quote != "'" and command[i + 1:i + 2] != '\n':
-            # A backslash escapes the next char everywhere except inside single
-            # quotes, where bash treats it literally. Without this, an escaped
-            # quote desyncs quote state and a later separator can be swallowed
-            # into one segment, re-masking an invalid branch creation (#107).
-            # Exception: a line-continuation (\ + newline) is NOT escaped, so the
-            # newline still splits. Bash would join the lines, but each segment
-            # must stay one command — joining could let a creation hide behind a
-            # neighbor (check_branch_names only reads the first verb per segment).
+            # A backslash escapes the next char except inside single quotes,
+            # where bash reads it literally (#107). A line continuation is not
+            # escaped: bash joins the lines, but each segment stays one
+            # command, as check_branch_names reads only its first verb.
             escaped = True
             buf.append(ch)
             continue
@@ -272,8 +268,6 @@ def split_commands(command):
             segments.append(''.join(buf))
             buf = []
         elif ch == '&' and command[i - 1:i] != '>' and command[i + 1:i + 2] != '>':
-            # `&` is a boundary only as a control operator (`&`, `&&`). Adjacent
-            # to `>` it is part of a redirection (`2>&1`, `&>file`), not a split.
             segments.append(''.join(buf))
             buf = []
         else:
@@ -935,14 +929,19 @@ def check_tool_call(host):
 
 
 def main():
-    """Check the tool call. An error blocks it on every host (#710): Claude
-    Code runs the hook with no wrapper and blocks only on status 2, and the
-    Codex and Antigravity wrappers block on status 1 with their "hook
-    failed" line; see `safety_guard.error_status`."""
+    """Check the tool call. A text that the heredoc split cannot read
+    (`UnreadableCommand`) blocks with the guard's unreadable reason, not as a
+    hook failure. Another error blocks it on every host (#710): Claude Code
+    runs the hook with no wrapper and blocks only on status 2, and the Codex
+    and Antigravity wrappers block on status 1 with their "hook failed"
+    line; see `safety_guard.error_status`."""
     host = None
     try:
         host = host_argument(sys.argv[1:])
         check_tool_call(host)
+    except UnreadableCommand:
+        block("The core-hooks git policy hook cannot read this command.\n"
+              f"Reason: {UNREADABLE_REASON}", host)
     except Exception as error:
         exit_after_error("git policy hook", error, host)
 
