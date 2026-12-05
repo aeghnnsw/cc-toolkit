@@ -1070,6 +1070,43 @@ class ZshTrapTests(unittest.TestCase):
             allowed = run_hook("echo \\\n" + lines * 64 + " end", host=host)
             self.assertEqual((allowed.returncode, allowed.stdout), (0, ""), allowed.stderr)
 
+    def test_hook_reads_the_command_without_the_quoted_data_heredoc_bodies(self):
+        # The guard removes each such body before its cap check, so the hook
+        # must not deny on the body lines, and still reads the rest (#924).
+        lines = " a#b \\\n" * 65
+        allowed = (
+            "cat <<'EOF'\n" + lines + "EOF\necho hi",
+            "git commit -F - <<'EOF'\n" + lines + "EOF",
+            "cat > fetch.sh <<'EOF'\n" + "# Fetch one part of the archive.\n" * 400 + "".join(
+                f"curl -O https://example.test/a.tar.gz#part-{n} \\\n" for n in range(30)
+            ) + "EOF",
+            "cat <<'EOF'\n" + "x" * 3000 + "\n" + " a#b \\\n" * 64 + "EOF\necho hi",
+            "gh issue create --title t --body-file - <<'EOF'\n" + lines + "EOF",
+            "cat > f <<'EOF'\nx\nEOF\ncat >> f <<'EOF'\n" + lines + "EOF",
+        )
+        denied = (
+            ("cat <<'EOF'\n" + lines + "EOF\necho =ls", "`=ls` starts with `=`"),
+            ("bash <<'EOF'\n" + lines + "EOF", zsh_traps.UNREADABLE_REASON),
+            ("cat <<EOF\n" + lines + "EOF\necho hi", zsh_traps.UNREADABLE_REASON),
+        )
+        for host in ("claude", "codex", "antigravity"):
+            for command in allowed:
+                with self.subTest(host=host, command=command[:40]):
+                    result = run_hook(command, host=host)
+                    self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+            for command, text in denied:
+                with self.subTest(host=host, command=command[:40]):
+                    result = run_hook(command, host=host)
+                    if host == "antigravity":
+                        self.assertEqual(result.returncode, 3, result.stderr)
+                        message = result.stderr
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        output = json.loads(result.stdout)["hookSpecificOutput"]
+                        self.assertEqual(output["permissionDecision"], "deny")
+                        message = output["permissionDecisionReason"]
+                    self.assertIn(text, message)
+
     def test_hook_keeps_the_denial_when_the_separator_correction_fails(self):
         command = next(iter(SEPARATOR_CORRECTIONS))
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})

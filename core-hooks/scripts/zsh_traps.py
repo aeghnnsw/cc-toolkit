@@ -111,6 +111,7 @@ from safety_guard import (
     _find_substitution_end,
     _heredoc_operators,
     _placed_heredoc_bodies,
+    remove_data_heredoc_bodies,
     split_heredoc_bodies,
 )
 
@@ -1407,7 +1408,8 @@ def zsh_traps(command, cwd=None, host=None):
     trap only when no `timeout` command is on PATH.
     """
     findings = Findings()
-    _analyze(command, findings, 0)
+    # As in the guard's `main`, a quoted data heredoc body is not read (#924).
+    _analyze(remove_data_heredoc_bodies(command), findings, 0)
     assignments = findings.assignments
     unsplit = [
         word for word in findings.variable_words

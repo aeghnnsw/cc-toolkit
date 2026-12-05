@@ -27,6 +27,7 @@ try:
         UnreadableCommand,
         code_readings,
         exit_after_error,
+        remove_data_heredoc_bodies,
         strip_heredoc_bodies,
     )
 except Exception as import_error:
@@ -242,8 +243,11 @@ def nested_segments(command, depth):
     A heredoc body is data, and a quoted argument stays inside its segment.
     So text that only mentions a git command is not read as one (#262). Too
     many texts, or a level past MAX_NESTED_SHELL_DEPTH, raise
-    UnreadableCommand: the hook cannot read them.
+    UnreadableCommand: the hook cannot read them. Depth 0 reads no line that
+    the guard's `main` skips as a quoted data heredoc body (#924).
     """
+    if depth == 0:
+        command = remove_data_heredoc_bodies(command)
     texts = None if depth > MAX_NESTED_SHELL_DEPTH else code_readings(command)
     if texts is None:
         raise UnreadableCommand(UNREADABLE_REASON)

@@ -1563,6 +1563,41 @@ class ScriptErrorTests(unittest.TestCase):
             result = self.run_script(allowed, "--host", host)
             self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
+    def test_reads_the_command_without_the_quoted_data_heredoc_bodies(self):
+        # The guard removes each such body before its cap check, so the hook
+        # must not block on the body lines, and still reads the rest (#924).
+        reason = load_hook_module().UNREADABLE_REASON
+        lines = " a#b \\\n" * 65
+        trailer = "Co-Authored-By: Claude <noreply@anthropic.com>\n"
+        allowed = (
+            "cat <<'EOF'\n" + lines + "EOF\necho hi",
+            "git commit -F - <<'EOF'\n" + lines + "EOF",
+            "cat > fetch.sh <<'EOF'\n" + "# Fetch one part of the archive.\n" * 400 + "".join(
+                f"curl -O https://example.test/a.tar.gz#part-{n} \\\n" for n in range(30)
+            ) + "EOF",
+            "cat <<'EOF'\n" + "x" * 3000 + "\n" + " a#b \\\n" * 64 + "EOF\necho hi",
+            "gh issue create --title t --body-file - <<'EOF'\n" + lines + "EOF",
+            "cat > f <<'EOF'\nx\nEOF\ncat >> f <<'EOF'\n" + lines + "EOF",
+        )
+        blocked = (
+            ("git commit -F - <<'EOF'\nSubject\n" + lines + trailer + "EOF",
+             "AI tool attribution detected"),
+            ("git add . && git commit -F - <<'EOF'\n" + lines + "EOF",
+             "Bulk git add operations are prohibited"),
+            ("bash <<'EOF'\n" + lines + "EOF", f"Reason: {reason}"),
+            ("cat <<EOF\n" + lines + "EOF\necho hi", f"Reason: {reason}"),
+        )
+        for host, status in (("claude", 2), ("codex", 3), ("antigravity", 3)):
+            for command, message in [(command, None) for command in allowed] + list(blocked):
+                with self.subTest(host=host, command=command[:40]):
+                    data = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+                    result = self.run_script(data, "--host", host)
+                    if message is None:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, status, result.stderr)
+                        self.assertIn(message, result.stderr)
+
     def test_a_missing_helper_module_blocks(self):
         # The hook imports its helpers before `main` runs (#710).
         with tempfile.TemporaryDirectory() as folder:
