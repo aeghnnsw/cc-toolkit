@@ -94,10 +94,16 @@ commands.
    written in code, hooks outside `hooks/`, and names.
 3. Write a migration plan: each move, each new file, and each code path
    to change to `paths.DATA` or `paths.RESULTS`. For each hook to move to
-   `hooks/`, give its new name, the files that name its old path, and its
-   entry for `hooks/README.md`.
+   `hooks/`, give its new name, each file that names its old path, and
+   each setting that the project has now that runs it. For each such
+   setting, say what the move breaks, such as a setting that names the
+   old folder, or that finds the hook by its old file name. Give an entry
+   for `hooks/README.md` for each hook in `hooks/`: each moved hook, and
+   each hook that is already there.
 4. Move no file until the user approves the plan. Then do the Set up
-   mode, and then the moves.
+   mode and the moves. Then make the planned changes to the files and
+   settings that name each moved hook, and write the planned entries in
+   `hooks/README.md`.
 
 ## Place
 

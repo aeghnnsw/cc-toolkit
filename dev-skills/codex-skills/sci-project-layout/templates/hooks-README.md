@@ -1,11 +1,12 @@
 # Hooks
 
 This folder holds the hooks of this project. A hook is the project's own
-entry point that a tool runs on an event, such as a Git commit or an
-agent's tool call. The project layout is in `docs/agents/layout.md`.
+entry point for a check on an event, such as a Git commit or an agent's
+tool call. The project layout is in `docs/agents/layout.md`.
 
-The layout set-up step added only this README to this folder. The layout
-includes no hook.
+No tool reads this folder by default. The layout set-up step added only
+this README to this folder and connected no hook. A person reviews each
+hook, and then connects it to its event.
 
 ## Rules
 
