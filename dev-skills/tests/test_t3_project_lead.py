@@ -461,10 +461,10 @@ REQUIRED = {
              # The move follows the user's provider tiers, and keeps the instance of the same driverKind
              # without a tiers file (#682). No one tested a move of a thread to another driverKind.
              'A usage limit is no flag: a failed worker whose message says "You\'ve hit your ... limit" (Claude '
-             "Code). Move the worker to another target of its tier in the tiers lines below that has not hit its "
-             "limit, also another model on its instance; only when its tier has none, to the first such target "
-             "of the other tiers. Without a tiers file, move it to another provider instance of the same "
-             "driverKind in "
+             "Code). Find the worker's tier in the tiers lines below. Move the worker to another target of that "
+             "tier that has not hit its usage limit. That target can be another model on the same instance. When "
+             "the tier has no such target, take the first one of the other tiers. Without a tiers file, move the "
+             "worker to another provider instance of the same driverKind in "
              "orchestrator_capabilities, with the same model. In the same driverKind, move the worker thread: "
              "t3_thread_configure with modelSelection instanceId, model, and options. Then resume it with "
              "t3_thread_send. For another driverKind, start a new worker as for a flag, with that target and line "
@@ -485,7 +485,7 @@ REQUIRED = {
              "For each flag, run task flag <name> <providerInstanceId> <model> with the instance and model of the "
              "flagged worker. It prints the flag route. With a tiers file: the other targets of the tier of the "
              "flagged worker, then the targets of the other tiers in tier order, then the user; the route leaves "
-             "out each target whose model a flag of the task ran on. Without one: a Codex instance, then "
+             "out each target whose model a flag of the task ran on. Without a tiers file: a Codex instance, then "
              "claude-sonnet-5-5 on a Claude Code instance, then the user; the route leaves out each step that a "
              "flag of the task ran on.",
              "When the flagged worker still runs, stop it with task_cancel and the taskId of its delegate_task run.",
@@ -1343,9 +1343,9 @@ class TiersTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines()[:3], expected)
         self.assertEqual(self.lead("tiers").stdout, result.stdout)
         # A worker at a usage limit takes another model or instance of its tier first (#942).
-        self.assertIn("Move a worker at a usage limit to another target of its tier that has not hit its limit, also "
-                      "another model on its instance; only when its tier has none, to the first such target of the "
-                      "other tiers in tier order.", words(result.stdout))
+        self.assertIn("Move a worker at a usage limit to another target of its tier that has not hit its usage "
+                      "limit. That target can be another model on the same instance. When its tier has no such "
+                      "target, take the first one of the other tiers, in tier order.", words(result.stdout))
         # The lead runs outside tier 1, so that one usage limit cannot stop it and its workers (#680).
         self.assertIn("Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
                       "modelSelection. When tier 1 lists it, warn the user", words(result.stdout))

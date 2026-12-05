@@ -21,7 +21,7 @@ from dev_skills_lib.lead.tasks import (
     find_task, link, merge_order, merged_prs, move, next_place, note_new_thread, open_failed_starts, order_text,
     require, reuse_refusal, same_thread, settle_refusal, settles_due, start_refusal, text, thread_worktree,
     waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
-from dev_skills_lib.lead.tiers import load_tiers, model_name, tier_entry
+from dev_skills_lib.lead.tiers import load_tiers, model_name, target_key, tier_entry
 from dev_skills_lib.lead.view import failed_start_lines, item_text, task_times, time_text
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
@@ -42,7 +42,7 @@ CHECK_TITLES = ("Check that each title matches the user's request; when one does
 # new instance after its driverKind.
 SONNET = "claude-sonnet-5-5"
 CODEX_KIND, CLAUDE_KIND = "codex", "claudeAgent"
-# The label of each step of the flag route, in route order.
+# The label of each step of the flag route without tiers, in route order.
 ROUTE_LABELS = {CODEX_KIND: "Codex", CLAUDE_KIND: "Sonnet"}
 LINE_ONE = {CODEX_KIND: "the Codex form, $dev-skills:<skill>", CLAUDE_KIND: "the Claude Code form, /dev-skills:<skill>"}
 ROUTE_END = ("Start the next worker on the first target of step 1. When that target has hit its usage limit, take "
@@ -246,12 +246,12 @@ def checked_flag(state: dict, args) -> tuple[dict, str, str]:
 
 
 def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | None:
-    """Return the worker of the flag, the tiers, the Codex usage of their instances, and the lines on the reads for
-    the Codex targets of the flag route. Return None when the change would refuse the flag, or when there are no
-    tiers or no Codex target in its route (#784). The read takes up to about 25 seconds, 20 for the replies and 5 for the stop of the
-    app servers, and the hook waits on the state lock, so the read runs before the lock. The state file is
-    replaced in one step, so a read of it without the lock sees a whole file; the locked change checks the flag
-    again, refuses it when the worker changed, and uses the tiers that were read."""
+    """Return the worker of the flag, the tiers, the Codex usage of the instances of its route, and the lines on
+    the reads. Return None when the change would refuse the flag, or when there are no tiers or no Codex target in
+    its route (#784). The read takes up to about 25 seconds, 20 for the replies and 5 for the stop of the app
+    servers, and the hook waits on the state lock, so the read runs before the lock. The state file is replaced in
+    one step, so a read of it without the lock sees a whole file; the locked change checks the flag again, refuses
+    it when the worker changed, and uses the tiers that were read."""
     try:
         state = load(folder)
         check_owner(state)
@@ -272,9 +272,9 @@ def flag_tiers(tiers: list, flags: list) -> list:
     """Return the tiers of the flag route: the first tier that lists the instance and model of the last flag, then
     the other tiers in tier order, each without the targets whose model a flag of `flags` ran on."""
     used = {model_name(flag["model"]) for flag in flags}
-    last = (flags[-1]["instance"], model_name(flags[-1]["model"]))
-    own = next((number for number, tier in enumerate(tiers)
-                if any((target["providerInstanceId"], model_name(target["model"])) == last for target in tier)), None)
+    last = target_key({"providerInstanceId": flags[-1]["instance"], "model": flags[-1]["model"]})
+    own = next((number for number, tier in enumerate(tiers) if any(target_key(target) == last for target in tier)),
+               None)
     order = ([own] if own is not None else []) + [number for number in range(len(tiers)) if number != own]
     return [[target for target in tiers[number] if model_name(target["model"]) not in used] for number in order]
 
@@ -303,9 +303,10 @@ def route_step(kind: str) -> str:
 def change_task_flag(state, args, time):
     """Record a flag of the worker of a task, and print the rest of the flag route.
 
-    A worker is flagged once: a rephrased request in its thread is the same flagged session. A step of the route
-    is used when a flag of the task ran on it, so a worker that started on Codex or Sonnet skips that step. When
-    no step is left, the task waits on the user.
+    A worker is flagged once: a rephrased request in its thread is the same flagged session. With tiers, a target
+    drops out of the route when a flag of the task ran on its model. Without tiers, a step of the route is used
+    when a flag of the task ran on it, so a worker that started on Codex or Sonnet skips that step. When no step
+    is left, the task waits on the user.
     """
     task, instance, model = checked_flag(state, args)
     name, worker = task["name"], task["worker"]
@@ -325,12 +326,13 @@ def change_task_flag(state, args, time):
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
     drivers = instance_drivers()
     if tiers is not None:
-        (steps, follow), end = tier_route(tiers, task["flags"], usage, drivers), TIER_ROUTE_END
+        steps, next_target = tier_route(tiers, task["flags"], usage, drivers)
+        end = TIER_ROUTE_END
     else:
         kinds = route_left(task["flags"], drivers)
-        steps, follow, end = [route_step(kind) for kind in kinds], next(iter(kinds), None), ROUTE_END
+        steps, next_target, end = [route_step(kind) for kind in kinds], next(iter(kinds), None), ROUTE_END
     event = {"task": name, "from": task["state"], "to": task["state"], "flag": len(task["flags"]),
-             "worker": worker, "instance": instance, "model": model, "next": follow or "user"}
+             "worker": worker, "instance": instance, "model": model, "next": next_target or "user"}
     lines = [f"{name}: flag {len(task['flags'])} recorded: {model} on {instance}, worker {worker}. Send nothing "
              "more to that thread."]
     if steps:

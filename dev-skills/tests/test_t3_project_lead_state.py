@@ -210,7 +210,7 @@ CODEX_STEP = ("Codex: a provider instance of driverKind codex in orchestrator_ca
 SONNET_STEP = ("Sonnet: claude-sonnet-5-5 on a provider instance of driverKind claudeAgent in "
                "orchestrator_capabilities, with line 1 in the Claude Code form, /dev-skills:<skill>.")
 # Two models on one instance in one tier, as in #942.
-TIERS_942 = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}},
+TWO_MODEL_TIERS = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}},
               {"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5", "options": {"effort": "xhigh"}}],
              [{"providerInstanceId": "codex", "model": "gpt-6.2-astra", "options": {"reasoningEffort": "xhigh"}}]]
 SONNET_3 = '{"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5", "options": {"effort": "xhigh"}}'
@@ -2811,7 +2811,7 @@ class LeadStateTests(unittest.TestCase):
         self.ok("task", "start", name, WORKER.format(1), "--worktree", "/wt/a1")
 
     def test_a_flag_on_opus_takes_the_other_models_of_its_tier_first(self) -> None:
-        self.tiers(TIERS_942)
+        self.tiers(TWO_MODEL_TIERS)
         self.started()
         output = self.ok("task", "flag", "a", "claudeAgent_3", "claude-opus-5-5")
         self.assertEqual(output.strip().splitlines(), [

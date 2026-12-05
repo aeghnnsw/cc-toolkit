@@ -1,7 +1,7 @@
 """Tests of the Codex usage read in the provider tiers of t3-project-lead.
 
-`dispatch`, `flag`, and the Codex step of the `task flag` route order the Codex targets of each tier by weekly
-headroom (#694, #784). The tests run the lead script with a temporary home folder, a fake T3 settings file, and a
+`dispatch`, `flag`, and the `task flag` route order the Codex targets of each tier by weekly headroom (#694,
+#784). The tests run the lead script with a temporary home folder, a fake T3 settings file, and a
 fake `codex` first on PATH. The fake answers
 `account/rateLimits/read` with the reply file of its Codex home, so no test reads a real login or calls the network.
 """
@@ -244,7 +244,7 @@ class CodexUsageTests(unittest.TestCase):
         for name in ("codex_expiring", "codex_nologin"):
             self.assertFalse((home(name) / "started.json").exists(), name)
 
-    # task flag lists the Codex step of the flag route by the same rules (#784).
+    # task flag lists the Codex targets of the flag route by the same rules (#784).
 
     def lead_in_repo(self, *args: str) -> subprocess.CompletedProcess[str]:
         """Run the lead script in a Git repository of the test, which holds the lead state."""

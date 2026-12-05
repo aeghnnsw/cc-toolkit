@@ -1138,9 +1138,11 @@ instance ID, a model, and options. `tiers` prints the tiers, and `tiers set`
 checks a list and replaces the file; an instance is in one target only,
 because it has one usage limit. (Superseded by #942: an instance with one
 model is in one target only; read
-[Two models on one instance](#two-models-on-one-instance).) `dispatch` and `flag` print the tiers after
-their text. The worker of each new task, and a worker at a usage limit, get
-the first instance in tier order that has not hit its limit. A move in the
+[Two models on one instance](#two-models-on-one-instance).) `dispatch` and
+`flag` print the tiers after their text. The worker of each new task, and a worker at a usage limit, get
+the first instance in tier order that has not hit its limit. (Superseded by
+#942: a worker at a usage limit takes another target of its tier first; read
+[Two models on one instance](#two-models-on-one-instance).) A move in the
 same driverKind still uses `t3_thread_configure`. A move to another
 driverKind starts a new worker, as after a flag, because no one tested
 whether T3 moves a thread to another driverKind. A flagged worker still
@@ -1220,11 +1222,15 @@ worker with `task_cancel`. `task flag <name> <providerInstanceId> <model>`
 records the flag on the task and in the events, and prints the rest of the
 route. A step is used when a flag of the task ran on it: a Codex instance,
 by the instance ID that starts with "codex", or claude-sonnet-5-5. So a
-worker that started on Codex or Sonnet skips that step. Without a tiers file,
+worker that started on Codex or Sonnet skips that step. (Superseded by #942:
+with a tiers file, the route has no steps, and a target drops out when a flag
+of the task ran on its model.) Without a tiers file,
 or without a target of a kind, the step names the driverKind to find in
-`orchestrator_capabilities`. A Sonnet target keeps only the `effort` option
-of its tier target. When no step is left, `task flag` adds a waiting item for
-the user. A worker is flagged once, and a flagged thread is never a worker
+`orchestrator_capabilities`. (Superseded by #942: with a tiers file, the
+route lists only the targets of the tiers.) A Sonnet target keeps only the
+`effort` option of its tier target. (Superseded by #942: no route makes a
+Sonnet target from a tier target.) When no step is left, `task flag` adds a
+waiting item for the user. A worker is flagged once, and a flagged thread is never a worker
 again: the script compares two links by their thread key, the thread ID
 percent-decoded and in lower case, or by their text when a link has no key.
 (Superseded in part by #828: the kind of an instance comes from its driver in
@@ -1343,7 +1349,9 @@ script reads the usage before it takes that lock. The state file is
 replaced in one step, so a read of it without the lock sees a whole file.
 The script reads usage only when it would record the flag and the route
 keeps its Codex step: a refused flag, also from a thread that does not own
-the lead state, or a flag of a Codex worker, starts no app server. The
+the lead state, or a flag of a Codex worker, starts no app server.
+(Superseded by #942: with a tiers file, the script reads usage when a Codex
+target is left in the route, also after a flag of a Codex worker.) The
 locked change checks the flag again, and its route uses the tiers that the
 script read, so a tiers file that changes during the read cannot mix two
 files in one route. The instance and model of a flag name the worker that

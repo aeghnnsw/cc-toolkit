@@ -345,8 +345,8 @@ worker on the first target, in tier order, that has not hit its usage limit,
 unless the user names an instance for the worker's task. A worker at a usage
 limit moves to another target of its tier first. The lead checks that its own
 thread runs outside the first tier, so that one usage limit cannot stop it
-and its workers together. Inside a tier, the Codex instances whose weekly
-headroom is known are in order of weekly headroom.
+and its workers together. Inside a tier, the targets of the Codex instances
+whose weekly headroom is known are in order of weekly headroom.
 _Avoid_: Provider pool
 
 **Flag route**:

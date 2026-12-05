@@ -25,10 +25,11 @@ NO_TIERS = ("dispatch starts each worker on your own provider instance and model
 # step says, not by this order.
 TIERS_RULE = ("Start the worker of each new task on the first target in tier order that has not hit its usage "
               "limit, with its providerInstanceId, model, and options. Move a worker at a usage limit to another "
-              "target of its tier that has not hit its limit, also another model on its instance; only when its "
-              "tier has none, to the first such target of the other tiers in tier order. In dispatch, flag, and "
-              "task flag, the Codex instances of a tier come in order of weekly headroom, and an instance at its "
-              "usage limit says until when: skip each of its targets. Your own thread runs outside tier 1: read its "
+              "target of its tier that has not hit its usage limit. That target can be another model on the same "
+              "instance. When its tier has no such target, take the first one of the other tiers, in tier order. "
+              "In dispatch, flag, and task flag, the Codex instances of a tier come in order of weekly headroom, "
+              "and an instance at its usage limit says until when: skip each of its targets. "
+              "Your own thread runs outside tier 1: read its "
               "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
               "for a task, its worker starts on that instance, as dispatch says.")
@@ -68,6 +69,11 @@ def model_name(model: str) -> str:
     return model.casefold().split("[")[0]
 
 
+def target_key(target: dict) -> tuple[str, str]:
+    """Return the instance and the model name of a target, which share one usage limit."""
+    return target["providerInstanceId"], model_name(target["model"])
+
+
 def check_tiers(tiers) -> list:
     """Return `tiers` when it is a non-empty list of tiers, and each tier a non-empty list of delegate_task
     targets with no instance and model in two targets; else raise Refused. One instance can have two models
@@ -90,10 +96,9 @@ def check_tiers(tiers) -> list:
             options = target.get("options", {})
             if not isinstance(options, dict) or not all(isinstance(value, (str, bool)) for value in options.values()):
                 raise Refused(f"the options of tier {number} must be an object of string or boolean values")
-            pair = (target["providerInstanceId"], model_name(target["model"]))
-            if pair in seen:
+            if target_key(target) in seen:
                 raise Refused(f"{target['providerInstanceId']} with {target['model']} is in two targets")
-            seen.add(pair)
+            seen.add(target_key(target))
     return tiers
 
 
