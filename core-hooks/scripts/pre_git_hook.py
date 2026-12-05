@@ -7,11 +7,14 @@
 import json
 import os
 import re
-import shlex
 import sys
 from collections import namedtuple
 
 try:
+    from core_hooks_lib.command_texts import split_commands, substitution_texts
+    # The text that a command receives for a shell word, without its quotes and
+    # escapes. Expansions stay as written.
+    from core_hooks_lib.zsh_words import unquote as received_word
     from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
     from safety_guard import (
         CONTROL_PREFIXES,
@@ -100,7 +103,7 @@ GitOptions = namedtuple('GitOptions', 'letters names')
 # The words of a segment for option parsing: a redirection operator such as
 # `>`, `2>&`, or `<`, or a shell word, which can contain quoted text.
 REDIRECTION = r'\d*[<>]+&?'
-SHELL_WORD = r'''(?:"[^"]*"|'[^']*'|[^\s;|&()<>'"])+'''
+SHELL_WORD = r'''(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s;|&()<>'"\\])+'''
 REDIRECTION_RE = re.compile(REDIRECTION)
 WORD_RE = re.compile(REDIRECTION + '|' + SHELL_WORD)
 # One quoted part of a shell word; a group holds the text inside the quotes.
@@ -226,65 +229,30 @@ def remind(message, host=None):
     sys.exit(0)
 
 
-def split_commands(command):
-    """Split a shell command line into its individual commands.
-
-    Splits on the unquoted control operators `;`, `&`, `|` and newlines (so
-    `&&`, `||` and pipelines all break a command boundary). Quote- and
-    escape-aware: a separator inside '...' or "..." (e.g. a commit message or
-    PR body) does not create a spurious segment, and a backslash-escaped quote
-    does not prematurely close the surrounding string. `&` splits only as a
-    control operator, not when it is part of a redirection token such as
-    `2>&1` or `&>file`. This is a heuristic, not a full shell parser.
-    """
-    segments = []
-    buf = []
-    quote = None
-    escaped = False
-    for i, ch in enumerate(command):
-        if escaped:
-            buf.append(ch)
-            escaped = False
-            continue
-        if ch == '\\' and quote != "'" and command[i + 1:i + 2] != '\n':
-            # A backslash escapes the next char except inside single quotes,
-            # where bash reads it literally (#107). A line continuation is not
-            # escaped: bash joins the lines, but each segment stays one
-            # command, as check_branch_names reads only its first verb.
-            escaped = True
-            buf.append(ch)
-            continue
-        if quote:
-            buf.append(ch)
-            if ch == quote:
-                quote = None
-        elif ch in ("'", '"'):
-            quote = ch
-            buf.append(ch)
-        elif ch in (';', '|', '\n'):
-            segments.append(''.join(buf))
-            buf = []
-        elif ch == '&' and command[i - 1:i] != '>' and command[i + 1:i + 2] != '>':
-            segments.append(''.join(buf))
-            buf = []
-        else:
-            buf.append(ch)
-    segments.append(''.join(buf))
-    return [seg.strip() for seg in segments if seg.strip()]
-
-
 def command_segments(command):
-    """Split each text of `code_readings(command)` into command segments, each
-    once, after removing heredoc bodies; too many texts raise UnreadableCommand.
+    """Return the segments of `nested_segments(command, 0)`, each once."""
+    return list(dict.fromkeys(segment for segment, _ in nested_segments(command, 0)))
+
+
+def nested_segments(command, depth):
+    """Yield (segment, depth) for each command segment of each text of
+    `code_readings(command)`, after removing heredoc bodies, and of each
+    command or process substitution in them, one level deeper.
 
     A heredoc body is data, and a quoted argument stays inside its segment.
-    So text that only mentions a git command is not read as one (#262).
+    So text that only mentions a git command is not read as one (#262). Too
+    many texts, or a level past MAX_NESTED_SHELL_DEPTH, raise
+    UnreadableCommand: the hook cannot read them.
     """
-    texts = code_readings(command)
+    texts = None if depth > MAX_NESTED_SHELL_DEPTH else code_readings(command)
     if texts is None:
         raise UnreadableCommand(UNREADABLE_REASON)
-    parts = (part for text in texts for part in split_commands(strip_heredoc_bodies(text)))
-    return list(dict.fromkeys(parts))  # so a nested string is read once
+    nested = []
+    for text in texts:
+        yield from ((part, depth) for part in split_commands(strip_heredoc_bodies(text)))
+        nested += substitution_texts(text)
+    for text in dict.fromkeys(nested):  # so a nested string is read once
+        yield from nested_segments(text, depth + 1)
 
 
 def raw_shell_words(text):
@@ -312,18 +280,6 @@ def shell_words(text):
     """
     for word in raw_shell_words(text):
         yield QUOTED_PART_RE.sub(r'\1\2', word)
-
-
-def received_word(word):
-    """Return the text that a command receives for the shell word `word`.
-
-    Unlike shell_words, this also applies backslash escapes, so an unquoted
-    `\\b` gives `b`. Variables are not expanded.
-    """
-    try:
-        return ''.join(shlex.split(word))
-    except ValueError:
-        return QUOTED_PART_RE.sub(r'\1\2', word)
 
 
 def short_option_letters(word):
@@ -562,14 +518,13 @@ def invocations(command, depth=0):
     """Yield the text of each command that `command` runs.
 
     The command after a wrapper such as `timeout 60` or `sudo`, and each
-    command of a `sh -c` string, of `eval`, or of a `trap` word, counts too.
-    A `git` or `gh` that a path or a backslash names, such as `/usr/bin/git`,
-    becomes `git` or `gh`, so that the segment rules read it (#455).
+    command of a substitution, a `sh -c` string, `eval`, or a `trap` word,
+    counts too. A `git` or `gh` that a path or a backslash names, such as
+    `/usr/bin/git`, becomes `git` or `gh`, so that the segment rules read it
+    (#455).
     """
-    if depth > MAX_NESTED_SHELL_DEPTH:
-        return
-    for segment in command_segments(command):
-        yield from segment_invocations(segment, depth)
+    for segment, level in dict.fromkeys(nested_segments(command, depth)):
+        yield from segment_invocations(segment, level)
 
 
 def segment_program(segment):
