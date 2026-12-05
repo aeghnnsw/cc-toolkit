@@ -50,11 +50,11 @@ the corrected command, which has a backslash before the `=` of each such
 word. The hook gives it only for a command with no heredoc and at most 1500
 characters, and only when the hook does not block the corrected command.
 Where the check cannot read a command, it fails closed: it denies a command
-with substitutions nested deeper than it reads, or with a command
-substitution whose end it cannot find, when the unread text holds an `=`,
-and a command that the hook fails to read because of an error. It cannot
-find the end when a heredoc operator line after the `$(` holds a part that
-it cannot read, such as a quote that stays open into the next line.
+with substitutions nested deeper than it reads, with a command
+substitution whose end it cannot find, or with lines after a heredoc
+operator line that holds a part that it cannot read, such as a quote that
+stays open into the next line, when the unread text holds an `=`, and a
+command that the hook fails to read because of an error.
 With `--host claude`, it denies a
 parameter flag, so that the agent reads how to replace it. For each other
 trap, it gives the agent a warning as `additionalContext`. A warning sends
@@ -103,8 +103,8 @@ from safety_guard import (
     _body_end_line,
     _find_backtick_end,
     _find_substitution_end,
-    _heredoc_delimiter_candidates,
-    _read_heredoc_lines,
+    _heredoc_operators,
+    _placed_heredoc_bodies,
     split_heredoc_bodies,
 )
 
@@ -181,11 +181,12 @@ NESTING_DENIAL = (
     "by setting a variable first."
 )
 UNREAD_DENIAL = (
-    "zsh trap: the hook cannot tell where a command substitution ends, "
-    "because a heredoc operator line holds a part that the hook cannot read, "
-    "or because it finds no `)` after the heredoc bodies. The unread text "
-    "holds an `=`, which can start a word that zsh replaces with the path of "
-    "a command, so the hook blocked the command. Close each quote, `$(`, "
+    "zsh trap: the hook cannot tell which lines zsh reads as code, because "
+    "a heredoc operator line holds a part that the hook cannot read, or "
+    "because it finds no `)` after the heredoc bodies of a command "
+    "substitution. The unread text holds an `=`, which can start a word "
+    "that zsh replaces with the path of a command, so the hook blocked the "
+    "command. Close each quote, `$(`, "
     "`${`, and `$[` on the line of its heredoc operator, or write the "
     "heredoc text to a file first."
 )
@@ -357,7 +358,8 @@ class Findings:
         # the unread text holds an `=`.
         self.too_deep = False
         # True when the analysis cannot tell where a command substitution
-        # ends, and the text after its start holds an `=` (#872).
+        # ends or which lines after a heredoc operator line are code, and the
+        # unread text holds an `=` (#872).
         self.unread = False
 
 
@@ -527,12 +529,6 @@ def _blank_heredoc_bodies(text):
     stops at an operator that it cannot read.
     """
     lines = text.split("\n")
-    unreadable = []
-
-    def scan(line, quote):
-        operators, quote = _heredoc_delimiter_candidates(line, quote)
-        unreadable.extend(words for words, _, _ in operators if not words)
-        return operators, quote
 
     def body_end(split_lines, start, words, operator):
         end = _zsh_body_end(split_lines, start, words, operator)
@@ -541,10 +537,8 @@ def _blank_heredoc_bodies(text):
                 lines[index] = " " * len(lines[index])
         return end
 
-    # The scan and the end rule of `split_heredoc_bodies(text,
-    # _zsh_body_end)`, which does not report an unreadable operator.
-    _read_heredoc_lines(text, scan, body_end)
-    return None if unreadable else "\n".join(lines)
+    unread = split_heredoc_bodies(text, body_end)[2]
+    return None if unread is not None else "\n".join(lines)
 
 
 def _single_quote_end(text, index):
@@ -1086,7 +1080,13 @@ def _analyze(text, findings, depth, offset=0):
     timed_equals = []
     # True after the word `repeat`, whose next word is a count.
     repeat_count = False
-    code, heredocs = split_heredoc_bodies(text, _zsh_body_end)
+    code, heredocs, unread = split_heredoc_bodies(text, _zsh_body_end)
+    # zsh can end the bodies of a heredoc operator line that the hook cannot
+    # read at any later line, so an `=` after that line can start an `=word`
+    # (#890). See `code_readings` for why both scans must fail at the line.
+    if unread is not None:
+        unread = _placed_heredoc_bodies(text, _heredoc_operators, _zsh_body_end)[2]
+    findings.unread = findings.unread or "=" in (unread or "")
     for kind, token, start, _ in _spanned_tokens(code, bodies):
         if kind == "word":
             _record_expansions(token.text, offset + start, findings)

@@ -508,6 +508,29 @@ ISSUE_710_ALLOWED = (
     "mkdir -p src/{a,b} && ls *.py",
     "git log --grep rm",
 )
+# bash and zsh can end the bodies of a heredoc operator line that the guard
+# cannot read at any later line, so a quote in a body cannot hide a later
+# line from the checks (#890). Nested code with such a line is unreadable.
+# Each item: the command and the reason.
+ISSUE_890_BLOCKED = (
+    ("cat <<A ${x:-<<}\nit's\nA\nrm -rf / # '", "root directory"),
+    ("cat <<A ${x:-<<}\nit's\nA\nenv # '", ENV_REASON),
+    ("cat <<A \"x\ny\"\nit\"s\nA\nrm -rf / # \"", "root directory"),
+    ("cat <<A \"x\ny\"\nit\"s\nA\nenv # \"", ENV_REASON),
+    ("sh -c 'cat <<A \"x\ny\"\nit\"s\nA\nrm -rf / # \"'", UNREADABLE),
+    ("sh -c 'cat <<A \"x\ny\"\nit\"s\nA\nenv # \"'", UNREADABLE),
+    ("echo \"$(cat <<A 'x\ny'\nit's\nA\nenv # '\n)\"", UNREADABLE),
+)
+# A later line that runs no blocked program stays allowed, and so does a
+# heredoc in `"$(...)"` whose body holds a part that the guard cannot read
+# (#890).
+ISSUE_890_ALLOWED = (
+    "cat <<'EOF'\nit's\nEOF\necho done",
+    "cat <<A ${x:-<<}\nit's\nA\necho hi # '",
+    "echo \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nmore\nEOF\n)\"",
+    "echo \"$(cat <<'EOF'\nuse ${a:-\nmore\nEOF\n)\"",
+    "echo t \"$(cat <<'EOF'\nafter `cat <<A ${x:-<<}`.\n\nCloses #890.\nEOF\n)\"",
+)
 
 
 def run_hook(payload, env=None):
@@ -1440,6 +1463,28 @@ class SafetyGuardTests(unittest.TestCase):
         for command in ISSUE_867_ALLOWED:
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
+
+    # --- #890: the lines after a heredoc operator line that the guard cannot read ---
+
+    def test_reads_each_later_line_after_an_unreadable_heredoc_line_as_code(self):
+        for command, reason in ISSUE_890_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("BLOCKED", result.stderr)
+                self.assertIn(reason, result.stderr)
+        for command in ISSUE_890_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    def test_blocks_more_lines_after_an_unreadable_heredoc_line_than_it_reads(self):
+        module = self.load_module()
+        self.assertEqual(module.MAX_UNREAD_LINES, 16)
+        command = "cat <<A ${x:-<<}\n" + "hi\n" * 15 + "A"
+        self.assert_allowed(command, tool_name="Bash")
+        self.assert_blocked(
+            command + "\necho done", module.UNREADABLE_REASON, tool_name="Bash"
+        )
 
     def test_blocks_malformed_rm_shell_text(self):
         self.assert_blocked(

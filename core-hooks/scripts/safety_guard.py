@@ -166,6 +166,7 @@ MAX_NESTED_SHELL_DEPTH = 8
 # characters that their scans read; see `too_many_comment_continuations`.
 MAX_COMMENT_CONTINUATIONS = 64
 MAX_COMMENT_SCAN = 2 ** 17
+MAX_UNREAD_LINES = 16  # see `code_readings`
 # `<<WORD`, `<<-WORD`, and the quoted or escaped delimiter forms. The word
 # can mix quoted and plain parts, as in `<<'E'OF` (#479). It stops at
 # whitespace and at shell punctuation that cannot be part of a delimiter, so a
@@ -363,10 +364,11 @@ HIDDEN_CODE_REASON = (
 )
 UNREADABLE_REASON = (
     "unreadable command: the guard cannot split the command into words, or "
-    "the command holds too many nested or chained commands, or more than "
-    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`, or such lines "
-    "whose text up to each of them adds up to more than "
-    f"{MAX_COMMENT_SCAN} characters"
+    "the command holds too many nested or chained commands, more than "
+    f"{MAX_COMMENT_CONTINUATIONS} continued lines with a `#`, such lines whose "
+    f"text up to each of them adds up to more than {MAX_COMMENT_SCAN} "
+    "characters, or lines after a heredoc operator line that the guard cannot "
+    f"read: more than {MAX_UNREAD_LINES}, or any in nested code"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text (#710).
@@ -691,11 +693,10 @@ def _heredoc_operators(line, state):
     Each operator is (delimiters, nested, span): the words that can end its
     body, whether it is inside a command substitution, and the start and end
     of the operator and its word in `line` (#844). Operators come in the
-    order the shell reads their bodies. Recognizes `<<WORD`, `<<-WORD`, and
-    quoted or escaped delimiter words outside quotes. Also returns the state
-    at the end of the line: the open quotes and substitutions. Pass it with
-    the next line, so a quoted string that spans lines cannot be read as a
-    heredoc operator, and an operator in `"$(...)"` is found (#479).
+    order the shell reads their bodies. Also returns the state at the end of
+    the line: the open quotes and substitutions. Pass it with the next line,
+    so a quoted string that spans lines cannot be read as a heredoc
+    operator, and an operator in `"$(...)"` is found (#479).
 
     Detection stays conservative, because a delimiter found where the shell
     reads none would drop the following commands from inspection. `<<` is not
@@ -708,11 +709,11 @@ def _heredoc_operators(line, state):
     `$[...]`, for such an expansion that is still open at the end of the
     line, for an operator word that the shell reads past the end that the
     guard finds (see `_whole_heredoc_word`), for a `$$` before a character
-    of AMBIGUOUS_AFTER_PID, and when the open quotes and
-    substitutions at the end of the line differ from those at the last
-    operator. A quote or a substitution that opens after the operator and
-    is still open delays the bodies until it closes, and one that closes
-    after the operator leaves the shells free to differ.
+    of AMBIGUOUS_AFTER_PID, and when the open quotes and substitutions at
+    the end of the line differ from those at the last operator. A quote or
+    a substitution that opens after the operator and is still open delays
+    the bodies until it closes, and one that closes after the operator
+    leaves the shells free to differ.
     """
     stack = list(state or ())
     operators = []
@@ -941,25 +942,12 @@ def _heredoc_delimiter_candidates(line, quote):
 
     Each item is (words, operator, span): the words that can end one body
     (see `_heredoc_delimiter_words`), a HeredocOperator, and the start and
-    end of the operator and its word in `line` (#844). Recognizes the
-    operators outside quotes.
-    Also returns the quote state at the end of the line, so a quoted string
-    that spans lines cannot be read as a heredoc operator.
-
-    Detection stays conservative, because a delimiter found where the shell
-    reads none would drop the following commands from inspection. `<<` is not
-    a heredoc operator in a here string (`<<<`), in a comment, inside an
-    arithmetic expansion (`$((1 << 3))`), inside double quotes, or where the
-    delimiter it would name closes one. `_heredoc_operators` also finds an
-    operator in `"$(...)"`.
-
-    The line gets an UNREADABLE_OPERATOR (#867) for a `<<` inside `${...}`
-    or `$[...]`, for such an expansion that is still open at the end of the
-    line, for an operator word that the shell reads past the end that the
-    guard finds, for a `$$` before a character of AMBIGUOUS_AFTER_PID, and
-    for a quote, a substitution, or a `((` that opens after
-    an operator and is still open at the end of the line, because the shell
-    reads the bodies only after it closes.
+    end of the operator and its word in `line` (#844). Also returns the
+    quote state at the end of the line, so a quoted string that spans lines
+    cannot be read as a heredoc operator. It works as `_heredoc_operators`,
+    but a `<<` in double quotes is no operator here, and at the end of the
+    line only a quote, a substitution, or a `((` that opens after an
+    operator and stays open gives an UNREADABLE_OPERATOR.
     """
     delimiters = []
     arithmetic_depth = 0
@@ -1145,14 +1133,14 @@ def _read_heredoc_lines(command, scan, body_end):
     with the next line first, as the shell joins them (#867).
     `body_end(lines, start, words, flag)` returns the index of the line that
     ends the body that starts at `lines[start]`, or None when it never ends.
-    Return (code, bodies), with each body as (text, flag, span): `span` is
-    the start and end of the operator and its word in `code`, or None when
-    the operator line was joined from several lines.
+    Return (code, bodies, unread), with each body as (text, flag, span):
+    `span` is the start and end of the operator and its word in `code`, or
+    None when the operator line was joined from several lines.
 
-    The split fails closed (#479, #867). When the guard cannot place the
-    bodies of a line (an UNREADABLE_OPERATOR), or a body never ends, the
-    rest of `command` stays code, and no later operator opens a body, so a
-    body that the shell does not read cannot hide a command line.
+    The split fails closed (#867). When the guard cannot place the bodies
+    of a line (an UNREADABLE_OPERATOR, and then `unread` is the rest, else
+    None), or a body never ends, the rest of `command` stays code, and no
+    later operator opens a body that could hide a command line.
     """
     lines = _continued_lines(command)
     kept = []
@@ -1180,33 +1168,26 @@ def _read_heredoc_lines(command, scan, body_end):
             joined = True
         operators, state = scan(line, state)
         if any(not words for words, _, _ in operators):
-            kept.extend(lines[index:])
-            return "\n".join(kept), bodies
+            return "\n".join(kept + lines[index:]), bodies, "\n".join(lines[index:])
         for words, flag, (start, stop) in operators:
             end = body_end(lines, index, words, flag)
             if end is None:
-                kept.extend(lines[index:])
-                return "\n".join(kept), bodies
+                return "\n".join(kept + lines[index:]), bodies, None
             span = None if joined else (
                 line_offset + start, line_offset + stop
             )
             bodies.append(("\n".join(lines[index:end]), flag, span))
             index = end + 1
-    return "\n".join(kept), bodies
+    return "\n".join(kept), bodies, None
 
 
 def strip_heredoc_bodies(command):
     """Remove heredoc bodies so their text is never parsed as shell code.
 
-    A heredoc body is data: the shell writes it to the command's standard
-    input. Tokenizing it failed on an ordinary apostrophe (issue #236), and
-    matching it blocked a mention of a bulk `git add` (issue #262). The shell
-    still expands `$(...)` in an unquoted body, and a shell can read a body
-    as code, so the safety checks also read the bodies (#479).
-
-    A body ends only at the line where bash and zsh end it. A body that ends
-    early would make a later body line an operator line, whose body could
-    hide a command line of the shell (#867).
+    A body is data, but the shell expands `$(...)` in an unquoted body, and
+    a shell can read a body as code, so the checks also read the bodies
+    (#479). A body ends only where bash and zsh end it, so that no body line
+    can become an operator line whose body hides a command line.
     """
     return split_heredoc_bodies(command)[0]
 
@@ -1214,26 +1195,42 @@ def strip_heredoc_bodies(command):
 def split_heredoc_bodies(command, body_end=None):
     """Split `command` into its command lines and its heredoc bodies.
 
-    Return (code, bodies). `code` is `command` without the body lines, as
-    `strip_heredoc_bodies` returns it. Each body is (text, operator), with a
-    HeredocOperator. `body_end` can replace `_heredoc_body_end`, the rule
-    that ends a body; see `_read_heredoc_lines`. A body that never ends
-    stays code.
+    Return (code, bodies, unread), as `_read_heredoc_lines` does, with each
+    body as (text, HeredocOperator). `body_end` replaces `_heredoc_body_end`.
     """
-    code, bodies = _read_heredoc_lines(
+    code, bodies, unread = _read_heredoc_lines(
         command, _heredoc_delimiter_candidates, body_end or _heredoc_body_end
     )
-    return code, [(text, operator) for text, operator, _ in bodies]
+    return code, [(text, operator) for text, operator, _ in bodies], unread
 
 
-def _placed_heredoc_bodies(command, scan):
-    """Split `command` as `_read_heredoc_lines` does with `scan`, and give
-    each body the place of its operator (#844).
+def code_readings(command):
+    """Return the texts that the checks read for `command`, or None (#890).
 
-    Return (code, bodies), with each body as (text, flag, span): `span` is
-    the start and end of its operator and word in `code`. `span` is None
+    The shell can end the bodies of a heredoc operator line that neither
+    `split_heredoc_bodies` nor `_heredoc_operators` can read (each alone
+    fails at some lines that the shells read) at any later line, and read
+    the next line as code with no quote open. So the checks also read each
+    text from a later line on. More than MAX_UNREAD_LINES such lines give
+    None, so the time stays linear.
+    """
+    lines = []
+    if split_heredoc_bodies(command)[2] is not None:
+        unread = _placed_heredoc_bodies(command, _heredoc_operators)[2]
+        lines = unread.split("\n") if unread else []
+    if len(lines) <= MAX_UNREAD_LINES:
+        return [command] + ["\n".join(lines[i:]) for i in range(len(lines))]
+    return None
+
+
+def _placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end):
+    """Split `command` as `_read_heredoc_lines` does with `scan` and
+    `body_end`, and give each body the place of its operator (#844).
+
+    Return (code, bodies, unread), with each body as (text, flag, span):
+    `span` is the start and end of its operator and word in `code`, or None
     when bash and zsh can end the body at another line than the guard (see
-    `_ends_body_exactly`), or when the operator line was joined.
+    `_ends_body_exactly`) or when the operator line was joined.
     """
 
     def placed_scan(line, state):
@@ -1245,18 +1242,18 @@ def _placed_heredoc_bodies(command, scan):
 
     def placed_end(lines, start, words, placed):
         operator = placed[1]
-        end = _heredoc_body_end(lines, start, words, _heredoc_operator(operator))
+        end = body_end(lines, start, words, _heredoc_operator(operator))
         if end is not None and not _ends_body_exactly(
             operator, lines[start:end + 1]
         ):
             placed[2] = False
         return end
 
-    code, bodies = _read_heredoc_lines(command, placed_scan, placed_end)
+    code, bodies, rest = _read_heredoc_lines(command, placed_scan, placed_end)
     return code, [
         (text, flag, span if exact else None)
         for text, (flag, _, exact), span in bodies
-    ]
+    ], rest
 
 
 def _ends_body_exactly(operator, lines):
@@ -2672,14 +2669,15 @@ def _hidden_reason(command, depth, context):
 
     `context` is a HiddenInput. Text that does not split into words, a
     `$$` before a character of AMBIGUOUS_AFTER_PID outside heredoc bodies,
-    and nesting deeper than MAX_NESTED_SHELL_DEPTH, block, so the check
-    fails closed.
+    nesting deeper than MAX_NESTED_SHELL_DEPTH, and nested text with other
+    `code_readings` than itself block, so the check fails closed.
     """
     if depth > MAX_NESTED_SHELL_DEPTH:
         return UNREADABLE_REASON
     # Bash and zsh read `$$'`, `$${`, `$$[`, and `$$(` in other ways, and a
     # reading can change where a comment, a quote, or a line ends (#867).
-    if AMBIGUOUS_PID_RE.search(strip_heredoc_bodies(command)):
+    unread = depth and code_readings(command) != [command]
+    if AMBIGUOUS_PID_RE.search(strip_heredoc_bodies(command)) or unread:
         return UNREADABLE_REASON
     reason = _expanded_input_reason(command)
     if reason:
@@ -2774,7 +2772,7 @@ def _expanded_input_reason(command):
     in single quotes and a quoted heredoc body expand nothing. A data
     pipeline reads its text as data (#844).
     """
-    code, bodies = _placed_heredoc_bodies(command, _heredoc_delimiter_candidates)
+    code, bodies, _ = _placed_heredoc_bodies(command, _heredoc_delimiter_candidates)
     here_matches = list(HERE_STRING_RE.finditer(code))
     expanded = [
         index
@@ -3014,7 +3012,7 @@ def _nested_commands(command):
     substitution at the first unbalanced `)` of a body inside it and runs
     the text after that `)` (#479).
     """
-    code, bodies = _placed_heredoc_bodies(command, _heredoc_operators)
+    code, bodies, _ = _placed_heredoc_bodies(command, _heredoc_operators)
     found = []
     # The whole command is read as well, so a body that the split misreads
     # stays under inspection.
@@ -3363,8 +3361,11 @@ def main():
         # No check can read such a command, so the rm reason does not fit.
         if command and too_many_comment_continuations(command):
             exit_hidden_command(UNREADABLE_REASON, host)
+        readings = code_readings(command) if command else []
+        if readings is None:
+            exit_hidden_command(UNREADABLE_REASON, host)
 
-        reason = dangerous_rm_reason(command) if command else None
+        reason = next(filter(None, map(dangerous_rm_reason, readings)), None)
         if reason:
             print("BLOCKED: Potentially dangerous rm command detected", file=sys.stderr)
             print(f"Reason: {reason}", file=sys.stderr)
@@ -3372,7 +3373,7 @@ def main():
             # The root hooks.json and hooks/hooks.codex.json map 3 to 2.
             sys.exit(block_status(host))
 
-        if command and prints_environment(command):
+        if any(map(prints_environment, readings)):
             print(
                 "BLOCKED: The command prints every environment variable, and "
                 "a value can be a token. This applies to `env` or `printenv` "
@@ -3384,7 +3385,7 @@ def main():
             )
             sys.exit(block_status(host))
 
-        reason = hidden_command_reason(command) if command else None
+        reason = next(filter(None, map(hidden_command_reason, readings)), None)
         if reason:
             exit_hidden_command(reason, host)
 

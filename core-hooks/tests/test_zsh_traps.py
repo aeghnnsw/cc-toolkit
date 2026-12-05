@@ -260,11 +260,15 @@ HEREDOC_END_TRAPS = [
     "cat <(cat <<'EOF'\nmsg\nEOF\n) && echo ==x",
 ]
 
-# The hook cannot tell where each substitution ends, because a heredoc
+# The hook cannot tell which lines zsh reads as code, because a heredoc
 # operator line holds a part that it cannot read, or because a later line
-# is the end word again. zsh runs `echo ==x`, so the hook denies each
+# is the end word of a substitution's heredoc again. A quote in a body can
+# hide the later lines (#890). zsh runs `echo ==x`, so the hook denies each
 # command whose unread text holds an `=` (#872).
-UNREAD_SUBSTITUTION_TRAPS = [
+UNREAD_TRAPS = [
+    "cat <<A ${x:-<<}\nit's\nA\necho ==x # '",
+    "cat <<$(echo A)\n'\n$(echo A)\necho ==x # '",
+    "cat <<A \"x\ny\"\nit\"s\nA\necho ==x # \"",
     "x=$(cat <<A; echo $[1<<2]\nit's\nA\n); echo ==x",
     "x=$(cat <<A; echo $${HOME}\nit's\nA\n); echo ==x",
     "echo $(cat <<A ${x:-<<}\nit's\nA\n) ; echo ==x",
@@ -277,7 +281,14 @@ UNREAD_SUBSTITUTION_TRAPS = [
     "echo $(cat <<-'EOF'\nmsg\n\tEOF\n)\n\tEOF\necho ==x",
 ]
 # Without an `=` in the unread text, nothing can start an `=word`.
-UNREAD_SUBSTITUTION_SAFE = ["echo $(cat <<A; echo $[1<<2]\nit's\nA\n); echo x"]
+UNREAD_SAFE = [
+    "echo $(cat <<A; echo $[1<<2]\nit's\nA\n); echo x",
+    "cat <<A ${x:-<<}\nit's\nA\necho hi # '",
+    # zsh reads the lines of a body in `"$(...)"` as body lines, and the
+    # line after an operator line with a `(` that stays open.
+    "echo \"$(cat <<'EOF'\nfix: shift with $[1<<2]\na=b\nEOF\n)\"",
+    "cat <<A; (true\n); a=b\nA\n)",
+]
 
 # Each denied command and its corrected command, which has a backslash
 # before the `=` of each word that names no command.
@@ -582,17 +593,17 @@ class ZshTrapTests(unittest.TestCase):
                         result = run_zsh(command, temp_dir)
                     self.assertIn("=x not found", result.stderr)
 
-    def test_denies_a_substitution_whose_end_it_cannot_find(self):
-        for command in UNREAD_SUBSTITUTION_TRAPS:
+    def test_denies_text_that_it_cannot_read_when_it_holds_an_equals(self):
+        for command in UNREAD_TRAPS:
             with self.subTest(command=command):
                 traps = zsh_traps.zsh_traps(command)
                 self.assertEqual([trap.blocks for trap in traps], [True], traps)
-                self.assertIn("cannot tell where a command substitution ends", traps[0].message)
+                self.assertIn("cannot tell which lines zsh reads as code", traps[0].message)
                 if ZSH:
                     with tempfile.TemporaryDirectory() as temp_dir:
                         result = run_zsh(command, temp_dir)
                     self.assertIn("=x not found", result.stderr)
-        for command in UNREAD_SUBSTITUTION_SAFE:
+        for command in UNREAD_SAFE:
             with self.subTest(command=command):
                 self.assertEqual(zsh_traps.zsh_traps(command), [])
 
@@ -601,14 +612,14 @@ class ZshTrapTests(unittest.TestCase):
         # keeps the code lines that the zsh split keeps (#872).
         for command in heredoc_commands():
             with self.subTest(command=command):
-                code, _ = zsh_traps.split_heredoc_bodies(
+                code, _, _ = zsh_traps.split_heredoc_bodies(
                     command, zsh_traps._zsh_body_end
                 )
                 blanked = zsh_traps._blank_heredoc_bodies(command)
                 if blanked is None:
                     # The split stops at an operator that it cannot read.
                     self.assertIn(
-                        command, UNREAD_SUBSTITUTION_TRAPS + UNREAD_SUBSTITUTION_SAFE
+                        command, UNREAD_TRAPS + UNREAD_SAFE
                     )
                     continue
                 kept = blanked.split("\n")
