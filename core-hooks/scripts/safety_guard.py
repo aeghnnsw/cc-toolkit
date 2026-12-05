@@ -52,6 +52,11 @@ RESTORED_PUNCTUATION = {
     protected: character
     for character, protected in QUOTED_PUNCTUATION.items()
 }
+# The forms of a `$` in double quotes that stay one word. Other forms, such
+# as `"$@"`, `"${a[@]}"`, and the zsh `"${(f)a}"`, can make several words.
+ONE_WORD_EXPANSION_RE = re.compile(
+    r"\$\{?[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_\[])|\$[0-9(]"
+)
 CONTROL_PREFIXES = {
     "!",
     "{",
@@ -278,10 +283,6 @@ GH_DATA_SUBCOMMANDS = {
     "pr": {"create", "edit", "comment", "review"},
     "issue": {"create", "edit", "comment"},
 }
-# A Python form (#671): a bare Python name, which can follow `uv run` with
-# these options, then Python flag groups, then no word, or `-` and its
-# argument words. Python then reads the body as its program, and Python runs
-# no backtick or `$(`.
 PYTHON_PROGRAM_RE = re.compile(r"python(?:3(?:\.[0-9]+)?)?")
 PYTHON_FLAGS_RE = re.compile(r"-[BEIOPSbqsuv]+")
 UV_RUN_FLAGS = {
@@ -349,9 +350,9 @@ HIDDEN_PROGRAM_REASON = (
     "cannot read the program"
 )
 FIND_WORD_REASON = (
-    "hidden program: a `find` word holds `$`, or a glob or brace pattern that "
-    "can start with `-`, outside quotes, so the shell can turn it into "
-    "`-exec` and a program; quote the word, as in `find \"$DIR\"`"
+    "hidden program: the `find` word `{}` holds `$`, or a glob or brace "
+    "pattern that can start with `-`, outside quotes, so the shell can turn "
+    "it into `-exec` and a program; quote the word, as in `find \"$DIR\"`"
 )
 HIDDEN_CODE_REASON = (
     "hidden code: a shell, `source`, `eval`, `watch`, or `parallel` runs code "
@@ -463,6 +464,8 @@ def _protect_quoted_punctuation(command):
             escaped = command[index + 1]
             if quote is None and escaped in QUOTED_PUNCTUATION:
                 result.append(QUOTED_PUNCTUATION[escaped])
+            elif escaped in "$*?[{":
+                result.extend((character, QUOTED_PUNCTUATION[escaped]))
             else:
                 result.extend((character, escaped))
             index += 2
@@ -475,7 +478,10 @@ def _protect_quoted_punctuation(command):
             result.append(character)
             index += 1
             continue
-        if quote is not None and character in QUOTED_PUNCTUATION:
+        if quote is not None and character in QUOTED_PUNCTUATION and not (
+            character == "$" and quote == '"'
+            and not ONE_WORD_EXPANSION_RE.match(command, index)
+        ):
             result.append(QUOTED_PUNCTUATION[character])
         else:
             result.append(character)
@@ -489,7 +495,9 @@ class ShellWord(str):
 
 
 def _restore_quoted_punctuation(token):
-    word = ShellWord("".join(RESTORED_PUNCTUATION.get(c, c) for c in token))
+    word = ShellWord("".join(
+        RESTORED_PUNCTUATION.get(character, character) for character in token
+    ))
     word.expands = "$" in token or PATTERN_WORD_RE.search(token) is not None
     return word
 
@@ -1379,9 +1387,8 @@ def _is_shared_segment(segment, before_form):
     A segment before the form writes no file, so it cannot change how the
     form's program reads the body: it has no redirection other than a
     duplication such as `2>&1`, and no `--output` option of `git diff`,
-    `log`, or `show`. For example,
-    `git log ... > .git/config` can set the editor that `git commit -e` runs
-    the body with (#479).
+    `log`, or `show`. For example, `git log ... > .git/config` can set the
+    editor that `git commit -e` runs the body with (#479).
     """
     words = _segment_words(segment)
     if before_form and (
@@ -1610,7 +1617,6 @@ def _without_substitutions(command):
             continue
         parts = None if quote == "'" else _substitution_parts(command, index, quote)
         if parts is not None and not parts[2]:
-            # An unclosed substitution stays text, as before (#710).
             result.append(command[index:])
             break
         if parts is not None:
@@ -1635,8 +1641,7 @@ def _without_substitutions(command):
 def _drop_input_redirection(parts):
     """Change a `<` at the end of `parts`, before spaces or tabs, to a
     space, unless it ends `<<`. Each item of `parts` holds one character,
-    one escape, or one substitution word, so the scan reads only the end
-    (#710)."""
+    one escape, or one substitution word, so the scan reads only the end."""
     index = len(parts) - 1
     while index >= 0 and parts[index] in (" ", "\t"):
         index -= 1
@@ -1671,19 +1676,21 @@ def _hides_program(segment, replaced):
     )
 
 
-def _hides_find_action(segment):
-    """Report whether a word after the `find` of `segment` can become
-    `-exec` and a program: it holds `$` outside quotes, or a glob or brace
-    pattern that can start with `-`. A word that is not a `ShellWord`, as of
-    an `env -S` string, counts by its text."""
+def _find_action_word(segment):
+    """Return the first word after the `find` of `segment` that can become
+    `-exec` and a program, or None: it holds `$` outside quotes, or a glob
+    or brace pattern that can start with `-`. A word that is not a
+    `ShellWord`, as of an `env -S` string, counts by its text."""
     index = _command_index(segment)
-    if index >= len(segment) or _program_name(segment[index]) != "find":
-        return False
-    return any(
-        getattr(word, "expands", "$" in word or PATTERN_WORD_RE.search(word))
-        and ("$" in word or word[:1] in "-*?[{")
-        for word in segment[index + 1:]
-    )
+    if index >= len(segment) or _program_name(segment[index]) not in FIND_PROGRAMS:
+        return None
+    for word in segment[index + 1:]:
+        expands = getattr(word, "expands", None)
+        if expands is None:
+            expands = "$" in word or PATTERN_WORD_RE.search(word) is not None
+        if expands and ("$" in word or word[:1] in "-*?[{"):
+            return word
+    return None
 
 
 def _takes_program_from_input(segment):
@@ -2202,18 +2209,6 @@ def _find_substituted_rm_targets(segment):
                 yield path
 
 
-def _nested_shell_command(segment):
-    """Return the `-c` string of the shell that `segment` runs, or None.
-    See `_shell_call`."""
-    index = _command_index(segment)
-    if index >= len(segment):
-        return None
-    program = _program_name(segment[index])
-    if program not in SHELL_PROGRAMS:
-        return None
-    return _shell_call(program, segment[index + 1:]).command
-
-
 def _fish_shell_commands(segment):
     index = _command_index(segment)
     if index >= len(segment) or _program_name(segment[index]) != "fish":
@@ -2247,9 +2242,7 @@ def _fish_shell_commands(segment):
 
 
 def _nested_launcher_commands(segment):
-    """Yield the code that the command of `segment` runs from its words:
-    the code strings of `_shell_code_strings`, and the commands of
-    `_launcher_templates`."""
+    """Yield the code that the command of `segment` runs from its words."""
     yield from _shell_code_strings(segment)
     yield from _launcher_templates(segment)
 
@@ -2264,7 +2257,7 @@ def _shell_code_strings(segment):
     if program == "fish":
         yield from _fish_shell_commands(segment)
     elif program in SHELL_PROGRAMS:
-        shell_command = _nested_shell_command(segment)
+        shell_command = _shell_call(program, segment[index + 1:]).command
         if shell_command is not None:
             yield shell_command
     elif program == "eval":
@@ -2607,8 +2600,7 @@ def _command_starts(segment):
 
 
 def _dangerous_segment_reason(segment, depth):
-    """Return the rm block reason of one command segment, or None. Each
-    command start of `_command_starts` counts (#710)."""
+    """Return the rm block reason of one command segment, or None."""
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
     starts = list(_command_starts(segment))
@@ -2746,8 +2738,10 @@ def _hidden_command_reason(segment, depth, context):
     replaced = context.replaced + _replace_patterns(segment)
     nested_context = context._replace(replaced=replaced)
     for invocation in _invocation_segments(segment):
-        if _hides_find_action(invocation):
-            return FIND_WORD_REASON
+        word = _find_action_word(invocation)
+        if word is not None:
+            shown = word.replace(SUBSTITUTION_WORD, "$(...)")
+            return FIND_WORD_REASON.format(shown)
         if _lacks_command_string(invocation) or _parallel_hides_commands(invocation):
             return HIDDEN_CODE_REASON
         for code in _shell_code_strings(invocation):

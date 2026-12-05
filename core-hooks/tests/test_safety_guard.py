@@ -76,7 +76,7 @@ ISSUE_479_CASES = (
 
 HIDDEN_CODE = "hidden code"
 HIDDEN_PROGRAM = "hidden program"
-FIND_WORD = "hidden program: a `find` word"
+FIND_WORD = "hidden program: the `find` word"
 UNREADABLE = "unreadable command"
 # Two quoted heredocs that write files; the second body holds `$#` in
 # backticks (#878).
@@ -751,11 +751,23 @@ class SafetyGuardTests(unittest.TestCase):
             "M='-exec env ;'; find . -maxdepth 0 $M",
             "find . -maxdepth 0 $(echo '-exec env ;')",
             "P='x ; -exec env'; find . -maxdepth 0 -exec echo $P \\;",
+            # Some expansions in double quotes make several words.
+            "set -- -exec ls; find . -maxdepth 0 \"$@\" \\;",
+            "set -- -exec ls; find . -maxdepth 0 \"${@:1}\" \\;",
+            "a=(-exec ls); find . -maxdepth 0 \"${a[@]}\" \\;",
+            "a=(-exec ls); find . -maxdepth 0 \"$a[@]\" \\;",
+            "a=(-exec ls); find . -maxdepth 0 \"${(@)a}\" \\;",
+            # A wrapped or nested `find`, and `gfind`.
             "find . -maxdepth 0 -exec find . {-exec,env} \\; \\;",
             "sudo find / -maxdepth 0 $M rm -rf {} +",
+            "gfind . -maxdepth 0 $M env \\;",
         ):
             with self.subTest(command=command):
                 self.assert_blocked(command, FIND_WORD, tool_name="Bash")
+        # The reason names the word.
+        self.assert_blocked(
+            "find . $(echo -exec) env \\;", f"{FIND_WORD} `$(...)` holds"
+        )
         # A quoted word stays one word, and each match of a pattern starts
         # with the first character of the pattern.
         for command in (
@@ -764,7 +776,8 @@ class SafetyGuardTests(unittest.TestCase):
             "find . -name '*.py' -exec grep -l foo {} +",
             'find . -name "*.$EXT" -exec grep -l "$P" {} +',
             "find . -name \\*.py",
-            'find . -newer "$(ls -t | head -1)"',
+            'find . -regex ".*\\.py\\$" -o -name "*\\$*"',
+            'find "${DIR:-.}" "$1" -newer "$(ls -t | head -1)"',
             "find ~/x/*/y -name z",
             "find src/{a,b} -name '*.md'",
             "find . -exec mv {} {}.bak \\;",
