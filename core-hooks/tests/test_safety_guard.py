@@ -548,6 +548,14 @@ class SafetyGuardTests(unittest.TestCase):
         self.assertIn("BLOCKED", result.stderr)
         self.assertIn(f"Reason: {reason}", result.stderr)
 
+    def assert_prints_environment(self, commands):
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("BLOCKED", result.stderr)
+                self.assertIn("`env | cut -d= -f1`", result.stderr)
+
     def test_blocks_dangerous_codex_exec_command_rm(self):
         self.assert_blocked(
             "rm -rf *",
@@ -1746,33 +1754,37 @@ class SafetyGuardTests(unittest.TestCase):
                     self.assertIn("BLOCKED", result.stderr)
                     self.assertIn("`env | cut -d= -f1`", result.stderr)
 
-    def assert_prints_environment(self, commands):
-        for command in commands:
-            with self.subTest(command=command):
-                result = self.run_command(command, tool_name="Bash")
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn("`env | cut -d= -f1`", result.stderr)
-
     def test_blocks_env_split_strings_that_print_every_variable(self):
-        # `env -S` runs its split string as a command, which can run a shell
-        # or `find`. The harness stub of `env` does not run `-S`.
+        # The `env -S` split holds the arguments of `env`, such as a command
+        # that runs a shell or `find`. `env` also splits at `\_` and stops at
+        # `\c`. The harness stub of `env` does not run `-S`.
         self.assert_prints_environment((
             "env -S 'sh -c env'",
             "env -S 'find . -maxdepth 0 -exec env ;'",
             "find . -maxdepth 0 -exec env -S 'sh -c env' \\;",
             "env -S 'env -S \"bash -c printenv\"'",
             "env -S 'doas env'",
+            "env -S '-u FOO'",
+            "env -S 'FOO=1'",
+            "env -S ''",
+            "env -S 'sh\\_-c\\_env'",
+            "env -S 'printenv\\c'",
         ))
+        self.assert_blocked("env -S 'rm\\_-rf\\_~'", "home directory target")
 
     def test_blocks_output_that_a_redirection_moves_past_the_names_pipe(self):
         # The values go to stderr or a file, not to `cut`. The redirection of
-        # a group or a subshell is outside the segment of `env`.
+        # a group or a subshell is outside the segment of `env`. Tokens lose
+        # their spaces, so a `2` before `>&2` can be an argument.
         self.assert_prints_environment((
             "env >&2 | cut -d= -f1",
             "env >out.txt | cut -d= -f1",
             "env 1>out.txt | cut -d= -f1",
             "env &>out.txt | cut -d= -f1",
-            "env 2>&1 >&2 | cut -d= -f1",
+            "env 2>&2 >&2 | cut -d= -f1",
+            "env -u 2 >&2 | cut -d= -f1",
+            "env 01>&2 | cut -d= -f1",
+            "sh -c 'env 2>&2 >&2' | cut -d= -f1",
             "find . -maxdepth 0 -exec env \\; >&2 | cut -d= -f1",
             "find . -maxdepth 0 -exec sh -c 'env >&2' \\; | cut -d= -f1",
             "sh -c '{ env; } >&2' | cut -d= -f1",
@@ -1852,9 +1864,11 @@ class SafetyGuardTests(unittest.TestCase):
             "find . -maxdepth 0 -exec grep -l foo {} +",
             "find . -maxdepth 0 -exec env \\; | cut -d= -f1",
             "env 2>/dev/null | cut -d= -f1",
-            "env 2>&1 </dev/null | cut -d= -f1",
+            "env 2>&1 | cut -d= -f1",
+            "env </dev/null | cut -d= -f1",
             "env -S 'sh -c env' | cut -d= -f1",
-            "sh -c 'env; echo hi' 2>/dev/null | cut -d= -f1",
+            "env -S 'FOO=1' | cut -d= -f1",
+            "sh -c 'env; echo hi' | cut -d= -f1",
             "doas env | cut -d= -f1",
             "noglob ls *.py",
             "nocorrect git status",

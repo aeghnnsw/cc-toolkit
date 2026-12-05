@@ -1566,8 +1566,7 @@ def _mentions_removal(command):
 
 
 def _bounded_segments(tokens):
-    """Yield each segment, with its redirections, and the boundary after it,
-    or None."""
+    """Yield each raw segment and the boundary token after it, or None."""
     segment = []
     for token in tokens:
         if _is_boundary(token):
@@ -2335,12 +2334,11 @@ def _env_split_invocations(segment):
                 argument_index += 1
         if split_string is None or remaining_index is None:
             continue
-        split_arguments = shlex.split(
-            split_string,
-            comments=False,
-            posix=True,
-        )
-        yield split_arguments + segment[remaining_index:]
+        # `env -S` also splits at `\_` and drops the text after `\c`, but
+        # not in single quotes. Each check reads both splits: it fails closed.
+        with_escapes = split_string.split("\\c")[0].replace("\\_", " ")
+        for text in dict.fromkeys((split_string, with_escapes)):
+            yield shlex.split(text, posix=True) + segment[remaining_index:]
 
 
 def _find_backtick_end(command, start):
@@ -3107,7 +3105,8 @@ def _keeps_names_only(segment, text):
     """Report whether `segment` keeps only the name before the first `=` of
     each line: `cut -d= -f1` in any option form, or `awk -F= '{print $1}'`.
     Tokens lose their quotes, so the awk form counts only when each `$1` of
-    `text` is in a single-quoted `{print $1}`; the shell expands any other.
+    `text` is in a single-quoted `{print $1}`. The shell expands any other
+    `$1`, usually to nothing, and awk then prints each whole line.
     """
     index = _command_index(segment)
     if index >= len(segment):
@@ -3136,11 +3135,15 @@ def _keeps_names_only(segment, text):
 
 
 def _moves_output(segment):
-    """Report whether a redirection of `segment` moves its standard output,
-    as `>&2` and `&>f` do, and not `2>/dev/null` or `2>&1`."""
+    """Report whether a redirection of `segment` can move its standard
+    output. Only `2>/dev/null` and `2>&1` cannot: tokens lose their spaces,
+    so the `2` can be an argument, and these two keep the output then too."""
     return any(
         ">" in word and _is_redirection(word)
-        and not (index and segment[index - 1].isdigit() and segment[index - 1] != "1")
+        and not (
+            segment[index - 1:index] == ["2"]
+            and segment[index:index + 2] in ([">", "/dev/null"], [">&", "1"])
+        )
         for index, word in enumerate(segment)
     )
 
@@ -3148,10 +3151,10 @@ def _moves_output(segment):
 def _invocation_prints_environment(invocation, depth, names_only):
     """Report whether the command of `invocation` prints every environment
     variable, also through the command that it runs, as `bash -c env` and
-    `env -S 'sh -c env'` do. With `names_only`, its output goes to a
-    names-only pipe."""
+    `env -S '-u X sh -c env'` do: an `env -S` split holds `env` arguments.
+    With `names_only`, the output goes to a names-only pipe."""
     nested = list(_nested_launcher_commands(invocation)) + [
-        shlex.join(words) for words in _env_split_invocations(invocation)
+        shlex.join(["env", *words]) for words in _env_split_invocations(invocation)
     ]
     return (not names_only and _prints_environment(invocation)) or any(
         prints_environment(command, depth + 1, names_only) for command in nested
@@ -3163,11 +3166,9 @@ def prints_environment(command, depth=0, names_only=False):
 
     A value can be a token. Output piped straight into `cut -d= -f1` or
     `awk -F= '{print $1}'` keeps the names only, and so does nested code
-    with `names_only`. A redirection that moves the output, as `>&2` does,
-    ends the exception: of its segment for a pipe, and of all the text for
-    `names_only`, as in `{ env; } >&2`. Each command start of each segment
-    counts, and so do the commands of `_nested_commands` and of
-    `_invocation_segments`.
+    with `names_only`. A redirection that can move the output ends the
+    exception: of its segment for a pipe, and of all the text for
+    `names_only`, as in `{ env; } >&2`. Command substitutions count too.
     """
     if depth > MAX_NESTED_SHELL_DEPTH:
         return False
@@ -3182,17 +3183,18 @@ def prints_environment(command, depth=0, names_only=False):
         # blocks when it names a program or builtin that prints (#479).
         collapsed = re.sub(r"[\\'\"]", "", _remove_line_continuations(text))
         return VARIABLE_LISTING_MENTION_RE.search(collapsed) is not None
-    names_only = names_only and not any(_moves_output(s) for s, _ in segments)
+    names_only = names_only and not any(_moves_output(raw) for raw, _ in segments)
     for index, (segment, boundary) in enumerate(segments):
-        filtered = not _moves_output(segment) and (
-            index + 1 < len(segments)
-            and _keeps_names_only(_without_redirections(segments[index + 1][0]), text)
-            if boundary in PIPE_OPERATORS else names_only
-        )
+        if boundary in PIPE_OPERATORS:
+            following = segments[index + 1][0] if index + 1 < len(segments) else []
+            output_names_only = _keeps_names_only(_without_redirections(following), text)
+        else:
+            output_names_only = names_only
+        output_names_only = output_names_only and not _moves_output(segment)
         words = _without_redirections(segment)
         starts = list(_command_starts(words))
         if len(starts) > MAX_COMMAND_STARTS or any(
-            _invocation_prints_environment(invocation, depth, filtered)
+            _invocation_prints_environment(invocation, depth, output_names_only)
             for start in starts
             for invocation in _invocation_segments(words[start:])
         ):
