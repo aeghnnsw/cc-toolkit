@@ -42,9 +42,11 @@ JOINED_OPERATORS = sorted(
     key=len,
     reverse=True,
 )
+# Quoted `$` and glob and brace characters stay protected too, so that each
+# `ShellWord` can tell whether the shell expands it.
 QUOTED_PUNCTUATION = {
     character: chr(0xE000 + index)
-    for index, character in enumerate(SHELL_PUNCTUATION)
+    for index, character in enumerate(SHELL_PUNCTUATION + "$*?[{")
 }
 RESTORED_PUNCTUATION = {
     protected: character
@@ -311,18 +313,8 @@ LATER_LINE_PROGRAMS = {
 DATA_BODY_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 RM_MENTION_RE = re.compile(r"\brm\b", re.IGNORECASE)
 PROTECTED_SYSTEM_PATHS = (
-    "/usr",
-    "/var",
-    "/private/var",
-    "/etc",
-    "/bin",
-    "/sbin",
-    "/lib",
-    "/opt",
-    "/sys",
-    "/proc",
-    "/dev",
-    "/boot",
+    "/usr", "/var", "/private/var", "/etc", "/bin", "/sbin", "/lib", "/opt",
+    "/sys", "/proc", "/dev", "/boot",
 )
 # Words that stand for a `$(...)` or backtick substitution, and for a
 # `<(...)` or `>(...)` process substitution, in the text that the rm and
@@ -355,6 +347,11 @@ HIDDEN_PROGRAM_REASON = (
     "brace pattern, or a word that `xargs`, `find`, or `parallel` replaces, "
     "or `xargs` or `parallel` takes the program from its input, so the guard "
     "cannot read the program"
+)
+FIND_WORD_REASON = (
+    "hidden program: a `find` word holds `$`, or a glob or brace pattern that "
+    "can start with `-`, outside quotes, so the shell can turn it into "
+    "`-exec` and a program; quote the word, as in `find \"$DIR\"`"
 )
 HIDDEN_CODE_REASON = (
     "hidden code: a shell, `source`, `eval`, `watch`, or `parallel` runs code "
@@ -486,11 +483,15 @@ def _protect_quoted_punctuation(command):
     return "".join(result)
 
 
+class ShellWord(str):
+    """A word of a segment; `expands` is true when it holds `$`, or a glob
+    or brace pattern, outside quotes, so the shell can split or match it."""
+
+
 def _restore_quoted_punctuation(token):
-    return "".join(
-        RESTORED_PUNCTUATION.get(character, character)
-        for character in token
-    )
+    word = ShellWord("".join(RESTORED_PUNCTUATION.get(c, c) for c in token))
+    word.expands = "$" in token or PATTERN_WORD_RE.search(token) is not None
+    return word
 
 
 def _is_redirection(token):
@@ -1670,6 +1671,21 @@ def _hides_program(segment, replaced):
     )
 
 
+def _hides_find_action(segment):
+    """Report whether a word after the `find` of `segment` can become
+    `-exec` and a program: it holds `$` outside quotes, or a glob or brace
+    pattern that can start with `-`. A word that is not a `ShellWord`, as of
+    an `env -S` string, counts by its text."""
+    index = _command_index(segment)
+    if index >= len(segment) or _program_name(segment[index]) != "find":
+        return False
+    return any(
+        getattr(word, "expands", "$" in word or PATTERN_WORD_RE.search(word))
+        and ("$" in word or word[:1] in "-*?[{")
+        for word in segment[index + 1:]
+    )
+
+
 def _takes_program_from_input(segment):
     """Report whether `xargs` or `parallel` in `segment` takes the program
     word from its input, as in `xargs sudo` or `parallel nice ::: rm`: a
@@ -2200,10 +2216,7 @@ def _nested_shell_command(segment):
 
 def _fish_shell_commands(segment):
     index = _command_index(segment)
-    if (
-        index >= len(segment)
-        or _program_name(segment[index]) != "fish"
-    ):
+    if index >= len(segment) or _program_name(segment[index]) != "fish":
         return
     arguments = segment[index + 1:]
     argument_index = 0
@@ -2216,10 +2229,7 @@ def _fish_shell_commands(segment):
                 yield arguments[argument_index + 1]
             argument_index += 2
             continue
-        if (
-            argument.startswith("--command=")
-            or argument.startswith("--init-command=")
-        ):
+        if argument.startswith(("--command=", "--init-command=")):
             yield argument.split("=", 1)[1]
         elif argument.startswith("-") and not argument.startswith("--"):
             short_options = argument[1:]
@@ -2736,6 +2746,8 @@ def _hidden_command_reason(segment, depth, context):
     replaced = context.replaced + _replace_patterns(segment)
     nested_context = context._replace(replaced=replaced)
     for invocation in _invocation_segments(segment):
+        if _hides_find_action(invocation):
+            return FIND_WORD_REASON
         if _lacks_command_string(invocation) or _parallel_hides_commands(invocation):
             return HIDDEN_CODE_REASON
         for code in _shell_code_strings(invocation):
@@ -2978,13 +2990,7 @@ def _plain_pipelines(tokens):
 
 def _is_data_pipeline(pipeline):
     """Report whether each command of `pipeline` only reads and prints its
-    input (#844).
-
-    Each command is a program of `DATA_PIPELINE_PROGRAMS`, as its first
-    word, or a Python form. No redirection writes a file other than
-    `/dev/null`; a duplication to standard output or standard error, as
-    in `2>&1`, writes none.
-    """
+    input, and no redirection writes a file other than `/dev/null` (#844)."""
     for segment in pipeline:
         for index, token in enumerate(segment):
             target = segment[index + 1] if index + 1 < len(segment) else ""

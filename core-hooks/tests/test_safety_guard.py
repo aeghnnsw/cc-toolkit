@@ -76,6 +76,7 @@ ISSUE_479_CASES = (
 
 HIDDEN_CODE = "hidden code"
 HIDDEN_PROGRAM = "hidden program"
+FIND_WORD = "hidden program: a `find` word"
 UNREADABLE = "unreadable command"
 # Two quoted heredocs that write files; the second body holds `$#` in
 # backticks (#878).
@@ -726,6 +727,48 @@ class SafetyGuardTests(unittest.TestCase):
 
     def test_allows_a_command_that_the_guard_reads_in_full(self):
         for command in ISSUE_710_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    def test_blocks_a_find_word_that_can_become_an_action_word(self):
+        # Outside quotes, bash or zsh turns each of these words into
+        # `-exec` and a program, so `find` runs `env` or `rm -rf /`.
+        for command in (
+            "find . -maxdepth 0 {-exec,env} \\;",
+            "M=-exec; find . -maxdepth 0 $M env \\;",
+            "find . -maxdepth 0 -exe? env \\;",
+            "find . -maxdepth 0 $(echo -exec) env \\;",
+            "M='-exec env'; find . -maxdepth 0 $M \\;",
+            "find . -maxdepth 0 $(echo -exec env) \\;",
+            "find / -maxdepth 0 {-exec,rm} -rf {} +",
+            "M=-exec; find / -maxdepth 0 $M rm -rf {} +",
+            "find . {-exec,sh} -c 'cat {}' \\;",
+            "M=-exec; find . -maxdepth 0 ${M} env \\;",
+            "find . -maxdepth 0 $'-exec' env \\;",
+            "find . -maxdepth 0 -exe[c] env \\;",
+            # A split value can hold the `;` too, and an argument of a
+            # literal `-exec` can end it and start another.
+            "M='-exec env ;'; find . -maxdepth 0 $M",
+            "find . -maxdepth 0 $(echo '-exec env ;')",
+            "P='x ; -exec env'; find . -maxdepth 0 -exec echo $P \\;",
+            "find . -maxdepth 0 -exec find . {-exec,env} \\; \\;",
+            "sudo find / -maxdepth 0 $M rm -rf {} +",
+        ):
+            with self.subTest(command=command):
+                self.assert_blocked(command, FIND_WORD, tool_name="Bash")
+        # A quoted word stays one word, and each match of a pattern starts
+        # with the first character of the pattern.
+        for command in (
+            'find "$DIR" -type f',
+            'find . -name "$P"',
+            "find . -name '*.py' -exec grep -l foo {} +",
+            'find . -name "*.$EXT" -exec grep -l "$P" {} +',
+            "find . -name \\*.py",
+            'find . -newer "$(ls -t | head -1)"',
+            "find ~/x/*/y -name z",
+            "find src/{a,b} -name '*.md'",
+            "find . -exec mv {} {}.bak \\;",
+        ):
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
 
