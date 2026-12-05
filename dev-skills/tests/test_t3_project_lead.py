@@ -60,6 +60,9 @@ import unittest
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
 STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
+# The step text, one part for each step, then the brief that discover prints and the rule that closeout prints.
+STEP_FILE = PLUGIN_ROOT / "references" / "t3-project-lead-steps.md"
+BRIEF_PARTS = ("DISCOVERY_BRIEF", "CLOSEOUT_RULE")
 # The commands that keep the lead state (#530), after the steps.
 # unmark removes a wrong lead record of the hook (#612). tiers keeps the user's provider tiers, outside the lead
 # state (#682). rule keeps the user rules (#786).
@@ -904,11 +907,12 @@ class StepTests(unittest.TestCase):
             root = Path(temp) / "dev-skills" / "0.9.1"
             (root / "scripts").mkdir(parents=True)
             # The script imports its siblings planning_folder.py and codex_usage.py, and the package
-            # dev_skills_lib, as an installed copy has them.
+            # dev_skills_lib, and reads the step file in references, as an installed copy has them.
             for script in (SCRIPT, SCRIPT.with_name("planning_folder.py"), SCRIPT.with_name("codex_usage.py")):
                 (root / "scripts" / script.name).write_bytes(script.read_bytes())
             shutil.copytree(SCRIPT.with_name("dev_skills_lib"), root / "scripts" / "dev_skills_lib",
                             ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(STEP_FILE.parent, root / "references")
             for index, folder in enumerate((".claude-plugin", ".codex-plugin", ".antigravity-plugin")):
                 (root / folder).mkdir()
                 (root / folder / "plugin.json").write_text(json.dumps({"version": f"0.{index}.1"}),
@@ -1163,6 +1167,70 @@ class CloseoutPathTests(unittest.TestCase):
         self.assertEqual(self.batch_lines()[:4], ["Batch 1:", "Workers: t3-thread://v2/env/a",
                                                   "Worktrees: (none recorded)", "Merged PRs in merge order: #5"])
         self.assertIn("Lead state: demo", self.lead("start"))
+
+
+class StepFileTests(unittest.TestCase):
+    """The step text is in the step file of the plugin, and only the step commands read it."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        # An installed copy with no references folder; a test adds the step file when it needs one.
+        shutil.copytree(SCRIPT.parent, self.root / "plugin" / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        self.script = self.root / "plugin" / "scripts" / SCRIPT.name
+        self.step_file = self.root / "plugin" / "references" / STEP_FILE.name
+        # A folder outside every Git work tree holds the lead state.
+        self.folder = self.root / "lead"
+        self.folder.mkdir()
+        self.env = dict(os.environ, HOME=str(self.root), T3CODE_HOME=str(self.root), T3CODE_THREAD_ID="thread-lead",
+                        GIT_CEILING_DIRECTORIES=str(self.root))
+
+    def run_copy(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, *args], capture_output=True, text=True, cwd=cwd or self.folder,
+                              env=self.env, check=False)
+
+    def assert_each_step_fails(self, start: str, problem: str) -> None:
+        """Each step exits 1 with no output and one error line: the start, the path of the step file, the problem."""
+        for name in STEPS:
+            with self.subTest(step=name, problem=problem):
+                result = self.run_copy(str(self.script), name)
+                self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                self.assertTrue(result.stderr.startswith(f"t3_project_lead: {start} {self.step_file}"),
+                                result.stderr)
+                self.assertIn(problem, result.stderr)
+
+    def test_the_step_file_has_one_part_for_each_step_and_brief(self) -> None:
+        headings = [line[3:] for line in STEP_FILE.read_text(encoding="utf-8").splitlines() if line.startswith("## ")]
+        self.assertEqual(headings, list(STEPS + BRIEF_PARTS))
+
+    def test_only_the_step_commands_read_the_step_file(self) -> None:
+        self.assert_each_step_fails("cannot read the lead steps", "No such file or directory")
+        for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("show",), ("waiting",)):
+            with self.subTest(command=args):
+                result = self.run_copy(str(self.script), *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        # The hook gate imports the script and reads the lead threads; it opens no file in the references folder.
+        probe = ("import sys\nopened = []\n"
+                 "sys.addaudithook(lambda event, args: opened.append(str(args[0])) if event == 'open' else None)\n"
+                 "import t3_project_lead_hook\n"
+                 "print(*sorted(t3_project_lead_hook.lead_threads(sys.argv[2])))\n"
+                 "print(*(path for path in opened if path.startswith(sys.argv[1])))")
+        result = self.run_copy("-c", probe, str(self.step_file.parent), str(self.folder), cwd=self.script.parent)
+        self.assertEqual((result.returncode, result.stdout), (0, "thread-lead\n\n"), result.stderr)
+        shutil.copytree(STEP_FILE.parent, self.step_file.parent)
+        self.assertEqual(self.run_copy(str(self.script), "discover").returncode, 0)
+
+    def test_a_step_file_with_a_wrong_part_stops_each_step(self) -> None:
+        text = STEP_FILE.read_text(encoding="utf-8")
+        self.step_file.parent.mkdir()
+        unknown = "have an unknown or repeated part: "
+        for changed, problem in ((text.replace("## report\n", "## reports\n"), unknown + "reports"),
+                                 (text.replace("## report\n", "## plan\n"), unknown + "plan"),
+                                 (text[:text.index("## CLOSEOUT_RULE\n")], "lack the part CLOSEOUT_RULE")):
+            self.step_file.write_text(changed, encoding="utf-8")
+            self.assert_each_step_fails("the lead steps", problem)
 
 
 class WorkingTreeTests(unittest.TestCase):

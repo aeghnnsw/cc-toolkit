@@ -131,7 +131,7 @@ import unicodedata
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import phase_gate
 import planning_folder
-from dev_skills_lib import jsonstate
+from dev_skills_lib import jsonstate, mdparts
 
 SCRIPT = os.path.abspath(__file__)
 COMMAND = f'python3 "{SCRIPT}"'
@@ -161,7 +161,6 @@ PHASE_NUMBER = {phase: number for number, phase in enumerate(PHASES, 1)}
 TICKET_SECTIONS = ("Parent", "What to build", "Acceptance criteria", "Blocked by")
 PLANNED, IMPLEMENTING, STOPPED = "planned", "implementing", "stopped"
 # The research file of grill-with-research: one section for each question, each with a status line.
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s")
 # Prose names the word status after another word (#779). A line that holds the word with no word before it is a
 # status line, whatever marks come first, and the script reads it only in the form of STATUS_FORM: it fails closed.
@@ -686,33 +685,10 @@ def read_rules() -> dict[str, str]:
     Refuse when the file cannot be read, or when its level 2 headings are not each known part once.
     """
     try:
-        with open(RULES_FILE, encoding="utf-8") as handle:
-            text = handle.read()
-    except (OSError, UnicodeDecodeError) as error:
-        raise Refused(f"cannot read the phase rules {RULES_FILE}: {error}") from None
-    keys = {title: key for key, title in PARTS.items()}
-    parts: dict[str, list[str]] = {}
-    current, fence = None, ""
-    for line in text.replace(PLUGIN_ROOT_MARK, os.path.dirname(HERE)).splitlines():
-        mark = FENCE.match(line)
-        if mark:
-            if not fence:
-                fence = mark.group(1)
-            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
-                fence = ""
-        elif not fence and line.startswith("## "):
-            title = line[3:].strip()
-            if title not in keys or keys[title] in parts:
-                raise Refused(f"the phase rules {RULES_FILE} have an unknown or repeated part: {title}")
-            current = keys[title]
-            parts[current] = []
-            continue
-        if current:
-            parts[current].append(line)
-    missing = [title for key, title in PARTS.items() if key not in parts]
-    if missing:
-        raise Refused(f"the phase rules {RULES_FILE} lack the part " + ", ".join(missing))
-    return {key: "\n".join(lines).strip("\n") for key, lines in parts.items()}
+        parts = mdparts.read_parts(RULES_FILE, PARTS, "the phase rules")
+    except ValueError as error:
+        raise Refused(str(error)) from None
+    return {key: text.replace(PLUGIN_ROOT_MARK, os.path.dirname(HERE)) for key, text in parts.items()}
 
 
 def part_lines(rules: dict[str, str], keys: tuple[str, ...] | list[str]) -> list[str]:
@@ -1272,7 +1248,7 @@ def research_problems(lines: list[str]) -> tuple[int, int, list[str]]:
     current, statuses, fence = None, 0, ""
     prose = "or, in prose, put a word before the word status"
     for number, line in enumerate(lines, 1):
-        mark = FENCE.match(line)
+        mark = mdparts.FENCE.match(line)
         if fence:
             if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
                 fence = ""
