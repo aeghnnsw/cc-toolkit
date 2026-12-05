@@ -1,4 +1,5 @@
 import importlib.util
+import itertools
 import json
 import os
 import subprocess
@@ -1535,6 +1536,111 @@ class SafetyGuardTests(unittest.TestCase):
         self.assertIn("BLOCKED", result.stderr)
         self.assertIn(f"Reason: {module.UNREADABLE_REASON}", result.stderr)
         self.assertNotIn("Potentially dangerous rm command detected", result.stderr)
+
+    # --- #901: the cap in nested text, and the text that the scans read ---
+
+    @staticmethod
+    def nested_continued_command(program, count, inside="", after=""):
+        """Return `program` with double-quoted text that continues over
+        `count` lines with a `#`. The shell turns each `\\\\` of the outer
+        text into `\\`, so only the lines of the inner text count."""
+        inner = "echo \\\n" + " a#b \\\n" * count + " end" + inside
+        return f'{program} "' + inner.replace("\\", "\\\\") + '"' + after
+
+    @staticmethod
+    def in_sh_c(text):
+        """Return `sh -c` with `text` in double quotes."""
+        for character in '\\"$`':
+            text = text.replace(character, "\\" + character)
+        return f'sh -c "{text}"'
+
+    def long_continued_command(self, length, word="a#b", depth=0):
+        """Return an `echo` of `length` characters `x` that continues over
+        64 lines with `word`, inside `depth` nested `sh -c` levels. Each
+        level adds 64 such lines after its nested text."""
+        lines = f" {word} \\\n" * 64 + " end"
+        command = "echo " + "x" * length + " \\\n" + lines
+        for _ in range(depth):
+            command = self.in_sh_c(command) + " \\\n" + lines
+        return command
+
+    def run_on_host(self, command, host):
+        """Run the guard with `--host host` on a Bash payload of `command`.
+        Return the result and whether the guard wrote `hook_errors.log`."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "--host", host],
+                input=json.dumps({
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash",
+                    "tool_input": {"command": command},
+                    "cwd": temp_dir,
+                }),
+                text=True,
+                capture_output=True,
+                cwd=temp_dir,
+                env=dict(os.environ, CLAUDE_PROJECT_DIR=temp_dir),
+                check=False,
+            )
+            return result, (Path(temp_dir) / "logs" / "hook_errors.log").exists()
+
+    def test_blocks_nested_text_over_the_cap_as_unreadable_on_each_host(self):
+        module = self.load_module()
+        limit = module.MAX_COMMENT_CONTINUATIONS
+        self.assert_allowed(
+            self.nested_continued_command("sh -c", limit, after="\necho hi"),
+            tool_name="Bash",
+        )
+        cases = itertools.product(
+            (("claude", 2), ("codex", 3), ("antigravity", 3)),
+            ("sh -c", "bash -c", "eval", "budget"),
+            ("echo hi", "env", "rm -rf ~"),
+            ("inside", "after"),
+        )
+        for (host, status), program, line, where in cases:
+            if program == "budget":
+                # Under the cap, but the inner scans read the 2 KB line 64
+                # times, more than MAX_COMMENT_SCAN.
+                inner = self.long_continued_command(2048)
+                command = self.in_sh_c(
+                    inner + ("\n" + line if where == "inside" else "")
+                ) + ("\n" + line if where == "after" else "")
+            else:
+                command = self.nested_continued_command(
+                    program, limit + 1, **{where: "\n" + line}
+                )
+            with self.subTest(host=host, program=program, line=line, where=where):
+                result, logged = self.run_on_host(command, host)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(f"Reason: {module.UNREADABLE_REASON}", result.stderr)
+                self.assertNotIn("safety guard failed", result.stderr)
+                self.assertNotIn("unparseable rm command", result.stderr)
+                self.assertFalse(logged)
+
+    def comment_scan_reads(self, module, command):
+        """Return the result of `checks_in_main_order` on `command` and the
+        characters that `_strip_shell_comments` reads in it."""
+        with mock.patch.object(
+            module, "_strip_shell_comments", wraps=module._strip_shell_comments
+        ) as scan:
+            result = self.checks_in_main_order(module, command)
+        return result, sum(len(call.args[0]) for call in scan.call_args_list)
+
+    def test_bounds_the_comment_scans_by_the_text_before_each_line(self):
+        module = self.load_module()
+        for length, depth in ((100 * 1024, 0), (10 * 1024, 8)):
+            with self.subTest(length=length, depth=depth):
+                result, reads = self.comment_scan_reads(
+                    module, self.long_continued_command(length, "a#b", depth)
+                )
+                _, plain_reads = self.comment_scan_reads(
+                    module, self.long_continued_command(length, "a b", depth)
+                )
+                self.assertIn(result, (None, ("too_many_comment_continuations", True)))
+                self.assertLessEqual(reads, 2 * plain_reads)
+        self.assertIsNone(
+            self.checks_in_main_order(module, self.long_continued_command(1024))
+        )
 
     def test_blocks_tmp_itself_when_tmpdir_is_a_folder_below_it(self):
         # A sandbox can set TMPDIR to a folder below /tmp. /tmp is then not
