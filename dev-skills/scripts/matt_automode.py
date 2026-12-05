@@ -58,12 +58,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import datetime
-import json
 import os
 import re
 import shlex
-import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -71,36 +68,25 @@ import unicodedata
 # Python puts the folder of this script on sys.path, so the sibling modules load.
 import phase_gate
 import planning_folder
-from dev_skills_lib import jsonstate, mdparts
+from dev_skills_lib import mdparts
+# Other code reads these names through this script: matt_automode_hook.py reads add_record, load, records, utc_now,
+# and verify_run; dev_skills_lib/automode/merge_check.py reads ROLLUP, PENDING_STATES, rollup_checks, checks_text,
+# SETTINGS_FILE, gate_git, gate_modes, changed_files, permit_for, and verify_check; dev_skills_lib/lead/changes.py
+# reads STATE_FILE, Refused, load, first_missing, and PHASE_NUMBER; and the tests read IMPLEMENTING and gate_tree.
+from dev_skills_lib.automode.gates import (
+    GATES, SETTINGS_FILE, SHA, changed_files, gate_git, gate_modes, gate_tree, permit_for, ticket_permits, verify_check,
+    verify_run)
+from dev_skills_lib.automode.github import (
+    ISSUE, LABEL, PENDING_STATES, PULL, ROLLUP, checks_text, done, github_facts, label_names, read_github,
+    rollup_checks, spec_text, ticket_text)
+from dev_skills_lib.automode.state import (
+    IMPLEMENTING, PHASES, PHASE_NUMBER, PLANNED, SCHEMA, STATE_FILE, STOPPED, THREAD_VARIABLE, Refused, add_record,
+    append_event, change, first_missing, folder_locked, load, locked, records, save, utc_now)
 
 SCRIPT = os.path.abspath(__file__)
 COMMAND = f'python3 "{SCRIPT}"'
 HERE = os.path.dirname(SCRIPT)
-STATE_FILE = "automode.json"
-EVENTS_FILE = "automode-events.jsonl"
-LOCK_FILE = ".automode.lock"
-SCHEMA = 1
-THREAD_VARIABLE = "T3CODE_THREAD_ID"
-LABEL = "ready-for-agent"
-SETTINGS_FILE = ".dev-skills/automode-gates.json"
-GATES = ("verify", "permit")
-MODES = ("off", "observe", "enforce")
-DEFAULT_MODE = "observe"
-VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
-# The lists of the run state: the automode hook adds sessions, verify_runs, and merge_checks, and ticket permit
-# adds permits. A state without one reads as empty.
-RECORD_LISTS = ("sessions", "verify_runs", "merge_checks", "permits")
-DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc", ".txt")
-DOC_FOLDERS = frozenset({"docs", "doc"})
-TEST_FOLDERS = frozenset({"tests", "test", "__tests__", "spec", "specs"})
-SHA = re.compile(r"[0-9a-f]{40}")
-# The PR of a merge, by number, as N or #N, which the merge-permit gate accepts (#851).
-PR_NUMBER = re.compile(r"#?([1-9][0-9]*)")
-DELETED = "deleted"
-PHASES = ("grilling", "spec", "tickets")
-PHASE_NUMBER = {phase: number for number, phase in enumerate(PHASES, 1)}
 TICKET_SECTIONS = ("Parent", "What to build", "Acceptance criteria", "Blocked by")
-PLANNED, IMPLEMENTING, STOPPED = "planned", "implementing", "stopped"
 # The research file of grill-with-research: one section for each question, each with a status line.
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s")
 # Prose names the word status after another word (#779). A line that holds the word with no word before it is a
@@ -314,46 +300,6 @@ POSITIONS = tuple(SANDBOX_COMMANDS)
 PROBE_SECONDS = 10
 PROBE = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner } }"
 
-LABELS = "labels(first: 100) { nodes { name } }"
-ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    nameWithOwner
-    issue(number: $number) {
-      number
-      state
-      %s
-      subIssues(first: 100) {
-        totalCount
-        nodes { number body repository { nameWithOwner } %s }
-      }
-    }
-  }
-}""" % (LABELS, LABELS)
-# The checks of a head commit (#793): GitHub's rollup state decides, as on the merge box of a PR. The hook reads
-# them at a merge, and the merge permit reads them before (#851); both decide with rollup_checks.
-ROLLUP = ("statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status "
-          "conclusion } ... on StatusContext { context state } } } }")
-PENDING_STATES = frozenset({"PENDING", "EXPECTED"})
-CHECK_STATES = PENDING_STATES | {"SUCCESS", "FAILURE", "ERROR"}
-PASSED_RUNS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
-# The PR of a merge permit (#851): the merge methods of the repository, and the state, body, head, and reviews of
-# the PR, with the checks of its last commit.
-PULL = """query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    nameWithOwner
-    squashMergeAllowed
-    mergeCommitAllowed
-    rebaseMergeAllowed
-    pullRequest(number: $number) {
-      number
-      state
-      body
-      headRefOid
-      reviews(last: 100) { totalCount nodes { body commit { oid } } }
-      commits(last: 1) { nodes { commit { oid %s } } }
-    }
-  }
-}""" % ROLLUP
 MERGE_METHODS = (("squashMergeAllowed", "--squash"), ("mergeCommitAllowed", "--merge"),
                  ("rebaseMergeAllowed", "--rebase"))
 WAIT_TEXT = ("wait until each check of the head finishes. When your host gives you no PR monitoring mechanism, or "
@@ -362,31 +308,9 @@ WAIT_TEXT = ("wait until each check of the head finishes. When your host gives y
 FIX_TEXT = ("fix the failure on the PR branch, or run a check again when it failed for a cause outside the PR. When "
             "the failure stays, stop the ticket and report it")
 USER_MERGE = f"leave this merge to the user, report the PR as waiting for the user's merge, and run: {COMMAND} status"
-FACT = """
-fragment Fact on Issue {
-  number
-  state
-  %s
-  closedByPullRequestsReferences(first: 100) { totalCount nodes { number merged } }
-}""" % LABELS
 
 
-class Refused(Exception):
-    """The command is not allowed in the current run state, or a check cannot pass.
-
-    next_step is the command to run next; without one, main prints the refused command.
-    """
-
-    def __init__(self, reason: str, next_step: str = "") -> None:
-        super().__init__(reason)
-        self.next_step = next_step
-
-
-# Time, Git, GitHub, and files.
-
-def utc_now() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
+# Git and the open run.
 
 def git_output(cwd: str, *args: str) -> str:
     """Return the output of a read-only git command in cwd as Git prints it; refuse when git fails."""
@@ -406,130 +330,6 @@ def git(cwd: str, *args: str) -> str:
 def working_tree(folder: str) -> str:
     # git ends the path with a line break; the path itself can end in a space (#838).
     return git_output(folder, "rev-parse", "--show-toplevel").rstrip("\n")
-
-
-def read_github(query: str, *fields: str) -> dict:
-    """Return the repository of a gh GraphQL query; refuse when gh fails."""
-    try:
-        return phase_gate.graphql(query, *fields)
-    except phase_gate.CannotDecide as error:
-        raise Refused(f"cannot decide: {error}") from None
-
-
-def label_names(issue: dict) -> list[str]:
-    return [label["name"] for label in (issue.get("labels") or {}).get("nodes") or []]
-
-
-def facts_query(numbers: list[int]) -> str:
-    fields = "\n".join(f"    i{n}: issue(number: {n}) {{ ...Fact }}" for n in numbers)
-    return ("query($owner: String!, $name: String!) {\n"
-            f"  repository(owner: $owner, name: $name) {{\n{fields}\n  }}\n}}" + FACT)
-
-
-def github_facts(numbers: list[int]) -> dict[int, dict]:
-    """Return what GitHub reports for each issue: its state, its labels, and its merged closing PRs.
-
-    Raise phase_gate.CannotDecide when gh fails, or when an issue or a field cannot be read.
-    """
-    repository = phase_gate.graphql(facts_query(numbers))
-    facts = {}
-    try:
-        for number in numbers:
-            issue = repository.get(f"i{number}")
-            if issue is None:
-                raise phase_gate.CannotDecide(f"issue #{number} does not exist")
-            prs = issue["closedByPullRequestsReferences"]
-            if prs["totalCount"] > len(prs["nodes"]):
-                raise phase_gate.CannotDecide(f"#{number} has more closing PRs than the script reads")
-            facts[number] = {"state": issue["state"].lower(), "labels": label_names(issue),
-                             "merged": [pr["number"] for pr in prs["nodes"] if pr["merged"]]}
-    except (KeyError, TypeError, AttributeError) as error:
-        raise phase_gate.CannotDecide(f"gh gave an answer without the field {error}") from None
-    return facts
-
-
-def passed_check(node: dict) -> bool:
-    if node.get("__typename") == "StatusContext":
-        return node.get("state") == "SUCCESS"
-    return node.get("status") == "COMPLETED" and node.get("conclusion") in PASSED_RUNS
-
-
-def rollup_checks(rollup: dict | None) -> tuple[str | None, list[str]]:
-    """Return the check rollup state of a head commit, or None for a head without checks, and the names of its
-    checks that did not pass.
-
-    Raise KeyError or TypeError for an answer without its fields, and phase_gate.CannotDecide for a state that
-    the script does not know.
-    """
-    if rollup is None:
-        return None, []
-    state, nodes = rollup["state"], rollup["contexts"]["nodes"]
-    if state not in CHECK_STATES:
-        raise phase_gate.CannotDecide(f"GitHub gives the check state {state}, which matt-automode does not know")
-    return state, [node.get("name") or node.get("context") or "(no name)" for node in nodes if not passed_check(node)]
-
-
-def checks_text(head: str, state: str, names: list[str]) -> str:
-    """Return why the checks of a head commit stop its merge."""
-    pending = state in PENDING_STATES
-    return (f"a check of the head {head} {'is pending' if pending else 'failed'} ({state}): "
-            + (", ".join(names) or "GitHub names no check"))
-
-
-def ticket_text(fact: dict) -> str:
-    merged = ", ".join(f"#{number}" for number in fact["merged"])
-    return f"{fact['state']}, " + (f"merged PR {merged}" if merged else "no merged PR")
-
-
-def spec_text(fact: dict) -> str:
-    return f"{fact['state']}, " + ("" if LABEL in fact["labels"] else "no ") + f"{LABEL} label"
-
-
-def done(fact: dict) -> bool:
-    """Return whether a ticket needs no more work: a merged PR closes it, or it is closed."""
-    return fact["state"] == "closed" or bool(fact["merged"])
-
-
-def load(folder: str) -> dict:
-    path = os.path.join(folder, STATE_FILE)
-    try:
-        with open(path, encoding="utf-8") as handle:
-            state = json.load(handle)
-    except (OSError, ValueError) as error:
-        raise Refused(f"cannot read the run state {path}: {error}") from None
-    valid = (isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] == SCHEMA
-             and isinstance(state.get("phases"), dict) and isinstance(state.get("tickets"), list)
-             and all(isinstance(state.get(name, []), list) for name in RECORD_LISTS))
-    if not valid:
-        raise Refused(f"unknown run state schema in {path}")
-    return state
-
-
-def save(folder: str, state: dict) -> None:
-    """Replace the state file in one step."""
-    jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
-
-
-def append_event(folder: str, event: dict) -> None:
-    with open(os.path.join(folder, EVENTS_FILE), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(event, sort_keys=True) + "\n")
-
-
-def locked(folder: str):
-    return jsonstate.locked(folder, LOCK_FILE)
-
-
-@contextlib.contextmanager
-def folder_locked(folder: str):
-    """Hold a lock on the folder itself, so that no lock file in .scratch keeps a worktree from cleanup."""
-    import fcntl
-
-    descriptor = os.open(folder, os.O_RDONLY)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
 
 
 def open_runs(top: str) -> list[str]:
@@ -581,10 +381,6 @@ def phase_line(folder: str, state: dict, phase: str, facts: dict[int, dict] | No
     else:
         detail = ", ".join(f"#{number}" for number in record["tickets"])
     return head + f"passed at {record['time']} ({record['kind']}; {detail})"
-
-
-def first_missing(state: dict) -> str | None:
-    return next((phase for phase in PHASES if phase not in state["phases"]), None)
 
 
 def missing_next(state: dict, phase: str) -> str:
@@ -705,18 +501,6 @@ def work_next(state: dict, ticket: dict) -> str:
     return f"Merge in a call of its own: {permits[-1]['command']}; then run: {COMMAND} status"
 
 
-def ticket_permits(state: dict, ticket: dict) -> list[dict]:
-    """Return the merge permits that count for a ticket: it is in progress, and each came after its phase 5 record.
-
-    A ticket stop and a new ticket start remove the phase 5 record, so they end the permits before them (#851).
-    """
-    review = ticket.get("review")
-    if ticket["state"] != IMPLEMENTING or not review:
-        return []
-    return [permit for permit in records(state, "permits") if permit.get("ticket") == ticket["number"]
-            and permit.get("time", "") >= review["time"] and permit.get("command")]
-
-
 def view_lines(folder: str, state: dict, probe: bool = False) -> list[str]:
     """Return the view of a run. With probe, as init and status call it, run the sandbox probes first."""
     owner = state.get("owner") or "none"
@@ -832,253 +616,6 @@ def sandbox_block(state: dict, facts: dict[int, dict] | None, blocked: dict[str,
             "that runs more than once:"] + (list(commands.values()) or ["- none"])
 
 
-# Gates (#754). The automode hook, a Claude Code hook, records each session that runs
-# this script, each start of the verify skill, and each merge check, through the
-# functions below. status and the hook share the verify check.
-
-def records(state: dict, name: str) -> list:
-    return state.get(name) or []
-
-
-def add_record(folder: str, name: str, record: dict) -> dict:
-    """Append record to the list name of the run state, with one event; return the new state."""
-    def update(state: dict) -> None:
-        state.setdefault(name, []).append(record)
-
-    return change(folder, f"hook {name}", {name: record}, update)
-
-
-def short(paths: list[str], count: int = 5) -> str:
-    text = ", ".join(paths[:count])
-    return text + (f", and {len(paths) - count} more" if len(paths) > count else "")
-
-
-def gate_git(top: str, *args: str, stdin: str | None = None) -> str:
-    """Return the output of a git command in top, with literal paths; raise phase_gate.CannotDecide when git fails."""
-    try:
-        result = subprocess.run(["git", "--no-optional-locks", "--literal-pathspecs", *args], cwd=top,
-                                input=stdin, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise phase_gate.CannotDecide(f"git {args[0]} failed: {error}") from None
-    if result.returncode:
-        detail = result.stderr.strip() or f"exit {result.returncode}"
-        raise phase_gate.CannotDecide(f"git {args[0]} failed: " + " ".join(detail.split()))
-    return result.stdout
-
-
-def gate_modes(top: str, default: str) -> tuple[dict[str, str], str]:
-    """Return the mode of each gate, from the gate settings file at the default branch, and its source.
-
-    A missing file or key means observe. Raise phase_gate.CannotDecide for a file that is not a JSON
-    object, an unknown gate, or an unknown mode.
-    """
-    where = f"{SETTINGS_FILE} at {default}"
-    if not gate_git(top, "ls-tree", "--name-only", default, "--", SETTINGS_FILE).strip():
-        return {gate: DEFAULT_MODE for gate in GATES}, f"no {where}, so each gate is in {DEFAULT_MODE} mode"
-    def unique(pairs: list) -> dict:
-        names = [name for name, _ in pairs]
-        repeated = sorted({name for name in names if names.count(name) > 1})
-        if repeated:
-            raise ValueError("the key " + ", ".join(repeated) + " is repeated")
-        return dict(pairs)
-
-    try:
-        data = json.loads(gate_git(top, "show", f"{default}:{SETTINGS_FILE}"), object_pairs_hook=unique)
-    except ValueError as error:
-        raise phase_gate.CannotDecide(f"{where} is not valid JSON: {error}") from None
-    if not isinstance(data, dict):
-        raise phase_gate.CannotDecide(f"{where} is not a JSON object")
-    unknown = sorted(set(data) - set(GATES))
-    if unknown:
-        raise phase_gate.CannotDecide(f"{where} names the unknown gate {', '.join(unknown)}; the gates are "
-                                      + ", ".join(GATES))
-    for gate, mode in data.items():
-        if mode not in MODES:
-            raise phase_gate.CannotDecide(f"{where} gives the gate {gate} the unknown mode {mode!r}; the modes "
-                                          "are off, observe, and enforce")
-    return {gate: data.get(gate, DEFAULT_MODE) for gate in GATES}, where
-
-
-def docs_or_test(path: str) -> bool:
-    """Return whether a changed file is docs or a test, so that it needs no verify run."""
-    parts = path.split("/")
-    name = parts[-1]
-    if name.lower().endswith(DOC_SUFFIXES) or any(part in DOC_FOLDERS | TEST_FOLDERS for part in parts[:-1]):
-        return True
-    stem = name.split(".")[0]
-    return (name.startswith("test_") or stem.endswith("_test") or ".test." in name or ".spec." in name
-            or name == "conftest.py")
-
-
-def verify_skill(top: str, default: str) -> str | None:
-    """Return the path of a tracked project verify skill at the default branch, or None.
-
-    A folder of the skill path can be a symbolic link to a folder of the same tree.
-    """
-    entries = {}
-    for entry in gate_git(top, "ls-tree", "-r", "-z", default).split("\0"):
-        fields, _, path = entry.partition("\t")
-        if path:
-            entries[path] = fields.split()
-    for path in entries:
-        if path == VERIFY_SKILL or path.endswith("/" + VERIFY_SKILL):
-            return path
-    parts = VERIFY_SKILL.split("/")
-    for path, (mode, _, oid) in entries.items():
-        name = path.rsplit("/", 1)[-1]
-        if mode != "120000" or name not in parts[:-1]:
-            continue
-        prefix = "/".join(parts[:parts.index(name) + 1])
-        if path != prefix and not path.endswith("/" + prefix):
-            continue
-        target = gate_git(top, "cat-file", "blob", oid)
-        if os.path.isabs(target):
-            continue
-        folder = os.path.normpath(os.path.join(os.path.dirname(path), target))
-        skill = "/".join([folder] + parts[parts.index(name) + 1:])
-        if not folder.startswith("..") and entries.get(skill, [""])[0] in ("100644", "100755"):
-            return f"{path} -> {skill}"
-    return None
-
-
-def changed_files(top: str, default: str, head: str) -> list[str]:
-    """Return each file that head changes since its merge base with the default branch."""
-    base = gate_git(top, "merge-base", default, head).strip()
-    names = gate_git(top, "diff", "--name-only", "-z", "--no-renames", base, head, "--").split("\0")
-    return sorted(name for name in names if name)
-
-
-def object_ids(top: str, commit: str, paths: list[str]) -> dict[str, str]:
-    """Return the Git object ID of each path in commit, or "deleted" for a path that commit does not have."""
-    ids: dict[str, str] = {path: DELETED for path in paths}
-    if paths:
-        for entry in gate_git(top, "ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths).split("\0"):
-            fields, _, path = entry.partition("\t")
-            if path in ids:
-                ids[path] = fields.split()[2]
-    return ids
-
-
-def worktree_changes(top: str) -> dict[str, str]:
-    """Return each file of the work tree that differs from HEAD, with the object ID of its content.
-
-    The value is "deleted" for a deleted file, the text of a symbolic link as Git stores it, the HEAD
-    commit of a submodule with no change of its own, and "folder" for another folder.
-    """
-    entries = gate_git(top, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames",
-                       "--ignore-submodules=none").split("\0")
-    changes: dict[str, str] = {}
-    files = []
-    for entry in entries:
-        path = entry[3:]
-        if not path:
-            continue
-        full = os.path.join(top, path)
-        if os.path.islink(full):
-            changes[path] = gate_git(top, "hash-object", "--stdin", stdin=os.readlink(full)).strip()
-        elif os.path.isdir(full):
-            changes[path] = submodule_head(full)
-        elif os.path.lexists(full):
-            files.append(path)
-        else:
-            changes[path] = DELETED
-    if files:
-        changes.update(zip(files, gate_git(top, "hash-object", "--", *files).split()))
-    return changes
-
-
-def submodule_head(folder: str) -> str:
-    """Return the HEAD commit of a submodule with no change of its own, as its tree entry stores it, or "folder"."""
-    try:
-        if not os.path.exists(os.path.join(folder, ".git")) or gate_git(
-                folder, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none").strip():
-            return "folder"
-        return gate_git(folder, "rev-parse", "HEAD").strip()
-    except phase_gate.CannotDecide:
-        return "folder"
-
-
-def verify_run(top: str, session: str) -> dict:
-    """Return the record of a start of the verify skill in the work tree top."""
-    return {"time": utc_now(), "session": session, "head": gate_git(top, "rev-parse", "HEAD").strip(),
-            "tree": top, "changes": worktree_changes(top)}
-
-
-def run_ids(top: str, run: dict, paths: list[str]) -> dict[str, str]:
-    """Return the object ID of each path at the time of a verify run."""
-    try:
-        changes, head = run["changes"], run["head"]
-        if not isinstance(changes, dict) or not SHA.fullmatch(head):
-            raise TypeError("a verify run")
-    except (KeyError, TypeError) as error:
-        raise phase_gate.CannotDecide(f"the run state has a verify run that cannot be read: {error}") from None
-    rest = [path for path in paths if path not in changes]
-    ids = object_ids(top, head, rest)
-    return {path: changes[path] if path in changes else ids[path] for path in paths}
-
-
-def verify_check(top: str, default: str, head: str, state: dict) -> tuple[bool, str]:
-    """Return whether the verify gate passes for the commit head, and why.
-
-    It passes when the default branch has no project verify skill, when head changes only docs and
-    tests, or when each other changed file has the same content at head as in one verify run of the
-    run state. Raise phase_gate.CannotDecide when Git cannot answer.
-    """
-    if verify_skill(top, default) is None:
-        return True, "no verify skill"
-    code = [path for path in changed_files(top, default, head) if not docs_or_test(path)]
-    if not code:
-        return True, "the changes are docs and tests only"
-    want = object_ids(top, head, code)
-    runs = records(state, "verify_runs")
-    for run in reversed(runs):
-        if run_ids(top, run, code) == want:
-            return True, (f"the verify run of {run.get('time')} covers the {len(code)} changed files that "
-                          "are not docs or tests")
-    if not runs:
-        return False, "no verify run in this automode run; changed files that are not docs or tests: " + short(code)
-    last = run_ids(top, runs[-1], code)
-    return False, (f"changed after the last verify run ({runs[-1].get('time')}): "
-                   + short([path for path in code if last[path] != want[path]]))
-
-
-def permit_for(state: dict, pr: str | None, head: str) -> tuple[bool, str]:
-    """Return whether the run state has a merge permit for a merge of head, and why.
-
-    The hook decides the merge-permit gate with it (#851). A permit counts only while its ticket is in progress
-    and after its phase 5 record. The merge names its PR by number, as N or #N, or names no PR; for another form,
-    such as a branch, no permit counts. When the merge names a PR number, the permit must name the same number.
-    """
-    permits = [permit for ticket in state["tickets"] for permit in ticket_permits(state, ticket)
-               if permit.get("head") == head]
-    if pr is not None:
-        number = PR_NUMBER.fullmatch(str(pr))
-        if number is None:
-            return False, (f"the merge names the PR as {pr}; a merge permit counts only for a merge that names "
-                           "the PR by its number, or names no PR")
-        permits = [permit for permit in permits if str(permit.get("pr")) == number.group(1)]
-        if not permits:
-            return False, f"no merge permit for PR #{number.group(1)} at the head {head}"
-    if not permits:
-        return False, f"no merge permit for the head {head}"
-    permit = permits[-1]
-    return True, (f"the merge permit of {permit.get('time')} for ticket #{permit.get('ticket')}, "
-                  f"PR #{permit.get('pr')}")
-
-
-def gate_tree(state: dict, facts: dict[int, dict] | None) -> str:
-    """Return the work tree that status checks: the work tree of the ticket in progress, or the current one.
-
-    As in position, a ticket that GitHub reports as done is not in progress.
-    """
-    for ticket in state["tickets"]:
-        if facts is not None and ticket["number"] in facts and done(facts[ticket["number"]]):
-            continue
-        if ticket.get("state") == IMPLEMENTING and os.path.isdir(ticket.get("worktree") or ""):
-            return ticket["worktree"]
-    return os.getcwd()
-
-
 def merge_check_line(check: dict) -> str:
     if check.get("gate") == "read":
         return f"Blocked call at {check.get('time')}: {check.get('text')}"
@@ -1124,16 +661,6 @@ def gate_lines(state: dict, facts: dict[int, dict] | None) -> list[str]:
 
 
 # Commands.
-
-def change(folder: str, label: str, event: dict, update) -> dict:
-    """Apply update to the state under the lock, save it, and add one event; return the new state."""
-    with locked(folder):
-        state = load(folder)
-        update(state)
-        save(folder, state)
-        append_event(folder, {"time": utc_now(), "command": label, **event})
-    return state
-
 
 def require_records(state: dict, command: str, needed: tuple[str, ...]) -> None:
     """Refuse unless each needed phase has a record."""
