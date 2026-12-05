@@ -45,9 +45,9 @@ from dev_skills_lib.lead.changes import (
 from dev_skills_lib.lead.items import (
     change_decision_add, change_decision_drop, change_decision_start, change_done, change_rule_add, change_rule_drop,
     change_wait)
-# t3_project_lead_hook.py reads these names of this script: find_lead, load, lead_folders, current_thread,
-# owner_session_ids, and unmark_refusal of state.py, flagged_keys and thread_key of tasks.py, and waiting_lines and
-# holds_waiting_list of view.py.
+# t3_project_lead_hook.py and its gate, dev_skills_lib/lead/gate.py, read these names of this script: find_lead, load,
+# lead_folders, current_thread, owner_session_ids, and unmark_refusal of state.py, flagged_keys and thread_key of
+# tasks.py, and waiting_lines and holds_waiting_list of view.py.
 from dev_skills_lib.lead.state import (
     CONTINUE, Refused, add_owner_session, append_event, check_owner, cmd_finish, cmd_init, cmd_takeover, cmd_unmark,
     current_session, current_thread, find_lead, hook_recorded, lead_folders, load, locked, other_lead_lines,
