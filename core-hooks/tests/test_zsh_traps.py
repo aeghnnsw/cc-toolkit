@@ -370,6 +370,51 @@ CODE_STRING_SAFE = [
     "echo 'eval echo ==q9'",
     "printf '%s\\n' \"trap 'echo ==q9' EXIT\"",
 ]
+# zsh reads the here string or heredoc body of each command as code, and
+# stops at `==q9` there.
+INPUT_CODE_TRAPS = [
+    "zsh <<'EOF'\necho ==q9\nEOF",
+    "zsh <<EOF\necho ==q9\nEOF",
+    "zsh <<-'EOF'\n\techo ==q9\n\tEOF",
+    "x=$(zsh <<'EOF'\necho ==q9\nEOF\n)",
+    "zsh <<'EOF'\neval 'echo ==q9'\nEOF",
+    "cat <<'EOF' | zsh\necho ==q9\nEOF",
+    "zsh <<'EOF'\nzsh <<'E2'\necho ==q9\nE2\nEOF",
+    "zsh <<< 'echo ==q9'",
+    "zsh -s <<< 'echo ==q9'",
+    'zsh <<< "echo ==q9"',
+    "zsh <<< echo\\ ==q9",
+    "/bin/zsh <<< 'echo ==q9'",
+    "command zsh <<< 'echo ==q9'",
+    "env zsh <<< 'echo ==q9'",
+    "zsh -s -- a b <<< 'echo ==q9'",
+    "zsh 0<<< 'echo ==q9'",
+    "zsh - <<< 'echo ==q9'",
+    "zsh {fd}>/dev/null <<< 'echo ==q9'",
+    "zsh <<< 'echo hi' <<< 'echo ==q9'",
+    "zsh /dev/stdin <<< 'echo ==q9'",
+    "source /dev/stdin <<< 'echo ==q9'",
+    ". /dev/stdin <<< 'echo ==q9'",
+    "{ zsh; } <<< 'echo ==q9'",
+    "( zsh ) <<< 'echo ==q9'",
+    "if true; then zsh; fi <<< 'echo ==q9'",
+    "cat <<< 'echo ==q9' | zsh",
+]
+# zsh reads no `=word` from its input as code here.
+INPUT_CODE_SAFE = [
+    "zsh <<< 'echo hi'",
+    "bash <<< 'echo ==q9'",
+    "sh <<< 'echo ==q9'",
+    "cat <<< 'echo ==q9'",
+    "zsh <<< 'echo \"==q9\" \\==q9'",
+    "zsh -c 'echo hi' <<< 'echo ==q9'",
+    "zsh x.zsh <<< 'echo ==q9'",
+    "cat <<'EOF'\necho ==q9\nEOF",
+    "zsh <<'EOF'\nprint -r -- \"==q9\" '==q9'\nEOF",
+    "zsh <<'EOF'\n# ==q9\nEOF",
+    "zsh <<'EOF'\necho \\==q9\nEOF",
+    "zsh <<'EOF'\ncat <<'E2'\necho ==q9\nE2\nEOF",
+]
 
 # After `x='==q9'`, the `~` flag of each expansion turns on GLOB_SUBST, so
 # zsh replaces the value `==q9` and stops there. The value is the expansion
@@ -847,6 +892,49 @@ class ZshTrapTests(unittest.TestCase):
                             command in CODE_STRING_TRAPS, result.stderr,
                         )
 
+    def test_denies_an_equals_word_in_code_that_zsh_reads_from_its_input(self):
+        for command in INPUT_CODE_TRAPS:
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn("`==q9` starts with `=`", traps[0].message)
+                # A backslash does not reach the code that zsh reads.
+                self.assertIsNone(zsh_traps.corrected_command(command))
+        traps = zsh_traps.zsh_traps("zsh <<< 'echo =ls'")
+        self.assertEqual([trap.blocks for trap in traps], [True], traps)
+        self.assertIn("path of the command `ls`", traps[0].message)
+        for command in INPUT_CODE_SAFE:
+            with self.subTest(command=command):
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
+        if ZSH:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                for command in INPUT_CODE_TRAPS + INPUT_CODE_SAFE:
+                    with self.subTest(command=command, shell="zsh"):
+                        result = run_zsh(command, temp_dir)
+                        self.assertEqual(
+                            "=q9 not found" in result.stderr,
+                            command in INPUT_CODE_TRAPS, result.stderr,
+                        )
+                result = run_zsh("zsh <<< 'echo =ls'", temp_dir)
+                self.assertEqual(os.path.basename(result.stdout.strip()), "ls", result.stderr)
+
+    def test_denies_input_code_that_it_cannot_read_when_the_code_holds_an_equals_sign(self):
+        deep = "echo ==q9"
+        for level in range(zsh_traps.MAX_NESTED_SHELL_DEPTH + 1):
+            deep = f"zsh <<'E{level}'\n{deep}\nE{level}"
+        unread = "zsh <<'OUTER'\n" + UNREAD_TRAPS[0] + "\nOUTER"
+        for command, text in ((deep, "levels deep"), (unread, "cannot tell which lines")):
+            with self.subTest(command=command):
+                traps = zsh_traps.zsh_traps(command)
+                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                self.assertIn(text, traps[0].message)
+        # Without an `=` in the unread code, no word can start with `=`.
+        self.assertEqual(zsh_traps.zsh_traps(deep.replace("==q9", "q9")), [])
+        if ZSH:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                self.assertIn("=q9 not found", run_zsh(deep, temp_dir).stderr)
+                self.assertIn("=x not found", run_zsh(unread, temp_dir).stderr)
+
     def test_denies_an_expansion_that_turns_on_glob_subst(self):
         for command, word in GLOB_SUBST_TRAPS.items():
             with self.subTest(command=command):
@@ -870,10 +958,20 @@ class ZshTrapTests(unittest.TestCase):
 
     def test_hook_denies_a_code_string_or_glob_subst_trap_with_no_rewrite(self):
         # `=====` is a separator word, but a backslash in the command does
-        # not reach the code that `trap` runs, so no host rewrites it.
+        # not reach the code that `trap` runs, or that zsh reads from its
+        # input, so no host rewrites it.
         cases = {"trap 'echo =====' EXIT": "`=====` starts with `=`",
-                 "x='==q9'; echo ${~x}": "`~` flag of the unquoted expansion `${~x}`"}
+                 "x='==q9'; echo ${~x}": "`~` flag of the unquoted expansion `${~x}`",
+                 "zsh <<< 'echo ====='": "`=====` starts with `=`",
+                 "echo =====; zsh <<< 'echo ====='": "`=====` starts with `=`",
+                 "zsh <<'EOF'\necho =====\nEOF": "`=====` starts with `=`"}
         for command, text in cases.items():
+            with self.subTest(command=command, host="antigravity"):
+                result = run_hook(command, host="antigravity")
+                self.assertEqual(result.returncode, zsh_traps.block_status("antigravity"))
+                self.assertEqual(result.stdout, "")
+                self.assertIn(text, result.stderr)
+                self.assertNotIn("orrected command", result.stderr)
             for host in (None, "claude", "codex"):
                 with self.subTest(command=command, host=host):
                     result = run_hook(command, host=host)

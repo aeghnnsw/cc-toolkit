@@ -2,15 +2,19 @@
 
 The functions find the end of a quoted string or of a `${...}` expansion,
 remove the quotes of a word as zsh does, find the code that a command makes
-zsh read again, such as the string of `eval`, find an expansion whose `~`
-flag turns on the GLOB_SUBST option, and tell whether `=name` names a
-command.
+zsh read again, such as the string of `eval`, tell whether a command makes
+zsh read code from its standard input, find an expansion whose `~` flag
+turns on the GLOB_SUBST option, tell whether `=name` names a command, and
+tell whether a glob word matches no file.
 """
+import glob
 import os
 import re
 import shutil
 
-from safety_guard import _find_backtick_end, _find_substitution_end, _shell_call
+from safety_guard import (
+    _find_backtick_end, _find_substitution_end, _reads_input_path, _shell_call,
+)
 
 
 # A backslash escape of a `$'...'` string, as zsh reads it: an octal code; a
@@ -45,6 +49,10 @@ MAX_HEAD_LENGTH = 256
 # A `{NAME}` word before a redirection, as in `{fd}>f`, names the file
 # descriptor that zsh opens; it is no argument of the command.
 NAMED_FD_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
+GLOB_RE = re.compile(r"[*?]|\[[^\]]+\]")
+# Quotes, escapes, expansions, and brace lists change what a glob matches,
+# so the glob check skips a word that holds one.
+UNMODELED_RE = re.compile(r"""['"\\$`{}()]""")
 
 
 def _brace_end(text, index):
@@ -85,6 +93,28 @@ def _names_no_command(word):
     there too when the file is no command.
     """
     return shutil.which(word[1:]) is None
+
+
+def _is_glob(word):
+    """Report whether `word` is an unquoted glob that the check can match."""
+    return bool(GLOB_RE.search(word)) and not UNMODELED_RE.search(word)
+
+
+def _matches_no_file(word, directory):
+    """Report whether the glob `word` matches no file in `directory`.
+
+    A word that starts with `-` is an option, such as `--include=*.md`, and
+    matches no file. Without a known directory, and for a recursive `**`
+    glob, the check reports no finding.
+    """
+    if word.startswith("-"):
+        return True
+    if not directory or "**" in word:
+        return False
+    # zsh negates a bracket with `^` or `!`; Python's glob only with `!`.
+    word = os.path.expanduser(word).replace("[^", "[!")
+    pattern = os.path.join(glob.escape(directory), word)
+    return next(glob.iglob(pattern), None) is None
 
 
 def _ansi_character(match):
@@ -163,6 +193,14 @@ def _zsh_arguments(arguments):
     return joined
 
 
+def _readings(words):
+    """Return the words of a command after quote removal, with and without
+    each `{NAME}` word, which can name the file descriptor of a redirection
+    after it."""
+    words = [unquote(word) for word in words]
+    return words, [word for word in words if not NAMED_FD_RE.fullmatch(word)]
+
+
 def code_strings(words):
     """Yield the code that a word of the command `words` makes zsh read
     again as a command.
@@ -173,13 +211,10 @@ def code_strings(words):
     `-c`; and `zsh -c` reads its command string. Other shells do no `=`
     expansion. The hook reads such a word wherever it stands, because it
     cannot always tell which word is the command name, as after
-    `exec -a NAME`, `repeat 3`, or `env`. A `{NAME}` word can name the file
-    descriptor of a redirection after it, so the hook reads the words with
-    and without each such word.
+    `exec -a NAME`, `repeat 3`, or `env`. It reads each of `_readings`.
     """
-    words = [unquote(word) for word in words]
     codes = []
-    for words in (words, [word for word in words if not NAMED_FD_RE.fullmatch(word)]):
+    for words in _readings(words):
         for position, name in enumerate(words):
             arguments = words[position + 1:]
             if name == "eval" and arguments:
@@ -193,6 +228,33 @@ def code_strings(words):
                 if command is not None:
                     codes.append(command)
     yield from dict.fromkeys(codes)
+
+
+def reads_input_code(words):
+    """Report whether a word of the command `words` makes zsh read code
+    from its standard input.
+
+    `words` are as written, without redirections. `zsh` with no `-c` reads
+    its input with `-s`, with no script operand, or with an operand that can
+    be its input, such as `/dev/stdin` (see `_reads_input_path`); so do
+    `source` and `.` with such a file. As in `code_strings`, the hook reads
+    such a word wherever it stands, and reads each of `_readings`.
+    """
+    for words in _readings(words):
+        for position, name in enumerate(words):
+            arguments = words[position + 1:]
+            if name in ("source", "."):
+                operands = arguments[1:] if arguments[:1] == ["--"] else arguments
+                if operands and _reads_input_path(operands[0]):
+                    return True
+            elif os.path.basename(name) == "zsh":
+                call = _shell_call("zsh", _zsh_arguments(arguments))
+                if not call.has_command and (
+                    call.reads_stdin or call.operand is None
+                    or _reads_input_path(call.operand)
+                ):
+                    return True
+    return False
 
 
 def _head_positions(text, index):
