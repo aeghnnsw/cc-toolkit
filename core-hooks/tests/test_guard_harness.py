@@ -23,6 +23,7 @@ from test_safety_guard import (
     ISSUE_916_BLOCKED,
     ISSUE_926_ALLOWED,
     ISSUE_926_BLOCKED,
+    ISSUE_927_ALLOWED,
     ISSUE_927_RUN,
 )
 
@@ -139,12 +140,13 @@ class GuardHarnessTests(unittest.TestCase):
                     self.assertTrue(any(row[Path(shell).name]["ran"] for shell in SHELLS), row)
                 self.assertEqual((row["new"], row["miss"]), ("blocked", False), row)
 
-    def test_a_shell_runs_a_blocked_command_in_each_issue_927_case_and_the_guard_blocks_it(self):
-        for command in ISSUE_927_RUN:
+    def test_the_guard_blocks_each_issue_927_case_that_a_shell_runs_and_no_other(self):
+        cases = [(command, "blocked") for command, _ in ISSUE_927_RUN]
+        for command, guard in cases + [(command, "allowed") for command in ISSUE_927_ALLOWED]:
             with self.subTest(command=command):
                 row = guard_harness.compare(command, None)
-                self.assertTrue(any(row[Path(shell).name]["ran"] for shell in SHELLS), row)
-                self.assertEqual((row["new"], row["miss"]), ("blocked", False), row)
+                ran = any(row[Path(shell).name]["ran"] for shell in SHELLS)
+                self.assertEqual((ran, row["new"]), (guard == "blocked", guard), row)
 
 
 if __name__ == "__main__":

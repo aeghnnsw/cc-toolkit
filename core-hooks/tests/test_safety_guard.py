@@ -97,10 +97,11 @@ ISSUE_844_BODY = (
 # beside a command that reads code (#844). `test_guard_harness.py` runs
 # them in bash and zsh.
 ISSUE_844_ALLOWED = (
-    # Rows 3 and 5 of the issue table, and its evidence command 1.
+    # Rows 3 and 5 of the issue table, and its evidence command 1, with `./`
+    # for the script `$SP/`, which can hide code (#927).
     f"bash x.sh\npython3 - <<'EOF'\n{SET_UNION}\nEOF",
     "bash x.sh\npython3 - <<'EOF'\nprint({1} | {2})\nEOF",
-    "bash $SP/snapall.sh $SP/after.json && python3 - \"$SP\" <<'EOF'\n"
+    "bash ./snapall.sh $SP/after.json && python3 - \"$SP\" <<'EOF'\n"
     f"{ISSUE_844_BODY}\nEOF",
     # Each command of the pipeline only reads and prints the body.
     f"bash x.sh && python3 - <<'EOF' 2>&1 | tail -5\n{SET_UNION}\nEOF",
@@ -668,11 +669,12 @@ ISSUE_926_ALLOWED = (
     "env <>! /dev/null",
 )
 # Bash and zsh expand an unquoted glob, brace pattern, or `$` in an `eval`
-# word, or in a shell option, option value, or `-c` code, and a glob or brace
-# pattern that starts a shell operand, before the program reads it. In each
-# of these, a shell runs `rm` or `env`, and the guard cannot read the code
-# (#927).
-ISSUE_927_RUN = (
+# word, or in a shell option, option value, `-c` code, or an operand that
+# starts with one, before the program reads it. In each of these, a shell
+# runs `rm` or `env`. The guard still reads the literal words, so a form
+# that blocked before keeps its reason (#927). Each item: the command and the
+# block reason.
+ISSUE_927_RUN = tuple((command, HIDDEN_CODE) for command in (
     "eval {'rm -rf /',}",
     "eval {\"rm -rf /\",}",
     "eval 'rm -rf' {/,}",
@@ -692,14 +694,27 @@ ISSUE_927_RUN = (
     "bash -o {errexit,-c} 'rm -rf /'",
     "touch -- -c; bash -? 'rm -rf /'",
     "touch -- -c 'rm -rf ~'; bash *",
+    "X=-c; bash $X 'rm -rf /'",
+    "X='-c env'; bash $X",
+)) + (
+    ("eval {env,}", HIDDEN_PROGRAM),
+    ("eval {rm,-rf,/}", HIDDEN_PROGRAM),
+    ("sh -c{,} 'rm -rf /'", "root directory"),
+    (f"sh -e{{,}} -c '{HOME_RM}'", "home directory target"),
 )
 # The guard fails closed, so it also blocks such words that run no blocked
-# command (#927).
-ISSUE_927_BLOCKED = ISSUE_927_RUN + (
+# command here, or in a shell that the harness does not run (#927).
+ISSUE_927_BLOCKED = ISSUE_927_RUN + tuple((command, HIDDEN_CODE) for command in (
     "eval echo {a,b}",
     "sh -c {'echo hi',}",
+    "bash $SP/snapall.sh",
     "fish -c {'rm -rf /',}",
     "fish -C {'rm -rf /',} -c 'echo hi'",
+    "X=c env -S 'bash -${X} \"rm -rf /\"'",
+)) + (
+    # A Python later line makes the hidden code check skip the body (#731).
+    ("cat > b.py <<'EOF'\nimport os\nos.system(\"`bash -c 'rm -rf ~'{,}`\")\nEOF\n"
+     "python3 b.py", "home directory target"),
 )
 # A quoted pattern, a word after the code, and an operand that cannot become
 # an option hide no code (#927).
@@ -711,7 +726,6 @@ ISSUE_927_ALLOWED = (
     "sh -c 'echo hi' {a,b}",
     "bash scripts/*.sh",
     "bash -- *.sh",
-    'bash "$SCRIPT"',
 )
 
 
@@ -1792,11 +1806,9 @@ class SafetyGuardTests(unittest.TestCase):
     # --- #927: a pattern in an eval word or a shell argument ---
 
     def test_reads_a_pattern_in_an_eval_word_or_a_shell_argument_as_hidden_code(self):
-        for command in ISSUE_927_BLOCKED:
+        for command, reason in ISSUE_927_BLOCKED:
             with self.subTest(command=command):
-                result = self.run_command(command, tool_name="Bash")
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn(HIDDEN_CODE, result.stderr)
+                self.assert_blocked(command, reason, tool_name="Bash")
         for command in ISSUE_927_ALLOWED:
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")

@@ -355,9 +355,9 @@ FIND_WORD_REASON = (
 )
 HIDDEN_CODE_REASON = (
     "hidden code: a shell, `source`, `eval`, `trap`, `watch`, or `parallel` "
-    "runs code from `$`, a backtick, a word that `xargs`, `find`, or "
-    "`parallel` replaces, a pipe, a process substitution, or an expanded "
-    "heredoc or here string, so the guard cannot read the code"
+    "runs code from `$`, a backtick, a glob or brace pattern, a word that "
+    "`xargs`, `find`, or `parallel` replaces, a pipe, a process substitution, "
+    "or an expanded heredoc or here string, so the guard cannot read the code"
 )
 UNREADABLE_REASON = (
     "unreadable command: the guard cannot split the command into words, or "
@@ -395,7 +395,7 @@ REPLACE_OPTIONS = {
 HiddenInput = namedtuple("HiddenInput", "program_input replaced")
 # The options of a shell call; see `_shell_call`.
 ShellCall = namedtuple(
-    "ShellCall", "has_command command operand startup_files reads_stdin"
+    "ShellCall", "has_command command operand startup_files reads_stdin hides_code"
 )
 # The shared temporary directory of the host. An rm of it is blocked even when
 # TMPDIR names another folder, such as a sandbox folder below /tmp.
@@ -1672,19 +1672,24 @@ def _hides_program(segment, replaced):
     )
 
 
+def _expands(word):
+    """Report whether the shell can split or match `word`. A word that is not
+    a `ShellWord`, as of an `env -S` string, counts by its text."""
+    expands = getattr(word, "expands", None)
+    if expands is None:
+        return "$" in word or PATTERN_WORD_RE.search(word) is not None
+    return expands
+
+
 def _find_action_word(segment):
     """Return the first word after the `find` of `segment` that can become
     `-exec` and a program, or None: it holds `$` outside quotes, or a glob
-    or brace pattern that can start with `-`. A word that is not a
-    `ShellWord`, as of an `env -S` string, counts by its text."""
+    or brace pattern that can start with `-`."""
     index = _command_index(segment)
     if index >= len(segment) or _program_name(segment[index]) not in FIND_PROGRAMS:
         return None
     for word in segment[index + 1:]:
-        expands = getattr(word, "expands", None)
-        if expands is None:
-            expands = "$" in word or PATTERN_WORD_RE.search(word) is not None
-        if expands and ("$" in word or word[:1] in "-*?[{"):
+        if _expands(word) and ("$" in word or word[:1] in "-*?[{"):
             return word
     return None
 
@@ -1763,9 +1768,10 @@ def _shell_call(program, arguments):
     Each `o` or `O` of a short option, as in `-o errexit` or `-eo errexit`,
     takes the next word, and so does a fish `C`. `--init-file` and
     `--rcfile` name a startup file, and a fish `--init-command` takes a
-    value. `-s` reads the commands from standard input. A `$`, glob, or brace
-    pattern outside quotes in an option, its value, or the command string, or
-    a glob or brace pattern that starts the operand, can hide code (#927).
+    value. `-s` reads the commands from standard input. `hides_code` is true
+    when an option, its value, the command string, or an operand that starts
+    with `$`, `*`, `?`, `[`, or `{` holds a `$`, glob, or brace pattern
+    outside quotes: the shell can expand it to `-c` and code (#927).
     """
     value_letters = "oOC" if program == "fish" else "oO"
     has_command = reads_stdin = may_be_option = False
@@ -1788,7 +1794,7 @@ def _shell_call(program, arguments):
                 has_command = True
             continue
         if argument[:1] not in ("-", "+") or len(argument) == 1:
-            may_be_option = argument[:1] in "*?[{"
+            may_be_option = argument[:1] in "$*?[{"
             index -= 1
             break
         letters = argument[1:]
@@ -1796,12 +1802,11 @@ def _shell_call(program, arguments):
         reads_stdin = reads_stdin or "s" in letters
         index += sum(letter in value_letters for letter in letters)
     word = arguments[index] if index < len(arguments) else None
-    read = arguments[:index + (has_command or may_be_option)]
-    if any(getattr(argument, "expands", False) for argument in read):
-        return ShellCall(True, SUBSTITUTION_WORD, None, startup_files, reads_stdin)
+    end = index + 1 if has_command or may_be_option else index
+    hides_code = any(_expands(argument) for argument in arguments[:end])
     if has_command:
-        return ShellCall(True, word, None, startup_files, reads_stdin)
-    return ShellCall(False, None, word, startup_files, reads_stdin)
+        return ShellCall(True, word, None, startup_files, reads_stdin, hides_code)
+    return ShellCall(False, None, word, startup_files, reads_stdin, hides_code)
 
 
 def _reads_input_path(word):
@@ -2091,15 +2096,9 @@ def _next_wrapped_command_index(segment, index):
     if program in PROCESS_WRAPPERS:
         value_options, positional_arguments = PROCESS_WRAPPERS[program]
         command_index = _skip_wrapper_options(
-            segment,
-            index + 1,
-            value_options,
-            ATTACHED_VALUE_LETTERS.get(program, ""),
+            segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, "")
         )
-        return min(
-            len(segment),
-            command_index + positional_arguments,
-        )
+        return min(len(segment), command_index + positional_arguments)
     return None
 
 
@@ -2234,15 +2233,17 @@ def _shell_code_strings(segment):
         return
     program = _program_name(segment[index])
     if program in SHELL_PROGRAMS:
-        command = _shell_call(program, segment[index + 1:]).command
-        if program == "fish" and command != SUBSTITUTION_WORD:
+        call = _shell_call(program, segment[index + 1:])
+        if program == "fish":
             yield from _fish_shell_commands(segment)
-        elif command is not None:
-            yield command
+        elif call.command is not None:
+            yield call.command
+        if call.hides_code:
+            yield SUBSTITUTION_WORD
     elif program == "eval":
         yield " ".join(segment[index + 1:])
         # A `$`, glob, or brace pattern can turn the words into other code.
-        if any(getattr(word, "expands", False) for word in segment[index + 1:]):
+        if any(_expands(word) for word in segment[index + 1:]):
             yield SUBSTITUTION_WORD
     elif program == "trap":
         # The shells run the first word after one `--`, but a word that the
