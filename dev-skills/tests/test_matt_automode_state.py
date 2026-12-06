@@ -232,7 +232,9 @@ class MattAutomodeStateTests(unittest.TestCase):
         self.assertIn(f"Settle each conflict that no decision names with a reason in {research}", block)
         self.assertIn("the problem statement, the solution, a numbered list of user stories, the implementation "
                       "decisions, the testing decisions with the test seams, and what is out of scope", block)
-        self.assertIn("Where the check cannot decide, it blocks: it fails closed.", block)
+        self.assertIn("the spec states what the check must block and its threat model: whom the check defends "
+                      "against. When an ADR gives the threat model, the spec cites it. Where the check cannot decide "
+                      "an input inside the threat model, it blocks: it fails closed.", block)
         self.assertIn(f"one open issue with the {LABEL} label", block)
 
         self.issues[10] = issue(10, subs=(issue(11, TICKET_BODY),))

@@ -42,6 +42,7 @@ Current decisions:
 - [Gate the automode merge on a verify run, with gate modes](../adr/0016-gate-the-automode-merge-on-a-verify-run.md)
 - [Use the squash commit subjects as the changelog](../adr/0017-use-squash-commit-subjects-as-the-changelog.md)
 - [Let the project lead own the batch cleanup](../adr/0018-let-the-project-lead-own-the-batch-cleanup.md)
+- [Limit the safety guard to mistakes of a cooperative agent](../adr/0019-limit-the-safety-guard-to-mistakes-of-a-cooperative-agent.md)
 
 ## Host compatibility
 
