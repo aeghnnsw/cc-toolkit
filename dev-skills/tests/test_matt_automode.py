@@ -41,7 +41,7 @@ changes from before the gate, which the copies no longer hold.
 Issue #767: the hook adds one line when a session loads the skill.
 Agent behavior is checked by the scenario review in
 matt-automode-scenarios.md. The output of the step script is checked in
-test_matt_automode_state.py.
+the test_automode_*.py files other than test_automode_hook_*.py.
 """
 
 from __future__ import annotations

@@ -1,14 +1,14 @@
 """Contract checks for t3-project-lead: the steps that its script prints, and its host copies.
 
-Issue #448 fixes the steps, the flag model, and the lines that must match
-matt-automode. Issues #468, #476, and #478 add the read-only brief, the dispatch
-rules for every task, the start of every turn, and the worker budget. Issue
-#504 sets the budget of a code change to one full review and one fix, then the
-merge. Issue #520 limits the lead to its own actions, lets it choose how to
-check a result, and adds the close-out worker and the lead hook. Issue #530
-moves the lead state into the script's commands and drops the time limit; the
-state commands have their own tests in test_t3_project_lead_state.py. Issue #493
-starts each task as soon as each task that it waits for is verified, with no
+The checks cover the steps, the flag model, and the lines that must
+match matt-automode. They also check the read-only brief, the dispatch
+rules for every task, and the start of every turn. A code change gets
+one full review and one fix, then the merge. The lead does only its
+own actions, chooses how to check a result, and has a close-out worker
+and the lead hook. The lead state is in the script's commands, with no
+time limit; the state commands have their own tests in the
+test_lead_*.py files other than test_lead_hook_*.py. The lead starts
+each task as soon as each task that it waits for is verified, with no
 batch wait and no worker limit. Issue #516 adds the lines for a PR that waits
 on checks: the worker line of `brief` and the lead line of `report`. Issue
 #544 adds `takeover`, the `--also` line of `plan`, and the skill line on
@@ -38,8 +38,8 @@ the form template of `report`, and the report and full-output rules of the
 skill copies. Issue #719 removes the round limit of `brief` and the budget of
 `closeout`.
 Agent behavior is checked by the scenario review in
-t3-project-lead-scenarios.md; the hook has its own tests in
-test_t3_project_lead_hook.py.
+t3-project-lead-scenarios.md; the hook has its own tests in the
+test_lead_hook_*.py files.
 """
 from __future__ import annotations
 
