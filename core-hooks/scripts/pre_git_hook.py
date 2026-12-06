@@ -11,20 +11,17 @@ import sys
 from collections import namedtuple
 
 try:
-    from core_hooks_lib.command_texts import split_commands, substitution_texts
+    from core_hooks_lib.command_texts import nested_segments
     # The text that a command receives for a shell word, without its quotes and
     # escapes. Expansions stay as written.
     from core_hooks_lib.zsh_words import unquote as received_word
     from core_hooks_lib.command_wrappers import (
         CONTROL_PREFIXES,
-        MAX_NESTED_SHELL_DEPTH,
         PROCESS_WRAPPERS,
         SHELL_PROGRAMS,
         SHELL_VALUE_OPTIONS,
         SIMPLE_WRAPPERS,
     )
-    from core_hooks_lib.data_forms import remove_data_heredoc_bodies
-    from core_hooks_lib.heredoc_lexer import code_readings, strip_heredoc_bodies
     from core_hooks_lib.hook_errors import exit_after_error
     from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
     from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
@@ -235,30 +232,6 @@ def remind(message, host=None):
 def command_segments(command):
     """Return the segments of `nested_segments(command, 0)`, each once."""
     return list(dict.fromkeys(segment for segment, _ in nested_segments(command, 0)))
-
-
-def nested_segments(command, depth):
-    """Yield (segment, depth) for each command segment of each text of
-    `code_readings(command)`, after removing heredoc bodies, and of each
-    command or process substitution in them, one level deeper.
-
-    A heredoc body is data, and a quoted argument stays inside its segment.
-    So text that only mentions a git command is not read as one (#262). Too
-    many texts, or a level past MAX_NESTED_SHELL_DEPTH, raise
-    UnreadableCommand: the hook cannot read them. Depth 0 reads no line that
-    the guard's `main` skips as a quoted data heredoc body (#924).
-    """
-    if depth == 0:
-        command = remove_data_heredoc_bodies(command)
-    texts = None if depth > MAX_NESTED_SHELL_DEPTH else code_readings(command)
-    if texts is None:
-        raise UnreadableCommand(UNREADABLE_REASON)
-    nested = []
-    for text in texts:
-        yield from ((part, depth) for part in split_commands(strip_heredoc_bodies(text)))
-        nested += substitution_texts(text)
-    for text in dict.fromkeys(nested):  # so a nested string is read once
-        yield from nested_segments(text, depth + 1)
 
 
 def raw_shell_words(text):

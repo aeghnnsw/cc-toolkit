@@ -21,7 +21,7 @@ DOCSTRING_LIMIT = 30
 # does not edit the list.
 SLACK = 20
 LINES = {
-    'core-hooks/scripts/pre_git_hook.py': 916,
+    'core-hooks/scripts/pre_git_hook.py': 887,
     'core-hooks/scripts/zsh_traps.py': 1595,
     'creator-skills/antigravity-skills/sci-slides/scripts/lint_slides.py': 890,
     'creator-skills/codex-skills/sci-slides/scripts/lint_slides.py': 890,
