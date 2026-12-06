@@ -1,5 +1,5 @@
-"""Checks of the merge gates of matt_automode_hook.py: the verify gate, the gate settings file, the
-merge-permit gate, and the work tree that status checks.
+"""Checks of the merge gates of matt_automode_hook.py: the verify gate, the gate settings file, and the
+merge-permit gate.
 
 - the verify gate at the merge: no verify skill, docs and tests only, a verify
   run that covers the merge, a change after the verify run (also by the shell),
@@ -14,12 +14,9 @@ merge-permit gate, and the work tree that status checks.
 from __future__ import annotations
 
 import json
-import os
-import sys
-import tempfile
 import unittest
 
-from matt_automode_hook_support import SCRIPT, SCRIPTS, SETTINGS, SKILL, AutomodeHookCase
+from matt_automode_hook_support import SCRIPT, SETTINGS, SKILL, AutomodeHookCase
 
 
 class VerifyGateTests(AutomodeHookCase):
@@ -354,19 +351,6 @@ class MergePermitGateTests(AutomodeHookCase):
         self.assertEqual([(check["gate"], check["decision"], check["text"]) for check in self.checks()],
                          [("permit", "passed", "the merge-permit gate is off"),
                           ("verify", "passed", "no verify skill")])
-
-
-class GateTreeTests(unittest.TestCase):
-    def test_a_ticket_that_github_reports_as_done_is_not_checked(self):
-        sys.path.insert(0, str(SCRIPTS))
-        from dev_skills_lib.automode import gates, state as automode_state
-
-        with tempfile.TemporaryDirectory() as tree:
-            state = {"tickets": [{"number": 5, "state": automode_state.IMPLEMENTING, "worktree": tree}]}
-
-            self.assertEqual(gates.gate_tree(state, None), tree)
-            self.assertEqual(gates.gate_tree(state, {5: {"state": "closed", "merged": False}}),
-                             os.getcwd())
 
 
 if __name__ == "__main__":

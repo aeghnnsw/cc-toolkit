@@ -1,11 +1,15 @@
 """The merge-permit gate: ticket permit checks the PR of a reviewed ticket, stores its permit, and prints the
-merge command, and the Next: line names the review record, the permit, then the merge."""
+merge command, and the Next: line names the review record, the permit, then the merge. gate_tree gives
+the work tree that status checks."""
 
 from __future__ import annotations
 
+import os
+import sys
+import tempfile
 import unittest
 
-from matt_automode_support import COMMAND, StepScriptCase
+from matt_automode_support import COMMAND, SCRIPTS, StepScriptCase
 
 
 def run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS") -> dict:
@@ -157,6 +161,19 @@ class AutomodeGatesTests(StepScriptCase):
         self.github()
         self.assertIn("cannot decide", self.refused("ticket", "permit", "10", "--pr", "30"))
         self.assertNotIn("permits", self.state())
+
+
+class GateTreeTests(unittest.TestCase):
+    def test_a_ticket_that_github_reports_as_done_is_not_checked(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from dev_skills_lib.automode import gates, state as automode_state
+
+        with tempfile.TemporaryDirectory() as tree:
+            state = {"tickets": [{"number": 5, "state": automode_state.IMPLEMENTING, "worktree": tree}]}
+
+            self.assertEqual(gates.gate_tree(state, None), tree)
+            self.assertEqual(gates.gate_tree(state, {5: {"state": "closed", "merged": False}}),
+                             os.getcwd())
 
 
 if __name__ == "__main__":

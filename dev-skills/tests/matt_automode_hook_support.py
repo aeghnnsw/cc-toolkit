@@ -1,6 +1,6 @@
-"""The base test case, constants, and check rollups that the checks of matt_automode_hook.py share.
+"""The base test case, constants, and check rollups that the tests of matt_automode_hook.py share.
 
-Each check runs the hook as a process with a Claude Code payload on stdin, in a
+Each test runs the hook as a process with a Claude Code payload on stdin, in a
 temporary Git repository with an origin remote and refs/remotes/origin/HEAD,
 and a run state that matt_automode.py made. The origin URL names GitHub, and a
 Git URL rewrite sends it to a local bare repository. A fake gh (fake_gh.py)

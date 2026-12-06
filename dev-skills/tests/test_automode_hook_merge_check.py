@@ -1,4 +1,4 @@
-"""Checks of the merge check of matt_automode_hook.py: the default branch, the repository of origin,
+"""Tests of the merge check of matt_automode_hook.py: the default branch, the repository of origin,
 the merges of the T3 merge tool, the checks of the PR head, and the inputs that the hook cannot read.
 
 - the checks of the PR head (#793): a pending or failed check blocks the merge,
