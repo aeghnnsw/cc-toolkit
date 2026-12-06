@@ -35,7 +35,7 @@ def find_substitution_end(command, start, case_patterns=True):
 
     A `)` that ends a `case` pattern ends no commands, as in zsh and bash 4
     or later. With `case_patterns` false, the first `)` that closes no `(`
-    ends them, as bash 3.2 reads a `)` in a heredoc body (#479).
+    ends them, as bash 3.2 reads a `)` in a heredoc body.
     """
     if case_patterns:
         return _command_list_end(command, start, None)
@@ -45,7 +45,7 @@ def find_substitution_end(command, start, case_patterns=True):
 def without_case_patterns(command):
     """Return `command` with each `case` pattern outside a substitution
     changed to spaces and its `)` to `;`, so that the checks read the
-    commands of each branch, and no pattern as a program (#948)."""
+    commands of each branch, and no pattern as a program."""
     spans = []
     _command_list_end(command, 0, spans)
     characters = list(command)
@@ -69,7 +69,7 @@ def _command_list_end(command, index, spans):
     word = None
     while index < len(command):
         cases = frames[-1]
-        state = cases[-1][0] if cases else None
+        state = _state(cases)
         character = command[index]
         end = _word_part_end(command, index, word is not None, state)
         if end is None and character not in WORD_BREAKS:
@@ -84,10 +84,10 @@ def _command_list_end(command, index, spans):
         if word is not None:
             command_start = _read_case_word(command[word:index], word, cases, command_start)
             word = None
-            state = cases[-1][0] if cases else None
+            state = _state(cases)
         if state in ("subject", "in") and character not in " \t\n":
             cases.pop()  # not a `case` form that the guard reads
-            state = cases[-1][0] if cases else None
+            state = _state(cases)
         if state in ("start", "pattern"):
             if character == "(" and state == "start":
                 cases[-1] = ["pattern", index]
@@ -123,7 +123,7 @@ def _command_list_end(command, index, spans):
 def _read_case_word(text, start, cases, command_start):
     """Change the state of the open `case` forms for the word `text` at the
     index `start`, and return whether the next word starts a command."""
-    state = cases[-1][0] if cases else None
+    state = _state(cases)
     if state == "subject":
         cases[-1][0] = "in"
     elif state == "in":
@@ -139,8 +139,12 @@ def _read_case_word(text, start, cases, command_start):
     elif command_start and text == "esac" and state == "body":
         cases.pop()
     else:
-        return text in CASE_PREFIXES
+        return command_start and text in CASE_PREFIXES
     return False
+
+
+def _state(cases):
+    return cases[-1][0] if cases else None
 
 
 def _word_part_end(command, index, in_word, state):

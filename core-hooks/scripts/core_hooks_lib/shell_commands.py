@@ -22,9 +22,10 @@ from core_hooks_lib.heredoc_lexer import (
 )
 from core_hooks_lib.shell_lexer import (
     PATTERN_WORD_RE, SUBSTITUTION_WORD, body_substitutions,
-    command_segments, command_substitutions, find_substitution_end,
+    command_segments, command_substitutions,
     remove_line_continuations, shell_tokens, strip_shell_comments,
 )
+from core_hooks_lib.substitution_ends import find_substitution_end
 
 
 # The options of a shell call; see `shell_call`.
