@@ -1,7 +1,8 @@
 """The error exit of the core-hooks safety guard and git policy hook.
 
 An error that a hook catches blocks the tool call on each host, with the error
-and the host's way to turn off the plugin.
+and the host's way to turn off the plugin. The zsh trap hook names the same
+ways in its own error message.
 """
 import sys
 

@@ -1,4 +1,4 @@
-"""The command helpers that more than one check of the guard uses.
+"""The command helpers that more than one check or hook uses.
 
 They find the command word after wrappers (`_command_analysis`), the commands
 that `find` runs (`_invocation_segments`), the code that a shell, `eval`,

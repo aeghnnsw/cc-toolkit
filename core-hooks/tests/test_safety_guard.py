@@ -17,7 +17,7 @@ SCRIPT = ROOT / "scripts" / "safety_guard.py"
 CODEX_HOOKS = ROOT / "hooks" / "hooks.codex.json"
 sys.path.insert(0, str(SCRIPT.parent))
 try:
-    from core_hooks_lib import rm_policy, shell_commands, shell_lexer
+    from core_hooks_lib import heredoc_lexer, rm_policy, shell_commands, shell_lexer
 finally:
     sys.path.pop(0)
 
@@ -1947,6 +1947,8 @@ class SafetyGuardTests(unittest.TestCase):
                 shell_lexer, "_strip_shell_comments",
                 wraps=shell_lexer._strip_shell_comments,
             ) as scan, mock.patch.object(
+                heredoc_lexer, "_strip_shell_comments", scan
+            ), mock.patch.object(
                 shell_commands, "_strip_shell_comments", scan
             ):
                 self.checks_in_main_order(module, self.continued_command(count))
@@ -2055,6 +2057,8 @@ class SafetyGuardTests(unittest.TestCase):
             shell_lexer, "_strip_shell_comments",
             wraps=shell_lexer._strip_shell_comments,
         ) as scan, mock.patch.object(
+            heredoc_lexer, "_strip_shell_comments", scan
+        ), mock.patch.object(
             shell_commands, "_strip_shell_comments", scan
         ):
             result = self.checks_in_main_order(module, command)
@@ -2546,16 +2550,26 @@ class ScriptErrorTests(unittest.TestCase):
 
 
 class ImportErrorTests(unittest.TestCase):
-    """A module of the guard that does not import blocks the tool call on
-    each host: the guard cannot decide, so it fails closed."""
+    """A helper module that does not import blocks the tool call on each
+    host: the guard cannot decide, so it fails closed."""
 
     def test_missing_package_module_blocks_on_each_host(self):
+        # A module that exits as it loads stops the import too.
+        for case, error in (("missing", "arithmetic"), ("exits", "SystemExit")):
+            with self.subTest(case=case):
+                self.assert_blocks_on_each_host(case, error)
+
+    def assert_blocks_on_each_host(self, case, error):
         with tempfile.TemporaryDirectory() as temp_dir:
             scripts = Path(temp_dir) / "scripts"
             shutil.copytree(
                 SCRIPT.parent, scripts, ignore=shutil.ignore_patterns("__pycache__")
             )
-            (scripts / "core_hooks_lib" / "arithmetic.py").unlink()
+            module = scripts / "core_hooks_lib" / "arithmetic.py"
+            if case == "missing":
+                module.unlink()
+            else:
+                module.write_text("raise SystemExit(0)\n")
             for host in ("claude", "codex", "antigravity"):
                 with self.subTest(host=host):
                     result = subprocess.run(
@@ -2571,7 +2585,7 @@ class ImportErrorTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertEqual(result.stdout, "")
                     self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
-                    self.assertIn("arithmetic", result.stderr)
+                    self.assertIn(error, result.stderr)
 
 
 if __name__ == "__main__":

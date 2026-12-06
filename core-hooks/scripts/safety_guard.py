@@ -5,8 +5,8 @@
 """Block dangerous `rm` commands, commands that print every variable, and
 commands whose program or code the guard cannot read.
 
-The checks are in `core_hooks_lib`. When a module of the guard does not
-import, the guard cannot check the call, so it blocks on each host.
+The checks are in helper modules of `core_hooks_lib`. When a helper module
+does not import, the guard cannot check the call, so it blocks on each host.
 """
 
 import json
@@ -24,12 +24,13 @@ try:
     )
     from hook_logs import append_log, host_log_dir
     from hook_payload import block_status, get_shell_command, host_argument
-except Exception as import_error:
+except BaseException as import_error:
     if __name__ != "__main__":
         raise
-    # Without its checks, the guard cannot check the tool call, so it blocks.
-    # Status 2 blocks on every host: Claude Code blocks on it, and the Codex
-    # and Antigravity wrappers block on each status other than 0.
+    # Without its checks, the guard cannot check the tool call, so it blocks,
+    # also when a module exits or is interrupted as it loads. Status 2 blocks
+    # on every host: Claude Code blocks on it, and the Codex and Antigravity
+    # wrappers block on each status other than 0.
     print(
         "BLOCKED: The core-hooks safety guard failed, so it cannot check "
         f"this tool call. Error: {type(import_error).__name__}: {import_error}",
