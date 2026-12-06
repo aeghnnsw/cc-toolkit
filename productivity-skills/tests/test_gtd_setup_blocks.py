@@ -57,7 +57,7 @@ def step7_block(path: Path) -> str:
 def step9_blocks(path: Path) -> tuple[str, str]:
     """Return the check block and the append block of step 9, dedented."""
     text = path.read_text(encoding="utf-8")
-    step = text[text.index("## 9. Turn on agent captures"):text.index("## 10. Report")]
+    step = text[text.index("## 9. Turn on agent captures"):text.index("## 10. Add the decision queue")]
     blocks = [re.sub(r"^   ", "", block, flags=re.MULTILINE) for block in BASH_FENCE.findall(step)]
     if len(blocks) != 2:
         raise AssertionError(f"{path}: expected 2 bash blocks in step 9, found {len(blocks)}")

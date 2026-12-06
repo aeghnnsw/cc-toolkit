@@ -1,6 +1,6 @@
 ---
 name: gtd-setup
-description: "Use when the user invokes gtd-setup to create a GTD database in a Supabase project, to bind an existing GTD database on a new computer, to add the GTD write function to an existing GTD database, or to turn on agent captures."
+description: "Use when the user invokes gtd-setup to create a GTD database in a Supabase project, to bind an existing GTD database on a new computer, to add the GTD write function to an existing GTD database, to turn on agent captures, or to add the optional decision queue."
 disable-model-invocation: true
 ---
 
@@ -11,7 +11,8 @@ verify the GTD binding: the private pair of project reference and owner
 UUID in `~/.config/cc-toolkit/gtd.json`. All database access uses the
 connected route: the host's Supabase connector, which in Antigravity is the
 Supabase MCP server that the user connects and signs in to.
-If the user agrees, turn on agent captures at the end.
+If the user agrees, turn on agent captures and add the optional decision
+queue at the end.
 
 Read the [cloud operating contract](../../references/gtd-cloud.md) before
 the first step. Use it for the renderer, connector calls, receipts, and
@@ -20,8 +21,8 @@ end the run without a later step.
 
 ## Limits
 
-- Never repair a partial schema. Adding the write function to a complete
-  GTD schema is not a repair.
+- Never repair a partial schema. Adding the write function or the
+  decision queue to a complete GTD schema is not a repair.
 - Never delete a table, a project, or a GTD binding.
 - Never create a Supabase Auth user.
 - Never restore a paused project without a request from the user.
@@ -223,7 +224,9 @@ Classify the result as one of three states:
 - **Complete GTD schema:** `gtd_items`, `gtd_links`, and `gtd_requests` are
   base tables, and each has every required column with the required type.
   More columns in these tables, and a `gtd_snapshots` table, are optional
-  migration records and are allowed.
+  migration records and are allowed. The decision queue tables
+  `gtd_decision_packets`, `gtd_decision_queue`, and `gtd_decision_requests`
+  are optional too.
 - **Anything else:** a required table or column is missing, a type differs,
   or another `gtd_` relation exists.
 
@@ -393,7 +396,56 @@ that is wrapped on more than one line.
    step changed. Report a file that is not `present` as failed, with its
    path and the rule, and do not write to it again.
 
-## 10. Report
+## 10. Add the decision queue
+
+Run this step only when the GTD binding is valid, as for step 9. The
+decision queue is optional. `gtd-decision-prepare` fills it with decision
+packets: GTD items prepared for the user's decision, with options and a
+recommendation. `gtd-decision-next` shows them and records the answers.
+The [decision queue contract](../../references/gtd-decision-queue.md)
+describes it.
+
+1. Run this read-only catalog query for the project through the connected
+   SQL tool:
+
+   ```sql
+   SELECT jsonb_build_object(
+       'tables', (
+           SELECT COALESCE(jsonb_agg(t.table_name ORDER BY t.table_name), '[]'::jsonb)
+           FROM information_schema.tables AS t
+           WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+               AND t.table_name IN ('gtd_decision_packets', 'gtd_decision_queue', 'gtd_decision_requests')),
+       'function', f.fn IS NOT NULL,
+       'executable_by', (
+           SELECT COALESCE(jsonb_agg(r.rolname ORDER BY r.rolname), '[]'::jsonb)
+           FROM pg_roles AS r
+           WHERE r.rolname IN ('anon', 'authenticated', 'service_role')
+               AND f.fn IS NOT NULL AND has_function_privilege(r.oid, f.fn::oid, 'EXECUTE'))
+   ) AS result
+   FROM (SELECT to_regprocedure('public.gtd_decision_apply_v1(uuid, uuid, jsonb)') AS fn) AS f;
+   ```
+
+2. `tables` lists the three queue tables, `function` is true, and
+   `executable_by` is empty: the decision queue is ready. Go to step 11.
+3. `tables` is empty and `function` is false: the decision queue is off.
+   `tables` lists the three queue tables, and `function` is false or
+   `executable_by` is not empty: the queue write function is missing, or
+   the listed roles of the public Data API can execute it. In both cases,
+   show the [shipped queue file](../../references/gtd-decision-queue.sql).
+   Say that it adds the three queue tables and the queue write function
+   when they are missing, and changes no GTD table, grant, policy, or
+   record. Ask whether setup applies it to this project. Without a yes, the
+   decision queue stays off; go to step 11.
+4. Each other state is a partial decision queue. Report each missing table
+   and whether the function exists. Do not add, change, or remove a table.
+   Go to step 11.
+5. Apply the file's content unchanged through the connector's migration
+   tool, under the migration name `gtd_decision_queue_v1`. Use the SQL
+   tool only if the connector has no migration tool, and tell the user.
+6. Run the query of item 1 again. Require the ready state of item 2. If
+   the state differs, report it.
+
+## 11. Report
 
 Report these results:
 
@@ -408,7 +460,8 @@ Report these results:
   check returned; do not report the owner as verified.
 - Agent captures: each file that this run changed, each file that already
   had the rule, including each file for which item 4 of step 9 printed
-  `present`, each failed file, or off. A tool that replaces a global
+  `present`, each failed file, or off.
+- The decision queue: ready, added, off, or the partial state of step 10. A tool that replaces a global
   instruction file removes the rule. A new run of `gtd-setup` adds it again.
 
 Add the Supabase Free plan notes:

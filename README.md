@@ -159,7 +159,7 @@ Antigravity has no SessionEnd or SubagentStop event; the sound plays when
 the agent stops.
 
 ### Productivity Skills (`productivity-skills`)
-GTD workflows through a connected Supabase account, plus native macOS Calendar. GTD uses a GTD binding (a private project reference and owner UUID) and `uv` on `PATH`, which supplies Python 3.11+. Run `gtd-setup` to create a GTD database or to bind an existing one on a new computer. Each GTD write calls the write function of the GTD database; after an update that adds it, writes fail until you run `gtd-setup`, which adds it after you confirm. `gtd-setup` can also turn on agent captures: agents then add inbox items when a task waits on you. In Antigravity, connect the Supabase MCP server with `agy mcp add supabase https://mcp.supabase.com/mcp`, then sign in when Antigravity asks. See the [cloud workflow](productivity-skills/references/gtd-cloud.md).
+GTD workflows through a connected Supabase account, plus native macOS Calendar. GTD uses a GTD binding (a private project reference and owner UUID) and `uv` on `PATH`, which supplies Python 3.11+. Run `gtd-setup` to create a GTD database or to bind an existing one on a new computer. Each GTD write calls the write function of the GTD database; after an update that adds it, writes fail until you run `gtd-setup`, which adds it after you confirm. `gtd-setup` can also turn on agent captures: agents then add inbox items when a task waits on you. It can also add the optional decision queue, which `gtd-decision-prepare` fills with decision packets: GTD items prepared for your decision, with options and a recommendation. In Antigravity, connect the Supabase MCP server with `agy mcp add supabase https://mcp.supabase.com/mcp`, then sign in when Antigravity asks. See the [cloud workflow](productivity-skills/references/gtd-cloud.md).
 
 **Skills:**
 - **calendar-manager**: Manage macOS Calendar events via EventKit CLI
@@ -168,7 +168,8 @@ GTD workflows through a connected Supabase account, plus native macOS Calendar. 
 - **gtd-project**: Review and manage cloud GTD projects and their actions
 - **gtd-next**: Select cloud GTD actions with available native Calendar context
 - **gtd-overview**: Read-only cloud project and action inventory with shared status rules
-- **gtd-setup**: Create a cloud GTD database or bind an existing one, add a missing write function, verify it, and optionally turn on agent captures (user-invoked)
+- **gtd-decision-prepare**: Refill the optional decision queue with decision packets: context, options, and a recommendation for each decision
+- **gtd-setup**: Create a cloud GTD database or bind an existing one, add a missing write function, verify it, and optionally turn on agent captures and add the decision queue (user-invoked)
 
 **Codex skills:**
 - **calendar-manager**
@@ -177,6 +178,7 @@ GTD workflows through a connected Supabase account, plus native macOS Calendar. 
 - **gtd-project**
 - **gtd-next**
 - **gtd-overview**
+- **gtd-decision-prepare**
 - **gtd-setup**
 
 **Antigravity skills:**
@@ -186,6 +188,7 @@ GTD workflows through a connected Supabase account, plus native macOS Calendar. 
 - **gtd-project**
 - **gtd-next**
 - **gtd-overview**
+- **gtd-decision-prepare**
 - **gtd-setup**
 
 ### PyMOL Skills (`pymol-skills`)

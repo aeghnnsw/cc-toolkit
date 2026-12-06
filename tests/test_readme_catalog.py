@@ -43,6 +43,7 @@ LONG_DESCRIPTION = {
     },
     'productivity-skills': {
         'calendar-manager': 'native macOS Calendar',
+        'gtd-decision-prepare': 'Refill that queue with decision packets',
         'gtd-inbox': 'capture and process GTD inbox items',
         'gtd-next': 'select feasible work',
         'gtd-overview': 'review linked projects and actions',

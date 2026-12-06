@@ -189,9 +189,9 @@ def source_link(value):
     return value
 
 
-def fill_placeholders(operations, ids):
-    """Return the operations with each placeholder in id or project_id replaced by its UUID in `ids`."""
-    return [{**operation, **{key: ids[operation[key]] for key in ("id", "project_id")
+def fill_placeholders(operations, ids, keys=("id", "project_id")):
+    """Return the operations with each placeholder in a field of `keys` replaced by its UUID in `ids`."""
+    return [{**operation, **{key: ids[operation[key]] for key in keys
                              if isinstance(operation.get(key), str) and operation[key].startswith("new:")}}
             for operation in operations]
 
@@ -217,34 +217,37 @@ def check_request_path(path):
         raise PrepareError("the request file must be outside every Git work tree")
 
 
-def prepare(path, text):
-    """Make a request from the operations in `text`, write it to the new file `path`, and return it."""
+def prepare(path, text, validate=None, creates=("create",), keys=("id", "project_id")):
+    """Make a request from the operations in `text`, write it to the new file `path`, and return it.
+
+    `validate` checks a request (default: validate_request); each operation named in `creates` makes a new
+    item, whose id is a placeholder; a placeholder can stand in each field of `keys`."""
+    validate = validate or validate_request
     operations = json.loads(text, object_pairs_hook=object_pairs, parse_constant=reject_constant)
     if not isinstance(operations, list) or not all(isinstance(operation, dict) for operation in operations):
         raise ValueError("operations must be a list of objects")
-    labels = [operation.get("id") for operation in operations if operation.get("op") == "create"]
+    labels = [operation.get("id") for operation in operations if operation.get("op") in creates]
     if (not all(isinstance(label, str) and PLACEHOLDER.fullmatch(label) for label in labels)
             or len(set(labels)) != len(labels)):
-        raise PrepareError("each create needs its own new:<label> id, such as new:1")
+        raise PrepareError("each {} needs its own new:<label> id, such as new:1".format(" or ".join(creates)))
     for operation in operations:
-        for key in ("id", "project_id"):
+        for key in keys:
             value = operation.get(key)
             if isinstance(value, str) and value.startswith("new:") and value not in labels:
                 raise PrepareError(f"{key} {value} names no create of this request")
     check_request_path(path)
     ids = {label: str(uuid.uuid4()) for label in labels}
-    request = validate_request({"request_id": str(uuid.uuid4()),
-                                "operations": fill_placeholders(operations, ids)})
+    request = validate({"request_id": str(uuid.uuid4()), "operations": fill_placeholders(operations, ids, keys)})
     try:
         descriptor = os.open(Path(path).expanduser(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         # A retry: the placeholders take the UUIDs of the file's creates, in order.
         try:
-            saved = validate_request(load_json(path))
-            creates = [operation["id"] for operation in saved["operations"] if operation["op"] == "create"]
-            same = len(creates) == len(labels) and validate_request({
+            saved = validate(load_json(path))
+            made = [operation["id"] for operation in saved["operations"] if operation["op"] in creates]
+            same = len(made) == len(labels) and validate({
                 "request_id": saved["request_id"],
-                "operations": fill_placeholders(operations, dict(zip(labels, creates)))}) == saved
+                "operations": fill_placeholders(operations, dict(zip(labels, made)), keys)}) == saved
         except (OSError, ValueError, KeyError, TypeError):
             same = False
         if not same:
@@ -268,14 +271,25 @@ def links_query(owner, actions):
         AND l.action_id IN ({actions})"""
 
 
-def render(args):
-    config = load_json(args.config)
+def load_binding(path):
+    """Return the project reference and the owner UUID of the GTD binding at `path`."""
+    config = load_json(path)
     if not isinstance(config, dict) or set(config) != {"project_id", "owner_id"}:
         raise ValueError("config requires project_id and owner_id only")
     project = config["project_id"]
     if not isinstance(project, str) or not project or any(c.isspace() or ord(c) < 32 for c in project):
         raise ValueError("invalid project reference")
-    owner = identifier(config["owner_id"])
+    return project, identifier(config["owner_id"])
+
+
+def write_query(call, payload):
+    """Return the SQL that runs `call` only when the sent payload has the SHA-256 digest of `payload`."""
+    return WRITE_CALL.format(call=call, digest=hashlib.sha256(payload).hexdigest(),
+                             payload=base64.b64encode(payload).decode("ascii"))
+
+
+def render(args):
+    project, owner = load_binding(args.config)
     if args.command in ("apply", "prepare"):
         request = (validate_request(load_json(args.request)) if args.command == "apply"
                    else prepare(args.request, args.operations))
@@ -287,8 +301,7 @@ def render(args):
                      if operation["op"] == "delete_capture"]
         if positions:
             call = CAPTURE_CHECK.format(call=call, owner=owner, request=request_id, positions=", ".join(positions))
-        query = WRITE_CALL.format(call=call, digest=hashlib.sha256(payload).hexdigest(),
-                                  payload=base64.b64encode(payload).decode("ascii"))
+        query = write_query(call, payload)
     elif args.command == "read":
         if not 1 <= args.limit <= 100 or (args.request_count is not None and not 0 <= args.request_count <= 9223372036854775807):
             raise ValueError("invalid page limit or request count")
@@ -347,7 +360,7 @@ ON r.owner_id = '{owner}'::uuid AND r.request_id = '{request_id}'::uuid;
 FROM (SELECT 1) AS anchor
 LEFT JOIN public.gtd_items AS i ON i.owner_id = '{owner}'::uuid AND i.id = '{item_id}'::uuid;
 """
-    return {"project_id": config["project_id"], "query": query}
+    return {"project_id": project, "query": query}
 
 
 def main():

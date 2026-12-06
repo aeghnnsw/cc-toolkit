@@ -172,9 +172,12 @@
       "resources": [
         {"path": "references/gtd-planning.md", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "references/gtd-cloud.md", "hosts": ["claude", "codex", "antigravity"]},
+        {"path": "references/gtd-decision-queue.md", "hosts": ["claude", "codex", "antigravity"]},
+        {"path": "references/gtd-decision-queue.sql", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "references/gtd-schema.sql", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "references/gtd-token-connector.md", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "references/gtd-write-function.sql", "hosts": ["claude", "codex", "antigravity"]},
+        {"path": "scripts/gtd_decision_sql.py", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/gtd_sql.py", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/productivity-cli.swift", "hosts": ["claude", "codex", "antigravity"]}
       ]
