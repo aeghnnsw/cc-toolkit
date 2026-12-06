@@ -1,7 +1,7 @@
 """Shared code of the tests of the git policy hook, `scripts/pre_git_hook.py`.
 
-It holds the hook runners, the Codex payload, the shared constants, and the
-base test case. The name has no `test_` prefix, so no runner collects it.
+It holds the hook runners, the Codex and Antigravity payloads, the shared
+constants, and the base test case. The name has no `test_` prefix, so no runner collects it.
 """
 import importlib.util
 import json
@@ -66,6 +66,10 @@ def codex_payload(cmd):
         "tool_name": "exec_command",
         "tool_input": {"cmd": cmd},
     }
+
+
+def antigravity_payload(cmd):
+    return {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
 
 
 class PreGitHookTestCase(unittest.TestCase):
