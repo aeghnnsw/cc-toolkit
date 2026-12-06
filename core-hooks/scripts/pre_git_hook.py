@@ -155,6 +155,11 @@ MERGE_VALUE_OPTIONS = GitOptions(set('AbFRt'), {
 FULL_SHA_RE = re.compile(r'[0-9a-fA-F]{40}')
 # The values that gh reads as true in `--flag=<value>`.
 PFLAG_TRUE_VALUES = {'1', 't', 'T', 'true', 'TRUE', 'True'}
+# The short flag `-s` (`--squash`) of `gh pr merge`, alone or in a bundle,
+# before a letter that takes a value: `-ds`, but not `-bs`.
+SQUASH_FLAG_RE = re.compile('-[^-' + ''.join(sorted(MERGE_VALUE_OPTIONS.letters)) + ']*s')
+# What the hook reads of a `gh pr merge` segment (see read_merge).
+MergeReading = namedtuple('MergeReading', 'pinned squash')
 PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 
 # A git subcommand that can create a branch, at the start of one command
@@ -689,39 +694,40 @@ def hides_word(word):
     return '$' in word or '`' in word
 
 
-def pinned_merge(segment):
-    """Report whether a `gh pr merge` segment pins the merge to a head SHA.
+def read_merge(segment):
+    """Return the MergeReading of a `gh pr merge` segment.
 
-    gh uses the last `--match-head-commit` value, so each one must be a
-    literal full 40-digit SHA. The value of another option, such as
+    `pinned`: gh uses the last `--match-head-commit` value, so each one must
+    be a literal full 40-digit SHA. The value of another option, such as
     `--body`, and each word after `--`, such as the PR number, is not a
     pin. A word that the hook cannot read, such as `"$SHA"`, `$EXTRA`, or
     `"$(git rev-parse HEAD)"`, can add a pin or an option, so the merge
-    blocks (#710). `--disable-auto` merges nothing.
+    blocks (#710). `--disable-auto` merges nothing. `squash`: the merge has
+    `--squash` or the flag `-s`.
     """
     words = shell_words(segment[GH_RE.match(segment).end():])
     pins = []
-    disables_auto = False
+    flags = {}  # gh uses the last value, as in `--disable-auto=false`
     for word in words:
         if word == '--':
             break
         if hides_word(word):
-            return False
+            return MergeReading(False, False)
         name, equals, flag = word.partition('=')
-        if name == '--disable-auto':
-            # gh uses the last value, as in `--disable-auto=false`.
-            disables_auto = not equals or flag in PFLAG_TRUE_VALUES
+        if name in ('--disable-auto', '--squash'):
+            flags[name] = not equals or flag in PFLAG_TRUE_VALUES
             continue
+        if SQUASH_FLAG_RE.match(word):
+            flags['--squash'] = True
         value = option_value(word, words, MERGE_VALUE_OPTIONS)
         if value is None:
             continue
         if hides_word(value):
-            return False
+            return MergeReading(False, False)
         if name == '--match-head-commit':
             pins.append(value)
-    return disables_auto or (
-        bool(pins) and all(FULL_SHA_RE.fullmatch(pin) for pin in pins)
-    )
+    pinned = bool(pins) and all(FULL_SHA_RE.fullmatch(pin) for pin in pins)
+    return MergeReading(flags.get('--disable-auto') or pinned, flags.get('--squash', False))
 
 
 def payload_cwd(input_data):
@@ -833,7 +839,7 @@ def check_tool_call(host):
             )
 
         for segment, kind in contributions:
-            if kind == 'pr merge' and not pinned_merge(segment):
+            if kind == 'pr merge' and not read_merge(segment).pinned:
                 block(
                     "`gh pr merge` needs `--match-head-commit <full head SHA>`, so "
                     "that it merges only the reviewed head. Write the 40-character "
@@ -862,17 +868,18 @@ def check_tool_call(host):
                     host,
                 )
 
-        if "gh pr merge" in command and "--squash" not in command:
-            remind("Merge Strategy: Prefer --squash when merging PRs to keep history clean.", host)
-
-        # A merge alone writes no new text in most cases, so it gets no reminder.
+        reminders = []
+        if any(kind == 'pr merge' and not read_merge(text).squash for text, kind in contributions):
+            reminders.append("Merge Strategy: Prefer --squash when merging PRs to keep history clean.")
+        # A merge alone writes no new text in most cases, so it gets no contribution reminder.
         merges_only = contributions and all(kind == 'pr merge' for _, kind in contributions)
         if is_contribution_cmd and not merges_only:
-            remind(
+            reminders.append(
                 "Contribution Guidelines: Keep messages concise and accurate. "
-                "Avoid AI attribution in commit messages, issues, or PR descriptions/comments.",
-                host,
+                "Avoid AI attribution in commit messages, issues, or PR descriptions/comments."
             )
+        if reminders:
+            remind("\n".join(reminders), host)
 
         # The praise goes last: it is for the user, and the reminders above
         # must reach the agent. Antigravity mode drops it, as it drops the
