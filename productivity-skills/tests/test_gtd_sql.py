@@ -440,7 +440,9 @@ class DatabaseCase(RendererCase):
         cls.psql([*cls.psql_prefix, "postgres"], f"CREATE DATABASE {name};", check=True)
         command = [*cls.psql_prefix, name]
         for script in scripts:
-            cls.psql(command, script.read_text(), check=True)
+            process = cls.psql(command, script.read_text())
+            if process.returncode:
+                raise AssertionError(f"psql could not apply {script.name}:\n{process.stderr}")
         return command
 
     @classmethod

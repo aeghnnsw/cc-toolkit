@@ -3,8 +3,9 @@
 The decision queue is optional. It holds decision packets: GTD items
 prepared for the user's decision, each with its context, the decisions to
 make, the options for each decision, and one recommended option.
-`gtd-decision-prepare` fills the queue, and `gtd-decision-next` shows the
-packets and records the user's answers. The other GTD skills do not use it.
+`gtd-decision-prepare` fills the queue. A caller that shows the packets to
+the user changes only their state, with the operations below. The other GTD
+skills do not use the queue.
 
 Read the [cloud operating contract](gtd-cloud.md) first. Its rules for the
 GTD binding, the connected SQL tool, request files, receipts, and recovery
@@ -106,30 +107,36 @@ A queue write takes two calls, as a GTD write does: `prepare` with a new
 private request file and 1 to 20 operations, then the connected SQL tool
 call with the printed arguments. The request file rules, the payload digest
 check, `apply <same-file>`, and the receipt procedure of the cloud contract
-apply. Write the `id` of `lock`, `add`, and `skip` as a placeholder
-`new:<label>`; `prepare` makes its UUID. The `lock_id` of an operation can
-name the lock placeholder of the same request.
+apply. Write the `id` of `add` and `skip` as a placeholder `new:<label>`;
+`prepare` makes its UUID. Write the `id` of `lock` as a placeholder to take
+a new lock, or as the UUID of the held lock to extend it. The `lock_id` of
+an operation can name the lock placeholder of the same request.
 
 | Operation | Fields after `op` | Effect |
 | --- | --- | --- |
 | `settings` | `target_size` (1 to 50), `refill_level` (1 to `target_size`), `max_age_hours` (1 to 720) | Changes the settings. Only on request. |
-| `lock` | New `id`, `minutes` (1 to 120) | Takes the refill lock. Fails with `refill lock held until <time>` while another unexpired lock exists. |
+| `lock` | New `id` or the UUID of the held lock, `minutes` (1 to 120) | Takes the refill lock, or extends the held lock, until `minutes` from now. Fails with `refill lock held until <time>` while another unexpired lock exists. |
 | `add` | New `id`, `lock_id`, `item_id`, `item_revision`, `content` | Adds an open packet under the lock, for a live action or inbox item that is not completed, at its current revision. |
 | `skip` | New `id`, `lock_id`, `item_id`, `item_revision`, `reason` | Records under the lock that the item has no decision for the user. The queue skips the item until it changes. |
 | `finish` | `lock_id`, `outcome` (`filled`, `no_more_candidates`, or `stopped`), `gtd_request_count` | Records the refill result and releases the lock. |
 | `stale` | `id`, `expected_revision` | Marks an open packet stale. |
 | `hide` | `id`, `expected_revision` | Hides an open packet for 24 hours ("not now"). |
-| `answer` | `id`, `expected_revision`, `decision` (its number, from 1), `answer` | Records the user's exact words for one decision of an open packet. When each decision has an answer, the packet is `answered`. |
-| `track` | `id`, `expected_revision`, `item_revision` | Records the item's current revision after a verified GTD write. |
+| `answer` | `id`, `expected_revision`, `decision` (its number, from 1), `answer` | Records the user's exact words for one decision of an open or stale packet. When each decision has an answer, the packet is `answered`. |
+| `track` | `id`, `expected_revision`, `item_revision` | Records the item's current revision after a verified GTD write. Fails for a skipped packet. |
 | `deliver` | `id`, `expected_revision`, `decision` | Records that the answer of that decision reached its source. When the packet is `answered` and each answer is delivered, the packet is `delivered`. |
 
 `add` and `skip` fail with `refill lock not held` when the lock expired or
 another refill holds it, with `item revision conflict` when the item
 changed, with `owned open action or inbox item missing` when the item is
 not a live open action or inbox item, and with `item already has a current
-packet` when the item is not a candidate. Each other operation on a packet
+packet` when the item has an open packet, or an answered, delivered, or
+skipped packet at its current revision. Each other operation on a packet
 fails with `packet revision conflict` when the revision differs. A failed
 operation saves nothing of its request.
+
+`answer` and `track` also take a stale packet: a refill can mark a packet
+stale between the GTD write of an answer and the queue write of that
+answer. The answer then still waits for delivery.
 
 `content` has exactly these fields:
 

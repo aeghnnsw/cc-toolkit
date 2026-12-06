@@ -2,11 +2,11 @@
 
 `gtd-next` picks one action but gives no context, options, or
 recommendation, so the user must research each decision when it comes up.
-The plugin now ships an optional decision queue: three tables and a write
-function in the GTD database, the `gtd-decision-prepare` skill that fills
-the queue with decision packets, and the `gtd-decision-next` skill that
-shows the next packet and records the user's answer. `gtd-next` and the
-other GTD skills do not change.
+The plugin now ships an optional decision queue: three tables and a queue
+write function in the GTD database, and the `gtd-decision-prepare` skill
+that fills the queue with decision packets. The queue write function also
+holds the operations of a caller that shows the packets to the user and
+records the answers. `gtd-next` and the other GTD skills do not change.
 
 The queue is an optional extension of the GTD schema. `gtd-setup` accepts
 its tables as optional, as it accepts the migration records, and adds them
@@ -21,23 +21,23 @@ interrupt each concurrent read. The queue write function has the security
 form of the GTD write function
 ([ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md)):
 SECURITY INVOKER, an empty search path, and no EXECUTE for a public role.
-Its first version holds each operation that the two skills use, because a
-later change of the operations needs a new function name.
+Its first version holds each operation of the refill and of such a caller,
+because a later change of the operations needs a new function name.
 
-Only `gtd-decision-prepare` writes packet content. `gtd-decision-next` and
-a caller change only the packet state: answers, "not now", the item
-revision after their own GTD write, and delivery. Routine use never deletes
-a packet. Freshness and order are computed at each read from the current
-GTD item, so a change of an item makes its packet stale, and a priority
-change moves its packet at once.
+Only `gtd-decision-prepare` writes packet content. A caller changes only
+the packet state: answers, "not now", the item revision after its own GTD
+write, and delivery. An answer and its item revision also reach a packet
+that a refill marked stale between that GTD write and the queue write.
+Routine use never deletes a packet. Freshness and order are computed at
+each read from the current GTD item, so a change of an item makes its
+packet stale, and a priority change moves its packet at once.
 
 The skills never contact other sessions. They read only sources that every
 host can reach: GTD records, GitHub issues and pull requests named in the
 notes, local files named in the notes, and sources that the caller names.
 Thread reads, questions to project leads, and the relay of the user's
-answer belong to the caller. For T3 Code, a documented scheduled-task
-prompt and its trigger live in `docs/design/gtd-decision-t3-trigger.md`;
-the plugin does not ship them.
+answer belong to the caller, such as a scheduled task of the host. The
+plugin does not ship such a task.
 
 Considered options:
 

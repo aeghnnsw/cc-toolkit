@@ -179,7 +179,8 @@
         {"path": "references/gtd-write-function.sql", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/gtd_decision_sql.py", "hosts": ["claude", "codex", "antigravity"]},
         {"path": "scripts/gtd_sql.py", "hosts": ["claude", "codex", "antigravity"]},
-        {"path": "scripts/productivity-cli.swift", "hosts": ["claude", "codex", "antigravity"]}
+        {"path": "scripts/productivity-cli.swift", "hosts": ["claude", "codex", "antigravity"]},
+        {"path": "scripts/productivity_skills_lib/", "hosts": ["claude", "codex", "antigravity"]}
       ]
     },
     "pymol-skills": {

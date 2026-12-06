@@ -269,10 +269,22 @@ class PacketTests(QueueCase):
         self.assertIn("decision 2 has no undelivered answer",
                       self.packet_op("deliver", packet, 5, ok=False, decision=2))
         self.assertEqual(self.packet_op("deliver", packet, 5, decision=1)["results"][0]["state"], "delivered")
-        self.assertIn("only an open packet takes an answer",
+        self.assertIn("only an open or stale packet takes an answer",
                       self.packet_op("answer", packet, 6, ok=False, decision=1, answer="Late."))
         self.assertIn("only an open packet can be hidden", self.packet_op("hide", packet, 6, ok=False))
         self.assertEqual(self.candidates()["rows"], [])
+
+    def test_an_answer_and_its_track_reach_a_packet_that_a_refill_marked_stale(self):
+        item_id = self.item()
+        packet = self.add(self.lock(), item_id)
+        self.patch(item_id, 1, notes="Decided: Question 1? -> Keep.")
+        self.packet_op("stale", packet, 1)
+        receipt = self.write([
+            {"op": "answer", "id": packet, "expected_revision": 2, "decision": 1, "answer": "Keep."},
+            {"op": "track", "id": packet, "expected_revision": 3, "item_revision": 2}])
+        self.assertEqual([(result["op"], result["state"]) for result in receipt["results"]],
+                         [("answer", "answered"), ("track", "answered")])
+        self.assertEqual([row["id"] for row in self.view("undelivered")["rows"]], [packet])
 
     def test_a_failed_operation_saves_nothing_and_a_replay_returns_the_receipt(self):
         packet = self.add(self.lock(), self.item())
@@ -412,9 +424,22 @@ class RendererTests(base.RendererCase):
         self.assertEqual([operation["lock_id"] for operation in request["operations"][1:]], [lock_id, lock_id])
         self.assertEqual(self.queue("prepare", str(path), json.dumps(operations)), query)
         self.assertEqual(self.queue("apply", str(path)), query)
-        self.assertIn("each lock or add or skip needs its own new:<label> id",
+        self.assertIn("each add or skip or lock needs its own new:<label> id",
                       self.queue("prepare", str(self.root / "other.json"), json.dumps(
-                          [{**operations[0], "id": str(uuid.uuid4())}]), ok=False))
+                          [{**operations[1], "id": str(uuid.uuid4()), "lock_id": lock_id}]), ok=False))
+        self.assertIn("lock_id new:lock names no add or skip or lock of this request",
+                      self.queue("prepare", str(self.root / "other.json"), json.dumps(operations[1:2]), ok=False))
+
+    def test_prepare_keeps_the_uuid_of_a_lock_that_extends_the_held_lock(self):
+        path, lock_id = self.root / "queue-request.json", str(uuid.uuid4())
+        operations = [{"op": "lock", "id": lock_id, "minutes": 30},
+                      {"op": "add", "id": "new:1", "lock_id": lock_id, "item_id": str(uuid.uuid4()),
+                       "item_revision": 1, "content": content()}]
+        query = self.queue("prepare", str(path), json.dumps(operations))
+        lock, add = json.loads(path.read_text())["operations"]
+        self.assertEqual((lock["id"], add["lock_id"]), (lock_id, lock_id))
+        self.assertNotIn(add["id"], ("new:1", lock_id))
+        self.assertEqual(self.queue("prepare", str(path), json.dumps(operations)), query)
 
     def test_invalid_requests_and_reads_never_emit_sql(self):
         packet, item_id = str(uuid.uuid4()), str(uuid.uuid4())

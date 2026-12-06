@@ -8,12 +8,17 @@ write function; references/gtd-cloud.md holds the binding, request-file, and rec
 
 import argparse
 import json
-from pathlib import Path
 import sys
 
-# The module keeps Python 3.6 syntax: gtd_sql stops an older Python with its rerun command.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gtd_sql  # noqa: E402
+if sys.version_info < (3, 11):
+    # The queue contract runs this script with Python 3.11 or newer, as the GTD renderer.
+    # The module keeps Python 3.6 syntax, so that this guard runs.
+    import shlex
+    sys.exit("gtd_decision_sql: needs Python 3.11 or newer; Python {} is running. No SQL was sent. Run:\n{}".format(
+        sys.version.split()[0], " ".join(shlex.quote(arg) for arg in
+                                         ["uv", "run", "--no-project", "--python", ">=3.11", "python", *sys.argv])))
+
+from productivity_skills_lib import gtd_render  # noqa: E402
 
 APPLY_CALL = ("public.gtd_decision_apply_v1('{owner}'::uuid, '{request}'::uuid, "
               "convert_from(p.payload, 'UTF8')::jsonb)")
@@ -33,8 +38,10 @@ OP_FIELDS = {
     "track": {"op", "id", "expected_revision", "item_revision"},
     "deliver": {"op", "id", "expected_revision", "decision"},
 }
-# Each operation that makes a new UUID: the lock, or a packet. A placeholder can stand in id and lock_id.
-CREATES = ("lock", "add", "skip")
+# A packet operation that makes a new packet UUID, and a lock that makes a new lock UUID for a placeholder id; a
+# lock with the UUID of the held lock extends it. A placeholder can stand in id and lock_id.
+CREATES = ("add", "skip")
+REUSES = ("lock",)
 KEYS = ("id", "lock_id")
 COUNTS = {"expected_revision": 1, "item_revision": 1, "decision": 1, "gtd_request_count": 0}
 BIGINT = 9223372036854775807
@@ -42,33 +49,33 @@ CONTENT = {"context", "decisions", "open_questions", "sources"}
 DECISION = {"question", "options", "recommended", "reason"}
 
 
-def text(value):
+def is_text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def number(value, low, high):
+def is_integer(value, low, high):
     return type(value) is int and low <= value <= high
 
 
 def validate_content(content):
     if not isinstance(content, dict) or set(content) != CONTENT:
         raise ValueError("content requires context, decisions, open_questions, and sources only")
-    if not text(content["context"]):
+    if not is_text(content["context"]):
         raise ValueError("context must be nonblank text")
     decisions = content["decisions"]
     if not isinstance(decisions, list) or not 1 <= len(decisions) <= 10:
         raise ValueError("content requires 1 through 10 decisions")
     for decision in decisions:
-        if (not isinstance(decision, dict) or set(decision) != DECISION or not text(decision["question"])
-                or not text(decision["reason"]) or not isinstance(decision["options"], list)):
+        if (not isinstance(decision, dict) or set(decision) != DECISION or not is_text(decision["question"])
+                or not is_text(decision["reason"]) or not isinstance(decision["options"], list)):
             raise ValueError("each decision requires question, options, recommended, and reason only")
-        if not 2 <= len(decision["options"]) <= 6 or not all(text(option) for option in decision["options"]):
+        if not 2 <= len(decision["options"]) <= 6 or not all(is_text(option) for option in decision["options"]):
             raise ValueError("each decision requires 2 through 6 nonblank options")
-        if not number(decision["recommended"], 1, len(decision["options"])):
+        if not is_integer(decision["recommended"], 1, len(decision["options"])):
             raise ValueError("recommended must be the number of one option")
     for key in ("open_questions", "sources"):
         entries = content[key]
-        if not isinstance(entries, list) or len(entries) > 20 or not all(text(entry) for entry in entries):
+        if not isinstance(entries, list) or len(entries) > 20 or not all(is_text(entry) for entry in entries):
             raise ValueError(key + " must be a list of at most 20 nonblank texts")
 
 
@@ -76,7 +83,7 @@ def validate_request(request):
     """Check a queue request as the queue write function does, and return it with normal UUIDs."""
     if not isinstance(request, dict) or set(request) != {"request_id", "operations"}:
         raise ValueError("request requires request_id and operations only")
-    request["request_id"] = gtd_sql.identifier(request["request_id"])
+    request["request_id"] = gtd_render.identifier(request["request_id"])
     operations = request["operations"]
     if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
         raise ValueError("request requires 1 through 20 operations")
@@ -88,22 +95,22 @@ def validate_request(request):
             raise ValueError("unsupported operation or fields")
         for key in ("id", "lock_id", "item_id"):
             if key in operation:
-                operation[key] = gtd_sql.identifier(operation[key])
+                operation[key] = gtd_render.identifier(operation[key])
         for key, low in COUNTS.items():
-            if key in operation and not number(operation[key], low, BIGINT):
+            if key in operation and not is_integer(operation[key], low, BIGINT):
                 raise ValueError(key + " must be an integer of at least " + str(low))
         for key in ("answer", "reason"):
-            if key in operation and not text(operation[key]):
+            if key in operation and not is_text(operation[key]):
                 raise ValueError(key + " must be nonblank text")
-        if name == "settings" and not (number(operation["target_size"], 1, 50)
-                                       and number(operation["refill_level"], 1, operation["target_size"])
-                                       and number(operation["max_age_hours"], 1, 720)):
+        if name == "settings" and not (is_integer(operation["target_size"], 1, 50)
+                                       and is_integer(operation["refill_level"], 1, operation["target_size"])
+                                       and is_integer(operation["max_age_hours"], 1, 720)):
             raise ValueError("invalid settings: target_size 1-50, refill_level 1-target_size, max_age_hours 1-720")
-        if name == "lock" and not number(operation["minutes"], 1, 120):
+        if name == "lock" and not is_integer(operation["minutes"], 1, 120):
             raise ValueError("minutes must be 1 through 120")
         if name == "finish" and operation["outcome"] not in OUTCOMES:
             raise ValueError("outcome must be filled, no_more_candidates, or stopped")
-        if name in ("answer", "deliver") and not number(operation["decision"], 1, 10):
+        if name in ("answer", "deliver") and not is_integer(operation["decision"], 1, 10):
             raise ValueError("decision must be 1 through 10")
         if name == "add":
             validate_content(operation["content"])
@@ -120,9 +127,10 @@ def settings(owner):
 
 
 # The order of the queue: priority High, Medium, None or another value, Low; the earliest due day, undated last; the
-# oldest item. RANK, DUE_DAY, and ORDER read an item as i.
+# oldest item. RANK and DUE_DAY read an item as i; ORDER reads the columns that a query gives these names.
 RANK = ("CASE i.data->'priority' WHEN '1'::jsonb THEN 0 WHEN '5'::jsonb THEN 1 WHEN '9'::jsonb THEN 3 ELSE 2 END")
 DUE_DAY = "COALESCE(i.data->'due'->>'date', left(i.data->'due'->>'local', 10))"
+ORDER = "priority_rank, due_day NULLS LAST, item_created_at, item_id"
 
 
 def packets(owner):
@@ -173,10 +181,9 @@ SELECT jsonb_build_object(
 def packets_query(owner, view, limit):
     where = {"next": "fresh", "open": "state = 'open'", "undelivered": "undelivered"}[view]
     return """WITH {settings}, {packets}, selected AS (
-    SELECT * FROM packets WHERE {where}
-    ORDER BY priority_rank, due_day NULLS LAST, item_created_at, item_id LIMIT {more}
+    SELECT * FROM packets WHERE {where} ORDER BY {order} LIMIT {more}
 ), page AS (
-    SELECT * FROM selected ORDER BY priority_rank, due_day NULLS LAST, item_created_at, item_id LIMIT {limit}
+    SELECT * FROM selected ORDER BY {order} LIMIT {limit}
 )
 SELECT jsonb_build_object(
     'status', 'ok', 'owner_id', '{owner}'::uuid, 'view', '{view}', 'limit', {limit}, 'now', now(),
@@ -188,19 +195,20 @@ SELECT jsonb_build_object(
             'id', p.item_id, 'title', p.item_data->>'title', 'kind', p.item_data->>'kind',
             'priority', p.item_data->'priority', 'due', p.item_data->'due', 'revision', p.item_current_revision,
             'is_completed', p.item_data->'is_completed', 'deleted_at', p.item_deleted_at)
-    ) ORDER BY p.priority_rank, p.due_day NULLS LAST, p.item_created_at, p.item_id), '[]'::jsonb) FROM page AS p),
+    ) ORDER BY {order}), '[]'::jsonb) FROM page AS p),
     'returned_count', (SELECT count(*) FROM page),
     'has_more', (SELECT count(*) > {limit} FROM selected)
 ) AS result;
-""".format(owner=owner, view=view, where=where, limit=limit, more=limit + 1, settings=settings(owner),
-           packets=packets(owner))
+""".format(owner=owner, view=view, where=where, limit=limit, more=limit + 1, order=ORDER,
+           settings=settings(owner), packets=packets(owner))
 
 
 def candidates_query(owner, limit):
     return """WITH ledger AS (
     SELECT count(*) AS request_count FROM public.gtd_requests WHERE owner_id = '{owner}'::uuid
 ), selected AS (
-    SELECT i.*, {rank} AS priority_rank, {due_day} AS due_day FROM public.gtd_items AS i
+    SELECT i.*, {rank} AS priority_rank, {due_day} AS due_day, i.created_at AS item_created_at, i.id AS item_id
+    FROM public.gtd_items AS i
     WHERE i.owner_id = '{owner}'::uuid AND i.deleted_at IS NULL
         AND i.data->'is_completed' IS DISTINCT FROM 'true'::jsonb
         AND (i.data->>'kind' = 'action' OR (i.data->>'kind' = 'inbox' AND EXISTS (
@@ -210,44 +218,44 @@ def candidates_query(owner, limit):
             WHERE p.owner_id = i.owner_id AND p.item_id = i.id
                 AND (p.state = 'open'
                     OR (p.state IN ('answered', 'delivered', 'skipped') AND p.item_revision = i.revision)))
-    ORDER BY priority_rank, due_day NULLS LAST, i.created_at, i.id LIMIT {more}
+    ORDER BY {order} LIMIT {more}
 ), page AS (
-    SELECT * FROM selected ORDER BY priority_rank, due_day NULLS LAST, created_at, id LIMIT {limit}
+    SELECT * FROM selected ORDER BY {order} LIMIT {limit}
 )
 SELECT jsonb_build_object(
     'status', 'ok', 'owner_id', '{owner}'::uuid, 'limit', {limit},
     'gtd_request_count', c.request_count,
     'rows', (SELECT COALESCE(jsonb_agg(
-        to_jsonb(p) - ARRAY['priority_rank', 'due_day']
-        ORDER BY p.priority_rank, p.due_day NULLS LAST, p.created_at, p.id), '[]'::jsonb) FROM page AS p),
+        to_jsonb(p) - ARRAY['priority_rank', 'due_day', 'item_created_at', 'item_id'] ORDER BY {order}),
+        '[]'::jsonb) FROM page AS p),
     'returned_count', (SELECT count(*) FROM page),
     'has_more', (SELECT count(*) > {limit} FROM selected),
     'links', ({links})
 ) AS result FROM ledger AS c;
-""".format(owner=owner, limit=limit, more=limit + 1, rank=RANK, due_day=DUE_DAY,
-           links=gtd_sql.links_query(owner, "SELECT id FROM page"))
+""".format(owner=owner, limit=limit, more=limit + 1, rank=RANK, due_day=DUE_DAY, order=ORDER,
+           links=gtd_render.links_query(owner, "SELECT id FROM page"))
 
 
 def render(args):
-    project, owner = gtd_sql.load_binding(args.config)
+    project, owner = gtd_render.load_binding(args.config)
     if args.command in ("apply", "prepare"):
-        request = (validate_request(gtd_sql.load_json(args.request)) if args.command == "apply"
-                   else gtd_sql.prepare(args.request, args.operations, validate_request, CREATES, KEYS))
+        request = (validate_request(gtd_render.load_json(args.request)) if args.command == "apply"
+                   else gtd_render.prepare(args.request, args.operations, validate_request, CREATES, KEYS, REUSES))
         call = APPLY_CALL.format(owner=owner, request=request["request_id"])
-        query = gtd_sql.write_query(call, json.dumps(request["operations"]).encode())
+        query = gtd_render.write_query(call, json.dumps(request["operations"]).encode())
     elif args.command == "status":
         query = status_query(owner)
     elif args.command == "packets":
         limit = args.limit if args.limit is not None else (1 if args.view == "next" else 50)
         if not 1 <= limit <= 100:
-            raise gtd_sql.PrepareError("--limit must be 1 through 100")
+            raise gtd_render.PrepareError("--limit must be 1 through 100")
         query = packets_query(owner, args.view, limit)
     elif args.command == "candidates":
         if not 1 <= args.limit <= 50:
-            raise gtd_sql.PrepareError("--limit must be 1 through 50")
+            raise gtd_render.PrepareError("--limit must be 1 through 50")
         query = candidates_query(owner, args.limit)
     else:
-        request_id = gtd_sql.identifier(args.id)
+        request_id = gtd_render.identifier(args.id)
         query = """SELECT COALESCE(r.result, jsonb_build_object(
     'status', 'missing', 'owner_id', '{owner}'::uuid, 'request_id', '{request}'::uuid,
     'result_count', 0, 'results', '[]'::jsonb
@@ -261,7 +269,7 @@ ON r.owner_id = '{owner}'::uuid AND r.request_id = '{request}'::uuid;
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=gtd_sql.BINDING)
+    parser.add_argument("--config", default=gtd_render.BINDING)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status")
     view = commands.add_parser("packets")
@@ -276,7 +284,7 @@ def main():
     args = parser.parse_args()
     try:
         print(json.dumps(render(args)))
-    except gtd_sql.PrepareError as error:
+    except gtd_render.PrepareError as error:
         parser.exit(2, "gtd_decision_sql: {}; no SQL was sent.\n".format(error))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, "gtd_decision_sql: invalid input ({}); no SQL was sent.\n".format(type(error).__name__))

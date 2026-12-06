@@ -400,9 +400,8 @@ that is wrapped on more than one line.
 Run this step only when the GTD binding is valid, as for step 9. The
 decision queue is optional. `gtd-decision-prepare` fills it with decision
 packets: GTD items prepared for the user's decision, with options and a
-recommendation. `gtd-decision-next` shows them and records the answers.
-The [decision queue contract](../../references/gtd-decision-queue.md)
-describes it.
+recommendation. See the
+[decision queue contract](../../references/gtd-decision-queue.md).
 
 1. Run this read-only catalog query for the project through the connected
    SQL tool:
@@ -459,9 +458,9 @@ Report these results:
   check returned; do not report the owner as verified.
 - Agent captures: each file that this run changed, each file that already
   had the rule, including each file for which item 4 of step 9 printed
-  `present`, each failed file, or off.
-- The decision queue: ready, added, off, or the partial state of step 10. A tool that replaces a global
+  `present`, each failed file, or off. A tool that replaces a global
   instruction file removes the rule. A new run of `gtd-setup` adds it again.
+- The decision queue: ready, added, off, or the partial state of step 10.
 
 Add the Supabase Free plan notes:
 

@@ -7,8 +7,7 @@ description: "Use only when a request explicitly asks to refill or prepare the G
 Refill the decision queue. Take the candidates in queue order, research
 each one in the sources that you can reach, and write one decision packet
 for each: its context, the decisions to make, the options for each
-decision, and one recommended option. `gtd-decision-next` shows the packets
-to the user.
+decision, and one recommended option.
 
 Before the first step, read the [cloud operating contract](../../references/gtd-cloud.md),
 the [decision queue contract](../../references/gtd-decision-queue.md), and
@@ -47,7 +46,7 @@ the GTD binding, the commands, the operations, and the recovery.
 
 ## 2. Take the lock
 
-Prepare one `lock` operation with the id `new:lock` and `minutes` 60, and
+Prepare one `lock` operation with the id `new:lock` and `minutes` 30, and
 send it. When the call fails with `refill lock held until`, report the
 time, and stop. Keep the lock UUID of the receipt for the later
 operations.
@@ -83,22 +82,26 @@ in their order, one at a time:
    sources. Leave out a decision that a `Decided:` line of the notes
    already answers.
 4. When the item holds no decision for the user, such as an errand with no
-   choice or an item that waits on another person, prepare one `skip` with
-   a one-line reason. The queue then skips the item until it changes.
+   choice or an item that waits on another person, write a `skip` with the
+   id `new:1`, the lock UUID, the item UUID, the item revision of the
+   candidate row, and a one-line reason. The queue then skips the item
+   until it changes. Go to item 6.
 5. Otherwise, write the content. Give the context in at most five short
    sentences, with dates. Give each decision 2 to 6 options, recommend one,
    and give the reason with its evidence. List each fact that the sources
    did not settle under `open_questions`, such as a question that only the
    item's source can answer. List each link and path that you read under
    `sources`, the `Source` link of the notes first.
-6. Prepare one `add` with the id `new:1`, the lock UUID, the item UUID, the
-   item revision of the candidate row, and the content, and send it at
-   once.
+   Write an `add` with the id `new:1`, the lock UUID, the item UUID, the
+   item revision of the candidate row, and the content.
+6. Prepare one request: first a `lock` operation with the lock UUID and
+   `minutes` 30, which extends the lock, then the `skip` or the `add`.
+   Send it at once.
 7. When the call fails with `item revision conflict`, `owned open action or
    inbox item missing`, or `item already has a current packet`, the item
    changed during the research: leave it out of this run, and continue.
-   When it fails with `refill lock not held`, stop with the outcome
-   `stopped`, and go to step 5.
+   When it fails with `refill lock held until`, the lock expired and
+   another refill holds it: report it, and stop without step 5.
 
 Stop when the needed packets are added: outcome `filled`. When the rows end
 and `has_more` is true, read the candidates again, and continue with the

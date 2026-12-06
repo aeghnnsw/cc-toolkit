@@ -145,6 +145,8 @@ BEGIN
                     RAISE EXCEPTION 'outcome must be filled, no_more_candidates, or stopped';
                 END IF;
             WHEN 'add' THEN
+                -- PL/pgSQL ends an IF condition at its first THEN outside parentheses, so each CASE expression in a
+                -- condition has parentheses.
                 v_content := v_operation->'content';
                 IF jsonb_typeof(v_content) IS DISTINCT FROM 'object'
                     OR NOT (v_content ?& ARRAY['context', 'decisions', 'open_questions', 'sources'])
@@ -158,8 +160,8 @@ BEGIN
                     RAISE EXCEPTION 'context must be nonblank text';
                 END IF;
                 IF jsonb_typeof(v_content->'decisions') IS DISTINCT FROM 'array'
-                    OR CASE WHEN jsonb_typeof(v_content->'decisions') = 'array'
-                        THEN jsonb_array_length(v_content->'decisions') NOT BETWEEN 1 AND 10 ELSE true END
+                    OR (CASE WHEN jsonb_typeof(v_content->'decisions') = 'array'
+                        THEN jsonb_array_length(v_content->'decisions') NOT BETWEEN 1 AND 10 ELSE true END)
                 THEN
                     RAISE EXCEPTION 'content requires 1 through 10 decisions';
                 END IF;
@@ -192,8 +194,8 @@ BEGIN
                 END LOOP;
                 FOREACH v_key IN ARRAY ARRAY['open_questions', 'sources'] LOOP
                     IF jsonb_typeof(v_content->v_key) IS DISTINCT FROM 'array'
-                        OR CASE WHEN jsonb_typeof(v_content->v_key) = 'array'
-                            THEN jsonb_array_length(v_content->v_key) > 20 ELSE true END
+                        OR (CASE WHEN jsonb_typeof(v_content->v_key) = 'array'
+                            THEN jsonb_array_length(v_content->v_key) > 20 ELSE true END)
                         OR EXISTS (SELECT 1 FROM jsonb_array_elements(
                                 CASE WHEN jsonb_typeof(v_content->v_key) = 'array'
                                     THEN v_content->v_key ELSE '[]'::jsonb END) AS e (entry)
@@ -309,8 +311,9 @@ BEGIN
                     END IF;
                     v_packet.hidden_until := clock_timestamp() + interval '24 hours';
                 WHEN 'answer' THEN
-                    IF v_packet.state <> 'open' THEN
-                        RAISE EXCEPTION 'only an open packet takes an answer';
+                    -- A refill can mark a packet stale between the GTD write of an answer and this write.
+                    IF v_packet.state NOT IN ('open', 'stale') THEN
+                        RAISE EXCEPTION 'only an open or stale packet takes an answer';
                     END IF;
                     IF v_number > jsonb_array_length(v_packet.content->'decisions') THEN
                         RAISE EXCEPTION 'the packet has no decision %', v_number;
@@ -327,8 +330,8 @@ BEGIN
                         v_packet.state := 'answered';
                     END IF;
                 WHEN 'track' THEN
-                    IF v_packet.state NOT IN ('open', 'answered', 'delivered') THEN
-                        RAISE EXCEPTION 'only an open, answered, or delivered packet tracks its item';
+                    IF v_packet.state = 'skipped' THEN
+                        RAISE EXCEPTION 'a skipped packet tracks no item';
                     END IF;
                     IF NOT EXISTS (SELECT 1 FROM public.gtd_items AS i
                         WHERE i.owner_id = v_owner AND i.id = v_packet.item_id
