@@ -8,6 +8,11 @@ No tool reads this folder by default. The layout set-up step added only
 this README to this folder and connected no hook. A person reviews each
 hook, and then connects it to its event.
 
+Section 11 of `docs/agents/layout-notes.md` says how to connect a hook. It
+also says where a guard goes. A guard is a hook that blocks an unsafe
+action, such as an agent's shell command. It goes outside this folder,
+where a sandboxed agent cannot write.
+
 ## Rules
 
 1. **Hook and check.** A hook only starts a check. The check is a script

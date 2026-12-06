@@ -365,9 +365,9 @@ template and replace the package name again.
 
 ## 11. Project hooks
 
-The facts in this section were checked on Claude Code 2.1.337, codex-cli
-0.174.0, and git 2.56.1. The hosts change how they load hooks between
-releases. For details, read the
+We checked the facts in this section on Claude Code 2.1.337, codex-cli
+0.174.0, and git 2.56.1. An agent tool, such as Claude Code or Codex, can
+change how it loads hooks in a new release. For details, read the
 [Claude Code hooks page](https://code.claude.com/docs/en/hooks), the
 [Codex hooks page](https://learn.chatgpt.com/docs/hooks), and githooks(5)
 and git-config(1) for Git.
@@ -386,7 +386,8 @@ connection. Each tool reads its connections from its own place:
 - **Git**: in each clone, `hook.<name>.command` and `hook.<name>.event`,
   set with `git config`. The name must not be the name of a hook event,
   such as `pre-commit`.
-- **CI**: a workflow file that runs the check script, with no hook.
+
+CI needs no connection and no hook: a workflow file runs the check script.
 
 ### Personal connections first
 
@@ -394,28 +395,34 @@ Connect a hook in a personal file first. Connect it in a shared, tracked
 file only after the team reviews the connection. Claude Code runs a new
 hook in the tracked `.claude/settings.json` with no prompt for each
 collaborator who already trusted the repository. The interactive Codex
-terminal asks once for each new or changed hook, but `codex exec` and the
-Codex app server ask nothing.
+terminal asks once for each new or changed hook. `codex exec` and the
+Codex app server show no prompt, so a person cannot review a new hook
+there.
 
 ### The root folder
 
 In a linked worktree, the root folder of the session can differ from the
 checkout that the agent works in. Claude Code can set
 `CLAUDE_PROJECT_DIR` to the main checkout, and Codex reads the hook
-connections of the main checkout. So an entry point reads `cwd` from the
-JSON on its standard input, and checks that checkout. With no JSON on
-standard input, as in a Git hook, it uses the current folder: Git runs a
-hook in the root of the working tree.
+connections of the main checkout. So a hook reads `cwd` from the JSON on
+its standard input, and checks that checkout. With no JSON on standard
+input, as in a Git hook, it uses the current folder: Git runs a hook in
+the root of the working tree.
 
 ### Guards
 
-A guard is a check that blocks an unsafe action, such as an agent's shell
-command. Put a guard, and the script that it runs, in a place that a
-sandboxed agent cannot write, such as `.claude/hooks/`, or user or managed
-settings. A sandboxed Claude Code agent can write `hooks/` and
-`scripts/`, and no host asks again when the script of a trusted hook
-changes. So a branch could change what a guard in `hooks/` does. A data
-check, such as a check of file sizes, may stay in `hooks/` and `scripts/`.
+A guard is a hook whose check blocks an unsafe action, such as an agent's
+shell command. Keep a guard, its check script, and its connection where a
+sandboxed agent cannot write them. For example, put the guard and its
+script in `.claude/hooks/`, and its connection in
+`.claude/settings.local.json` or in user or managed settings. A sandboxed
+Claude Code agent can write `hooks/` and `scripts/`, and no agent tool
+asks again when the script of a trusted hook changes. So a branch could
+change what a guard in `hooks/` does.
+
+A data check stops no unsafe action: it checks files or data, such as file
+sizes or dataset versions. Its hook may stay in `hooks/`, and its check
+script in `scripts/`.
 
 ### New and changed checks
 
@@ -423,13 +430,15 @@ A new or changed check that can block runs in observe mode first: it
 reports what it would block, and blocks nothing. The check reads its mode,
 `off`, `observe`, or `enforce`, from the default branch, for example with
 `git show origin/<default-branch>:<mode-file>`. So a pull request cannot
-change the mode of its own check. The project owner sets `enforce` after
-reviewing the observe results.
+change the mode of its own check. When the default branch has no mode for
+the check, as for a new check, the check uses `observe`. The project owner
+sets `enforce` after reviewing the observe results.
 
 ### Checks before a submission to the scheduler
 
-A check that must pass before you submit work to the scheduler, such as a
-check of dataset versions, starts in the first lines of the script that
-you submit, or of a submit wrapper. It then runs for a person and for each
-agent host. An agent hook for it is optional. Section 7 covers the scripts
-that you submit.
+Some checks must pass before you submit work to the scheduler, such as a
+check of dataset versions. Start such a check in the first lines of the
+script that you submit, or of a submit wrapper: a script that runs the
+check and then submits. The check then runs for a person and for each
+agent tool. An agent hook for it is optional. Section 7 covers the
+scripts that you submit.
