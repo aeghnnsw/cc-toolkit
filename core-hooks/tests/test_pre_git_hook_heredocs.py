@@ -2,7 +2,8 @@
 
 The hook reads the commands after a heredoc line that its split cannot read.
 It blocks a command with more such texts than the safety guard reads. It
-skips the body of a quoted data heredoc, as the safety guard does.
+skips the body of a quoted data heredoc, as the safety guard does. It reads
+a body that a shell reads as its script as code.
 """
 import json
 import sys
@@ -19,7 +20,7 @@ from pre_git_hook_support import (
 
 sys.path.insert(0, str(SCRIPT.parent))
 try:
-    from core_hooks_lib import shell_lexer
+    from core_hooks_lib import command_wrappers, shell_lexer
 finally:
     sys.path.pop(0)
 
@@ -123,6 +124,57 @@ class HeredocTests(PreGitHookTestCase):
                     else:
                         self.assertEqual(result.returncode, status, result.stderr)
                         self.assertIn(message, result.stderr)
+
+    def test_reads_a_body_that_a_shell_reads_as_its_script(self):
+        # A shell with no `-c` string and no script operand runs each line
+        # of the heredoc body that reaches its standard input (#953).
+        bulk_add = "Bulk git add operations are prohibited"
+        for command, reason in (
+            ("bash <<'EOF'\ngit add .\nEOF", bulk_add),
+            ("bash <<EOF\ngit add .\nEOF", bulk_add),
+            ("sh -s <<'EOF'\ngit add .\nEOF", bulk_add),
+            ("cat <<'EOF' | sh\ngit add .\nEOF", bulk_add),
+            ("bash <<-'EOF'\n\tgit add .\nEOF", bulk_add),
+            ("bash <<'A'\nbash <<'B'\ngit add .\nB\nA", bulk_add),
+            ("bash <<'EOF'\ngit checkout -b badname\nEOF", "Branch name 'badname' is invalid"),
+            ("bash <<'EOF'\ngh pr merge 5 --squash\nEOF", "--match-head-commit"),
+            ("bash <<'EOF'\ngit grep -E '\\d+'\nEOF", "`git grep -E` reads `\\d`"),
+        ):
+            with self.subTest(command=command):
+                payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+                self.assertIn(reason, run_blocked_hook(payload).stderr)
+
+    def test_allows_a_harmless_script_body_and_leaves_a_data_body_unread(self):
+        for command in (
+            "bash <<'EOF'\ngit status\nEOF",
+            "zsh <<'EOF'\ngit diff -U0 origin/master...HEAD | grep '^+'\nEOF",
+            f"bash <<'EOF'\ngh pr merge 5 --squash --match-head-commit {SHA}\nEOF",
+            # A body that is data stays unread (#262).
+            "cat > notes.txt <<'EOF'\ngit add .\nEOF",
+            "python3 - <<'EOF'\nprint(\"git add .\")\nEOF",
+            "cat <<'EOF' | grep add\ngit add .\nEOF",
+            # The hook reads no script file, also one that a heredoc writes.
+            "cat > s.sh <<'EOF'\ngit add .\nEOF\nbash s.sh",
+            "bash -c 'git status' <<'EOF'\ngit add .\nEOF",
+        ):
+            with self.subTest(command=command):
+                payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+                result = run_hook_process(payload)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_blocks_a_script_body_nested_past_the_limit(self):
+        # Each body is one level deeper, so the hook fails closed past the
+        # nesting limit, as for a substitution.
+        def nested(levels):
+            return "\n".join(
+                [f"bash <<'E{level}'" for level in range(levels)] + ["git status"]
+                + [f"E{level}" for level in reversed(range(levels))]
+            )
+        limit = command_wrappers.MAX_NESTED_SHELL_DEPTH
+        payload = {"tool_name": "Bash", "tool_input": {"command": nested(limit)}}
+        self.assertEqual(run_hook_process(payload).returncode, 0)
+        payload["tool_input"]["command"] = nested(limit + 1)
+        self.assertIn("cannot read this command", run_blocked_hook(payload).stderr)
 
 
 if __name__ == "__main__":

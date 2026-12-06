@@ -2,13 +2,19 @@
 
 `split_commands` splits a text at its control operators. `substitution_texts` returns the text of each command or
 process substitution that bash or zsh runs for a text, so that the hook applies its rules to the commands in it.
+`script_input_bodies` returns the heredoc bodies that a shell of the text reads as its script.
 """
 import functools
 import re
 
-from core_hooks_lib.heredoc_lexer import heredoc_operator, heredoc_operators, placed_heredoc_bodies
+from core_hooks_lib.command_wrappers import SHELL_PROGRAMS
+from core_hooks_lib.heredoc_lexer import (
+    heredoc_operator, heredoc_operators, placed_heredoc_bodies, split_heredoc_bodies,
+)
+from core_hooks_lib.shell_commands import command_index, program_name, shell_call
 from core_hooks_lib.shell_lexer import (
-    UNREADABLE_REASON, UnreadableCommand, find_backtick_end, remove_line_continuations,
+    UNREADABLE_REASON, UnreadableCommand, command_segments, find_backtick_end, remove_line_continuations,
+    shell_tokens, strip_shell_comments,
 )
 from core_hooks_lib.zsh_words import single_quote_end
 
@@ -90,6 +96,30 @@ def substitution_texts(text):
     except RecursionError:
         raise UnreadableCommand(UNREADABLE_REASON) from None
     return found
+
+
+def script_input_bodies(text):
+    """Return the heredoc bodies of `text` when a command of it runs a shell that reads its script from standard
+    input, as in `bash <<'EOF'` or `cat <<'EOF' | sh`, else none.
+
+    Such a shell has no `-c` string, and `-s` or no script operand. Other bodies stay data. Code that does not
+    tokenize counts as such a shell, so the hook fails closed.
+    """
+    code, bodies, _ = split_heredoc_bodies(text)
+    if not bodies:
+        return []
+    try:
+        segments = command_segments(shell_tokens(strip_shell_comments(remove_line_continuations(code))))
+    except ValueError:
+        return [body for body, _ in bodies]
+    for segment in segments:
+        index = command_index(segment)
+        program = program_name(segment[index]) if index < len(segment) else None
+        if program in SHELL_PROGRAMS:
+            call = shell_call(program, segment[index + 1:])
+            if not call.has_command and (call.reads_stdin or call.operand is None):
+                return [body for body, _ in bodies]
+    return []
 
 
 def _scan(text, index, found, code=True, closer=None, comments=True):

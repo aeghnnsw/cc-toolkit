@@ -11,7 +11,8 @@ import sys
 from collections import namedtuple
 
 try:
-    from core_hooks_lib.command_texts import split_commands, substitution_texts
+    from core_hooks_lib.command_texts import (
+        script_input_bodies, split_commands, substitution_texts)
     # The text that a command receives for a shell word, without its quotes and
     # escapes. Expansions stay as written.
     from core_hooks_lib.zsh_words import unquote as received_word
@@ -240,9 +241,10 @@ def command_segments(command):
 def nested_segments(command, depth):
     """Yield (segment, depth) for each command segment of each text of
     `code_readings(command)`, after removing heredoc bodies, and of each
-    command or process substitution in them, one level deeper.
+    command or process substitution in them and each body that a shell
+    reads as its script (`script_input_bodies`), one level deeper.
 
-    A heredoc body is data, and a quoted argument stays inside its segment.
+    Another body is data, and a quoted argument stays inside its segment.
     So text that only mentions a git command is not read as one (#262). Too
     many texts, or a level past MAX_NESTED_SHELL_DEPTH, raise
     UnreadableCommand: the hook cannot read them. Depth 0 reads no line that
@@ -256,7 +258,7 @@ def nested_segments(command, depth):
     nested = []
     for text in texts:
         yield from ((part, depth) for part in split_commands(strip_heredoc_bodies(text)))
-        nested += substitution_texts(text)
+        nested += substitution_texts(text) + script_input_bodies(text)
     for text in dict.fromkeys(nested):  # so a nested string is read once
         yield from nested_segments(text, depth + 1)
 
