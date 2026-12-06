@@ -1,6 +1,6 @@
 ---
 name: sci-project-layout
-version: 1.3.0
+version: 1.4.0
 description: This skill should be used when the user asks to set up or adopt the layout of a scientific Python research project, such as a computational chemistry or drug discovery project, or asks where datasets, experiment runs, results, project hooks, or scratch files go in such a project.
 ---
 
