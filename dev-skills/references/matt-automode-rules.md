@@ -145,18 +145,19 @@ checks before a merge.
    change makes false. A problem present at the comparison commit blocks only
    when the ticket requires its fix. List other findings with a reason in the
    review record. For a change to a safety check, the review also tries
-   inputs inside the threat model of the spec that the check cannot decide,
-   such as a reworded yes, an unknown word, or a link to another repository.
-   An input outside the threat model is not a finding: open no issue for it.
-   Put this task in the brief of the Spec reviewer. This applies to each rule
-   that the change adds or changes. When the check lets such an input
-   through, it fails open: the finding blocks, because it breaks the safety
-   check rule of phase 2. The finding names the rule that let the input
-   through, not only the input. The one fix makes the check refuse each such
-   input, for example with an accept rule of exact forms. A fix that only
-   adds the reported inputs to a list of refused forms does not close the
-   finding. The review record lists the inputs that the review tried. Open or
-   reuse an issue only for a defect that a user can hit.
+   inputs inside the threat model that the check cannot decide, such as a
+   reworded yes, an unknown word, or a link to another repository. Put this
+   task in the brief of the Spec reviewer. This applies to each rule that the
+   change adds or changes. When the check lets such an input through, it
+   fails open: the finding blocks, because it breaks the safety check rule of
+   phase 2. The finding names the rule that let the input through, not only
+   the input. The one fix makes the check refuse each such input, for example
+   with an accept rule of exact forms. A fix that only adds the reported
+   inputs to a list of refused forms does not close the finding. The review
+   record lists the inputs that the review tried. An input outside the threat
+   model is no finding and gets no issue: add it to the list of out-of-scope
+   inputs, if any. Open or reuse an issue only for a defect that a user can
+   hit.
    Close all blocking findings in one fix, commit, and pass the affected
    checks. The fix has no size limit. Run no second full review and no
    focused check of the fix. Stop the ticket without a merge only for a

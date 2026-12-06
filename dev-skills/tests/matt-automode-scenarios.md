@@ -380,9 +380,10 @@ ran.
 ### 2026-12-05, issue #958
 
 **Static checks.** `test_matt_automode.py` now requires that phase 2 states
-the threat model of a safety check and fails closed only on an input inside
-it, and that phase 5 tries only inputs inside the threat model, names no
-hidden or wrapped command, and opens no issue for an input outside it.
+the threat model of a safety check and fails closed on an input inside it
+that the check cannot decide, and that phase 5 tries inputs inside the
+threat model, names no hidden or wrapped command, and gives an input outside
+it no finding and no issue.
 `test_matt_automode_state.py` requires the same phase 2 step. These checks
 fail on the b57d87c copies and pass after the change. No simulated review
 of case 57 ran.

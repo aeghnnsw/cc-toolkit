@@ -643,9 +643,9 @@ action that it cannot decide. It fails open when it allows an action that it
 cannot decide.
 
 **Threat model**:
-The agents and actions that a safety check defends against, such as commands
-that a cooperative agent runs by mistake. An input outside the threat model
-of a safety check is not a finding of its review.
+Whom a safety check defends against, such as a cooperative agent that runs a
+command by mistake. An input outside the threat model is out of scope for the
+check.
 
 ## Automode language
 

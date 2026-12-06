@@ -42,13 +42,14 @@ Decisions:
    [core-hooks/tests/out_of_scope_forms.json](../../core-hooks/tests/out_of_scope_forms.json)
    lists the known out-of-scope forms. Each entry has the issue, the
    command, the result "out of scope", and the reason. A new out-of-scope
-   form becomes one entry there. It does not become an issue. The test of
-   the file checks only the form of each entry, not a decision of a hook.
+   form becomes one entry there. It does not become an issue: its entry
+   names the issue whose work found it. The test of the file checks only
+   the form of each entry, not a decision of a hook.
    The file is in the tests folder, so it is not shipped content, and a new
    entry needs no plugin version.
 
-Not decided: statement 5 of the draft. It says that the guard does not block
-a command only because it cannot read a part of it, and blocks only when the
+Statement 5 is not decided. It would say that the guard does not block a
+command only because it cannot read a part of it, and blocks only when the
 text that it can read names a blocked action. It changes the rule of #710.
 A later issue decides it after
 [#886](https://github.com/aeghnnsw/cc-toolkit/issues/886) merges. That issue
@@ -69,11 +70,13 @@ Consequences:
   sandbox or the permission mode of the host. A user who runs an agent
   without such a control has no defense against a hostile agent.
 
-Alternatives:
+Rejected alternatives:
 
-- **Fail closed on a small grammar.** In a replay of 84,517 real commands
-  that ran without harm, the guard of b57d87c blocked 2.9%, and it is still
-  no boundary.
+- **Fail closed on a small grammar.** The guard of b57d87c already fails
+  closed on a part of the shell grammar. In a replay of 84,517 real commands
+  that ran without harm, it blocked 2.9% of them. The programs that reach
+  the same result stay allowed, so a guard of this kind is still no
+  boundary.
 - **A parser package, or the shell as the parser.** It breaks the
   standard-library rule of Core Hooks, and no parser knows the value of a
   variable or the content of a script file.

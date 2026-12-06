@@ -109,9 +109,8 @@ SAFETY_RULE = ("For a change to a safety check, such as a command hook, the spec
                "it blocks: it fails closed.")
 # Issue #708: the review of a safety check change finds a fail-open rule, and the one fix changes the rule.
 FAIL_OPEN_RULE = (
-    "For a change to a safety check, the review also tries inputs inside the threat model of the spec that "
-    "the check cannot decide, such as a reworded yes, an unknown word, or a link to another repository.",
-    "An input outside the threat model is not a finding: open no issue for it.",
+    "For a change to a safety check, the review also tries inputs inside the threat model that the check cannot "
+    "decide, such as a reworded yes, an unknown word, or a link to another repository.",
     "Put this task in the brief of the Spec reviewer.",
     "This applies to each rule that the change adds or changes.",
     "When the check lets such an input through, it fails open: the finding blocks, because it breaks the "
@@ -120,6 +119,8 @@ FAIL_OPEN_RULE = (
     "The one fix makes the check refuse each such input, for example with an accept rule of exact forms.",
     "A fix that only adds the reported inputs to a list of refused forms does not close the finding.",
     "The review record lists the inputs that the review tried.",
+    "An input outside the threat model is no finding and gets no issue: add it to the list of out-of-scope "
+    "inputs, if any.",
 )
 PIN_LINK = '"Pin the requirement sources" in the review mode of `dev-skills:lean-tests` says.'
 PIN_RULE = ("Make the pin record with `lean_tests.py pin --record`, which needs Python 3.9 or newer. "
