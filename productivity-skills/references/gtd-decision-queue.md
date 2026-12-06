@@ -4,9 +4,10 @@ The decision queue is optional. It holds decision packets: GTD items
 prepared for the user's decision, each with its context, the decisions to
 make, the options for each decision, and one recommended option.
 `gtd-decision-prepare` fills the queue, and `gtd-decision-next` shows the
-packets and records the user's answers. They and other callers change only
-the packet state, with the operations below. The other GTD skills do not
-use the queue.
+packets and records the user's answers. Only `gtd-decision-prepare` writes
+packet content. `gtd-decision-next` and other callers change only the
+packet state. Each change uses the operations below. The other GTD skills
+do not use the queue.
 
 Read the [cloud operating contract](gtd-cloud.md) first. Its rules for the
 GTD binding, the connected SQL tool, request files, receipts, and recovery
@@ -50,7 +51,8 @@ uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_
 ```
 
 Resolve `<plugin-root>` as the cloud contract says. Each read returns one
-row with status `ok`, and each read is a consistent database read.
+row, and each read is a consistent database read. The status is `ok`,
+except for a `packet` read that finds no packet.
 
 ## Freshness and order
 

@@ -131,8 +131,8 @@ def settings(owner):
 RANK = ("CASE i.data->'priority' WHEN '1'::jsonb THEN 0 WHEN '5'::jsonb THEN 1 WHEN '9'::jsonb THEN 3 ELSE 2 END")
 DUE_DAY = "COALESCE(i.data->'due'->>'date', left(i.data->'due'->>'local', 10))"
 ORDER = "priority_rank, due_day NULLS LAST, item_created_at, item_id"
-# The fields of a packet row; ROW reads a row of the packets CTE as p.
-ROW = """jsonb_build_object(
+# The fields of a packet row; PACKET_ROW reads a row of the packets CTE as p.
+PACKET_ROW = """jsonb_build_object(
         'id', p.id, 'state', p.state, 'revision', p.revision, 'created_at', p.created_at, 'fresh', p.fresh,
         'hidden_until', p.hidden_until, 'stale_reason', p.stale_reason, 'item_revision', p.item_revision,
         'content', p.content, 'answers', p.answers,
@@ -201,7 +201,7 @@ SELECT jsonb_build_object(
     'returned_count', (SELECT count(*) FROM page),
     'has_more', (SELECT count(*) > {limit} FROM selected)
 ) AS result;
-""".format(owner=owner, view=view, where=where, limit=limit, more=limit + 1, order=ORDER, row=ROW,
+""".format(owner=owner, view=view, where=where, limit=limit, more=limit + 1, order=ORDER, row=PACKET_ROW,
            settings=settings(owner), packets=packets(owner))
 
 
@@ -212,7 +212,7 @@ SELECT jsonb_build_object(
     'packet', CASE WHEN p.id IS NULL THEN NULL ELSE {row} END
 ) AS result
 FROM (SELECT 1) AS anchor LEFT JOIN packets AS p ON p.id = '{packet}'::uuid;
-""".format(owner=owner, packet=packet_id, row=ROW, settings=settings(owner), packets=packets(owner))
+""".format(owner=owner, packet=packet_id, row=PACKET_ROW, settings=settings(owner), packets=packets(owner))
 
 
 def candidates_query(owner, limit):

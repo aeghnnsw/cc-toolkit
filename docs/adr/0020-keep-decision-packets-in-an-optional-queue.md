@@ -26,8 +26,9 @@ use, because a later change of the operations needs a new function name.
 
 Only `gtd-decision-prepare` writes packet content. `gtd-decision-next` and
 a caller change only the packet state: answers, "not now", the item
-revision after their own GTD write, and delivery. An answer and its item revision also reach a packet
-that a refill marked stale between that GTD write and the queue write.
+revision after their own GTD write, delivery, and a stale mark. An answer
+and its item revision also reach a packet that a refill marked stale
+between that GTD write and the queue write.
 Routine use never deletes a packet. Freshness and order are computed at
 each read from the current GTD item, so a change of an item makes its
 packet stale, and a priority change moves its packet at once.
