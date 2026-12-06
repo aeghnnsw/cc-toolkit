@@ -3,9 +3,11 @@
 The decision queue is optional. It holds decision packets: GTD items
 prepared for the user's decision, each with its context, the decisions to
 make, the options for each decision, and one recommended option.
-`gtd-decision-prepare` fills the queue. A caller that shows the packets to
-the user changes only their state, with the operations below. The other GTD
-skills do not use the queue.
+`gtd-decision-prepare` fills the queue, and `gtd-decision-next` shows the
+packets and records the user's answers. Only `gtd-decision-prepare` writes
+packet content. `gtd-decision-next` and other callers change only the
+packet state. Each change uses the operations below. The other GTD skills
+do not use the queue.
 
 Read the [cloud operating contract](gtd-cloud.md) first. Its rules for the
 GTD binding, the connected SQL tool, request files, receipts, and recovery
@@ -41,6 +43,7 @@ uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_sql.py --config <private-binding-copy.json> packets --view next --limit 1
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_sql.py --config <private-binding-copy.json> packets --view open
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_sql.py --config <private-binding-copy.json> packets --view undelivered
+uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_sql.py --config <private-binding-copy.json> packet <packet-uuid>
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_sql.py --config <private-binding-copy.json> candidates --limit 50
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_sql.py --config <private-binding-copy.json> prepare <private-request-file.json> '<operations-json>'
 uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_sql.py --config <private-binding-copy.json> apply <private-request-file.json>
@@ -48,7 +51,8 @@ uv run --no-project --python '>=3.11' python <plugin-root>/scripts/gtd_decision_
 ```
 
 Resolve `<plugin-root>` as the cloud contract says. Each read returns one
-row with status `ok`, and each read is a consistent database read.
+row, and each read is a consistent database read. The status is `ok`,
+except for a `packet` read that finds no packet.
 
 ## Freshness and order
 
@@ -91,6 +95,10 @@ The default limit is 1 for `next` and 50 for the others, and the maximum is
 `item` object with the item's `id`, `title`, `kind`, `priority`, `due`,
 `revision`, `is_completed`, and `deleted_at`. Read the item's notes with the
 `get` command of the GTD renderer.
+
+`packet <packet-uuid>` returns one packet of the owner in any state, with
+the fields of a `packets` row, under `packet`. Its status is `missing`, and
+`packet` is null, when the owner has no such packet.
 
 `candidates` returns the GTD items that need a decision packet, in queue
 order, as GTD item rows with their project `links`, and the current

@@ -75,7 +75,8 @@ source keys.
 
 A database can also hold the optional decision queue: three
 `gtd_decision_` tables and the queue write function, which `gtd-setup`
-adds after the user says yes. `gtd-decision-prepare` fills it under the
+adds after the user says yes. `gtd-decision-prepare` fills it, and
+`gtd-decision-next` shows its packets, under the
 [decision queue contract](gtd-decision-queue.md); the other GTD skills do
 not use it. Queue writes never change `gtd_requests`, so they never
 invalidate a GTD inventory read.

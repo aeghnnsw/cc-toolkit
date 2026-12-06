@@ -131,6 +131,16 @@ def settings(owner):
 RANK = ("CASE i.data->'priority' WHEN '1'::jsonb THEN 0 WHEN '5'::jsonb THEN 1 WHEN '9'::jsonb THEN 3 ELSE 2 END")
 DUE_DAY = "COALESCE(i.data->'due'->>'date', left(i.data->'due'->>'local', 10))"
 ORDER = "priority_rank, due_day NULLS LAST, item_created_at, item_id"
+# The fields of a packet row; PACKET_ROW reads a row of the packets CTE as p.
+PACKET_ROW = """jsonb_build_object(
+        'id', p.id, 'state', p.state, 'revision', p.revision, 'created_at', p.created_at, 'fresh', p.fresh,
+        'hidden_until', p.hidden_until, 'stale_reason', p.stale_reason, 'item_revision', p.item_revision,
+        'content', p.content, 'answers', p.answers,
+        'item', jsonb_build_object(
+            'id', p.item_id, 'title', p.item_data->>'title', 'kind', p.item_data->>'kind',
+            'priority', p.item_data->'priority', 'due', p.item_data->'due', 'revision', p.item_current_revision,
+            'is_completed', p.item_data->'is_completed', 'deleted_at', p.item_deleted_at)
+    )"""
 
 
 def packets(owner):
@@ -187,20 +197,22 @@ def packets_query(owner, view, limit):
 )
 SELECT jsonb_build_object(
     'status', 'ok', 'owner_id', '{owner}'::uuid, 'view', '{view}', 'limit', {limit}, 'now', now(),
-    'rows', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-        'id', p.id, 'state', p.state, 'revision', p.revision, 'created_at', p.created_at, 'fresh', p.fresh,
-        'hidden_until', p.hidden_until, 'stale_reason', p.stale_reason, 'item_revision', p.item_revision,
-        'content', p.content, 'answers', p.answers,
-        'item', jsonb_build_object(
-            'id', p.item_id, 'title', p.item_data->>'title', 'kind', p.item_data->>'kind',
-            'priority', p.item_data->'priority', 'due', p.item_data->'due', 'revision', p.item_current_revision,
-            'is_completed', p.item_data->'is_completed', 'deleted_at', p.item_deleted_at)
-    ) ORDER BY {order}), '[]'::jsonb) FROM page AS p),
+    'rows', (SELECT COALESCE(jsonb_agg({row} ORDER BY {order}), '[]'::jsonb) FROM page AS p),
     'returned_count', (SELECT count(*) FROM page),
     'has_more', (SELECT count(*) > {limit} FROM selected)
 ) AS result;
-""".format(owner=owner, view=view, where=where, limit=limit, more=limit + 1, order=ORDER,
+""".format(owner=owner, view=view, where=where, limit=limit, more=limit + 1, order=ORDER, row=PACKET_ROW,
            settings=settings(owner), packets=packets(owner))
+
+
+def packet_query(owner, packet_id):
+    return """WITH {settings}, {packets}
+SELECT jsonb_build_object(
+    'status', CASE WHEN p.id IS NULL THEN 'missing' ELSE 'ok' END, 'owner_id', '{owner}'::uuid, 'now', now(),
+    'packet', CASE WHEN p.id IS NULL THEN NULL ELSE {row} END
+) AS result
+FROM (SELECT 1) AS anchor LEFT JOIN packets AS p ON p.id = '{packet}'::uuid;
+""".format(owner=owner, packet=packet_id, row=PACKET_ROW, settings=settings(owner), packets=packets(owner))
 
 
 def candidates_query(owner, limit):
@@ -250,6 +262,8 @@ def render(args):
         if not 1 <= limit <= 100:
             raise gtd_render.PrepareError("--limit must be 1 through 100")
         query = packets_query(owner, args.view, limit)
+    elif args.command == "packet":
+        query = packet_query(owner, gtd_render.identifier(args.id))
     elif args.command == "candidates":
         if not 1 <= args.limit <= 50:
             raise gtd_render.PrepareError("--limit must be 1 through 50")
@@ -275,6 +289,7 @@ def main():
     view = commands.add_parser("packets")
     view.add_argument("--view", choices=VIEWS, default="next")
     view.add_argument("--limit", type=int)
+    commands.add_parser("packet").add_argument("id")
     commands.add_parser("candidates").add_argument("--limit", type=int, default=10)
     commands.add_parser("receipt").add_argument("id")
     prepare_parser = commands.add_parser("prepare")

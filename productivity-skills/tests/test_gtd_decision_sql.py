@@ -279,6 +279,11 @@ class PacketTests(QueueCase):
         packet = self.add(self.lock(), item_id)
         self.patch(item_id, 1, notes="Decided: Question 1? -> Keep.")
         self.packet_op("stale", packet, 1)
+        read = self.sql(self.queue("packet", packet))
+        self.assertEqual((read["status"], read["packet"]["state"], read["packet"]["revision"]), ("ok", "stale", 2))
+        self.assertEqual(read["packet"]["item"]["revision"], 2)
+        missing = self.sql(self.queue("packet", str(uuid.uuid4())))
+        self.assertEqual((missing["status"], missing["packet"]), ("missing", None))
         receipt = self.write([
             {"op": "answer", "id": packet, "expected_revision": 2, "decision": 1, "answer": "Keep."},
             {"op": "track", "id": packet, "expected_revision": 3, "item_revision": 2}])
@@ -457,7 +462,8 @@ class RendererTests(base.RendererCase):
             with self.subTest(operations=operations):
                 self.queue("apply", str(self.request(operations)), ok=False)
         for args in (("packets", "--limit", "0"), ("packets", "--view", "open", "--limit", "101"),
-                     ("packets", "--view", "all"), ("candidates", "--limit", "51"), ("receipt", "not-a-uuid")):
+                     ("packets", "--view", "all"), ("candidates", "--limit", "51"), ("receipt", "not-a-uuid"),
+                     ("packet", "not-a-uuid")):
             with self.subTest(args=args):
                 self.queue(*args, ok=False)
 
