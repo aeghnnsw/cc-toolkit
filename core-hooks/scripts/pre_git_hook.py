@@ -155,10 +155,8 @@ MERGE_VALUE_OPTIONS = GitOptions(set('AbFRt'), {
 FULL_SHA_RE = re.compile(r'[0-9a-fA-F]{40}')
 # The values that gh reads as true in `--flag=<value>`.
 PFLAG_TRUE_VALUES = {'1', 't', 'T', 'true', 'TRUE', 'True'}
-# The short flag `-s` (`--squash`) of `gh pr merge`, alone or in a bundle,
-# before a letter that takes a value: `-ds`, but not `-bs`.
+# The flag `-s` of `gh pr merge`, also in a bundle with no value letter before it, as in `-ds`.
 SQUASH_FLAG_RE = re.compile('-[^-' + ''.join(sorted(MERGE_VALUE_OPTIONS.letters)) + ']*s')
-# What the hook reads of a `gh pr merge` segment (see read_merge).
 MergeReading = namedtuple('MergeReading', 'pinned squash')
 PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 
@@ -697,17 +695,15 @@ def hides_word(word):
 def read_merge(segment):
     """Return the MergeReading of a `gh pr merge` segment.
 
-    `pinned`: gh uses the last `--match-head-commit` value, so each one must
-    be a literal full 40-digit SHA. The value of another option, such as
-    `--body`, and each word after `--`, such as the PR number, is not a
-    pin. A word that the hook cannot read, such as `"$SHA"`, `$EXTRA`, or
-    `"$(git rev-parse HEAD)"`, can add a pin or an option, so the merge
-    blocks (#710). `--disable-auto` merges nothing. `squash`: the merge has
-    `--squash` or the flag `-s`.
+    gh uses the last value of an option, so each `--match-head-commit` value
+    must be a literal full 40-digit SHA. `--disable-auto` merges nothing. The
+    value of another option, such as `--body`, and each word after `--` is
+    not a pin or a flag. A word that the hook cannot read, such as `"$SHA"`,
+    can add a pin or an option, so the merge blocks (#710).
     """
     words = shell_words(segment[GH_RE.match(segment).end():])
     pins = []
-    flags = {}  # gh uses the last value, as in `--disable-auto=false`
+    flags = {}
     for word in words:
         if word == '--':
             break
@@ -838,16 +834,16 @@ def check_tool_call(host):
                 host,
             )
 
-        for segment, kind in contributions:
-            if kind == 'pr merge' and not read_merge(segment).pinned:
-                block(
-                    "`gh pr merge` needs `--match-head-commit <full head SHA>`, so "
-                    "that it merges only the reviewed head. Write the 40-character "
-                    "SHA itself, and write no `gh pr` word with `$` or a backtick, "
-                    "because the hook cannot read it. Get the SHA with "
-                    "`gh pr view <PR> --json headRefOid --jq .headRefOid`.",
-                    host,
-                )
+        merges = [read_merge(segment) for segment, kind in contributions if kind == 'pr merge']
+        if not all(merge.pinned for merge in merges):
+            block(
+                "`gh pr merge` needs `--match-head-commit <full head SHA>`, so "
+                "that it merges only the reviewed head. Write the 40-character "
+                "SHA itself, and write no `gh pr` word with `$` or a backtick, "
+                "because the hook cannot read it. Get the SHA with "
+                "`gh pr view <PR> --json headRefOid --jq .headRefOid`.",
+                host,
+            )
 
         invalid_branch, saw_valid_branch = check_branch_names(command)
         if invalid_branch:
@@ -869,8 +865,10 @@ def check_tool_call(host):
                 )
 
         reminders = []
-        if any(kind == 'pr merge' and not read_merge(text).squash for text, kind in contributions):
-            reminders.append("Merge Strategy: Prefer --squash when merging PRs to keep history clean.")
+        if not all(merge.squash for merge in merges):
+            reminders.append(
+                "Merge Strategy: Prefer --squash when merging PRs to keep history clean."
+            )
         # A merge alone writes no new text in most cases, so it gets no contribution reminder.
         merges_only = contributions and all(kind == 'pr merge' for _, kind in contributions)
         if is_contribution_cmd and not merges_only:

@@ -1,7 +1,7 @@
 """Tests of the `gh pr merge` rules of the git policy hook.
 
 A merge must pin the reviewed head with `--match-head-commit <full head SHA>`.
-A merge without `--squash` gets the merge strategy reminder.
+A merge without a squash, `--squash` or `-s`, gets the merge strategy reminder.
 """
 import json
 import unittest
@@ -9,6 +9,7 @@ import unittest
 from pre_git_hook_support import (
     SHA,
     PreGitHookTestCase,
+    antigravity_payload,
     codex_payload,
     run_blocked_hook,
     run_hook_process,
@@ -18,7 +19,10 @@ MERGE_REMINDER = "Merge Strategy"
 CONTRIBUTION_REMINDER = "Contribution Guidelines"
 
 
-class ReminderTestCase(PreGitHookTestCase):
+class MergeReminderTests(PreGitHookTestCase):
+    """The squash reminder shows for each `gh pr merge` that the hook reads as
+    a merge without a squash, and for no other text (#947)."""
+
     def assertShowsReminders(self, command, *titles):
         """Check that the hook allows `command` and that its one output shows
         each reminder of `titles` and no other, with no host argument and with
@@ -26,8 +30,7 @@ class ReminderTestCase(PreGitHookTestCase):
         for arguments, payload in (
             ((), {"tool_name": "Bash", "tool_input": {"command": command}}),
             (("--host", "codex"), codex_payload(command)),
-            (("--host", "antigravity"),
-             {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}),
+            (("--host", "antigravity"), antigravity_payload(command)),
         ):
             with self.subTest(command=command, host=arguments[1:]):
                 result = self.run_script(json.dumps(payload), *arguments)
@@ -41,11 +44,6 @@ class ReminderTestCase(PreGitHookTestCase):
                         self.assertReminds(response, title)
                     else:
                         self.assertNotIn(title, response["systemMessage"])
-
-
-class MergeReminderTests(ReminderTestCase):
-    """The squash reminder shows for each `gh pr merge` that the hook reads as
-    a merge without a squash, and for no other text (#947)."""
 
     def test_text_that_only_names_a_merge_gets_no_squash_reminder(self):
         for command in (
@@ -66,12 +64,15 @@ class MergeReminderTests(ReminderTestCase):
             f'echo "$(gh pr merge 5 --merge --match-head-commit {SHA})"',
             f"gh pr merge 5 --match-head-commit {SHA}; echo --squash",
             f"gh pr merge 5 --merge --squash=false --match-head-commit {SHA}",
+            # The value of an option is not a flag.
+            f"gh pr merge 5 --rebase --body --squash --match-head-commit {SHA}",
         ):
             self.assertShowsReminders(command, MERGE_REMINDER)
 
     def test_squash_merge_gets_no_reminder(self):
         for command in (
             f"gh pr merge 5 --squash --match-head-commit {SHA}",
+            f"gh pr merge 5 --squash=true --match-head-commit {SHA}",
             f"gh pr merge 5 -s --match-head-commit {SHA}",
             # gh reads a bundle of short flags, such as `-d` and `-s`.
             f"gh pr merge 5 -sd --match-head-commit {SHA}",
