@@ -16,6 +16,7 @@ section for your situation.
 | You cite, reuse, or withdraw a result, or need a commit after a squash merge | [8](#8-citation-and-squash-merges) |
 | You delete, back up, or move data | [9](#9-deleting-backup-and-transfer) |
 | A file to commit is large, or a project passes issue 999 | [10](#10-limits) |
+| You connect a hook to its event, or add a check that can block | [11](#11-project-hooks) |
 
 ## 1. Sources
 
@@ -361,3 +362,83 @@ garbage collection.
 Each project has its own copy of `src/myproj/paths.py`. A later fix to
 the skill's template does not reach it. To take a fix, copy the new
 template and replace the package name again.
+
+## 11. Project hooks
+
+We checked the facts in this section on Claude Code 2.1.337, codex-cli
+0.174.0, and git 2.56.1. An agent tool, such as Claude Code or Codex, can
+change how it loads hooks in a new release. For details, read the
+[Claude Code hooks page](https://code.claude.com/docs/en/hooks), the
+[Codex hooks page](https://learn.chatgpt.com/docs/hooks), and githooks(5)
+and git-config(1) for Git.
+
+### Connections
+
+A connection names a hook and the event that runs it. Nothing runs a file
+in `hooks/` until a connection names it. The skill's Set up mode writes no
+connection. Each tool reads its connections from its own place:
+
+- **Claude Code**: the `hooks` key of `.claude/settings.local.json`
+  (personal) or of `.claude/settings.json` (shared, tracked).
+- **Codex**: `~/.codex/hooks.json` (personal; it applies to every project
+  on the machine), or `.codex/hooks.json` or `[hooks]` in
+  `.codex/config.toml` (shared, tracked).
+- **Git**: in each clone, `hook.<name>.command` and `hook.<name>.event`,
+  set with `git config`. The name must not be the name of a hook event,
+  such as `pre-commit`.
+
+CI needs no connection and no hook: a workflow file runs the check script.
+
+### Personal connections first
+
+Connect a hook in a personal file first. Connect it in a shared, tracked
+file only after the team reviews the connection. Claude Code runs a new
+hook in the tracked `.claude/settings.json` with no prompt for each
+collaborator who already trusted the repository. The interactive Codex
+terminal asks once for each new or changed hook. `codex exec` and the
+Codex app server show no prompt, so a person cannot review a new hook
+there.
+
+### The root folder
+
+In a linked worktree, the root folder of the session can differ from the
+checkout that the agent works in. Claude Code can set
+`CLAUDE_PROJECT_DIR` to the main checkout, and Codex reads the hook
+connections of the main checkout. So a hook reads `cwd` from the JSON on
+its standard input, and checks that checkout. With no JSON on standard
+input, as in a Git hook, it uses the current folder: Git runs a hook in
+the root of the working tree.
+
+### Guards
+
+A guard is a hook whose check blocks an unsafe action, such as an agent's
+shell command. Keep a guard, its check script, and its connection where a
+sandboxed agent cannot write them. For example, put the guard and its
+script in `.claude/hooks/`, and its connection in
+`.claude/settings.local.json` or in user or managed settings. A sandboxed
+Claude Code agent can write `hooks/` and `scripts/`, and no agent tool
+asks again when the script of a trusted hook changes. So a branch could
+change what a guard in `hooks/` does.
+
+A data check stops no unsafe action: it checks files or data, such as file
+sizes or dataset versions. Its hook may stay in `hooks/`, and its check
+script in `scripts/`.
+
+### New and changed checks
+
+A new or changed check that can block runs in observe mode first: it
+reports what it would block, and blocks nothing. The check reads its mode,
+`off`, `observe`, or `enforce`, from the default branch, for example with
+`git show origin/<default-branch>:<mode-file>`. So a pull request cannot
+change the mode of its own check. When the default branch has no mode for
+the check, as for a new check, the check uses `observe`. The project owner
+sets `enforce` after reviewing the observe results.
+
+### Checks before a submission to the scheduler
+
+Some checks must pass before you submit work to the scheduler, such as a
+check of dataset versions. Start such a check in the first lines of the
+script that you submit, or of a submit wrapper: a script that runs the
+check and then submits. The check then runs for a person and for each
+agent tool. An agent hook for it is optional. Section 7 covers the
+scripts that you submit.

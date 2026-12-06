@@ -207,6 +207,11 @@ _Avoid_: Key result folder, final run
 A research project's own entry point that a tool runs on an event, such as a
 commit.
 
+**Hook connection**:
+The entry in a tool's settings, or in a clone's Git config, that names a
+project hook and the event that runs it. No tool runs a project hook without
+one.
+
 ## Model language
 
 **Allowed model**:

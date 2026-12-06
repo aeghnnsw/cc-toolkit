@@ -495,6 +495,19 @@ class SkillTextTest(unittest.TestCase):
         for field in ("Purpose:", "Event:", "Inputs:", "On failure:"):
             self.assertIn(f"- {field}", readme)
 
+    def test_layout_notes_of_each_host_say_where_a_hook_is_connected(self) -> None:
+        connections = (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json",
+                       ".codex/config.toml", "~/.codex/hooks.json", "hook.<name>.command", "hook.<name>.event")
+        for host in ("skills", "codex-skills", "antigravity-skills"):
+            notes = PLUGIN_ROOT / host / "sci-project-layout" / "templates" / "layout-notes.md"
+            text = notes.read_text(encoding="utf-8")
+            with self.subTest(host=host):
+                self.assertRegex(text, r"(?m)^\| [^|\n]*hook[^|\n]* \| \[11\]\(#11-project-hooks\) \|$")
+                section = re.search(r"(?ms)^## 11\. Project hooks\n(.*?)(?=^## |\Z)", text)
+                self.assertIsNotNone(section)
+                for name in connections:
+                    self.assertIn(f"`{name}`", section[1])
+
     def test_templates_name_no_cc_toolkit_skill(self) -> None:
         # Set up copies the templates into projects that may not have these skills.
         repository = PLUGIN_ROOT.parent

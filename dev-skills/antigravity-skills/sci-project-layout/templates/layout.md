@@ -80,7 +80,10 @@ Make each folder when you first need it.
     as `final_v2.csv`.
 11. **Hooks.** A hook is the project's entry point that a tool runs on an
     event, such as a commit. It goes in `hooks/` and only starts a check:
-    a script in `scripts/` that also runs by itself and in CI. Follow the
+    a script in `scripts/` that also runs by itself and in CI. A guard, a
+    hook that blocks an unsafe action, goes where a sandboxed agent cannot
+    write instead
+    ([notes section 11](layout-notes.md#11-project-hooks)). Follow the
     rules in `hooks/README.md`, and add an entry there for each hook.
 
 ## Make a run

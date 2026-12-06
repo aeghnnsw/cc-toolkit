@@ -1,6 +1,6 @@
 ---
 name: sci-project-layout
-version: 1.3.0
+version: 1.4.0
 description: This skill should be used when the user asks to set up or adopt the layout of a scientific Python research project, such as a computational chemistry or drug discovery project, or asks where datasets, experiment runs, results, project hooks, or scratch files go in such a project.
 ---
 
@@ -91,7 +91,9 @@ commands.
    and `pyproject.toml`.
 2. Compare them with [templates/layout.md](templates/layout.md). Report
    each difference: folders, data and results inside the repository, paths
-   written in code, hooks outside `hooks/`, and names.
+   written in code, hooks outside `hooks/`, and names. A guard stays
+   where a sandboxed agent cannot write; see section 11 of
+   [templates/layout-notes.md](templates/layout-notes.md#11-project-hooks).
 3. Write a migration plan: each move, each new file, and each code path
    to change to `paths.DATA` or `paths.RESULTS`. For each hook to move to
    `hooks/`, give its new name, each file that names its old path, and
