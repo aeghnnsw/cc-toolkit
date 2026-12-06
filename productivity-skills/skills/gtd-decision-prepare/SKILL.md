@@ -1,13 +1,14 @@
 ---
 name: gtd-decision-prepare
-version: 1.0.0
+version: 1.1.0
 description: "Use only when a request explicitly asks to refill or prepare the GTD decision queue, such as a scheduled refill task or the user asking to fill the decision queue now."
 ---
 
 Refill the decision queue. Take the candidates in queue order, research
 each one in the sources that you can reach, and write one decision packet
 for each: its context, the decisions to make, the options for each
-decision, and one recommended option.
+decision, and one recommended option. `gtd-decision-next` shows the packets
+to the user.
 
 Before the first step, read the [cloud operating contract](../../references/gtd-cloud.md),
 the [decision queue contract](../../references/gtd-decision-queue.md), and

@@ -1,6 +1,6 @@
 ---
 name: gtd-setup
-version: 1.5.0
+version: 1.6.0
 description: "Use when the user invokes gtd-setup to create a GTD database in a Supabase project, to bind an existing GTD database on a new computer, to add the GTD write function to an existing GTD database, to turn on agent captures, or to add the optional decision queue."
 disable-model-invocation: true
 ---
@@ -400,8 +400,8 @@ that is wrapped on more than one line.
 Run this step only when the GTD binding is valid, as for step 9. The
 decision queue is optional. `gtd-decision-prepare` fills it with decision
 packets: GTD items prepared for the user's decision, with options and a
-recommendation. See the
-[decision queue contract](../../references/gtd-decision-queue.md).
+recommendation. `gtd-decision-next` shows them and records the answers.
+See the [decision queue contract](../../references/gtd-decision-queue.md).
 
 1. Run this read-only catalog query for the project through the connected
    SQL tool:
