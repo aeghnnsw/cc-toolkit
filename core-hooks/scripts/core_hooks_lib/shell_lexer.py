@@ -2,13 +2,15 @@
 
 The safety guard, the git policy hook, and the zsh trap hook share this lexer.
 It protects quoted punctuation, splits joined operators, removes redirections,
-line continuations, and comments, finds the end of a `${...}` expansion and of
-a command or process substitution, and puts one word in place of each
-substitution. A text that it cannot read raises UnreadableCommand, which the
-hooks block with UNREADABLE_REASON.
+line continuations, and comments, finds the end of a `${...}` expansion, takes
+the end of a command or process substitution from `substitution_ends`, and
+puts one word in place of each substitution. A text that it cannot read
+raises UnreadableCommand, which the hooks block with UNREADABLE_REASON.
 """
 import re
 import shlex
+
+from core_hooks_lib.substitution_ends import find_backtick_end, find_substitution_end
 
 
 SHELL_PUNCTUATION = ";&|()<>\n`"
@@ -531,54 +533,6 @@ def segments_with_boundaries(tokens):
             segment.append(token)
     if segment:
         yield redirection_readings(segment), before
-
-
-def find_backtick_end(command, start):
-    index = start
-    while index < len(command):
-        if command[index] == "\\":
-            index += 2
-        elif command[index] == "`":
-            return index
-        else:
-            index += 1
-    return None
-
-
-def find_substitution_end(command, start):
-    depth = 1
-    quote = None
-    index = start
-    while index < len(command):
-        character = command[index]
-        if character == "\\" and quote != "'":
-            index += 2
-            continue
-        if character == "'" and quote != '"':
-            quote = None if quote == "'" else "'"
-            index += 1
-            continue
-        if character == '"' and quote != "'":
-            quote = None if quote == '"' else '"'
-            index += 1
-            continue
-        if quote is not None:
-            index += 1
-            continue
-        if character == "`":
-            end = find_backtick_end(command, index + 1)
-            if end is None:
-                return None
-            index = end + 1
-            continue
-        if character == "(":
-            depth += 1
-        elif character == ")":
-            depth -= 1
-            if depth == 0:
-                return index
-        index += 1
-    return None
 
 
 def command_substitutions(command):

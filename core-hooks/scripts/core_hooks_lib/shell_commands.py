@@ -506,7 +506,7 @@ def nested_commands(command):
         found.extend(body_substitutions(body))
         if reads_code and index not in data:
             found.append(body)
-        end = find_substitution_end(body, 0) if nested else None
+        end = find_substitution_end(body, 0, case_patterns=False) if nested else None
         if end is not None:
             found.append(body[end + 1:])
     return list(dict.fromkeys(found))

@@ -17,6 +17,7 @@ from core_hooks_lib.shell_lexer import (
     find_substitution_end, joins_next_line, remove_line_continuations,
     strip_shell_comments, substitution_parts,
 )
+from core_hooks_lib.substitution_ends import without_case_patterns
 
 
 # `<<WORD`, `<<-WORD`, and the quoted or escaped delimiter forms. The word
@@ -572,8 +573,8 @@ def _ends_body_exactly(operator, lines):
 
 
 def executable_text(command):
-    """Return `command` without heredoc bodies, line continuations, and
-    comments, ready to tokenize."""
-    return strip_shell_comments(
+    """Return `command` without heredoc bodies, line continuations,
+    comments, and `case` patterns, ready to tokenize."""
+    return without_case_patterns(strip_shell_comments(
         remove_line_continuations(strip_heredoc_bodies(command))
-    )
+    ))

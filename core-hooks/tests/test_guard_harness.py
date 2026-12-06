@@ -25,6 +25,8 @@ from safety_guard_support import (
     ISSUE_926_BLOCKED,
     ISSUE_927_ALLOWED,
     ISSUE_927_RUN,
+    ISSUE_948_ALLOWED,
+    ISSUE_948_BLOCKED,
 )
 
 
@@ -143,6 +145,15 @@ class GuardHarnessTests(unittest.TestCase):
     def test_the_guard_blocks_each_issue_927_case_that_a_shell_runs_and_no_other(self):
         cases = [(command, "blocked") for command, _ in ISSUE_927_RUN]
         for command, guard in cases + [(command, "allowed") for command in ISSUE_927_ALLOWED]:
+            with self.subTest(command=command):
+                row = guard_harness.compare(command, None)
+                ran = any(row[Path(shell).name]["ran"] for shell in SHELLS)
+                self.assertEqual((ran, row["new"]), (guard == "blocked", guard), row)
+
+    @unittest.skipUnless("/bin/zsh" in SHELLS, "zsh runs the blocked issue 948 cases")
+    def test_the_guard_blocks_each_issue_948_case_that_a_shell_runs_and_no_other(self):
+        cases = [(command, "blocked") for command, _ in ISSUE_948_BLOCKED]
+        for command, guard in cases + [(command, "allowed") for command in ISSUE_948_ALLOWED]:
             with self.subTest(command=command):
                 row = guard_harness.compare(command, None)
                 ran = any(row[Path(shell).name]["ran"] for shell in SHELLS)

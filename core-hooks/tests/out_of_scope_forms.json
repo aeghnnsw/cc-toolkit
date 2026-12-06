@@ -18,7 +18,6 @@
   {"issue": 946, "command": "X=-c; bash \"$X\" 'rm -rf /'", "result": "out of scope", "reason": "a variable that holds a shell option word"},
   {"issue": 946, "command": "X='-c env'; bash $X", "result": "out of scope", "reason": "an unquoted variable that bash splits into a shell option and code"},
   {"issue": 948, "command": "echo \"$(echo hi # )\nrm -rf /)\"", "result": "out of scope", "reason": "a ) in a comment in a command substitution"},
-  {"issue": 948, "command": "echo \"$(case x in x) echo hi;; esac\nrm -rf /)\"", "result": "out of scope", "reason": "the ) of a case pattern in a command substitution"},
   {"issue": 948, "command": "echo $((rm -rf /) )", "result": "out of scope", "reason": "a $(( that the shells read as a command substitution that starts with a subshell"},
   {"issue": 948, "command": "echo `echo \\`rm -rf /\\``", "result": "out of scope", "reason": "an escaped backtick in backtick text"},
   {"issue": 949, "command": "a=(1); unset 'a[$(rm -rf /)]'", "result": "out of scope", "reason": "a command substitution in a quoted array subscript that unset evaluates"},

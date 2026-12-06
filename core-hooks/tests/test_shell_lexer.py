@@ -14,12 +14,15 @@ from pathlib import Path
 from unittest import mock
 
 from safety_guard_support import (
+    ENV_REASON,
     ISSUE_867_ALLOWED,
     ISSUE_867_BLOCKED,
     ISSUE_907_ALLOWED,
     ISSUE_907_BLOCKED,
     ISSUE_926_ALLOWED,
     ISSUE_926_BLOCKED,
+    ISSUE_948_ALLOWED,
+    ISSUE_948_BLOCKED,
     SCRIPT,
     SafetyGuardTestCase,
 )
@@ -79,6 +82,22 @@ class ShellSplitTests(SafetyGuardTestCase):
                 self.assertEqual(bang.returncode, 2, bang.stderr)
                 self.assertIn(reason, bang.stderr)
         for command in ISSUE_926_ALLOWED:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+
+class CaseFormTests(SafetyGuardTestCase):
+    # --- #948: the `)` of a `case` pattern ends no substitution ---
+
+    def test_reads_each_branch_of_a_case_in_a_command_substitution(self):
+        for command, reason in ISSUE_948_BLOCKED:
+            with self.subTest(command=command):
+                result = self.run_command(command, tool_name="Bash")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(reason, result.stderr)
+                if reason != ENV_REASON:
+                    self.assertIn("dangerous rm command", result.stderr)
+        for command in ISSUE_948_ALLOWED:
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
 
