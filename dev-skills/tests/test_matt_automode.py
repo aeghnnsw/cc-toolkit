@@ -13,6 +13,9 @@ ticket. A fix for a failing check gets no review.
 Issue #708: the review of a safety check change tries inputs that the check
 cannot decide. When the check lets one through, the blocking finding names the
 rule, and the one fix makes the check refuse each such input.
+Issue #958: the spec of a safety check change states its threat model, and the
+review tries only inputs inside it. An input outside it is no finding and gets no
+issue.
 Issue #446: the retrospective runs the cutoff script that dev-skills ships, in
 every repository.
 Issue #458: phase 4 runs the phase gate and the glossary term scripts, and a
@@ -101,21 +104,23 @@ REBASE_RULE = ("When the repository has a script that sets the next free version
                "suites on the new head. Rerun a suite locally only when the resolution changes "
                "another file.")
 SAFETY_RULE = ("For a change to a safety check, such as a command hook, the spec states what the "
-               "check must block. Where the check cannot decide, it blocks: it fails closed.")
+               "check must block and its threat model: whom the check defends against. When an ADR gives the "
+               "threat model, the spec cites it. Where the check cannot decide an input inside the threat model, "
+               "it blocks: it fails closed.")
 # Issue #708: the review of a safety check change finds a fail-open rule, and the one fix changes the rule.
 FAIL_OPEN_RULE = (
-    "For a change to a safety check, the review also tries inputs that the check cannot decide: inputs "
-    "where the check cannot tell whether they hold an action that the spec says to block, such as a "
-    "reworded yes, an unknown word, a hidden or wrapped command, or a link to another repository.",
+    "For a change to a safety check, the review also tries inputs inside the threat model that the check cannot "
+    "decide, such as a reworded yes, an unknown word, or a link to another repository.",
     "Put this task in the brief of the Spec reviewer.",
     "This applies to each rule that the change adds or changes.",
     "When the check lets such an input through, it fails open: the finding blocks, because it breaks the "
     "safety check rule of phase 2.",
     "The finding names the rule that let the input through, not only the input.",
-    "The one fix makes the check refuse each input that it cannot decide, for example with an accept rule "
-    "of exact forms.",
+    "The one fix makes the check refuse each such input, for example with an accept rule of exact forms.",
     "A fix that only adds the reported inputs to a list of refused forms does not close the finding.",
     "The review record lists the inputs that the review tried.",
+    "An input outside the threat model is no finding and gets no issue: add it to the list of out-of-scope "
+    "inputs, if any.",
 )
 PIN_LINK = '"Pin the requirement sources" in the review mode of `dev-skills:lean-tests` says.'
 PIN_RULE = ("Make the pin record with `lean_tests.py pin --record`, which needs Python 3.9 or newer. "
@@ -399,6 +404,8 @@ class ReviewLoopIsBoundedTest(unittest.TestCase):
         self.assertLess(phase.index("List other findings with a reason in the review record."),
                         phase.index(FAIL_OPEN_RULE[0]))
         self.assertLess(phase.index(FAIL_OPEN_RULE[-1]), phase.index("Close all blocking findings in one fix"))
+        # A form that only hides a command is outside the threat model of the core-hooks checks (ADR 0019).
+        self.assertNotIn("a hidden or wrapped command", phase)
 
 
 class RetrospectiveRunsTheShippedCutoffScriptTest(unittest.TestCase):

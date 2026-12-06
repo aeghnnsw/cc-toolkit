@@ -159,16 +159,16 @@ STEPS = {
         "Leave the phase when no meaningful unresolved decision remains and no pending research could change one.",
     ),
     "spec": (
-        "Check each item of the problem statement of the source issue against the decisions of phase 1. Settle "
-        "each conflict that no decision names with a reason in {research}, as phase 1 does, before you write the "
-        "spec.",
+        "Check each item of the problem statement of the source issue against the decisions of phase 1. Settle each "
+        "conflict that no decision names with a reason in {research}, as phase 1 does, before you write the spec.",
         "Write the spec in the glossary terms, within the ADRs of the area, with these sections: the problem "
         "statement, the solution, a numbered list of user stories, the implementation decisions, the testing "
         "decisions with the test seams, and what is out of scope. Prefer existing test seams, the highest seam, "
         "and the fewest seams. Put no file paths and no code in it, except a prototype snippet that states a "
         "decision.",
-        "For a change to a safety check, such as a command hook, the spec states what the check must block. "
-        "Where the check cannot decide, it blocks: it fails closed.",
+        "For a change to a safety check, such as a command hook, the spec states what the check must block and its "
+        "threat model: whom the check defends against. When an ADR gives the threat model, the spec cites it. Where "
+        "the check cannot decide an input inside the threat model, it blocks: it fails closed.",
         "Publish the spec as one open issue with the " + LABEL + " label, and read it back. Align each glossary "
         "entry that this task adds with the spec.",
         "Leave the phase when the spec issue is open and has the label.",

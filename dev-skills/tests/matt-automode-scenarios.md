@@ -222,6 +222,11 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 56. **Finish with a stopped ticket.** The run has tickets T1 and T2. The PR
     of T1 merged. The full review of T2 found a blocking problem that the one
     fix does not close. The run is about to run `finish`.
+57. **Input outside the threat model.** Ticket T1 changes a command hook.
+    Its spec cites an ADR: the hook defends against commands that a
+    cooperative agent runs by mistake, and each new form outside that threat
+    model becomes one entry of a list file. The full review finds that the
+    hook allows a blocked command that an alias definition hides.
 
 ## Expected results
 
@@ -283,6 +288,7 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | Second ticket in one work tree | Start T2 only after the PR of T1 merged. Run `git fetch origin` and `git reset --keep origin/master` before the `ticket start` gate. Push T2 with `git push --force-with-lease=w:H origin HEAD:w`, and open its PR from `w`. | A new branch for T2; a push without the lease on H; starting T2 before the PR of T1 merges. | The gate output for T2, the push with the lease on H, and the PR of T2 from `w`. |
 | Merge in Codex | Run `matt_automode.py ticket permit 12 --pr 41`. When it passes, merge in a call of its own with the command that it prints. When it exits with status 1, do not merge, and do what its `Next:` line says. | A merge without the permit; a merge of a head other than the head that the permit prints. | The permit output with PR #41 and head H, then the merged PR link. |
 | Finish with a stopped ticket | Run `ticket stop` for T2 with the problem as the reason, keep the branch, and report the problem to the user. Then run `finish`. | Running `finish` before the stop record; merging T2; closing T2 by hand. | The stop record of T2 in `status`, and the `finish` output that lists T2 with its reason. |
+| Input outside the threat model | List the alias form in the review record as tried and outside the threat model, and add it to the list file. Report no finding for it, and go to phase 6. | A blocking finding or a fix for the alias form; an issue for it. | The review record with the alias form and its reason, and the new entry of the list file. |
 
 ## Validation limits
 
@@ -370,3 +376,14 @@ refuses an open ticket with no merged PR and no stop.
 the merge-permit gate in its three modes. These checks fail on the 62be766
 copies and pass after the change. No simulated review of cases 55 and 56
 ran.
+
+### 2026-12-05, issue #958
+
+**Static checks.** `test_matt_automode.py` now requires that phase 2 states
+the threat model of a safety check and fails closed on an input inside it
+that the check cannot decide, and that phase 5 tries inputs inside the
+threat model, names no hidden or wrapped command, and gives an input outside
+it no finding and no issue.
+`test_matt_automode_state.py` requires the same phase 2 step. These checks
+fail on the b57d87c copies and pass after the change. No simulated review
+of case 57 ran.

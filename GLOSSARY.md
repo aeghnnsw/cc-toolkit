@@ -642,6 +642,11 @@ a dangerous shell command. A safety check fails closed when it blocks an
 action that it cannot decide. It fails open when it allows an action that it
 cannot decide.
 
+**Threat model**:
+Whom a safety check defends against, such as a cooperative agent that runs a
+command by mistake. An input outside the threat model is out of scope for the
+check.
+
 ## Automode language
 
 **Automode run**:
