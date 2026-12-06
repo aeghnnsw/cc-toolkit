@@ -11,15 +11,15 @@ from pathlib import Path
 from core_hooks_lib.command_wrappers import (
     FIND_PROGRAMS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
 )
-from core_hooks_lib.heredoc_lexer import _executable_text
+from core_hooks_lib.heredoc_lexer import executable_text
 from core_hooks_lib.shell_commands import (
-    _command_index, _command_starts, _env_split_invocations,
-    _invocation_segments, _nested_commands, _nested_launcher_commands,
-    _program_name,
+    command_index, command_starts, env_split_invocations,
+    invocation_segments, nested_commands, nested_launcher_commands,
+    program_name,
 )
 from core_hooks_lib.shell_lexer import (
-    UnreadableCommand, _command_segments, _remove_line_continuations,
-    _shell_tokens, _without_substitutions,
+    UnreadableCommand, command_segments, remove_line_continuations,
+    shell_tokens, without_substitutions,
 )
 
 
@@ -36,27 +36,25 @@ SYSTEM_TEMP_DIRS = ("/tmp", "/private/tmp")
 def _mentions_removal(command):
     """Report whether text that failed tokenization can still invoke `rm`.
 
-    Quote characters and escaping backslashes are removed first, so a
-    quote- or backslash-obfuscated invocation (`r''m`, `r\\m`) still counts.
-    The check is deliberately broad: it runs only for text the tokenizer
-    rejected, where a false match blocks one command but a missed invocation
-    removes files.
+    Quotes and backslashes are removed first, so `r''m` and `r\\m` count.
+    The check is broad on purpose: a false match blocks one command, but a
+    missed invocation removes files.
     """
-    collapsed = _remove_line_continuations(command)
+    collapsed = remove_line_continuations(command)
     collapsed = re.sub(r"[\\'\"]", "", collapsed)
     return bool(RM_MENTION_RE.search(collapsed))
 
 
 def _rm_arguments(segment):
-    index = _command_index(segment)
-    if index < len(segment) and _program_name(segment[index]) == "rm":
+    index = command_index(segment)
+    if index < len(segment) and program_name(segment[index]) == "rm":
         return segment[index + 1:]
     return None
 
 
 def _find_substituted_rm_targets(segment):
-    index = _command_index(segment)
-    if index >= len(segment) or _program_name(segment[index]) not in FIND_PROGRAMS:
+    index = command_index(segment)
+    if index >= len(segment) or program_name(segment[index]) not in FIND_PROGRAMS:
         return
     argument_index = index + 1
     while argument_index < len(segment):
@@ -82,7 +80,7 @@ def _find_substituted_rm_targets(segment):
     if not find_paths:
         find_paths.append(".")
 
-    invocations = _invocation_segments(segment)
+    invocations = invocation_segments(segment)
     next(invocations)  # The `find` command itself.
     for invocation in invocations:
         arguments = _rm_arguments(invocation)
@@ -229,7 +227,7 @@ def _dangerous_segment_reason(segment, depth):
     """Return the rm block reason of one command segment, or None."""
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
-    starts = list(_command_starts(segment))
+    starts = list(command_starts(segment))
     if len(starts) > MAX_COMMAND_STARTS:
         return "unparseable rm command"
     for start in starts:
@@ -246,18 +244,18 @@ def _command_rm_reason(segment, depth):
         reason = _dangerous_target_reason(target)
         if reason:
             return reason
-    for invocation in _invocation_segments(segment):
+    for invocation in invocation_segments(segment):
         arguments = _rm_arguments(invocation)
         if arguments is not None:
             for target in _rm_targets(arguments):
                 reason = _dangerous_target_reason(target)
                 if reason:
                     return reason
-        for nested_invocation in _env_split_invocations(invocation):
+        for nested_invocation in env_split_invocations(invocation):
             reason = _dangerous_segment_reason(nested_invocation, depth + 1)
             if reason:
                 return reason
-        for nested_command in _nested_launcher_commands(invocation):
+        for nested_command in nested_launcher_commands(invocation):
             reason = _dangerous_rm_reason(nested_command, depth + 1)
             if reason:
                 return reason
@@ -267,18 +265,18 @@ def _command_rm_reason(segment, depth):
 def _dangerous_rm_reason(command, depth):
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
-    for nested_command in _nested_commands(command):
+    for nested_command in nested_commands(command):
         reason = _dangerous_rm_reason(nested_command, depth + 1)
         if reason:
             return reason
 
-    # Strip heredoc bodies before tokenizing; `_nested_commands` reads the
-    # bodies that run as code. Keep the stripped text for the fallback below
-    # so prose cannot decide the outcome.
-    executable_text = _executable_text(command)
+    # `executable_text` removes the heredoc bodies before tokenizing;
+    # `nested_commands` reads the bodies that run as code. The fallback below
+    # reads the text without bodies, so prose cannot decide the outcome.
+    text = executable_text(command)
     try:
-        tokens = _shell_tokens(_without_substitutions(executable_text))
-        for segment in _command_segments(tokens):
+        tokens = shell_tokens(without_substitutions(text))
+        for segment in command_segments(tokens):
             reason = _dangerous_segment_reason(segment, depth)
             if reason:
                 return reason
@@ -286,7 +284,7 @@ def _dangerous_rm_reason(command, depth):
         # The tokenizer reports malformed input, usually an unbalanced quote,
         # as a ValueError. Block only when the command text can still invoke
         # `rm`; text the tokenizer rejects removes nothing on its own.
-        if _mentions_removal(executable_text):
+        if _mentions_removal(text):
             return "unparseable rm command"
     return None
 

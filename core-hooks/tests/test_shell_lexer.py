@@ -134,12 +134,12 @@ class CommentContinuationTests(SafetyGuardTestCase):
 
         def scanned(count):
             with mock.patch.object(
-                shell_lexer, "_strip_shell_comments",
-                wraps=shell_lexer._strip_shell_comments,
+                shell_lexer, "strip_shell_comments",
+                wraps=shell_lexer.strip_shell_comments,
             ) as scan, mock.patch.object(
-                heredoc_lexer, "_strip_shell_comments", scan
+                heredoc_lexer, "strip_shell_comments", scan
             ), mock.patch.object(
-                shell_commands, "_strip_shell_comments", scan
+                shell_commands, "strip_shell_comments", scan
             ):
                 self.checks_in_main_order(self.continued_command(count))
             return sum(len(call.args[0]) for call in scan.call_args_list)
@@ -240,14 +240,14 @@ class CommentContinuationTests(SafetyGuardTestCase):
 
     def comment_scan_reads(self, command):
         """Return the result of `checks_in_main_order` on `command` and the
-        characters that `_strip_shell_comments` reads in it."""
+        characters that `strip_shell_comments` reads in it."""
         with mock.patch.object(
-            shell_lexer, "_strip_shell_comments",
-            wraps=shell_lexer._strip_shell_comments,
+            shell_lexer, "strip_shell_comments",
+            wraps=shell_lexer.strip_shell_comments,
         ) as scan, mock.patch.object(
-            heredoc_lexer, "_strip_shell_comments", scan
+            heredoc_lexer, "strip_shell_comments", scan
         ), mock.patch.object(
-            shell_commands, "_strip_shell_comments", scan
+            shell_commands, "strip_shell_comments", scan
         ):
             result = self.checks_in_main_order(command)
         return result, sum(len(call.args[0]) for call in scan.call_args_list)

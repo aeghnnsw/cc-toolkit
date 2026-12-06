@@ -429,7 +429,7 @@ class RmPolicyTests(SafetyGuardTestCase):
         )
         with mock.patch.object(
             rm_policy,
-            "_shell_tokens",
+            "shell_tokens",
             side_effect=RuntimeError("synthetic parser failure"),
         ):
             for command in commands:
@@ -455,7 +455,7 @@ class RmPolicyTests(SafetyGuardTestCase):
         )
         with mock.patch.object(
             rm_policy,
-            "_shell_tokens",
+            "shell_tokens",
             side_effect=ValueError("synthetic malformed shell input"),
         ):
             for command in removals:

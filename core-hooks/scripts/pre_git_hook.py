@@ -28,12 +28,13 @@ try:
     from core_hooks_lib.hook_errors import exit_after_error
     from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
     from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
-except Exception as import_error:
+except BaseException as import_error:
     if __name__ != "__main__":
         raise
-    # Without its helpers, the hook cannot check the tool call, so it blocks
-    # (#710). Status 2 blocks on every host: Claude Code blocks on it, and
-    # the Codex and Antigravity wrappers block on each status other than 0.
+    # Without its helpers, the hook cannot check the tool call, so it blocks,
+    # also when a module exits or is interrupted as it loads (#710). Status 2
+    # blocks on every host: Claude Code blocks on it, and the Codex and
+    # Antigravity wrappers block on each status other than 0.
     print(
         "BLOCKED: The core-hooks git policy hook failed, so it cannot check "
         f"this tool call. Error: {type(import_error).__name__}: {import_error}",

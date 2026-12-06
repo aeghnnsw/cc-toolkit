@@ -50,9 +50,9 @@ XARGS_VALUE_OPTIONS = {
     "-P", "--max-procs", "--process-slot-var", "-R", "-S",
     "-s", "--max-chars",
 }
-# `parallel` options that take a value, and options that take none. With
-# another option, the guard cannot tell where the command of `parallel`
-# starts, so it reads each input as a command too (#710).
+# With a `parallel` option in neither set below, the guard cannot tell
+# where the command of `parallel` starts, so it reads each input as a
+# command too (#710).
 PARALLEL_VALUE_OPTIONS = {
     "-a", "--arg-file", "-C", "--colsep", "-d", "--delimiter", "--delay",
     "-E", "--env", "--halt", "--halt-on-error", "--header", "-I", "-j",

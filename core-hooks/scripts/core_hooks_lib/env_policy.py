@@ -9,15 +9,15 @@ import shlex
 from core_hooks_lib.command_wrappers import (
     ENV_VALUE_OPTIONS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
 )
-from core_hooks_lib.heredoc_lexer import _executable_text
+from core_hooks_lib.heredoc_lexer import executable_text
 from core_hooks_lib.shell_commands import (
-    _command_analysis, _command_index, _command_starts,
-    _env_split_invocations, _invocation_segments, _nested_commands,
-    _nested_launcher_commands, _program_name, _skip_wrapper_options,
+    command_analysis, command_index, command_starts,
+    env_split_invocations, invocation_segments, nested_commands,
+    nested_launcher_commands, program_name, skip_wrapper_options,
 )
 from core_hooks_lib.shell_lexer import (
-    PIPE_OPERATORS, _bounded_segments, _is_redirection, _redirection_readings,
-    _remove_line_continuations, _shell_tokens,
+    PIPE_OPERATORS, bounded_segments, is_redirection, redirection_readings,
+    remove_line_continuations, shell_tokens,
 )
 
 
@@ -39,7 +39,7 @@ def _shows_help_or_version(segment, start, value_options):
     it, as in `env -u --help`, does not count."""
     return any(
         segment[index] in HELP_OR_VERSION_OPTIONS
-        and _skip_wrapper_options(
+        and skip_wrapper_options(
             segment[:index] + ["word"], start, value_options
         ) == index
         for index in range(start, len(segment))
@@ -52,16 +52,16 @@ def _prints_environment(segment):
     `declare`, or `typeset` with only options, or `set` with no argument.
     `env -S` runs a command, and `command -v env` only looks it up.
     """
-    positions, index = _command_analysis(segment)
+    positions, index = command_analysis(segment)
     if any(
-        _program_name(segment[position]) == "command"
+        program_name(segment[position]) == "command"
         and re.match(r"-[A-Za-z]*[vV]", segment[position + 1])
         for position in positions
         if position + 1 < len(segment)
     ):
         return False
     if index < len(segment):
-        program = _program_name(segment[index])
+        program = program_name(segment[index])
         arguments = segment[index + 1:]
         if program == "set":
             return not arguments
@@ -76,8 +76,8 @@ def _prints_environment(segment):
         )
     return (
         bool(positions)
-        and _program_name(segment[positions[-1]]) == "env"
-        and next(_env_split_invocations(segment), None) is None
+        and program_name(segment[positions[-1]]) == "env"
+        and next(env_split_invocations(segment), None) is None
         and not _shows_help_or_version(
             segment, positions[-1] + 1, ENV_VALUE_OPTIONS
         )
@@ -91,10 +91,10 @@ def _keeps_names_only(segment, text):
     `text` is in a single-quoted `{print $1}`. The shell expands any other
     `$1`, usually to nothing, and awk then prints each whole line.
     """
-    index = _command_index(segment)
+    index = command_index(segment)
     if index >= len(segment):
         return False
-    program = _program_name(segment[index])
+    program = program_name(segment[index])
     arguments = segment[index + 1:]
     if program == "awk":
         return (
@@ -122,7 +122,7 @@ def _moves_output(segment):
     output. Only `2>/dev/null` and `2>&1` cannot: tokens lose their spaces,
     so the `2` can be an argument, and these two keep the output then too."""
     return any(
-        ">" in word and _is_redirection(word)
+        ">" in word and is_redirection(word)
         and not (
             segment[index - 1:index] == ["2"]
             and segment[index:index + 2] in ([">", "/dev/null"], [">&", "1"])
@@ -136,8 +136,8 @@ def _invocation_prints_environment(invocation, depth, names_only):
     variable, also through the command that it runs, as `bash -c env` and
     `env -S '-u X sh -c env'` do: an `env -S` split holds `env` arguments.
     With `names_only`, the output goes to a names-only pipe."""
-    nested = list(_nested_launcher_commands(invocation)) + [
-        shlex.join(["env", *words]) for words in _env_split_invocations(invocation)
+    nested = list(nested_launcher_commands(invocation)) + [
+        shlex.join(["env", *words]) for words in env_split_invocations(invocation)
     ]
     return (not names_only and _prints_environment(invocation)) or any(
         prints_environment(command, depth + 1, names_only) for command in nested
@@ -155,32 +155,31 @@ def prints_environment(command, depth=0, names_only=False):
     """
     if depth > MAX_NESTED_SHELL_DEPTH:
         return False
-    nested_commands = _nested_commands(command)
-    if any(prints_environment(nested, depth + 1) for nested in nested_commands):
+    if any(prints_environment(nested, depth + 1) for nested in nested_commands(command)):
         return True
-    text = _executable_text(command)
+    text = executable_text(command)
     try:
-        segments = list(_bounded_segments(_shell_tokens(text)))
+        segments = list(bounded_segments(shell_tokens(text)))
     except ValueError:
         # Fail closed as the rm check does: rejected text, such as `$'it\'s'`,
         # blocks when it names a program or builtin that prints (#479).
-        collapsed = re.sub(r"[\\'\"]", "", _remove_line_continuations(text))
+        collapsed = re.sub(r"[\\'\"]", "", remove_line_continuations(text))
         return VARIABLE_LISTING_MENTION_RE.search(collapsed) is not None
     names_only = names_only and not any(_moves_output(raw) for raw, _ in segments)
     for index, (segment, boundary) in enumerate(segments):
         if boundary in PIPE_OPERATORS:
             following = segments[index + 1][0] if index + 1 < len(segments) else []
             output_names_only = all(_keeps_names_only(words, text)
-                                    for words in _redirection_readings(following))
+                                    for words in redirection_readings(following))
         else:
             output_names_only = names_only
         output_names_only = output_names_only and not _moves_output(segment)
-        for words in _redirection_readings(segment):
-            starts = list(_command_starts(words))
+        for words in redirection_readings(segment):
+            starts = list(command_starts(words))
             if len(starts) > MAX_COMMAND_STARTS or any(
                 _invocation_prints_environment(invocation, depth, output_names_only)
                 for start in starts
-                for invocation in _invocation_segments(words[start:])
+                for invocation in invocation_segments(words[start:])
             ):
                 return True
     return False

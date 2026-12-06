@@ -6,11 +6,11 @@ process substitution that bash or zsh runs for a text, so that the hook applies 
 import functools
 import re
 
-from core_hooks_lib.heredoc_lexer import _heredoc_operator, _heredoc_operators, _placed_heredoc_bodies
+from core_hooks_lib.heredoc_lexer import heredoc_operator, heredoc_operators, placed_heredoc_bodies
 from core_hooks_lib.shell_lexer import (
-    UNREADABLE_REASON, UnreadableCommand, _find_backtick_end, _remove_line_continuations,
+    UNREADABLE_REASON, UnreadableCommand, find_backtick_end, remove_line_continuations,
 )
-from core_hooks_lib.zsh_words import _single_quote_end
+from core_hooks_lib.zsh_words import single_quote_end
 
 # A word starts after one of these characters, or at the start of the text. There a `#` starts a comment, and zsh
 # reads `=(...)` as a process substitution, as it reads `<(...)`. In `name=(...)`, the `=(` assigns an array.
@@ -80,12 +80,12 @@ def substitution_texts(text):
     `` `git add .` `` stays data. Where the scan cannot tell where a part ends, it raises UnreadableCommand.
     """
     _end.cache_clear()
-    code, bodies, _ = _placed_heredoc_bodies(text, _heredoc_operators)
+    code, bodies, _ = placed_heredoc_bodies(text, heredoc_operators)
     found = []
     try:
-        _scan(_remove_line_continuations(code), 0, found)
+        _scan(remove_line_continuations(code), 0, found)
         for body, _, span in bodies:
-            if span is None or not _heredoc_operator(code[span[0]:span[1]]).quoted:
+            if span is None or not heredoc_operator(code[span[0]:span[1]]).quoted:
                 _scan(body.replace("\\\n", ""), 0, found, code=False)
     except RecursionError:
         raise UnreadableCommand(UNREADABLE_REASON) from None
@@ -151,7 +151,7 @@ def _part_end(text, index, found, code, word_start):
     if character == "\\":
         return index + 2
     if character == "`":
-        end = _find_backtick_end(text, index + 1)
+        end = find_backtick_end(text, index + 1)
         if end is None:
             raise UnreadableCommand(UNREADABLE_REASON)
         _add(found, BACKTICK_ESCAPE_RE.sub(r"\1", text[index + 1:end]))
@@ -182,7 +182,7 @@ def _part_end(text, index, found, code, word_start):
     elif character == "'":
         end = text.find("'", index + 1)
     elif text.startswith("$'", index):
-        end = _single_quote_end(text, index + 2)
+        end = single_quote_end(text, index + 2)
     else:
         return None
     return end + 1 if end is not None and 0 <= end < len(text) else len(text)

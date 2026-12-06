@@ -13,9 +13,9 @@ import re
 import shutil
 
 from core_hooks_lib.shell_commands import (
-    _reads_input_path, _shell_call, _sudo_runs_shell,
+    reads_input_path, shell_call, sudo_runs_shell,
 )
-from core_hooks_lib.shell_lexer import _find_backtick_end, _find_substitution_end
+from core_hooks_lib.shell_lexer import find_backtick_end, find_substitution_end
 
 
 # A backslash escape of a `$'...'` string, as zsh reads it: an octal code; a
@@ -59,7 +59,7 @@ GLOB_RE = re.compile(r"[*?]|\[[^\]]+\]")
 UNMODELED_RE = re.compile(r"""['"\\$`{}()]""")
 
 
-def _brace_end(text, index):
+def brace_end(text, index):
     """Return the index of the `}` that closes a `${` before `index`."""
     depth = 1
     while index < len(text):
@@ -74,7 +74,7 @@ def _brace_end(text, index):
     return len(text)
 
 
-def _single_quote_end(text, index):
+def single_quote_end(text, index):
     """Return the index of the `'` that closes a string opened before `index`.
 
     In `$'...'`, a backslash escapes the next character, such as `\'`.
@@ -90,7 +90,7 @@ def _single_quote_end(text, index):
     return len(text)
 
 
-def _names_no_command(word):
+def names_no_command(word):
     """Report whether `=name` names no command, so that zsh stops there.
 
     A name with a `/`, such as `=missing/path`, names a file: zsh stops
@@ -99,12 +99,12 @@ def _names_no_command(word):
     return shutil.which(word[1:]) is None
 
 
-def _is_glob(word):
+def is_glob(word):
     """Report whether `word` is an unquoted glob that the check can match."""
     return bool(GLOB_RE.search(word)) and not UNMODELED_RE.search(word)
 
 
-def _matches_no_file(word, directory):
+def matches_no_file(word, directory):
     """Report whether the glob `word` matches no file in `directory`.
 
     A word that starts with `-` is an option, such as `--include=*.md`, and
@@ -139,11 +139,11 @@ def _expansion_text_end(word, index):
     """Return the index after the `${...}`, `$(...)`, or backtick expansion
     at `index` of `word`, or None for another part."""
     if word.startswith("${", index):
-        return _brace_end(word, index + 2) + 1
+        return brace_end(word, index + 2) + 1
     if word.startswith("$(", index):
-        end = _find_substitution_end(word, index + 2)
+        end = find_substitution_end(word, index + 2)
     elif word[index] == "`":
-        end = _find_backtick_end(word, index + 1)
+        end = find_backtick_end(word, index + 1)
     else:
         return None
     return len(word) if end is None else end + 1
@@ -175,7 +175,7 @@ def unquote(word):
             index += 1
         elif not double and (character == "'" or word.startswith("$'", index)):
             start = index + (2 if character == "$" else 1)
-            index = _single_quote_end(word, start)
+            index = single_quote_end(word, start)
             text = word[start:index]
             parts.append(ANSI_ESCAPE_RE.sub(_ansi_character, text) if character == "$" else text)
         else:
@@ -186,7 +186,7 @@ def unquote(word):
 
 def _zsh_arguments(arguments):
     """Return the arguments of zsh with each `--emulate MODE` as one word,
-    so that `_shell_call`, which does not know this option, reads MODE as
+    so that `shell_call`, which does not know this option, reads MODE as
     its value."""
     joined = []
     for argument in arguments:
@@ -229,7 +229,7 @@ def code_strings(words):
             elif name == "emulate" and "-c" in arguments[:-1]:
                 codes.append(arguments[arguments.index("-c") + 1])
             elif os.path.basename(name) == "zsh":
-                command = _shell_call("zsh", _zsh_arguments(arguments)).command
+                command = shell_call("zsh", _zsh_arguments(arguments)).command
                 if command is not None:
                     codes.append(command)
     yield from dict.fromkeys(codes)
@@ -241,7 +241,7 @@ def reads_input_code(words):
 
     `words` are as written, without redirections. A reader is `zsh` (see
     `_zsh_reads_input`); `source` or `.` with a file that can be its input,
-    such as `/dev/stdin` (see `_reads_input_path`); or `sudo` with an option
+    such as `/dev/stdin` (see `reads_input_path`); or `sudo` with an option
     that runs the user's shell, which is zsh. As in `code_strings`, the hook
     reads such a word wherever it stands, with and without each `{NAME}`
     word. A program such as `env -S` or `bash -c` can run a word as a
@@ -262,9 +262,9 @@ def _reading_reads_input(words):
         arguments = words[position + 1:]
         if name in ("source", "."):
             operands = arguments[1:] if arguments[:1] == ["--"] else arguments
-            if operands and _reads_input_path(operands[0]):
+            if operands and reads_input_path(operands[0]):
                 return True
-        elif name == "sudo" and _sudo_runs_shell(arguments):
+        elif name == "sudo" and sudo_runs_shell(arguments):
             return True
         elif os.path.basename(name) == "zsh" and _zsh_reads_input(_zsh_arguments(arguments)):
             return True
@@ -280,10 +280,10 @@ def _zsh_reads_input(arguments):
     operand an argument, so with an operand, zsh counts as a reader when an
     option word before it names an option.
     """
-    call = _shell_call("zsh", arguments)
+    call = shell_call("zsh", arguments)
     if call.has_command:
         return False
-    if call.reads_stdin or call.operand is None or _reads_input_path(call.operand):
+    if call.reads_stdin or call.operand is None or reads_input_path(call.operand):
         return True
     return any(
         option.startswith(("-", "+")) and option not in ("-", "--")
@@ -346,7 +346,7 @@ def glob_subst_end(text, index):
             signs = BRACED_SIGNS_RE.match(head, start)
             if signs.group().count("~") % 2 == 0 and glob_subst_end(head, signs.end()) is None:
                 return None
-        return _brace_end(text, positions[1] + 1) + 1
+        return brace_end(text, positions[1] + 1) + 1
     signs = UNBRACED_SIGNS_RE.match(head, 1)
     if signs is None or signs.group(1).count("~") % 2 == 0:
         return None

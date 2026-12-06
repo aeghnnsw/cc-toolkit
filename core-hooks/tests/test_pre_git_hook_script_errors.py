@@ -6,6 +6,7 @@ blocks with the reason of the safety guard, not as a hook failure.
 """
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,30 @@ class ScriptErrorTests(PreGitHookTestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
         self.assertIn("ModuleNotFoundError", result.stderr)
+
+    def test_a_helper_module_that_exits_as_it_loads_blocks_on_each_host(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scripts = Path(folder, "scripts")
+            shutil.copytree(
+                SCRIPT.parent, scripts, ignore=shutil.ignore_patterns("__pycache__")
+            )
+            Path(scripts, "core_hooks_lib", "arithmetic.py").write_text(
+                "raise SystemExit(0)\n"
+            )
+            for host in ("claude", "codex", "antigravity"):
+                with self.subTest(host=host):
+                    result = subprocess.run(
+                        [sys.executable, str(scripts / "pre_git_hook.py"), "--host", host],
+                        input="{}",
+                        text=True,
+                        capture_output=True,
+                        check=False,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
+                    self.assertIn("SystemExit", result.stderr)
 
 
 if __name__ == "__main__":
