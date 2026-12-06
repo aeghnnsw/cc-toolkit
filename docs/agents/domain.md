@@ -43,6 +43,7 @@ Current decisions:
 - [Use the squash commit subjects as the changelog](../adr/0017-use-squash-commit-subjects-as-the-changelog.md)
 - [Let the project lead own the batch cleanup](../adr/0018-let-the-project-lead-own-the-batch-cleanup.md)
 - [Limit the safety guard to mistakes of a cooperative agent](../adr/0019-limit-the-safety-guard-to-mistakes-of-a-cooperative-agent.md)
+- [Keep decision packets in an optional queue that no skill fills from sessions](../adr/0020-keep-decision-packets-in-an-optional-queue.md)
 
 ## Host compatibility
 

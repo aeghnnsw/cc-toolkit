@@ -1,0 +1,65 @@
+# Keep decision packets in an optional queue that no skill fills from sessions
+
+`gtd-next` picks one action but gives no context, options, or
+recommendation, so the user must research each decision when it comes up.
+The plugin now ships an optional decision queue: three tables and a queue
+write function in the GTD database, and the `gtd-decision-prepare` skill
+that fills the queue with decision packets. The queue write function also
+holds the operations of a caller that shows the packets to the user and
+records the answers. `gtd-next` and the other GTD skills do not change.
+
+The queue is an optional extension of the GTD schema. `gtd-setup` accepts
+its tables as optional, as it accepts the migration records, and adds them
+only in a separate step after the user says yes. Routine use still never
+changes the schema. A database without the queue keeps working as before.
+
+The three tables hold the decision packets, one queue state row for each
+owner (the settings, the refill lock, and the last refill result), and the
+queue's own write log. Queue writes never use `gtd_requests`: GTD reads
+restart when the count of that ledger changes, so a refill would otherwise
+interrupt each concurrent read. The queue write function has the security
+form of the GTD write function
+([ADR 0012](0012-write-gtd-changes-through-a-shipped-function.md)):
+SECURITY INVOKER, an empty search path, and no EXECUTE for a public role.
+Its first version holds each operation of the refill and of such a caller,
+because a later change of the operations needs a new function name.
+
+Only `gtd-decision-prepare` writes packet content. A caller changes only
+the packet state: answers, "not now", the item revision after its own GTD
+write, and delivery. An answer and its item revision also reach a packet
+that a refill marked stale between that GTD write and the queue write.
+Routine use never deletes a packet. Freshness and order are computed at
+each read from the current GTD item, so a change of an item makes its
+packet stale, and a priority change moves its packet at once.
+
+The skills never contact other sessions. They read only sources that every
+host can reach: GTD records, GitHub issues and pull requests named in the
+notes, local files named in the notes, and sources that the caller names.
+Thread reads, questions to project leads, and the relay of the user's
+answer belong to the caller, such as a scheduled task of the host. The
+plugin does not ship such a task.
+
+Considered options:
+
+- The prepare skill creates its tables on its first run. Rejected: routine
+  use would change the schema.
+- The tables go in a schema without the `gtd_` prefix, so setup never sees
+  them. Rejected: it hides tables from the check that protects the GTD
+  schema.
+- The skills read T3 threads and ask leads themselves. Rejected: the plugin
+  serves hosts without T3 Code, and the trigger is personal setup.
+- Queue writes go through the GTD write function and `gtd_requests`.
+  Rejected: each refill would make concurrent GTD reads restart.
+
+Consequences:
+
+- `gtd-setup`, its classification of `gtd_` relations, and the contract
+  tests accept the optional queue tables.
+- Without a caller that names more sources, a packet holds only what GTD,
+  GitHub, and local files show; open questions stay listed in the packet.
+- A refill skips an item without a decision for the user, and records it,
+  so that a later refill does not read the item again until it changes.
+
+See [#969](https://github.com/aeghnnsw/cc-toolkit/issues/969), the
+[queue contract](../../productivity-skills/references/gtd-decision-queue.md),
+and the [queue file](../../productivity-skills/references/gtd-decision-queue.sql).

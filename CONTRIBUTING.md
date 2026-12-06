@@ -43,7 +43,7 @@ find newer runtime APIs, such as `tomllib`.
 | --- | --- | --- |
 | [Root package validator](scripts/validate_packages.py), the [version script](scripts/next_versions.py), the [CI suite selection](scripts/ci_suites.py), the [plugin update script](scripts/update_plugins.py), and root tests | 3.11 | Standard library, including `tomllib`. |
 | [Core Hooks](core-hooks/scripts/safety_guard.py) | 3.8 | Standard library, except [`chime` for sound notifications](core-hooks/scripts/system_notification.py). |
-| [Productivity Skills: GTD SQL renderer](productivity-skills/scripts/gtd_sql.py) | 3.11 | Standard library. The connected Supabase tool executes the prepared SQL. |
+| [Productivity Skills: GTD SQL renderer](productivity-skills/scripts/gtd_sql.py) and [decision queue renderer](productivity-skills/scripts/gtd_decision_sql.py) | 3.11 | Standard library. The connected Supabase tool executes the prepared SQL. |
 | [Dev Skills: lean-tests](dev-skills/skills/lean-tests/SKILL.md) | 3.9 | CLI helpers use the standard library. Target test runs need `pytest`; coverage runs also need `pytest-cov` and `coverage`. |
 | [Dev Skills: retrospective session script](dev-skills/scripts/retro_sessions.py) | 3.9 | Standard library. |
 | Other Dev Skills helpers and templates | 3.9 | Standard library. The [scientific project template](dev-skills/skills/sci-project-layout/templates/paths.py) uses Python 3.9 APIs. |
@@ -69,8 +69,9 @@ comments useful. No test or validator checks a rule marked _Review only_;
 the review of K7 checks it.
 
 - **Layout.** A script entry holds its parser and its dispatch. Shared code
-  goes into the package of its plugin: `dev-skills/scripts/dev_skills_lib/`
-  or `core-hooks/scripts/core_hooks_lib/`. _Review only._
+  goes into the package of its plugin: `dev-skills/scripts/dev_skills_lib/`,
+  `core-hooks/scripts/core_hooks_lib/`, or
+  `productivity-skills/scripts/productivity_skills_lib/`. _Review only._
 - **K1.** Keep a comment that states what the code cannot show: host or
   tool behavior, a protocol, or a safety or fail-closed rule.
   _Review only._

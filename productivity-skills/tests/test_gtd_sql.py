@@ -27,6 +27,7 @@ PLUGIN = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN / "scripts" / "gtd_sql.py"
 SCHEMA = PLUGIN / "references" / "gtd-schema.sql"
 WRITE_FUNCTION = PLUGIN / "references" / "gtd-write-function.sql"
+QUEUE = PLUGIN / "references" / "gtd-decision-queue.sql"
 OWNER = "00000000-0000-4000-8000-000000000001"
 # The Data API roles of Supabase. Plain PostgreSQL does not have them, so a test creates them.
 API_ROLES = ("anon", "authenticated", "service_role")
@@ -387,6 +388,8 @@ class DatabaseCase(RendererCase):
         socket.mkdir(mode=0o700)
         cls.run_initdb(data)
         unittest.addModuleCleanup(cls.stop_server, data)
+        # Each test module that uses the server stops it at its end, so the next module starts a new one.
+        unittest.addModuleCleanup(setattr, DatabaseCase, "psql_prefix", None)
         # With no locale variable, PostgreSQL 17 on macOS stops at startup.
         subprocess.run(
             ["pg_ctl", "-D", str(data), "-l", str(root / "postgres.log"),
@@ -437,7 +440,9 @@ class DatabaseCase(RendererCase):
         cls.psql([*cls.psql_prefix, "postgres"], f"CREATE DATABASE {name};", check=True)
         command = [*cls.psql_prefix, name]
         for script in scripts:
-            cls.psql(command, script.read_text(), check=True)
+            process = cls.psql(command, script.read_text())
+            if process.returncode:
+                raise AssertionError(f"psql could not apply {script.name}:\n{process.stderr}")
         return command
 
     @classmethod
@@ -1144,6 +1149,7 @@ class SetupSkillSqlTests(DatabaseCase):
     COPIES = [PLUGIN / folder / "gtd-setup" / "SKILL.md"
               for folder in ("skills", "codex-skills", "antigravity-skills")]
     REQUIRED_TABLES = {"gtd_items", "gtd_links", "gtd_requests"}
+    QUEUE_TABLES = ["gtd_decision_packets", "gtd_decision_queue", "gtd_decision_requests"]
 
     def step_sql(self, path, title):
         """Return the only sql block of the step with this title, dedented, and the text of the step."""
@@ -1160,7 +1166,8 @@ class SetupSkillSqlTests(DatabaseCase):
             return "No GTD tables"
         columns = {(column["table"], column["column"], column["type"]) for column in result["gtd_columns"]}
         if (all(relations.get(table) == "BASE TABLE" for table in self.REQUIRED_TABLES)
-                and set(relations) <= self.REQUIRED_TABLES | {"gtd_snapshots"} and required <= columns):
+                and set(relations) <= self.REQUIRED_TABLES | {"gtd_snapshots", *self.QUEUE_TABLES}
+                and required <= columns):
             return "Complete GTD schema"
         return "Anything else"
 
@@ -1173,6 +1180,7 @@ class SetupSkillSqlTests(DatabaseCase):
     def test_catalog_query_and_required_columns_classify_each_database(self):
         empty = self.create_database()
         extras = self.create_database(SCHEMA, Path(__file__).parent / "gtd_extras_overlay.sql")
+        queue = self.create_database(SCHEMA, WRITE_FUNCTION, QUEUE)
         for path in self.COPIES:
             with self.subTest(path=path):
                 query, text = self.step_sql(path, "Classify the project")
@@ -1184,6 +1192,7 @@ class SetupSkillSqlTests(DatabaseCase):
                                             for column in shipped["gtd_columns"]})
                 self.assertEqual(self.classify(shipped, required), "Complete GTD schema")
                 self.assertEqual(self.classify(self.sql(query, command=extras), required), "Complete GTD schema")
+                self.assertEqual(self.classify(self.sql(query, command=queue), required), "Complete GTD schema")
                 self.assertEqual(self.classify(self.sql(query, command=empty), required), "No GTD tables")
                 for change in ("ALTER TABLE public.gtd_links DROP COLUMN deleted_at",
                                "ALTER TABLE public.gtd_items ALTER COLUMN revision TYPE integer"):
@@ -1201,6 +1210,23 @@ class SetupSkillSqlTests(DatabaseCase):
                 granted = self.sql("BEGIN; GRANT EXECUTE ON FUNCTION public.gtd_connector_apply_v1(uuid, uuid, jsonb) "
                                    f"TO PUBLIC; {query} ROLLBACK;")
                 self.assertEqual(granted, {"present": True, "executable_by": list(API_ROLES)})
+
+    def test_queue_query_reports_the_queue_tables_the_function_and_the_roles_that_can_execute_it(self):
+        self.sql(CREATE_API_ROLES)
+        queue = self.create_database(SCHEMA, WRITE_FUNCTION, QUEUE)
+        for path in self.COPIES:
+            with self.subTest(path=path):
+                query, _ = self.step_sql(path, "Add the decision queue")
+                ready = {"tables": self.QUEUE_TABLES, "function": True, "executable_by": []}
+                self.assertEqual(self.sql(query), {"tables": [], "function": False, "executable_by": []})
+                self.assertEqual(self.sql(query, command=queue), ready)
+                partial = self.sql(f"BEGIN; DROP TABLE public.gtd_decision_requests; {query} ROLLBACK;",
+                                   command=queue)
+                self.assertEqual(partial, {**ready, "tables": self.QUEUE_TABLES[:2]})
+                granted = self.sql("BEGIN; GRANT EXECUTE ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) "
+                                   f"TO PUBLIC; {query} ROLLBACK;", command=queue)
+                self.assertEqual(granted, {**ready, "executable_by": list(API_ROLES)})
+                self.assertEqual(self.sql(query, command=queue), ready)
 
     def test_owner_query_lists_owners_by_item_count_then_owner(self):
         third = "00000000-0000-4000-8000-000000000003"

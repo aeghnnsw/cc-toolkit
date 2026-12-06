@@ -1,6 +1,6 @@
 # Cloud GTD
 
-Use the configured Supabase store for all five GTD workflows. The connected
+Use the configured Supabase store for all GTD workflows. The connected
 Supabase tool supplies authentication. The local [SQL renderer](../scripts/gtd_sql.py)
 prepares tool arguments; it makes no network request and reads no credentials.
 `uv` on `PATH` is required. `uv` supplies Python 3.11 or newer, so the `python3`
@@ -72,6 +72,13 @@ migration records: a `gtd_snapshots` table, the `source_namespace`,
 preserves these columns. Routine use preserves the optional migration
 records when they exist. A database without them returns items without the
 source keys.
+
+A database can also hold the optional decision queue: three
+`gtd_decision_` tables and the queue write function, which `gtd-setup`
+adds after the user says yes. `gtd-decision-prepare` fills it under the
+[decision queue contract](gtd-decision-queue.md); the other GTD skills do
+not use it. Queue writes never change `gtd_requests`, so they never
+invalidate a GTD inventory read.
 
 Routine use does not deploy schema, migrate records, change Auth or policies,
 set JWT claims, switch database roles, or copy user credentials. Management
