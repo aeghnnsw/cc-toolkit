@@ -14,8 +14,11 @@ from core_hooks_lib import arithmetic, heredoc_readings
 from core_hooks_lib.shell_lexer import (
     AMBIGUOUS_AFTER_PID, EXPANSION_OPENERS, MAX_UNREAD_LINES,
     SHELL_PUNCTUATION, SINGLE_QUOTES, continued_lines, expansion_end,
-    find_substitution_end, joins_next_line, remove_line_continuations,
+    joins_next_line, remove_line_continuations,
     strip_shell_comments, substitution_parts,
+)
+from core_hooks_lib.substitution_ends import (
+    find_substitution_end, without_case_patterns,
 )
 
 
@@ -572,8 +575,8 @@ def _ends_body_exactly(operator, lines):
 
 
 def executable_text(command):
-    """Return `command` without heredoc bodies, line continuations, and
-    comments, ready to tokenize."""
-    return strip_shell_comments(
+    """Return `command` without heredoc bodies, line continuations,
+    comments, and `case` patterns, ready to tokenize."""
+    return without_case_patterns(strip_shell_comments(
         remove_line_continuations(strip_heredoc_bodies(command))
-    )
+    ))

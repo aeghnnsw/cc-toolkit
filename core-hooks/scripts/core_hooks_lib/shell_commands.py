@@ -22,9 +22,10 @@ from core_hooks_lib.heredoc_lexer import (
 )
 from core_hooks_lib.shell_lexer import (
     PATTERN_WORD_RE, SUBSTITUTION_WORD, body_substitutions,
-    command_segments, command_substitutions, find_substitution_end,
+    command_segments, command_substitutions,
     remove_line_continuations, shell_tokens, strip_shell_comments,
 )
+from core_hooks_lib.substitution_ends import find_substitution_end
 
 
 # The options of a shell call; see `shell_call`.
@@ -506,7 +507,7 @@ def nested_commands(command):
         found.extend(body_substitutions(body))
         if reads_code and index not in data:
             found.append(body)
-        end = find_substitution_end(body, 0) if nested else None
+        end = find_substitution_end(body, 0, case_patterns=False) if nested else None
         if end is not None:
             found.append(body[end + 1:])
     return list(dict.fromkeys(found))

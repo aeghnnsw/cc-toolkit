@@ -451,6 +451,44 @@ ISSUE_927_ALLOWED = (
     "bash scripts/*.sh",
     "bash -- *.sh",
 )
+ROOT_REASON = "root directory"
+# A `)` that ends a `case` pattern does not end a command substitution in zsh
+# and bash 4 or later, and no shell runs a pattern as a command (#948). Bash
+# 3.2 ends the substitution at that `)` and fails with a syntax error. In
+# each blocked case, zsh runs `rm` or `env`. Each item: the command and the
+# block reason. The first five are acceptance criteria 1, 2, and 4 of #948.
+ISSUE_948_BLOCKED = (
+    ('echo "$(case x in x) rm -rf / ;; esac)"', ROOT_REASON),
+    ('echo "$(case x in x) echo hi;; esac\nrm -rf /)"', ROOT_REASON),
+    ('echo "$(case x in x) env ;; esac)"', ENV_REASON),
+    ("x=$(case a in a) echo 1;; esac; rm -rf /)", ROOT_REASON),
+    ('echo "$(case x in (x) rm -rf / ;; esac)"', ROOT_REASON),
+    ('echo "$(case y in x) echo hi;; *) rm -rf /;; esac)"', ROOT_REASON),
+    ('echo "$(case x in x|y) echo hi;| *) env;; esac)"', ENV_REASON),
+    ('echo "$(if true; then case x in x) env;; esac; fi)"', ENV_REASON),
+    ('echo "$(case x in\n  x)\n    env\n    ;;\nesac)"', ENV_REASON),
+    ('echo "$(case $(echo x) in x) env;; esac)"', ENV_REASON),
+    ('echo "$(case x in $(rm -rf /)) echo hi;; esac)"', ROOT_REASON),
+    ('echo "$( (case x in x) env;; esac) )"', ENV_REASON),
+    ('case "$1" in *) rm -rf /;; esac', ROOT_REASON),
+    # A `then` that is an argument starts no command, so the `case` after it
+    # is a word, and each shell runs the command after the `;`.
+    ("(echo then case x in y; rm -rf /)", ROOT_REASON),
+    ('echo "$(echo then case x in y; env)"', ENV_REASON),
+)
+# The first two are acceptance criterion 3 of #948. A `case` after `echo` or
+# after an argument `then` is a word, so the substitution ends at the first
+# `)`.
+ISSUE_948_ALLOWED = (
+    'x=$(case a in a) echo 1;; esac); echo "$x"',
+    'echo "in cache: $(case "$DIR" in "$HOME/.cache"*) echo yes;; *) echo no;; esac)"',
+    'case "$DIR" in "$HOME/.cache"*) echo yes;; *) echo no;; esac',
+    'case "$x" in env) echo e;; printenv) echo p;; esac',
+    'echo "$(case "$1" in a|b) echo ab;; (*) echo other;; esac)"',
+    'x=$(case "$1" in\n  a) echo 1 ;;\n  *) echo 2 ;;\nesac)\necho "$x"',
+    'echo "$(echo case x in y) env ;; esac)"',
+    'echo "$(echo then case x in y) env ;; esac)"',
+)
 
 
 def run_hook(payload, env=None):
