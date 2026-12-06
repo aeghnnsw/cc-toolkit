@@ -23,8 +23,9 @@ the [decision queue contract](../../productivity-skills/references/gtd-decision-
   sends one POST with `pg_net` to the webhook URL, which Vault keeps. The
   body holds only an event name, no GTD data.
 - **Scheduled task:** a T3 task with a webhook trigger. It runs the prompt
-  below in a fresh session. One coalesce key and its window merge the
-  requests that arrive while a run waits.
+  below in a fresh session. The first request opens a coalesce window, and
+  T3 starts one run when the window ends. The requests that arrive in the
+  window join that run.
 - **Relay rule:** a rule in the user's global instruction file. It makes
   each T3 session that records an answer relay it to its source thread at
   once. The scheduled task relays each answer that is still undelivered.
@@ -44,13 +45,22 @@ Create the task with the `schedule_task` tool:
   "freshSession": true,
   "schedule": {
     "type": "webhook",
-    "dedupe": {"coalesceKey": "gtd-decision-queue", "coalesceWindowSeconds": 1800},
+    "dedupe": {"coalesceKey": "{{body.event}}", "coalesceWindowSeconds": 1800},
     "maxDeliveryAgeMinutes": 60,
     "filters": [{"path": "body.event", "op": "equals", "value": "gtd_decision_queue"}]
   },
   "prompt": "<the prompt below>"
 }
 ```
+
+T3 refuses a coalesce key without a request placeholder. The filter
+accepts only one `body.event` value, so every accepted request gets the
+same key. With the 1800-second window, each run starts 30 minutes after
+the cron job sends its request. A shorter window, such as the T3 default
+of 120 seconds, starts the run sooner.
+
+The tool has no model field, so T3 chooses the model of the task. To
+choose another model, edit the task in T3 Settings.
 
 Creation returns `webhookUrl` only when T3 Connect is on. Without a
 `signature`, the URL token alone authorizes a request, so keep the URL
@@ -111,11 +121,12 @@ Run these statements in the GTD database, in the Supabase SQL editor.
 `supabase_vault` is installed on Supabase; `pg_cron` and `pg_net` are
 available but not installed by default.
 
-1. Install the extensions:
+1. Install the extensions in the schemas that Supabase uses for them, so
+   that neither one is in `public`:
 
    ```sql
-   CREATE EXTENSION IF NOT EXISTS pg_cron;
-   CREATE EXTENSION IF NOT EXISTS pg_net;
+   CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
+   CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
    ```
 
 2. Keep the webhook URL in Vault:
