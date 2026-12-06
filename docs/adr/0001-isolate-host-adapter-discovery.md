@@ -11,6 +11,10 @@
 > **Superseded in part (2026-12-01, issue #710).** An error of the git
 > policy script blocks the tool call in Claude Code too, not only in Codex
 > and Antigravity. Read [Git policy script errors](#git-policy-script-errors).
+>
+> **Superseded in part (2026-12-05, issue #886).** A helper module of the
+> safety script that does not import blocks the tool call in Claude Code
+> too. Read [Safety script import errors](#safety-script-import-errors).
 
 Core Hooks ships host-specific manifests and hook configurations alongside
 shared scripts so each host can load its own installed copy independently.
@@ -96,6 +100,8 @@ The script catches the errors after it starts. A failure before that, such
 as an import error or a missing `uv`, gets no message from the script. The
 Codex and Antigravity wrappers block it. The Claude Code configuration has
 no wrapper, so Claude Code lets the tool call run unless the status is 2.
+(Superseded in part: a helper module that does not import blocks on each
+host; read [Safety script import errors](#safety-script-import-errors).)
 The git policy script is unchanged: an error exits 1, so Codex and
 Antigravity block, and Claude Code lets the tool call run. (Superseded in
 part; read [Git policy script errors](#git-policy-script-errors).)
@@ -142,3 +148,20 @@ A failure before the script starts, such as a missing `uv`, gets no message
 from the script. The Codex and Antigravity wrappers block it. The Claude
 Code configuration has no wrapper, so Claude Code lets the tool call run
 unless the status is 2.
+
+## Safety script import errors
+
+When a helper module of the safety script does not import, the script
+blocks the tool call in Claude Code, Codex, and Antigravity. The checks of
+the safety script are in helper modules, so without one the script cannot
+check the call. A safety check that cannot decide blocks: it fails closed,
+as the git policy script does when its helper modules do not import.
+
+The script writes the error on one `BLOCKED:` line and exits 2. Claude Code
+blocks on 2, and the Codex and Antigravity wrappers block on each status
+other than 0. The message does not name the host's way to turn off Core
+Hooks, because that text is in a helper module.
+
+A failure before the script starts, such as a missing `uv`, still gets no
+message from the script. The Codex and Antigravity wrappers block it, and
+Claude Code lets the tool call run.

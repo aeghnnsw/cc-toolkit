@@ -2,6 +2,7 @@ import importlib.util
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "safety_guard.py"
 CODEX_HOOKS = ROOT / "hooks" / "hooks.codex.json"
+sys.path.insert(0, str(SCRIPT.parent))
+try:
+    from core_hooks_lib import heredoc_lexer, rm_policy, shell_commands, shell_lexer
+finally:
+    sys.path.pop(0)
 
 ENV_REASON = "prints every environment variable"
 HOME_RM = "rm -rf " + "~"
@@ -1795,14 +1801,14 @@ class SafetyGuardTests(unittest.TestCase):
     def test_blocks_more_restarts_after_such_bodies_than_it_reads(self):
         module = self.load_module()
         part = ISSUE_916_FIRST + "\necho ok\n"
-        self.assert_allowed(part * module.MAX_UNREAD_LINES, tool_name="Bash")
+        self.assert_allowed(part * shell_lexer.MAX_UNREAD_LINES, tool_name="Bash")
         self.assert_blocked(
-            part * (module.MAX_UNREAD_LINES + 1), module.UNREADABLE_REASON, tool_name="Bash"
+            part * (shell_lexer.MAX_UNREAD_LINES + 1), module.UNREADABLE_REASON, tool_name="Bash"
         )
 
     def test_blocks_more_lines_after_an_unreadable_heredoc_line_than_it_reads(self):
         module = self.load_module()
-        self.assertEqual(module.MAX_UNREAD_LINES, 16)
+        self.assertEqual(shell_lexer.MAX_UNREAD_LINES, 16)
         command = "cat <<A ${x:-<<}\n" + "hi\n" * 15 + "A"
         self.assert_allowed(command, tool_name="Bash")
         self.assert_blocked(
@@ -1918,10 +1924,10 @@ class SafetyGuardTests(unittest.TestCase):
 
     def test_checks_a_long_continued_command_in_bounded_time(self):
         module = self.load_module()
-        self.assertEqual(module.MAX_COMMENT_CONTINUATIONS, 64)
+        self.assertEqual(shell_lexer.MAX_COMMENT_CONTINUATIONS, 64)
         cases = (
             (self.continued_command(300), None),
-            (self.continued_command(module.MAX_COMMENT_CONTINUATIONS, "a#b"), None),
+            (self.continued_command(shell_lexer.MAX_COMMENT_CONTINUATIONS, "a#b"), None),
             (
                 self.continued_command(300, "a#b"),
                 ("too_many_comment_continuations", True),
@@ -1938,8 +1944,13 @@ class SafetyGuardTests(unittest.TestCase):
 
         def scanned(count):
             with mock.patch.object(
-                module, "_strip_shell_comments", wraps=module._strip_shell_comments
-            ) as scan:
+                shell_lexer, "_strip_shell_comments",
+                wraps=shell_lexer._strip_shell_comments,
+            ) as scan, mock.patch.object(
+                heredoc_lexer, "_strip_shell_comments", scan
+            ), mock.patch.object(
+                shell_commands, "_strip_shell_comments", scan
+            ):
                 self.checks_in_main_order(module, self.continued_command(count))
             return sum(len(call.args[0]) for call in scan.call_args_list)
 
@@ -1949,7 +1960,7 @@ class SafetyGuardTests(unittest.TestCase):
 
     def test_blocks_too_many_comment_continuations_as_unreadable(self):
         module = self.load_module()
-        limit = module.MAX_COMMENT_CONTINUATIONS
+        limit = shell_lexer.MAX_COMMENT_CONTINUATIONS
         self.assert_allowed(self.continued_command(limit, "a#b"), tool_name="Bash")
         result = self.run_command(
             self.continued_command(limit + 1, "a#b"), tool_name="Bash"
@@ -2008,7 +2019,7 @@ class SafetyGuardTests(unittest.TestCase):
 
     def test_blocks_nested_text_over_the_cap_as_unreadable_on_each_host(self):
         module = self.load_module()
-        limit = module.MAX_COMMENT_CONTINUATIONS
+        limit = shell_lexer.MAX_COMMENT_CONTINUATIONS
         self.assert_allowed(
             self.nested_continued_command("sh -c", limit, after="\necho hi"),
             tool_name="Bash",
@@ -2043,8 +2054,13 @@ class SafetyGuardTests(unittest.TestCase):
         """Return the result of `checks_in_main_order` on `command` and the
         characters that `_strip_shell_comments` reads in it."""
         with mock.patch.object(
-            module, "_strip_shell_comments", wraps=module._strip_shell_comments
-        ) as scan:
+            shell_lexer, "_strip_shell_comments",
+            wraps=shell_lexer._strip_shell_comments,
+        ) as scan, mock.patch.object(
+            heredoc_lexer, "_strip_shell_comments", scan
+        ), mock.patch.object(
+            shell_commands, "_strip_shell_comments", scan
+        ):
             result = self.checks_in_main_order(module, command)
         return result, sum(len(call.args[0]) for call in scan.call_args_list)
 
@@ -2098,7 +2114,7 @@ class SafetyGuardTests(unittest.TestCase):
             "echo ready",
         )
         with mock.patch.object(
-            module,
+            rm_policy,
             "_shell_tokens",
             side_effect=RuntimeError("synthetic parser failure"),
         ):
@@ -2125,7 +2141,7 @@ class SafetyGuardTests(unittest.TestCase):
             "rm>/tmp/out -rf /var/log/example",
         )
         with mock.patch.object(
-            module,
+            rm_policy,
             "_shell_tokens",
             side_effect=ValueError("synthetic malformed shell input"),
         ):
@@ -2531,6 +2547,45 @@ class ScriptErrorTests(unittest.TestCase):
                     result.stderr.startswith("BLOCKED: Potentially dangerous rm"),
                     result.stderr,
                 )
+
+
+class ImportErrorTests(unittest.TestCase):
+    """A helper module that does not import blocks the tool call on each
+    host: the guard cannot decide, so it fails closed."""
+
+    def test_missing_package_module_blocks_on_each_host(self):
+        # A module that exits as it loads stops the import too.
+        for case, error in (("missing", "arithmetic"), ("exits", "SystemExit")):
+            with self.subTest(case=case):
+                self.assert_blocks_on_each_host(case, error)
+
+    def assert_blocks_on_each_host(self, case, error):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            scripts = Path(temp_dir) / "scripts"
+            shutil.copytree(
+                SCRIPT.parent, scripts, ignore=shutil.ignore_patterns("__pycache__")
+            )
+            module = scripts / "core_hooks_lib" / "arithmetic.py"
+            if case == "missing":
+                module.unlink()
+            else:
+                module.write_text("raise SystemExit(0)\n")
+            for host in ("claude", "codex", "antigravity"):
+                with self.subTest(host=host):
+                    result = subprocess.run(
+                        [sys.executable, str(scripts / "safety_guard.py"), "--host", host],
+                        input=bash_payload("echo hello"),
+                        text=True,
+                        capture_output=True,
+                        cwd=temp_dir,
+                        env=dict(os.environ, CLAUDE_PROJECT_DIR=temp_dir),
+                        check=False,
+                        timeout=60,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
+                    self.assertIn(error, result.stderr)
 
 
 if __name__ == "__main__":
