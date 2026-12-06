@@ -136,6 +136,9 @@ class HeredocTests(PreGitHookTestCase):
             ("cat <<'EOF' | sh\ngit add .\nEOF", bulk_add),
             ("bash <<-'EOF'\n\tgit add .\nEOF", bulk_add),
             ("bash <<'A'\nbash <<'B'\ngit add .\nB\nA", bulk_add),
+            # The hook cannot place a heredoc of a group in one pipeline.
+            ("{ cd repo; bash; } <<'EOF'\ngit add .\nEOF", bulk_add),
+            ("while read -r d; do bash; done <<'EOF'\ngit add .\nEOF", bulk_add),
             ("bash <<'EOF'\ngit checkout -b badname\nEOF", "Branch name 'badname' is invalid"),
             ("bash <<'EOF'\ngh pr merge 5 --squash\nEOF", "--match-head-commit"),
             ("bash <<'EOF'\ngit grep -E '\\d+'\nEOF", "`git grep -E` reads `\\d`"),
@@ -153,6 +156,11 @@ class HeredocTests(PreGitHookTestCase):
             "cat > notes.txt <<'EOF'\ngit add .\nEOF",
             "python3 - <<'EOF'\nprint(\"git add .\")\nEOF",
             "cat <<'EOF' | grep add\ngit add .\nEOF",
+            # A body that another pipeline of the text reads stays data.
+            "bash <<'X'\ngit status\nX\ncat > notes.txt <<'EOF'\ngit add .\nEOF",
+            "bash < setup.sh && cat > notes.txt <<'EOF'\ngit add .\nEOF",
+            "cat <<'A' | grep x; bash <<'B'\ngit add .\nA\ngit status\nB",
+            "bash <<'X'\ngit status\nX\ngit commit -F - <<'MSG'\ngit add . was wrong\nMSG",
             # The hook reads no script file, also one that a heredoc writes.
             "cat > s.sh <<'EOF'\ngit add .\nEOF\nbash s.sh",
             "bash -c 'git status' <<'EOF'\ngit add .\nEOF",

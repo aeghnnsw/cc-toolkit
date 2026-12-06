@@ -157,9 +157,9 @@ def _replace_option_words(option, following):
     return []
 
 
-def _reads_input_code(segment):
-    """Report whether the command that starts `segment` can read code from
-    its standard input.
+def reads_input_code(segment):
+    """Report whether the command that starts `segment`, a list of words
+    without redirections, can read code from its standard input.
 
     This is a shell with no `-c` string and no script operand, or with
     `-s`; a shell, `source`, or `.` whose script, `--init-file`,
@@ -365,7 +365,7 @@ def _hidden_command_reason(segment, depth, context):
     `watch "$X"` gets the hidden code reason. Each `find -exec` command
     counts as a command too.
     """
-    if context.program_input and _reads_input_code(segment):
+    if context.program_input and reads_input_code(segment):
         return HIDDEN_CODE_REASON
     if _takes_program_from_input(segment):
         return HIDDEN_PROGRAM_REASON
