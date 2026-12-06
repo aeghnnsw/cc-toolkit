@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import guard_harness
-from test_safety_guard import (
+from safety_guard_support import (
     HOME_RM,
     ISSUE_479_CASES,
     ISSUE_844_ALLOWED,

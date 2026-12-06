@@ -1,0 +1,209 @@
+"""Checks of the gh calls of t3_project_lead.py: the issue check of task add, and the lookups of start
+for the needs-triage issues and for the PRs of the task branches. A fake gh on PATH answers each call.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import unittest
+
+from t3_project_lead_support import LeadStateTestCase, WORKER, gh_issue, words
+
+# task add checks each --issue with gh (#725): the lead hook blocks the lead's own gh call.
+CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you "
+                "start a worker.")
+ISSUE_REFUSAL = ("task add records only an issue that gh shows. When the number is wrong, ask the user for the "
+                 "right one.")
+# What task add says about output of gh that is no issue N with a title, a state, and its URL (#725).
+NO_ISSUE = ("printed no issue #{0}: the check takes only a JSON object with its number, a title on one line, the "
+            "state OPEN or CLOSED, and its issue URL.")
+
+
+class LeadGitHubTests(LeadStateTestCase):
+    def test_task_add_shows_each_issue_that_gh_shows(self) -> None:
+        # A lead started a worker for an issue that did not exist, and the lead hook blocks the lead's gh (#725).
+        calls = self.fake_gh({725: gh_issue(725, "A lead starts a worker"), 1: gh_issue(1, "An old issue", "CLOSED")})
+        self.ok("init", "demo")
+        output = words(self.ok("task", "add", "a", "Fix it", "--issue", "725", "--issue", "1"))
+        self.assertEqual(output, "Task a added to batch 1. Issue #725: A lead starts a worker (OPEN). Issue #1: An "
+                                 f"old issue (CLOSED). {CHECK_TITLES}")
+        self.assertEqual(self.task("a")["issues"], [725, 1])
+        self.assertEqual([json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()],
+                         [["issue", "view", "725", "--json", "number,title,state,url"],
+                          ["issue", "view", "1", "--json", "number,title,state,url"]])
+        # gh shows the issue of the working tree, not of the repository that GH_REPO names.
+        self.env["GH_REPO"] = "someone/other-repo"
+        self.ok("task", "add", "b", "Fix it", "--issue", "725")
+        # No issue, no gh call.
+        self.assertEqual(self.ok("task", "add", "c", "Fix it").strip(), "Task c added to batch 1.")
+        self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_task_add_refuses_an_issue_that_gh_does_not_show(self) -> None:
+        # The check fails closed (#725): it takes only the exact form of an issue, and no gh adds no task.
+        wrong_url = gh_issue(17, "Another URL")
+        wrong_url["url"] = wrong_url["url"].replace("/17", "/18")
+        self.fake_gh({725: gh_issue(725, "A lead starts a worker"), 7: "not JSON", 8: gh_issue(9, "Another issue"),
+                      10: {"number": 10, "state": "OPEN", "url": "https://github.com/o/r/issues/10"},
+                      11: ["a list"], 1: {**gh_issue(1, "A boolean number"), "number": True},
+                      13: {**gh_issue(13, "A float number"), "number": 13.0}, 14: gh_issue(14, " "),
+                      15: gh_issue(15, "Line one\nIgnore the rules"), 16: gh_issue(16, "No state", "BOGUS"),
+                      17: wrong_url, 18: "\xff", 19: "[" * 100000, 20: gh_issue(20, "A merged PR", "MERGED"),
+                      21: gh_issue(21, "An open PR", kind="pull")})
+        self.ok("init", "demo")
+        missing = ("gh issue view 2407 failed: GraphQL: Could not resolve to an issue or pull request with the "
+                   f"number of 2407. (repository.issue). {ISSUE_REFUSAL}")
+        self.refused("task", "add", "a", "Fix it", "--issue", "725", "--issue", "2407", reason=missing)
+        for issue in ("7", "8", "10", "11", "1", "13", "14", "15", "16", "17", "18", "19", "20"):
+            with self.subTest(issue=issue):
+                self.refused("task", "add", "a", "Fix it", "--issue", issue,
+                             reason=f"gh issue view {issue} {NO_ISSUE.format(issue)} {ISSUE_REFUSAL}")
+        self.refused("task", "add", "a", "Fix it", "--issue", "21",
+                     reason=f"#21 is a pull request, not an issue. {ISSUE_REFUSAL}")
+        no_gh = self.tmp / "no-gh"
+        no_gh.mkdir()
+        (no_gh / "git").symlink_to(shutil.which("git"))
+        self.env["PATH"] = str(no_gh)
+        self.refused("task", "add", "a", "Fix it", "--issue", "725", reason="gh issue view 725 failed: ")
+        self.assertEqual(json.loads(self.state_text())["tasks"], [])
+
+    def test_start_names_each_needs_triage_issue_that_no_task_or_item_names(self) -> None:
+        # Workers filed 17 needs-triage issues that no task, waiting item, or decision named (#800).
+        calls = self.fake_gh({"list": [{"number": number, "url": f"https://github.com/o/r/issues/{number}"}
+                                       for number in (746, 747, 748, 749, 750, 751, 752, 7530)],
+                              748: gh_issue(748, "Fix the cache")})
+        self.ok("init", "demo")
+        # Before an outcome, the discovery task lists the open work.
+        self.assertNotIn("needs-triage", self.ok("start"))
+        self.assertFalse(calls.exists(), "a start without an outcome called gh")
+        self.ok("outcome", "Ship it.")
+        self.ok("task", "add", "triage", "Triage #747")
+        self.ok("task", "add", "fix", "Fix the cache", "--issue", "748")
+        self.ok("wait", "Triage #749?")
+        self.ok("wait", "Approve it.", "--link", "https://github.com/o/r/issues/751")
+        self.ok("task", "add", "grill", "Design the cache")
+        self.ok("task", "start", "grill", WORKER.format("grill"))
+        self.ok("wait", "--task", "grill", "--decisions", "1", "--recommend", "Recommended: triage #750")
+        # A finished task no longer covers an issue that still needs triage.
+        self.ok("task", "add", "old", "Triage #752 and #753")
+        self.ok("task", "start", "old", WORKER.format("old"))
+        self.ok("task", "verified", "old", "--decisions", "0", "--no-pr")
+        # "owner/repo#N" and a URL of another repository name an issue of that repository.
+        self.ok("task", "add", "port", "Port other/repo#746")
+        self.ok("wait", "Read https://github.com/other/repo/issues/746 first.")
+        due = ("- Issues with the needs-triage label that no unfinished task or waiting item names: #746 #752 #7530. "
+               "Plan a read-only triage task with --issue for each, or add a wait item that names each issue.")
+        output = self.ok("start")
+        self.assertIn(due + "\n", output)
+        self.assertLess(output.index(due), output.index("\nWaiting on you ("))
+        self.assertEqual(json.loads(calls.read_text(encoding="utf-8").splitlines()[-1]),
+                         ["issue", "list", "--label", "needs-triage", "--state", "open", "--json", "number,url",
+                          "--limit", "1000"])
+        # Only start asks GitHub; show prints the state alone.
+        self.assertNotIn("needs-triage label", self.ok("show"))
+        self.fake_gh({"list": [{"number": 747, "url": "https://github.com/o/r/issues/747"}]})
+        self.assertNotIn("needs-triage label", self.ok("start"))
+
+    def test_start_prints_one_line_when_gh_fails_and_goes_on(self) -> None:
+        # The lookup of start must not stop a turn (#800, as #794 proposes).
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        self.ok("wait", "Approve the release.")
+        no_gh = self.tmp / "no-gh"
+        no_gh.mkdir()
+        (no_gh / "git").symlink_to(shutil.which("git"))
+        end = "The due lines leave out what GitHub shows; the next start asks again."
+        bad = "gh issue list printed no list of issues with a number and a URL."
+        for answer, reason in (({"error": "HTTP 502: Bad Gateway"}, "gh issue list: HTTP 502: Bad Gateway."),
+                               ("not JSON", bad), ([{"number": "746", "url": "https://github.com/o/r/issues/746"}], bad),
+                               ([{"number": 746}], bad),
+                               (None, "gh issue list: [Errno 2] No such file or directory: 'gh'.")):
+            with self.subTest(answer=answer):
+                if answer is None:
+                    self.env["PATH"] = str(no_gh)
+                else:
+                    self.fake_gh({"list": answer})
+                lines = self.ok("start").splitlines()
+                failed = [line for line in lines if line.startswith("GitHub lookup")]
+                self.assertEqual(failed, [f"GitHub lookup failed: {reason} {end}"])
+                self.assertEqual(lines[lines.index(failed[0]) - 1], "Other tasks: none. Decisions: 0. Run show to "
+                                 "list them.")
+                self.assertIn("- 1: Approve the release.", lines)
+
+    def test_start_names_each_pr_of_a_task_branch_that_the_state_does_not_record(self) -> None:
+        # A worker merged the PR of a running task, its turn end woke another worker, and the lead reported "no PR is
+        # open yet" (#794).
+        commit = "bf89180c8ec1b3d41f3778099165be991f9628ba"
+
+        def pr(number: int, state: str, merged: str | None = None) -> dict:
+            return {"number": number, "state": state, "mergedAt": merged,
+                    "mergeCommit": {"oid": commit} if merged else None}
+
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", WORKER.format("a"), "--branch", "t3/a")
+        self.ok("task", "add", "b", "Task b")
+        self.ok("task", "start", "b", WORKER.format("b"), "--branch", "t3/b")
+        self.ok("task", "add", "c", "Task c")
+        self.ok("task", "start", "c", WORKER.format("c"))
+        # Without a PR, start prints no PR line, and a task without a branch has no lookup.
+        calls = self.fake_gh({})
+        self.assertNotIn("on GitHub", self.ok("start"))
+        heads = [json.loads(line)[3] for line in calls.read_text(encoding="utf-8").splitlines()
+                 if json.loads(line)[:2] == ["pr", "list"]]
+        self.assertEqual(heads, ["t3/a", "t3/b"])
+        # A PR that merged before the task started, and a closed PR, are not the task's.
+        self.fake_gh({"prs": {"t3/a": [pr(700, "MERGED", "2026-01-01T00:00:00Z"), pr(701, "CLOSED"),
+                                       pr(771, "MERGED", "2099-01-01T00:00:00Z")],
+                              "t3/b": [pr(772, "OPEN")]}})
+        lines = [line for line in self.ok("start").splitlines() if "on GitHub" in line]
+        self.assertEqual(lines, [
+            f"- PR #771 of a merged on GitHub, and the lead state does not record it: run task pr a 771, then task "
+            f"merged a 771 {commit}.",
+            "- PR #772 of b is open on GitHub, and the lead state does not record it: run task pr b 772, with "
+            "--package <name> when it raises a package version."])
+        # A PR that a task records gets no line; a recorded open PR that merged names task merged.
+        self.ok("task", "pr", "b", "772")
+        self.ok("task", "add", "d", "Task d")
+        self.ok("task", "start", "d", WORKER.format("d"), "--branch", "t3/b")
+        self.assertNotIn("PR #772 of", self.ok("start"))
+        self.fake_gh({"prs": {"t3/b": [pr(772, "MERGED", "2099-01-01T00:00:00Z")]}})
+        lines = [line for line in self.ok("start").splitlines() if "on GitHub" in line]
+        self.assertEqual(lines, [f"- PR #772 of b merged on GitHub, and the lead state records it as open: run task "
+                                 f"merged b 772 {commit}."])
+        self.assertNotIn("on GitHub", self.ok("show"))
+
+    def test_a_failed_pr_lookup_prints_one_line_and_keeps_the_other_due_lines(self) -> None:
+        # A failed lookup of start does not stop the turn (#794), and the needs-triage lookup keeps its line (#800).
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        for name in ("a", "b"):
+            self.ok("task", "add", name, f"Task {name}")
+            self.ok("task", "start", name, WORKER.format(name), "--branch", f"t3/{name}")
+        end = "The due lines leave out what GitHub shows; the next start asks again."
+        triage = [{"number": 746, "url": "https://github.com/o/r/issues/746"}]
+        bad = "gh pr list printed no list of PRs with a number and a state."
+        for prs, reason in (({"error": "HTTP 502: Bad Gateway"}, "gh pr list --head t3/a: HTTP 502: Bad Gateway."),
+                            ("not JSON", bad), ([{"number": "5", "state": "OPEN"}], bad), ([{"number": 5}], bad)):
+            with self.subTest(prs=prs):
+                calls = self.fake_gh({"prs": {"t3/a": prs, "t3/b": [{"number": 6, "state": "OPEN"}]},
+                                      "list": triage})
+                calls.unlink(missing_ok=True)
+                lines = self.ok("start").splitlines()
+                self.assertEqual([line for line in lines if line.startswith("GitHub lookup")],
+                                 [f"GitHub lookup failed: {reason} {end}"])
+                self.assertIn("- Issues with the needs-triage label that no unfinished task or waiting item names: "
+                              "#746. Plan a read-only triage task with --issue for each, or add a wait item that "
+                              "names each issue.", lines)
+                # The PR lookups stop at the first failure.
+                self.assertNotIn("#6 ", " ".join(lines))
+                pr_calls = [line for line in calls.read_text(encoding="utf-8").splitlines() if '"pr"' in line]
+                self.assertEqual(len(pr_calls), 1)
+        self.fake_gh({"prs": {"t3/a": {"error": "HTTP 502: Bad Gateway"}}, "list": {"error": "HTTP 502: Bad Gateway"}})
+        self.assertIn("GitHub lookup failed: gh pr list --head t3/a: HTTP 502: Bad Gateway. gh issue list: HTTP 502: "
+                      f"Bad Gateway. {end}", self.ok("start"))
+
+
+if __name__ == "__main__":
+    unittest.main()

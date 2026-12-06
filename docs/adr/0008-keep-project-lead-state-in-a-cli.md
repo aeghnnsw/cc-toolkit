@@ -697,7 +697,7 @@ blocks `gh`, and the lead has no tool that sets labels, so a worker had to
 set them. Now `start` says that the lead sets issue state and a worker sets
 triage labels, and `plan` says that another worker sets the labels that a
 read-only worker recommends.
-`dev-skills/tests/test_t3_project_lead_hook.py` and
+`dev-skills/tests/test_lead_hook_gate.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
 
 ## The lead folder, failed starts, and the steps once
@@ -785,7 +785,8 @@ positive integer, and the block names 8000. The Claude Code and Codex hook
 matchers select `t3_thread_read`, and `start` tells the lead to pass
 `maxCharsPerItem` 8000. Antigravity has no known hook payload for MCP calls, so there only
 the step text holds both rules.
-`dev-skills/tests/test_t3_project_lead_hook.py` and
+`dev-skills/tests/test_lead_hook_gate.py`,
+`dev-skills/tests/test_lead_hook_files.py`, and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
 
 ## A recorded PR, a taken thread, and a refused settle
@@ -870,9 +871,11 @@ The hook compares thread IDs as exact strings, after it removes white space
 at the ends. Another text form of the lead thread's ID would pass. No
 session measured whether T3 Code accepts such a form. The lead takes thread
 IDs from T3 tools and from the environment, which give one form.
-`dev-skills/tests/test_t3_project_lead_hook.py`,
-`dev-skills/tests/test_t3_project_lead.py`, and
-`dev-skills/tests/test_t3_project_lead_state.py` check these rules.
+`dev-skills/tests/test_lead_hook_settle.py`,
+`dev-skills/tests/test_lead_hook_files.py`,
+`dev-skills/tests/test_t3_project_lead.py`,
+`dev-skills/tests/test_lead_state.py`, and
+`dev-skills/tests/test_lead_workers.py` check these rules.
 
 ## Decision numbers, close-out cleanup, and answers in worker threads
 
@@ -971,7 +974,10 @@ counts as an approval relay; read
 [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).)
 
 `dev-skills/tests/test_t3_project_lead.py`,
-`dev-skills/tests/test_t3_project_lead_state.py`, and
+`dev-skills/tests/test_lead_commands.py`,
+`dev-skills/tests/test_lead_items.py`,
+`dev-skills/tests/test_lead_tasks.py`,
+`dev-skills/tests/test_lead_closeout.py`, and
 `dev-skills/tests/test_cleanup_plan.py` check these rules.
 
 ## A lead works only in its own project
@@ -1021,7 +1027,8 @@ matchers select the five checked tools. The check is only a backstop: the
 hook gates the lead, not its workers. In Antigravity, only the step text
 holds the rule.
 
-`dev-skills/tests/test_t3_project_lead_hook.py` and
+`dev-skills/tests/test_lead_hook_project_calls.py`,
+`dev-skills/tests/test_lead_hook_files.py`, and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
 
 ## Pinned workers, thread links, and the merge order
@@ -1078,9 +1085,11 @@ the version script and the package validator, not the test suites. `task
 later` moves a PR that cannot merge now to the end of the order, and `task pr
 --package` adds a recorded PR to it.
 
-`dev-skills/tests/test_t3_project_lead_hook.py`,
-`dev-skills/tests/test_t3_project_lead.py`, and
-`dev-skills/tests/test_t3_project_lead_state.py` check these rules.
+`dev-skills/tests/test_lead_hook_settle.py`,
+`dev-skills/tests/test_t3_project_lead.py`,
+`dev-skills/tests/test_lead_state.py`,
+`dev-skills/tests/test_lead_workers.py`, and
+`dev-skills/tests/test_lead_merge_order.py` check these rules.
 
 ## Pins while an item waits, and usage limits
 
@@ -1121,8 +1130,10 @@ move it. `dispatch` keeps the lead's own provider instance and model; issue
 [#682](https://github.com/aeghnnsw/cc-toolkit/issues/682) proposes provider
 tiers. (Superseded in part by #682: `dispatch` keeps them only without a
 tiers file; read [Provider tiers](#provider-tiers).)
-`dev-skills/tests/test_t3_project_lead.py` and
-`dev-skills/tests/test_t3_project_lead_state.py` check these rules.
+`dev-skills/tests/test_t3_project_lead.py`,
+`dev-skills/tests/test_lead_workers.py`,
+`dev-skills/tests/test_lead_task_verified.py`, and
+`dev-skills/tests/test_lead_flag.py` check these rules.
 
 ## Provider tiers
 
@@ -1202,7 +1213,8 @@ The Claude Code and Codex hook matchers select `create_issue`. The check is
 only a backstop: the hook gates the lead, not a worker that files the issue.
 In Antigravity, only the step text holds the rule.
 
-`dev-skills/tests/test_t3_project_lead_hook.py` and
+`dev-skills/tests/test_lead_hook_project_calls.py`,
+`dev-skills/tests/test_lead_hook_files.py`, and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
 
 ## The flag route
@@ -1253,8 +1265,9 @@ The Claude Code and Codex hook matchers select both tools. In
 Antigravity, only the step text holds the rule. A worker on a linked machine
 still restarts as the route says, on this machine.
 
-`dev-skills/tests/test_t3_project_lead_state.py`,
-`dev-skills/tests/test_t3_project_lead_hook.py`, and
+`dev-skills/tests/test_lead_flag.py`,
+`dev-skills/tests/test_lead_hook_flagged_send.py`,
+`dev-skills/tests/test_lead_hook_files.py`, and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
 
 ## Codex usage in a tier
@@ -1529,13 +1542,13 @@ waiting list does not change. The other option, a `start` that prints only
 the lines that changed since the last `start`, would need a `start --full`
 after each context summary.
 
-`dev-skills/tests/test_t3_project_lead_state.py` checks a lead state with 10
-running or pr-open tasks and 10 waiting items, with worker links of the
-length that `delegate_task` returns: the second `start` prints at most 6,500
-bytes without the two lines that hold machine paths. It prints 5,724 bytes,
-and the script before this change printed 9,099 bytes for that state. On a
-copy of a live lead state with 6 running or pr-open tasks and 4 waiting items,
-`start` went from 5,186 to 3,271 bytes.
+`dev-skills/tests/test_lead_view.py` checks a lead state with 10 running or
+pr-open tasks and 10 waiting items, with worker links of the length that
+`delegate_task` returns: the second `start` prints at most 6,500 bytes without
+the two lines that hold machine paths. It prints 5,724 bytes, and the script
+before this change printed 9,099 bytes for that state. On a copy of a live
+lead state with 6 running or pr-open tasks and 4 waiting items, `start` went
+from 5,186 to 3,271 bytes.
 
 ## The step text in a reference file
 
@@ -1572,7 +1585,7 @@ the block names the `answer` step. Codex 0.170.0 runs PreToolUse for
 `request_user_input` in every mode
 (`codex-rs/core/src/tools/registry.rs`). Antigravity has no known hook
 payload for its question tool, so there only the step text holds the rule.
-`dev-skills/tests/test_t3_project_lead_hook.py` checks the blocks.
+`dev-skills/tests/test_lead_hook_gate.py` checks the blocks.
 
 ## Two models on one instance
 
@@ -1617,5 +1630,5 @@ When the user names an instance that two tier lines list, its worker gets
 the first of them, or the tier line with the model that the user names.
 
 `dev-skills/tests/test_t3_project_lead.py`,
-`dev-skills/tests/test_t3_project_lead_state.py`, and
+`dev-skills/tests/test_lead_flag.py`, and
 `dev-skills/tests/test_codex_usage.py` check these rules.

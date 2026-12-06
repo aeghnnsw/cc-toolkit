@@ -297,7 +297,7 @@ that a project file that is not valid prints one error line, and the step
 still prints, without the default tiers; and that a Git that cannot list
 the worktrees gives one line and the default tiers, also one line with a
 default file that is not valid, and makes `tiers set` refuse.
-`test_t3_project_lead_state.py` checks that the `task flag` route
+`test_lead_flag.py` checks that the `task flag` route
 takes the targets of the project tiers. These tests failed against the
 72ed978 script.
 
@@ -305,7 +305,7 @@ takes the targets of the project tiers. These tests failed against the
 
 ### 2026-12-04, issue #820
 
-**Static checks.** `test_t3_project_lead_state.py` checks that the lead
+**Static checks.** `test_lead_closeout.py` checks that the lead
 settles the workers of a done batch before its close-out: `task add --kind
 closeout` refuses while a task of the batch has a settle due, and the batch
 due line names the settles first. It checks that `closeout` prints the
@@ -325,8 +325,8 @@ ran. No live close-out has shown the T3 check of the cleanup line.
 
 ### 2026-12-04, issue #800
 
-**Static checks.** `test_t3_project_lead_state.py` checks that `task
-verified` and `wait --task` put the worker's Recommended lines on the
+**Static checks.** `test_lead_items.py` and `test_lead_github.py` check that
+`task verified` and `wait --task` put the worker's Recommended lines on the
 worker item and print each one under it, at most one for each decision,
 with a leading "Recommended:" removed; that a worker item still refuses a
 text and a link; that the item of a scientific task refuses them; and that
@@ -341,17 +341,18 @@ live lead session has shown the needs-triage due line.
 
 ### 2026-12-03, issues #796 and #783 (spec #803)
 
-**Static checks.** `test_t3_project_lead_state.py` checks that `wait`,
-`done`, `task verified --decisions`, and a used-up `task flag` print the
-waiting list after their own line, and that a command that changes no item
-prints none; that the "Type in that thread" lines keep their numbers and the
+**Static checks.** `test_lead_items.py`, `test_lead_flag.py`, and
+`test_lead_state.py` check that `wait`, `done`, `task verified --decisions`,
+and a used-up `task flag` print the waiting list after their own line, and
+that a command that changes no item prints none; that the "Type in that
+thread" lines keep their numbers and the
 header counts every item, also when only such items wait; that `wait`
 refuses a text that starts with `Item <N>:`; that `wait` warns for an item
 with no task and no link; and that `start`, `show`, and `report` of a thread
 that does not own the lead state say that the list is not its list.
-`test_t3_project_lead.py` and `test_t3_project_lead_hook.py` check the copy
+`test_t3_project_lead.py` and `test_lead_hook_gate.py` check the copy
 rule in the skill copies, `REPORT_FORM`, the `report` step, and the
-reminder. `test_t3_project_lead_hook.py` checks the Stop check with Claude
+reminder. `test_lead_hook_stop.py` checks the Stop check with Claude
 Code and Codex payloads: the script's list passes, also with Markdown
 emphasis or code before it, and a missing list, a wrong count, a renumbered
 item, a missing link or typed header, a longer link, a list in a code block,
@@ -360,9 +361,9 @@ continue once, with the list in the reason; `stop_hook_active` ends the turn; a 
 record, a thread that is not the owner, a working tree without a lead state,
 and Antigravity pass; a Codex hook that cannot tell the owner checks; a lead
 state that the hook cannot read and a relative cwd make the lead continue
-once. It also checks the Stop entry of the Claude Code and Codex hook files,
-and that Antigravity has none. Each new check failed against the 85e04e6
-scripts.
+once. `test_lead_hook_files.py` checks the Stop entry of the Claude Code and
+Codex hook files, and that Antigravity has none. Each new check failed against
+the 85e04e6 scripts.
 
 **Not shown.** No live lead session has run the Stop check. Whether a Codex
 lead copies the list after the continuation, and how T3 Code shows the
@@ -370,7 +371,7 @@ continuation of a Codex turn, are not shown.
 
 ### 2026-12-03, issue #672
 
-**Static checks.** `test_t3_project_lead_hook.py` checks that a Codex hook
+**Static checks.** `test_lead_hook_record.py` checks that a Codex hook
 without `T3CODE_THREAD_ID` records a `start` only of a session that the
 lead state lists for its owner; that `T3CODE_THREAD_ID` still decides when
 the hook has it; that the Claude Code and Antigravity hooks keep the
@@ -379,9 +380,9 @@ another form, an owner with white space around it, an unreadable lead
 state, and a lead state without an owner record the session; and that
 `unmark` in such a Codex hook removes the record only when each lead state
 lists its owner's sessions and none lists the session of the call.
-`test_t3_project_lead_state.py` checks that `init` and `takeover` start the
-list only with `CODEX_SESSION_ID`, that the owner's `start` adds a new
-session and keeps the newest 10, that it prints the session check line
+`test_lead_state.py` and `test_lead_start.py` check that `init` and `takeover`
+start the list only with `CODEX_SESSION_ID`, that the owner's `start` adds a
+new session and keeps the newest 10, that it prints the session check line
 while the hook has no record of the session, and that it replaces a list
 that the hook cannot use. Each new check failed against the 5be70f8
 scripts.
@@ -398,16 +399,16 @@ Code's app-server.
 ### 2026-12-03, issue #756
 
 **Static checks.** `test_t3_project_lead.py` checks the new lines of the
-`flag` and `answer` steps. `test_t3_project_lead_state.py` checks the output
+`flag` and `answer` steps. `test_lead_flag.py` checks the output
 and the lead state of `task flag`, with the tiers of the user, without a
 tiers file, and with a tiers file that cannot be read, and the refusal of a
-flagged thread, in each link form, as a worker. `test_t3_project_lead_hook.py`
-checks that the hook blocks `t3_thread_send` and `t3_thread_send_attachments`
-to a flagged thread in each form of its bare thread ID, blocks each other
-`threadId` form, reads each lead state of the working tree, passes other
-sends, also without a lead state, and fails closed on each input that it
-cannot check. These tests failed against the 5be70f8 script and hook, and
-pass after the change.
+flagged thread, in each link form, as a worker.
+`test_lead_hook_flagged_send.py` checks that the hook blocks `t3_thread_send`
+and `t3_thread_send_attachments` to a flagged thread in each form of its bare
+thread ID, blocks each other `threadId` form, reads each lead state of the
+working tree, passes other sends, also without a lead state, and fails closed
+on each input that it cannot check. These tests failed against the 5be70f8
+script and hook, and pass after the change.
 
 **Live observation.** In the lead session that #756 records, the worker's
 question to switch the model was a pending request with the source
@@ -431,16 +432,16 @@ long grill to its end.
 
 ### 2026-11-26, issues #612 and #621
 
-**Static checks.** `test_t3_project_lead_hook.py` checks, for the three
+**Static checks.** `test_lead_hook_record.py` checks, for the three
 hosts, that `start` records a session only in the thread that owns the lead
 state, also not from another worktree or a worker thread; that `init` and
 `takeover` record it in any thread; that a `start` the hook cannot check
 records it; and that `unmark` removes the record of a worker and keeps the
 record of a lead, after `finish`, in another folder, and when the hook
-cannot check. It checks
+cannot check. `test_lead_hook_gate.py` and `test_lead_hook_gtd_inbox.py` check
 that a recorded session reads the tool outputs that Claude Code saved for
 it, and gtd-inbox files outside Git, and no other session's outputs.
-`test_t3_project_lead_state.py` checks the refusals of `unmark` and that it
+`test_lead_state.py` checks the refusals of `unmark` and that it
 changes no lead state.
 
 **Not shown.** No simulated or live review of cases 36 and 37 ran. A Codex
@@ -451,14 +452,14 @@ hook was not run to show whether it gets `T3CODE_THREAD_ID`.
 **Static checks.** `test_t3_project_lead.py` requires the new lines of the
 `start`, `plan`, `brief`, `answer`, `closeout`, and `report` steps, and checks
 that the close-out rule keeps the approvals line and does not copy the line
-"Ask also before you delete outside your worktree". `test_t3_project_lead_state.py` checks `task -h` and
-`decision -h`, `decision start`, which only moves forward, a label in
-`decision add`, the refusal of
-`task add --kind closeout`, the idle workers and reuse after a close-out
-starts, and the "Type in that thread" section of `wait --answer-in`.
-`test_cleanup_plan.py` case 48 checks that the plan removes the worktree of a
-verified task once the close-out task of its batch runs, and keeps it while
-that close-out task is planned.
+"Ask also before you delete outside your worktree". `test_lead_commands.py`,
+`test_lead_items.py`, `test_lead_tasks.py`, and `test_lead_closeout.py` check
+`task -h` and `decision -h`, `decision start`, which only moves forward, a
+label in `decision add`, the refusal of `task add --kind closeout`, the idle
+workers and reuse after a close-out starts, and the "Type in that thread"
+section of `wait --answer-in`. `test_cleanup_plan.py` case 48 checks that the
+plan removes the worktree of a verified task once the close-out task of its
+batch runs, and keeps it while that close-out task is planned.
 
 **Not shown.** No simulated or live review of cases 34 and 35 ran. No live
 session has shown that a worker's classifier accepts the user's yes in the
@@ -467,7 +468,7 @@ of the batch's worktrees.
 
 ### 2026-11-26, issue #645
 
-**Static checks.** `test_t3_project_lead_hook.py` checks, for the Claude
+**Static checks.** `test_lead_hook_settle.py` checks, for the Claude
 Code and Codex names, that a recorded session blocks `t3_thread_organize`
 with `action` `settle` when the call has no `threadId`, or one that is not a
 non-empty string; when it names the calling thread, from
@@ -481,7 +482,7 @@ thread." A session without a record passes each settle, and both hook
 matchers select the tool. `test_t3_project_lead.py` requires the rule in
 lead action 3, the `report` line, and each skill copy, and checks that no
 step, skill copy, or string of the two scripts tells the lead to settle its
-own thread. `test_t3_project_lead_state.py` checks the `finish` output. The
+own thread. `test_lead_state.py` checks the `finish` output. The
 new checks failed against the 6c6943a script, hook, hook files, and skills,
 except the checks of the calls that the old hook also passed.
 
@@ -492,33 +493,35 @@ lead state names the lead thread.
 
 ### 2026-11-26, issues #631, #633, and #635
 
-**Static checks.** `test_t3_project_lead_state.py` checks that
+**Static checks.** `test_lead_task_verified.py` checks that
 `task verified` refuses a running task with no recorded PR, names
 `task pr <name> <n>` and `task merged <name> <n> <commit>`, and accepts it
 with `--no-pr`, which the event records; that it refuses `--no-pr` for a task
-with a recorded PR, and accepts the task after `task merged`. It checks that
-`task worker` settles the verified task whose thread it takes, also before
-the close-out of that task's batch, keeps the thread's worktree, and leaves
-no due line for that task; that the close-out still names its worker; and
-that `task worker` refuses a busy or a settled thread. It checks that
-`wait --settles` refuses a task whose settle is not due, a second item, and
-`--task`, `--decisions`, or `--link`; that its item drops the settle line and
-gets no `done` line; and that `done` records the task as settled.
-`test_t3_project_lead.py` requires `--no-pr` in `discover`, `verify`, and
-`closeout`, the `wait --settles` line of `verify` and `closeout`, and the
-approvals sentence in `brief` and in each matt-automode copy. The new checks
-failed against the bac7907 script and skills.
+with a recorded PR, and accepts the task after `task merged`.
+`test_lead_workers.py` checks that `task worker` settles the verified task
+whose thread it takes, also before the close-out of that task's batch, keeps
+the thread's worktree, and leaves no due line for that task; that the
+close-out still names its worker; and that `task worker` refuses a busy or a
+settled thread. It checks that `wait --settles` refuses a task whose settle is
+not due, a second item, and `--task`, `--decisions`, or `--link`; that its
+item drops the settle line and gets no `done` line; and that `done` records
+the task as settled. `test_t3_project_lead.py` requires `--no-pr` in
+`discover`, `verify`, and `closeout`, the `wait --settles` line of `verify`
+and `closeout`, and the approvals sentence in `brief` and in each
+matt-automode copy. The new checks failed against the bac7907 script and
+skills.
 
 **Not shown.** No simulated or live review of cases 28, 30, and 32 ran.
 
 ### 2026-11-26, issues #632 and #638
 
-**Static checks.** `test_t3_project_lead_hook.py` checks, for the Claude
+**Static checks.** `test_lead_hook_gate.py` checks, for the Claude
 Code and Codex names, that a recorded session passes `pull_request_read`
 with `sections` or `include` `["checks"]`, also both, and with the T3 Code
 shape `{"number": 630, "include": ["checks"]}` of #638. It blocks a call
 with neither, with any other value of either, with the two set to different
-values, and with a tool input that is not an object. It checks that a
+values, and with a tool input that is not an object. `test_lead_hook_gate.py`,
+`test_lead_hook_record.py`, and `test_lead_hook_files.py` check that a
 recorded session blocks `t3_thread_read` without a positive integer
 `maxCharsPerItem`, with a message that names 8000, and passes it with one;
 that a session without a record passes it; and that both hook matchers
@@ -535,28 +538,29 @@ No live lead session has shown the hook pass an `include` call or block a
 
 ### 2026-11-24, issues #599, #602, #603, and #607
 
-**Static checks.** `test_t3_project_lead_state.py` checks that `init` makes
+**Static checks.** `test_lead_state.py` checks that `init` makes
 the lead folder and the ignore rule with `planning_folder.py`, and writes the
 lead folder's `.gitignore` of `*` when Git's `info/exclude` file cannot be
-written. It checks that a `.scratch` that cannot be read is refused, not
-skipped. It checks that `start` prints the fixed lead steps once in each
-owner thread and with `--steps`, and one line in their place otherwise. It
-checks the record of `task start-failed`, its line in `start` and `dispatch`,
-the idle workers, which no due line settles while the record is open, the
-refusal of a busy or settled worker, and the close of the record once a new
-thread passes T3's start limit of 10 minutes. `test_t3_project_lead.py`
-requires the new question line of `brief` and the `start-failed` line of
-`dispatch`. `test_planning_folder.py` checks that the lead script and
-`cleanup_plan.py` list folders only through `planning_folder.py`, and cases 42
-and 43 of `test_cleanup_plan.py` check that a file in a planning location, or
-a `.scratch` that is a file, keeps the worktrees.
+written. `test_lead_start.py` checks that a `.scratch` that cannot be read is
+refused, not skipped. It checks that `start` prints the fixed lead steps once
+in each owner thread and with `--steps`, and one line in their place
+otherwise. `test_lead_failed_start.py` checks the record of `task
+start-failed`, its line in `start` and `dispatch`, the idle workers, which no
+due line settles while the record is open, the refusal of a busy or settled
+worker, and the close of the record once a new thread passes T3's start limit
+of 10 minutes. `test_t3_project_lead.py` requires the new question line of
+`brief` and the `start-failed` line of `dispatch`. `test_planning_folder.py`
+checks that the lead script and `cleanup_plan.py` list folders only through
+`planning_folder.py`, and cases 42 and 43 of `test_cleanup_plan.py` check that
+a file in a planning location, or a `.scratch` that is a file, keeps the
+worktrees.
 
 **Not shown.** No simulated or live review of cases 2 and 31 ran. No live
 lead session has shown a failed thread start with the new record.
 
 ### 2026-11-24, issue #604
 
-**Static checks.** `test_t3_project_lead_hook.py` checks, for the Claude
+**Static checks.** `test_lead_hook_gate.py` checks, for the Claude
 Code and Codex names, that a recorded session passes `pull_request_read`
 only with `sections` `["checks"]`, also with `include` `["checks"]`. It
 blocks a call without `sections`, with an `include` and no `sections`, with
@@ -573,18 +577,18 @@ lead session has shown the hook block a `pull_request_read` call.
 
 ### 2026-11-24, issue #567
 
-**Static checks.** `test_t3_project_lead_state.py` checks that
+**Static checks.** `test_lead_task_verified.py` checks that
 `task verified` refuses a missing or negative count and a count above 0 for
 several tasks, and changes nothing then; that a count above 0 adds one worker
 item with the worker's link and records the count in the event; that no due
 line offers `done` for that item; and that `finish` refuses until the item is
-done. It checks that `wait --task` adds an item for a verified or settled
-task, and refuses a task without a worker. `test_t3_project_lead.py` requires
-the count in `discover`, `verify`, and `closeout`, the `wait` line of
-`verify`, and the `report` lines on decisions that only the user can make,
-the discovery list, a second list of decisions, `done`, agent captures, and
-`finish`. It also checks that the due line of a check task names the count.
-The new checks failed against the 2132513 script.
+done. `test_lead_items.py` checks that `wait --task` adds an item for a
+verified or settled task, and refuses a task without a worker.
+`test_t3_project_lead.py` requires the count in `discover`, `verify`, and
+`closeout`, the `wait` line of `verify`, and the `report` lines on decisions
+that only the user can make, the discovery list, a second list of decisions,
+`done`, agent captures, and `finish`. It also checks that the due line of a
+check task names the count. The new checks failed against the 2132513 script.
 
 **Not shown.** No simulated or live review of cases 24, 28, and 30 ran.
 
@@ -593,11 +597,11 @@ The new checks failed against the 2132513 script.
 **Static checks.** `test_t3_project_lead.py` requires the question line of
 `brief`, also in the close-out brief, and the `answer` lines against an
 answer with `t3_pending_request` and against a question asked again.
-`test_t3_project_lead_hook.py` checks that a recorded session blocks
-`AskUserQuestion`, `request_user_input`, `request_user_input_async`, and a
-`t3_pending_request` call whose `action` is not `list` or `read`, and that a
-session without a record passes them. The close-out tests check the worktree
-paths, also of a replaced worker.
+`test_lead_hook_gate.py` and `test_lead_hook_record.py` check that a recorded
+session blocks `AskUserQuestion`, `request_user_input`,
+`request_user_input_async`, and a `t3_pending_request` call whose `action` is
+not `list` or `read`, and that a session without a record passes them. The
+close-out tests check the worktree paths, also of a replaced worker.
 
 **Not shown.** No simulated or live review of cases 1, 3, 10, 15, and 20
 ran after these changes. No live lead session has shown the hook block a
@@ -614,13 +618,15 @@ with counts; the reading rule and the new lead action 4 in `start`; the
 `init` and triage lines of `plan`; and the `start` line for a new lead. It
 fails when a step prints `read_issue` outside the reading rule, text that
 tells the lead to read issue or PR text, "approved outcome", or the retired
-proposal text. `test_t3_project_lead_state.py` checks the `init` line in a
-repository and its linked worktree, the no-outcome due line, the due line
-against a second discovery after the discovery task is verified, and that a
-settled discovery task gives no `finish` line before an outcome. `test_t3_project_lead_hook.py`
-checks, for the Claude Code and Codex names, also the Codex environment form
-`mcp__<hash>__t3_code__<tool>`, that a recorded session blocks `read_issue`
-and `pull_request_read` with `body`, `comments`, `threads`, `diff`, an unknown
+proposal text. `test_lead_start.py` and `test_lead_view.py` check the `init`
+line in a repository and its linked worktree, the no-outcome due line, the due
+line against a second discovery after the discovery task is verified, and that
+a settled discovery task gives no `finish` line before an outcome.
+`test_lead_hook_gate.py`, `test_lead_hook_record.py`, and
+`test_lead_hook_files.py` check, for the Claude Code and Codex names,
+also the Codex environment form `mcp__<hash>__t3_code__<tool>`, that a
+recorded session blocks `read_issue` and `pull_request_read` with `body`,
+`comments`, `threads`, `diff`, an unknown
 value, or an `include` that is not a list of strings; that `pull_request_read`
 without `include` or with only `checks` passes; that a session without a
 record passes every call; that the Claude Code matcher stays a list of exact
@@ -634,19 +640,20 @@ lead session has shown the hook block a T3 Code MCP call.
 
 ### 2026-11-23, issue #544
 
-**Static checks.** `test_t3_project_lead_state.py` runs the script in linked
+**Static checks.** `test_lead_start.py` runs the script in linked
 worktrees with a set `T3CODE_THREAD_ID`. It checks the lookup from another
 worktree (path, slug, owner, last change, open tasks, waiting items, the
 worktree, and no `init` line), a worktree with more than one lead state, the
 `init` line when no worktree holds a lead state, a Git failure, and `init` in
-a folder outside Git. It checks the `init` refusal and `init --also`, the
-refusal of a command in a worktree without a lead state, the owner refusal of
+a folder outside Git. `test_lead_state.py` and `test_lead_tasks.py` check the
+`init` refusal and `init --also`, the refusal of a command in a worktree
+without a lead state, the owner refusal of
 each change command and `finish`, `takeover` and its event, the refusal of
 `init` and `takeover` without `T3CODE_THREAD_ID`, the takeover due line on the
 first `start` of the new owner only and its event, a state without an owner,
 and the due line of a paused task. `test_t3_project_lead.py` requires the `--also` line of `plan`,
 the `takeover` command, and the skill line on deleting the lead thread.
-`test_t3_project_lead_hook.py` shows that the hook passes `takeover` and
+`test_lead_hook_gate.py` shows that the hook passes `takeover` and
 `init <slug> --also`. Each new check failed against the b3c21a9 script and
 skill, except the hook check, the `init` line check, and the check of `init`
 in a folder outside Git, which passed before.
@@ -662,7 +669,7 @@ watch the PR and resume the worker when the checks finish. To keep each step
 within 210 words, `dispatch` takes "no role" and the scientific last line from
 `brief`. `report` and `verify` take `task pr` and `task merged` from
 `dispatch`; `verify` records the merged PRs before `task verified`. The tests
-pin the moved lines. `test_t3_project_lead_state.py` checks
+pin the moved lines. `test_lead_items.py` and `test_lead_view.py` check
 the waiting list as `- <number>: <text>` bullets in `waiting`, `start`, `show`,
 and `report`, the empty line before it, and the period rule for item text,
 recommendations, and task titles. The new checks failed against the f6bb8cb
@@ -678,11 +685,11 @@ also printed with one period.
 that it waits for is verified, also while other workers run, and do not wait
 for the rest of its batch. It also requires the `plan` line that a batch only
 groups the tasks of one close-out worker. No step and no skill copy may make
-a task wait for its batch or for a free worker. `test_t3_project_lead_state.py`
-checks that `task verified` and the due lines name each planned task that
-`task start` would accept, with the `closeout` step for a close-out task and
-the `dispatch` step for another task. Each new check failed against the
-77b8c4b script.
+a task wait for its batch or for a free worker. `test_lead_tasks.py` and
+`test_lead_task_verified.py` check that `task verified` and the due lines name
+each planned task that `task start` would accept, with the `closeout` step for
+a close-out task and the `dispatch` step for another task. Each new check
+failed against the 77b8c4b script.
 
 **Not shown.** No simulated or live review of case 24 ran.
 
@@ -693,7 +700,7 @@ the top of `start`, in order and before the rest of the step; the line that
 overrides the host's guidance; the hook line; the two choices of `verify`; the
 `closeout` order (retrospective, repo-cleanup, then settle); and the line
 "Do not run repo-cleanup." in `brief`. No step may tell the lead to fix or
-check a result itself. `test_t3_project_lead_hook.py` runs the hook with the
+check a result itself. The `test_lead_hook_*.py` files run the hook with the
 payloads of each host. Each new check failed against the dd41e61 script.
 
 **Not shown.** No simulated or live review of cases 20 to 23 ran.

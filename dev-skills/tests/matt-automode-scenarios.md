@@ -358,7 +358,7 @@ simulated review of case 52 ran.
 for each check of the PR head, also when the repository requires none, and
 that a session that cannot or may not watch the PR reports the PR URL and
 the full head SHA and leaves the wait to the agent that delegated it. The
-rules no longer say "required checks". `test_matt_automode_state.py` requires
+rules no longer say "required checks". `test_automode_steps.py` requires
 that the steps of a later ticket keep the work branch with
 `git reset --keep` before the gate, and push with a lease on the merged
 head. These checks fail on the 85e04e6 copies and pass after the change. No
@@ -371,8 +371,9 @@ the reviewed head with `pass review`, that a blocking problem runs `ticket
 stop`, that the review record names the reviewed head in full, that the
 merge uses the command that `ticket permit` prints, and that `finish`
 refuses an open ticket with no merged PR and no stop.
-`test_matt_automode_state.py` runs the three new commands and the new
-`finish` against a fake GitHub CLI, and `test_matt_automode_hook.py` runs
+`test_automode_tickets.py`, `test_automode_gates.py`, and
+`test_automode_finish.py` run the three new commands and the new `finish`
+against a fake GitHub CLI, and `test_automode_hook_gates.py` runs
 the merge-permit gate in its three modes. These checks fail on the 62be766
 copies and pass after the change. No simulated review of cases 55 and 56
 ran.
@@ -384,6 +385,6 @@ the threat model of a safety check and fails closed on an input inside it
 that the check cannot decide, and that phase 5 tries inputs inside the
 threat model, names no hidden or wrapped command, and gives an input outside
 it no finding and no issue.
-`test_matt_automode_state.py` requires the same phase 2 step. These checks
+`test_automode_steps.py` requires the same phase 2 step. These checks
 fail on the b57d87c copies and pass after the change. No simulated review
 of case 57 ran.

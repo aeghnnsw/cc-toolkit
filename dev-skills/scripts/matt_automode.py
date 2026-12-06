@@ -72,7 +72,7 @@ from dev_skills_lib import mdparts
 # Other code reads these names through this script: matt_automode_hook.py reads add_record, load, records, utc_now,
 # and verify_run; dev_skills_lib/automode/merge_check.py reads ROLLUP, PENDING_STATES, rollup_checks, checks_text,
 # SETTINGS_FILE, gate_git, gate_modes, changed_files, permit_for, and verify_check; dev_skills_lib/lead/changes.py
-# reads STATE_FILE, Refused, load, first_missing, and PHASE_NUMBER; and the tests read IMPLEMENTING and gate_tree.
+# reads STATE_FILE, Refused, load, first_missing, and PHASE_NUMBER.
 from dev_skills_lib.automode.gates import (
     GATES, SETTINGS_FILE, SHA, changed_files, gate_git, gate_modes, gate_tree, permit_for, ticket_permits, verify_check,
     verify_run)
