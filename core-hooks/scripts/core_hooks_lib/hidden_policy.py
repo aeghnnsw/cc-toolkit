@@ -54,11 +54,10 @@ HIDDEN_CODE_REASON = (
     "or an expanded heredoc or here string, so the guard cannot read the code"
 )
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
-# `fd -x` replace with input text (#710).
+# `fd -x` replace with input text.
 PLACEHOLDER_RE = re.compile(r"\{(?:[0-9]*(?:\.|/|//|/\.)?|#|%)\}")
 # An array element assignment, such as `a[0]=x`, is not a program word.
 ARRAY_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=")
-# A `|` that is not part of `||`, in the boundary text before a segment.
 PIPE_RE = re.compile(r"(?<!\|)\|(?!\|)")
 # Variables that name a file of startup code for a shell.
 STARTUP_FILE_VARIABLES = {"BASH_ENV", "ENV"}
@@ -69,7 +68,7 @@ REPLACE_OPTIONS = {
     "--dnr", "--dirnamereplace", "--bner", "--basenameextensionreplace",
     "--seqreplace", "--slotreplace",
 }
-# The input of the hidden command check (#710): `program_input` tells
+# The input of the hidden command check: `program_input` tells
 # whether the standard input of the command is a program's output, and
 # `replaced` holds the patterns of the words that a program replaces with
 # input text.
@@ -79,7 +78,7 @@ HiddenInput = namedtuple("HiddenInput", "program_input replaced")
 def _hides_program(segment, replaced):
     """Report whether the program word of `segment` names a program that
     the guard cannot read, as in `$RM -rf /`, `"$(which rm)" -rf /`,
-    `{} -rf /`, `/bin/r? -rf /`, or `{rm,-rf,/}` (#710)."""
+    `{} -rf /`, `/bin/r? -rf /`, or `{rm,-rf,/}`."""
     index = command_index(segment)
     if index >= len(segment):
         return False
@@ -106,7 +105,7 @@ def _find_action_word(segment):
 def _takes_program_from_input(segment):
     """Report whether `xargs` or `parallel` in `segment` takes the program
     word from its input, as in `xargs sudo` or `parallel nice ::: rm`: a
-    wrapper comes after it, with no program word after that wrapper (#710).
+    wrapper comes after it, with no program word after that wrapper.
     """
     words = before_parallel_inputs(segment)
     positions, index = command_analysis(words)
@@ -120,7 +119,7 @@ def _replace_patterns(segment):
     """Return patterns of the words that `xargs` or `parallel` in `segment`
     replace with input text, other than those of PLACEHOLDER_RE: the word
     of `-I`, `-J`, `-i<word>`, or a REPLACE_OPTIONS option, also in a bundle
-    such as `-0I{}` (#710)."""
+    such as `-0I{}`."""
     words = set()
     positions, index = command_analysis(segment)
     for number, position in enumerate(positions):
@@ -160,7 +159,7 @@ def _replace_option_words(option, following):
 
 def _reads_input_code(segment):
     """Report whether the command that starts `segment` can read code from
-    its standard input (#710).
+    its standard input.
 
     This is a shell with no `-c` string and no script operand, or with
     `-s`; a shell, `source`, or `.` whose script, `--init-file`,
@@ -206,7 +205,7 @@ def _reads_input_code(segment):
 def _parallel_reads_commands(segment, position):
     """Report whether `parallel` at `position` of `segment` can read its
     commands from standard input: it has no input group and no `-a` file,
-    and no command or an option that the guard does not know (#710)."""
+    and no command or an option that the guard does not know."""
     wrapped_index = next_wrapped_command_index(segment, position)
     options = segment[position + 1:wrapped_index]
     arguments = segment[wrapped_index:]
@@ -220,7 +219,7 @@ def _parallel_reads_commands(segment, position):
 def _parallel_hides_commands(segment):
     """Report whether `parallel` in `segment` builds each command from more
     than one input group, as in `parallel ::: sh ::: -c ::: CMD`, so that
-    the guard cannot read the commands (#710)."""
+    the guard cannot read the commands."""
     positions, _ = command_analysis(segment)
     for position in positions:
         if program_name(segment[position]) != "parallel":
@@ -238,7 +237,7 @@ def _parallel_hides_commands(segment):
 
 def _lacks_command_string(segment):
     """Report whether `segment` runs a shell with `-c` and no code string,
-    so that the code comes from words that `xargs` adds (#710)."""
+    so that the code comes from words that `xargs` adds."""
     index = command_index(segment)
     if index >= len(segment):
         return False
@@ -258,8 +257,7 @@ def _writes_program_output(segment, input_is_program):
     output is a program's output when it reads a process substitution, or
     when its input is a program's output and it reads that input, with no
     operand or with an operand such as `-` or `/dev/stdin` (see
-    `reads_input_path`). Each other program writes a program's output
-    (#710).
+    `reads_input_path`). Each other program writes a program's output.
     """
     index = command_index(segment)
     if index >= len(segment) or program_name(segment[index]) != "cat":
@@ -277,7 +275,7 @@ def _writes_program_output(segment, input_is_program):
 
 def _segment_inputs(segments, program_input):
     """Yield (readings, boundary tokens before it, input_is_program) for
-    each item of `segments` (#710).
+    each item of `segments`.
 
     A segment after a pipe reads a program's output, unless the pipe comes
     straight from a `cat` that writes text (see `_writes_program_output`).
@@ -302,7 +300,7 @@ def _segment_inputs(segments, program_input):
 
 def _hidden_reason(command, depth, context):
     """Return the hidden program, hidden code, or unreadable command reason
-    of `command`, or None; see `hidden_command_reason` (#710).
+    of `command`, or None; see `hidden_command_reason`.
 
     `context` is a HiddenInput. Text that does not split into words, a
     `$$` before a character of AMBIGUOUS_AFTER_PID outside heredoc bodies,
@@ -361,7 +359,7 @@ def _hidden_segment_reason(segment, depth, context):
 
 def _hidden_command_reason(segment, depth, context):
     """Return the hidden reason of the command that starts `segment`, and
-    of the commands that it runs, or None (#710).
+    of the commands that it runs, or None.
 
     The code that the command runs is read before its program word, so that
     `watch "$X"` gets the hidden code reason. Each `find -exec` command
@@ -408,11 +406,11 @@ def _hidden_command_reason(segment, depth, context):
 def _expanded_input_reason(command):
     """Return the hidden code reason when a shell, `source`, or `eval` of
     `command` can read a here string or an unquoted heredoc body that holds
-    `$` or a backtick, as in `bash <<< "$X"`; else None (#710).
+    `$` or a backtick, as in `bash <<< "$X"`; else None.
 
     The shell expands such text before the reader runs it. A here string
     in single quotes and a quoted heredoc body expand nothing. A data
-    pipeline reads its text as data (#844).
+    pipeline reads its text as data.
     """
     code, bodies, _ = placed_heredoc_bodies(command, heredoc_delimiter_candidates)
     here_matches = list(HERE_STRING_RE.finditer(code))
@@ -435,7 +433,7 @@ def _expanded_input_reason(command):
 def _runs_code_reader(command, depth):
     """Report whether `command`, or a command nested in it, runs a program
     that can read code from its input or a file: a shell, `source`, `.`,
-    `eval`, `parallel`, or `sudo` with no command (#710).
+    `eval`, `parallel`, or `sudo` with no command.
 
     Text that does not split into words counts, so the check fails closed.
     """

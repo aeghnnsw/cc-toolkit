@@ -43,8 +43,7 @@ RESTORED_PUNCTUATION = {protected: character for character, protected in [
 ONE_WORD_EXPANSION_RE = re.compile(
     r"\$\{?[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_\[])|\$[0-9(]"
 )
-# The most lines with a `#` and a line continuation in a text, and the most
-# characters that their scans read; see `too_many_comment_continuations`.
+# The limits that `too_many_comment_continuations` checks.
 MAX_COMMENT_CONTINUATIONS = 64
 MAX_COMMENT_SCAN = 2 ** 17
 MAX_UNREAD_LINES = 16  # see `code_readings`
@@ -66,8 +65,8 @@ PIPE_OPERATORS = {"|", "|&"}
 LIST_OPERATORS = {"", ";", "&", "&&", "||"}
 # Words that stand for a `$(...)` or backtick substitution, and for a
 # `<(...)` or `>(...)` process substitution, in the text that the rm and
-# hidden command checks split into words (#710). `nested_commands` reads the
-# text inside each substitution.
+# hidden command checks split into words. `nested_commands` reads the text
+# inside each substitution.
 SUBSTITUTION_WORD = "$_substitution_"
 PROCESS_SUBSTITUTION_WORD = "/dev/fd/_substitution_"
 UNREADABLE_REASON = (
@@ -94,13 +93,12 @@ def shell_tokens(command):
 
 def _split_joined_operators(token):
     """Split a punctuation token that joins a separator character and `<`
-    or `>` into the operators that the shells read (#867).
+    or `>` into the operators that the shells read.
 
     `shlex` joins a run of punctuation into one token, so `;<` would be one
     redirection word that hides the separator and the program after it.
-    The split takes the longest operator of `JOINED_OPERATORS`, or one
-    character, at each place, and joins adjacent separator pieces, so `;\\n`
-    and `((` stay one token. Any other token comes back unchanged.
+    Adjacent separator pieces stay one token, as `;\\n` and `((` do. Any
+    other token comes back unchanged.
     """
     if not (
         token
@@ -303,7 +301,7 @@ def strip_shell_comments(command):
     `$(...)` or backtick substitution is part of the same word (#479). The
     text of a substitution loses its own comments. A `#` inside `${...}` or
     `$[...]` starts no comment, as in `${x:- #}`, and a backslash escapes a
-    `'` in `$'...'` (#867). The text from a `$$` before a character of
+    `'` in `$'...'`. The text from a `$$` before a character of
     AMBIGUOUS_AFTER_PID keeps its comments, because bash and zsh read it in
     other ways.
     """

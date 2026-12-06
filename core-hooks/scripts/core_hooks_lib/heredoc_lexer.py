@@ -20,33 +20,30 @@ from core_hooks_lib.shell_lexer import (
 
 
 # `<<WORD`, `<<-WORD`, and the quoted or escaped delimiter forms. The word
-# can mix quoted and plain parts, as in `<<'E'OF` (#479). It stops at
-# whitespace and at shell punctuation that cannot be part of a delimiter, so a
+# can mix quoted and plain parts, as in `<<'E'OF`. It stops at whitespace
+# and at shell punctuation that cannot be part of a delimiter, so a
 # following redirection or operator is not consumed.
 HEREDOC_OPERATOR_RE = re.compile(
     r"<<-?[ \t]*"
     r"(?P<word>(?:'[^'\n]*'|\"[^\"\n]*\"|\\.|[^\s'\"<>|&;()`\\])+)"
 )
-# One heredoc operator: `quoted` tells whether its word holds a quote or a
-# backslash, as in `<<'EOF'` or `<<\EOF`, so that the shell expands nothing
-# in the body. `tabs` tells whether it is `<<-`, which removes the leading
-# tabs of each body line.
+# `quoted`: the word holds a quote or a backslash, as in `<<'EOF'` or
+# `<<\EOF`, so the shell expands nothing in the body. `tabs`: the operator
+# is `<<-`, which removes the leading tabs of each body line.
 HeredocOperator = namedtuple("HeredocOperator", "quoted tabs")
-# The mark of a heredoc operator that the guard cannot place: (no delimiter
-# words, no flag, an empty span). The split of the text stops at its line,
-# and the rest of the text stays code (#867).
+# The mark of a heredoc operator that the guard cannot place. The split of
+# the text stops at its line, and the rest of the text stays code (#867).
 UNREADABLE_OPERATOR = ((), None, (0, 0))
-# A `<<` that is not part of `<<<`.
 HEREDOC_MARK_RE = re.compile(r"(?<!<)<<(?!<)")
 HEREDOC_WORD_PART_RE = re.compile(r"'([^']*)'|\"([^\"]*)\"|\\(.)|([^'\"\\]+)")
 ANSI_C_STRING_RE = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
-# `<<< WORD`: a here string, whose word a shell reads as code (#479).
+# `<<< WORD`: a here string, whose word a shell reads as code.
 HERE_STRING_RE = re.compile(
     r"<<<[ \t]*('[^']*'|\"(?:[^\"\\]|\\.)*\"|(?:\\.|[^\s;&|()<>'\"])+)"
 )
 HEREDOC_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 # A heredoc operator whose body bash and zsh end at the same line as the
-# guard (#844): the word is a name, plain, quoted, or escaped.
+# guard: the word is a name, plain, quoted, or escaped.
 EXACT_HEREDOC_RE = re.compile(
     rf"<<(?P<tabs>-?)[ \t]*(?:'(?P<single>{HEREDOC_NAME})'"
     rf"|\"(?P<double>{HEREDOC_NAME})\"|\\?(?P<plain>{HEREDOC_NAME}))"
@@ -58,28 +55,23 @@ def heredoc_operators(line, state):
 
     Each operator is (delimiters, nested, span): the words that can end its
     body, whether it is inside a command substitution, and the start and end
-    of the operator and its word in `line` (#844). Operators come in the
-    order the shell reads their bodies. Also returns the state at the end of
-    the line: the open quotes and substitutions. Pass it with the next line,
-    so a quoted string that spans lines cannot be read as a heredoc
-    operator, and an operator in `"$(...)"` is found (#479).
+    of the operator and its word in `line`. Operators come in the order the
+    shell reads their bodies. Also returns the state at the end of the line:
+    the open quotes and substitutions. Pass it with the next line, so a
+    quoted string that spans lines cannot be read as a heredoc operator, and
+    an operator in `"$(...)"` is found.
 
     Detection stays conservative, because a delimiter found where the shell
     reads none would drop the following commands from inspection. `<<` is not
     a heredoc operator in a here string (`<<<`), in a comment, in arithmetic
     (`$((1 << 3))`), or where the delimiter it would name closes one.
 
-    The guard cannot always tell where the shell reads a body (#867). Then
-    the line gets an UNREADABLE_OPERATOR: for a `<<` inside `${...}` or
-    `$[...]`, for such an expansion that is still open at the end of the
-    line, for a `((` that `arithmetic.read_double_paren` cannot read or that
-    stays open (with an "open" state), for an operator word that the shell
-    reads past the end that the guard finds (see `_whole_heredoc_word`), for
-    a `$$` before a character of AMBIGUOUS_AFTER_PID, and when the open
-    quotes and substitutions at the end of the line differ from those at
-    the last operator. A quote or a substitution that opens after the
-    operator and is still open delays the bodies until it closes, and one
-    that closes after the operator leaves the shells free to differ.
+    Where the guard cannot tell where the shell reads a body, the line gets
+    an UNREADABLE_OPERATOR, and a `((` that stays open adds "open" to the
+    state. The open quotes and substitutions at the end of the line must
+    match those at the last operator: one that opens after the operator and
+    stays open delays the bodies until it closes, and one that closes after
+    the operator leaves the shells free to differ.
     """
     stack = list(state or ())
     operators = []
@@ -200,8 +192,7 @@ def heredoc_operators(line, state):
 def _readable_expansion_end(line, index):
     """Return the index after the `${...}` or `$[...]` that starts at
     `line[index]`, or None when the guard cannot read it: it does not close
-    in `line`, or it holds a `<<`, which bash and zsh read in other ways
-    (#867)."""
+    in `line`, or it holds a `<<`, which bash and zsh read in other ways."""
     end = expansion_end(line, index)
     if end is None or HEREDOC_MARK_RE.search(line, index, end):
         return None
@@ -210,12 +201,12 @@ def _readable_expansion_end(line, index):
 
 def _whole_heredoc_word(line, match):
     """Report whether the HEREDOC_OPERATOR_RE `match` holds the whole word
-    of the operator, as the shell reads it (#867).
+    of the operator, as the shell reads it.
 
-    The word of the pattern stops at a `(`, a backtick, a quote that does
-    not close, or a `\\r`, and it stops at a blank inside `${...}`. The word
-    of the shell goes on there, as in `<<$(echo A)` or `<<${x:-A B}`, so its
-    body ends at another line than the guard would find.
+    The pattern stops at a `(`, a backtick, a quote that does not close, or
+    a `\\r`, and at a blank inside `${...}`. The shell word goes on there, as
+    in `<<$(echo A)` or `<<${x:-A B}`, so its body ends at another line than
+    the guard would find.
     """
     following = line[match.end():match.end() + 1]
     if following not in ("", " ", "\t") and following not in "<>|&;":
@@ -230,7 +221,7 @@ def _whole_heredoc_word(line, match):
 
 def _opens_unclosed_part(line, index, quote):
     """Report whether a `$(`, `$((`, `<(`, `>(`, zsh `=(`, or backtick part
-    starts at `line[index]` and does not close in `line` (#867)."""
+    starts at `line[index]` and does not close in `line`."""
     if quote is None and line.startswith("=(", index):
         return find_substitution_end(line, index + 2) is None
     parts = substitution_parts(line, index, quote)
@@ -243,12 +234,12 @@ def heredoc_delimiter_candidates(line, quote):
 
     Each item is (words, operator, span): the words that can end one body
     (see `_heredoc_delimiter_words`), a HeredocOperator, and the start and
-    end of the operator and its word in `line` (#844). Also returns the
-    quote state at the end of the line, so a quoted string that spans lines
-    cannot be read as a heredoc operator. It works as `heredoc_operators`,
-    but a `<<` in double quotes is no operator here, and at the end of the
-    line only a quote or a substitution that opens after an operator and
-    stays open gives an UNREADABLE_OPERATOR.
+    end of the operator and its word in `line`. Also returns the quote state
+    at the end of the line, so a quoted string that spans lines cannot be
+    read as a heredoc operator. It works as `heredoc_operators`, but a `<<`
+    in double quotes is no operator here, and at the end of the line only a
+    quote or a substitution that opens after an operator and stays open
+    gives an UNREADABLE_OPERATOR.
     """
     delimiters = []
     index = 0
@@ -375,7 +366,7 @@ def heredoc_operator(text):
 
 def _heredoc_body_end(lines, start, words, operator):
     """Return the index of the line that ends the body that starts at
-    `lines[start]`, as bash and zsh read it, or None (#867).
+    `lines[start]`, as bash and zsh read it, or None.
 
     `operator` is a HeredocOperator. The line must be the delimiter exactly,
     after the leading tabs for `<<-`. When the word has no quote or
@@ -423,11 +414,11 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
 
     `scan(line, state)` returns the operators of one command line, each as
     (words that can end its body, a flag, its span in the line), and the
-    state for the next line. It runs for each command line, in order.
-    A line that ends in a line continuation outside a comment is joined
-    with the next line first, as the shell joins them (#867). A line on
-    which a `((` stays open (an "open" state) is joined with a newline, as
-    the shell reads the bodies after the line where the `((` closes.
+    state for the next line. A line that ends in a line continuation
+    outside a comment is joined with the next line first, as the shell
+    joins them. A line on which a `((` stays open (an "open" state) is
+    joined with a newline, as the shell reads the bodies after the line
+    where the `((` closes.
     `body_end(lines, start, words, flag)` returns the index of the line that
     ends the body that starts at `lines[start]`, or None when it never ends.
     Return (code, bodies, unread), with each body as (text, flag, span):
@@ -560,7 +551,7 @@ def placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end, starts=None
 
 def _ends_body_exactly(operator, lines):
     """Report whether bash and zsh end the body of `operator` at the last
-    of `lines`, as the guard does (#844).
+    of `lines`, as the guard does.
 
     The operator word is a name, plain, quoted, or escaped; the last line
     is that name, after the leading tabs that `<<-` removes. A plain word

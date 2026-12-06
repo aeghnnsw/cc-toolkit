@@ -35,8 +35,7 @@ ShellCall = namedtuple(
 
 def holds_expansion(text, replaced=()):
     """Report whether `text` holds a `$`, a backtick, or a match of a
-    pattern of `replaced`, which become text that the guard cannot read
-    (#710).
+    pattern of `replaced`, which become text that the guard cannot read.
 
     Tokens lose their quotes, so a `$` in single quotes counts too: the
     check fails closed.
@@ -66,7 +65,7 @@ def before_parallel_inputs(segment):
 
 def shell_call(program, arguments):
     """Read the options of `<program> <arguments>` for a shell of
-    SHELL_PROGRAMS, and return a ShellCall (#710).
+    SHELL_PROGRAMS, and return a ShellCall.
 
     Options end at `--`, at `-`, or at the first other word. A `-c` can
     come anywhere in them, and the first word after them is then the
@@ -118,7 +117,7 @@ def shell_call(program, arguments):
 def reads_input_path(word):
     """Report whether the file `word` can be the standard input, a pipe, or
     a process substitution: `-`, a path under /dev or /proc, a path with a
-    `..` part, or a word that the guard cannot read (#710)."""
+    `..` part, or a word that the guard cannot read."""
     if (
         word == "-"
         or holds_expansion(word)
@@ -165,7 +164,7 @@ def has_unknown_parallel_option(options):
 def program_name(token):
     """Return the program name of a program word: its last path part, in
     lower case. zsh expands `=NAME` to the path of the program NAME, so a
-    leading `=` is dropped, as in `=bash` (#867)."""
+    leading `=` is dropped, as in `=bash`."""
     if token.startswith("="):
         token = token[1:]
     return token.rsplit("/", 1)[-1].lower()
@@ -175,7 +174,7 @@ def skip_wrapper_options(tokens, index, value_options, attached_letters=""):
     """Return the index of the first word after the options of a wrapper.
 
     A short option of `attached_letters` takes the rest of its word as its
-    value, and no separate word, as GNU `xargs -iR` does (#710).
+    value, and no separate word, as GNU `xargs -iR` does.
     """
     while index < len(tokens):
         token = tokens[index]
@@ -359,7 +358,7 @@ def launcher_templates(segment):
 
     With no command, `parallel` runs each input as a command. With an
     option that the guard does not know, the guard cannot tell where the
-    command starts, so each input counts as a command too (#710).
+    command starts, so each input counts as a command too.
     """
     positions, _ = command_analysis(segment)
     for position in positions:
@@ -441,7 +440,7 @@ def command_starts(segment):
     """Yield 0, the start of the command of `segment`, and, unless its
     program is in `NO_COMMAND_PROGRAMS`, each later word that names a program
     of `READ_PROGRAMS`: the guard cannot tell whether the program runs it,
-    as `doas rm -rf /` does (#710)."""
+    as `doas rm -rf /` does."""
     yield 0
     index = command_index(segment)
     if index < len(segment) and program_name(segment[index]) in NO_COMMAND_PROGRAMS:
@@ -454,8 +453,7 @@ def command_starts(segment):
 def _reads_code(code):
     """Report whether a command of `code` reads its input or an argument as
     shell code: a shell, `eval`, `source`, `.`, or a program named by a
-    path, such as a script that the command writes and runs as `./f.sh`
-    (#479).
+    path, such as a script that the command writes and runs as `./f.sh`.
 
     Text that does not tokenize counts as code, so the check fails closed.
     """
@@ -482,7 +480,7 @@ def nested_commands(command):
     This is each command substitution and each substitution in a heredoc
     body. When a command reads code, each body and each here string is code
     too, as in `bash <<'EOF'`, `eval "$(cat <<'EOF' ...)"`, or
-    `bash <<< WORD`, unless a data pipeline reads it (#844). Bash 3.2 ends a
+    `bash <<< WORD`, unless a data pipeline reads it. Bash 3.2 ends a
     substitution at the first unbalanced `)` of a body inside it and runs
     the text after that `)` (#479).
     """

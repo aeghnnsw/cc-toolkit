@@ -27,16 +27,14 @@ REDIRECTION_OPERATORS = {
     "<", ">", ">>", "<<", "<<<", "<>", ">|", ">&", "<&", "&>", "&>>",
 }
 # The guard puts one mark word, this character around the item's number, in
-# place of the word of each heredoc operator and here string (#844).
+# place of the word of each heredoc operator and here string.
 ITEM_MARK = "\ue100"
-# Whole-command forms whose quoted heredoc body is data (#445), or a Python
-# program (#671). The checks also read such a body as data when safe lines
-# follow the form (#731, #878). The first line uses a strict grammar, so the
-# shell ends it in top-level state and reads each word as one argument:
-# words of plain characters, `'...'` strings, and `"..."`
-# strings without expansions other than `$NAME`; redirections with their
-# targets; `&&`; `;`; and one heredoc operator. A line outside this grammar
-# is not an allowed form.
+# Whole-command forms whose quoted heredoc body is data, or a Python
+# program. The first line uses a strict grammar, so the shell ends it in
+# top-level state and reads each word as one argument: words of plain
+# characters, `'...'` strings, and `"..."` strings without expansions other
+# than `$NAME`; redirections with their targets; `&&`; `;`; and one heredoc
+# operator. A line outside this grammar is not an allowed form.
 _PARAMETER = rf"\${HEREDOC_NAME}|\$\{{{HEREDOC_NAME}\}}"
 _QUOTED_DELIMITER = rf"'{HEREDOC_NAME}'|\"{HEREDOC_NAME}\"|\\{HEREDOC_NAME}"
 _FORM_WORD = (
@@ -52,13 +50,10 @@ DATA_FORM_TOKEN_RE = re.compile(
     rf"|(?P<word>{_FORM_WORD})"
     r")(?=[ \t;]|&&|$)"
 )
-# A plain list (#844): text that bash and zsh split into the same words as
-# the tokenizer, with no expansion that runs a command or sets a variable.
-# Outside quotes it holds the characters of `_FORM_WORD`, blanks, newlines,
-# the characters of separators and redirections, item marks, and
-# `$NAME`; `"..."` strings hold no expansion other than `$NAME`. A name
-# takes all the name characters that follow `$`, so a failed match stays
-# fast.
+# A plain list: text that bash and zsh split into the same words as the
+# tokenizer, with no expansion that runs a command or sets a variable. A
+# name takes all the name characters that follow `$`, so a failed match
+# stays fast.
 _PLAIN_PARAMETER = (
     rf"\$(?:{HEREDOC_NAME}(?![A-Za-z0-9_])|\{{{HEREDOC_NAME}\}})"
 )
@@ -66,7 +61,7 @@ PLAIN_LIST_RE = re.compile(
     rf"(?:[A-Za-z0-9_@%+=:,./~ \t\n;&|<>{ITEM_MARK}-]|{_PLAIN_PARAMETER}"
     rf"|'[^'\n]*'|\"(?:[^\"$`\\!\n]|{_PLAIN_PARAMETER})*\")*"
 )
-# A program named by a path, which runs in a new process (#844).
+# A program named by a path, which runs in a new process.
 PLAIN_PATH_RE = re.compile(r"[A-Za-z0-9_@%+:,.~-]*/[A-Za-z0-9_@%+:,./~-]*")
 GH_DATA_SUBCOMMANDS = {
     "pr": {"create", "edit", "comment", "review"},
@@ -88,14 +83,14 @@ GIT_SEGMENT_SUBCOMMANDS = {"add", "diff", "log", "show", "status"}
 # after the form.
 DataForm = namedtuple("DataForm", "lines kind rest")
 # Programs that may run on the lines after an allowed form, so that the
-# checks still read its body as data (#731). A later quoted heredoc of one
-# of them other than `sed` is data too (#878). Other than `sed`, none of
-# them runs a program that its words name, or code from a file that the form
-# can write, such as a `gh` alias or a `git` hook. `sed` and Python can run
-# a shell command from their program text, from their input, or from a file
-# that a form wrote, as GNU `sed e` does, and the guard reads neither
-# program (#671). So after a `sed` or Python line, only the hidden command
-# check reads the bodies as data (#878).
+# checks still read its body as data. A later quoted heredoc of one of them
+# other than `sed` is data too. Other than `sed`, none of them runs a
+# program that its words name, or code from a file that the form can write,
+# such as a `gh` alias or a `git` hook. `sed` and Python can run a shell
+# command from their program text, from their input, or from a file that a
+# form wrote, as GNU `sed e` does, and the guard reads neither program. So
+# after a `sed` or Python line, only the hidden command check reads the
+# bodies as data (#878).
 LATER_LINE_PROGRAMS = {
     "[", "cat", "cd", "echo", "false", "grep", "head", "ls", "mkdir",
     "printf", "sed", "tail", "test", "true", "wc",
@@ -151,9 +146,8 @@ def _python_reads_body(words):
     """Report whether the words of one segment are a Python form: Python
     reads its program from standard input.
 
-    `PYTHON_PROGRAM_RE`, `PYTHON_FLAGS_RE`, and the `UV_RUN_*` options define
-    the form. Any other word, such as `-c`, `-m`, a script, a path, or an
-    unknown option, fails closed.
+    Any other word, such as `-c`, `-m`, a script, a path, or an unknown
+    option, fails closed.
     """
     if words[:2] == ["uv", "run"]:
         index = 2
@@ -222,13 +216,11 @@ def _is_shared_segment(segment, before_form):
 
 
 def _data_form(command):
-    """Return the DataForm that starts `command`, or None (#445, #671).
+    """Return the DataForm that starts `command`, or None.
 
-    The first line fits the grammar of `DATA_FORM_TOKEN_RE`, so the shell
-    ends it in top-level state. It holds one heredoc operator, whose program
-    `_data_form_program` names, and its other segments pass
-    `_is_shared_segment`. The body ends at a line equal to the delimiter,
-    and no body line starts with the delimiter or holds a control character.
+    The first line fits the grammar of `DATA_FORM_TOKEN_RE` and holds one
+    heredoc operator, whose program `_data_form_program` names. Its other
+    segments pass `_is_shared_segment`.
     """
     lines = command.split("\n")
     segments = _data_form_segments(lines[0])
@@ -297,17 +289,15 @@ def _data_body_end(lines, start, delimiter):
 
 def _command_without_data_bodies(command, after_code):
     """Return `command` without each quoted heredoc body that is data, or
-    None when the guard must read the whole command (#445, #731, #878).
+    None when the guard must read the whole command.
 
     The command starts with an allowed form (`_data_form`). A
     `"$(cat <<'EOF'` form must end the command: in a substitution, bash 3.2
     reads a quote of the body and can go on past the closing line. After a
-    heredoc form, `_later_line_delimiter` checks each later line that is not
-    blank, and passes a `sed` or Python line only when `after_code` is true.
-    A later line can start one quoted heredoc, whose body ends as a form
-    body ends. So no later command reads a body as shell code, and the guard
-    reads the whole command after any other line, such as `bash f.sh`,
-    `./f.sh`, `find -exec`, or a `git commit -e` heredoc.
+    heredoc form, each later line that is not blank must pass
+    `_later_line_delimiter`, so no later command reads a body as shell code.
+    Any other line, such as `bash f.sh`, `./f.sh`, `find -exec`, or a
+    `git commit -e` heredoc, makes the guard read the whole command.
     """
     form = _data_form(command)
     if form is None:
@@ -340,13 +330,13 @@ def _later_line_delimiter(line, after_code):
     "" when it starts none, or None when the line can read a body as code.
 
     The line fits the grammar of `DATA_FORM_TOKEN_RE`, and each of its
-    programs is in `LATER_LINE_PROGRAMS` or is Python, with words and
-    redirections only (#731). A `sed` or Python program passes only when
-    `after_code` is true, because it can run a file that a form wrote as
-    shell code. One segment of another program can hold a heredoc operator,
-    so that its body is data too (#878). A `sed`, Python, `git`, or `gh`
-    heredoc after a form fails: `sed` and Python can run their input, and a
-    form can write a file, such as `.git/config`, that makes `git` run it.
+    programs is in `LATER_LINE_PROGRAMS` or is Python. A `sed` or Python
+    program passes only when `after_code` is true, because it can run a file
+    that a form wrote as shell code. One segment of another program can hold
+    a heredoc operator, so that its body is data too. A `sed`, Python, `git`,
+    or `gh` heredoc after a form fails: `sed` and Python can run their input,
+    and a form can write a file, such as `.git/config`, that makes `git` run
+    it.
     """
     segments = _data_form_segments(line)
     if segments is None:
@@ -382,15 +372,14 @@ def remove_data_heredoc_bodies(command, after_code=False):
 
 def items_in_data_pipelines(code, here_matches, bodies):
     """Return the indexes of the here strings and heredoc bodies of `code`
-    that a data pipeline reads (#844).
+    that a data pipeline reads.
 
     The items are the matches of `here_matches`, then `bodies`, as
-    `placed_heredoc_bodies` returns them. The guard puts the operator and
-    a mark word in place of each item, and splits the text into
-    pipelines. The result is empty, so that the caller reads every item as
-    before, unless the place of each body is exact, the text is a plain
-    list (see `PLAIN_LIST_RE` and `_plain_pipelines`), and each mark is
-    one word of its own.
+    `placed_heredoc_bodies` returns them. The result is empty, so that the
+    caller checks every item, unless the place of each body is exact, the
+    text with a mark word in place of each item is a plain list (see
+    `PLAIN_LIST_RE` and `_plain_pipelines`), and each mark is one word of
+    its own.
     """
     spans = [match.span() for match in here_matches] + [
         span for _, _, span in bodies
@@ -436,15 +425,13 @@ def _plain_pipelines(tokens):
     """Split the tokens of a plain list into pipelines, each a list of
     segments of raw tokens. Return None when a command of the list can
     change the program that a later command runs, or read the body of
-    another pipeline (#844).
+    another pipeline.
 
-    Each operator is a separator of `PIPE_OPERATORS` or `LIST_OPERATORS`,
-    or a redirection of `REDIRECTION_OPERATORS`, and the word after each
-    `<<` and `<<<` is a mark. Each command is a program of
-    `DATA_PIPELINE_PROGRAMS` or `SHELL_PROGRAMS`, a Python program, or a
-    program named by a path, so each runs in a new process. So the list
-    holds no compound command, function, alias, assignment, or other
-    builtin, such as `exec`, `hash`, or `set`.
+    Each command is a program of `DATA_PIPELINE_PROGRAMS` or
+    `SHELL_PROGRAMS`, a Python program, or a program named by a path, so
+    each runs in a new process. So the list holds no compound command,
+    function, alias, assignment, or other builtin, such as `exec`, `hash`,
+    or `set`.
     """
     pipelines = [[[]]]
     for index, token in enumerate(tokens):
@@ -479,7 +466,7 @@ def _plain_pipelines(tokens):
 
 def _is_data_pipeline(pipeline):
     """Report whether each command of `pipeline` only reads and prints its
-    input, and no redirection writes a file other than `/dev/null` (#844)."""
+    input, and no redirection writes a file other than `/dev/null`."""
     for segment in pipeline:
         for index, token in enumerate(segment):
             target = segment[index + 1] if index + 1 < len(segment) else ""

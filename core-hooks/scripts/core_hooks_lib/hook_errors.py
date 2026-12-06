@@ -25,9 +25,10 @@ def error_status(host):
     """Return the exit status after a script error on `host`.
 
     An error that `main()` catches blocks the tool call on every host,
-    because the guard cannot decide (#487). Claude Code blocks on status 2. In Codex and
-    Antigravity mode, the status is 1, and the `hooks/hooks.codex.json` and
-    root `hooks.json` wrappers block with their "hook failed" line.
+    because the guard cannot decide. Claude Code blocks on status 2. In
+    Codex and Antigravity mode, the status is 1, and the
+    `hooks/hooks.codex.json` and root `hooks.json` wrappers block with their
+    "hook failed" line.
     """
     return 1 if host in (ANTIGRAVITY, CODEX) else 2
 
@@ -35,7 +36,7 @@ def error_status(host):
 def exit_after_error(hook, error, host):
     """Block the tool call after an error of the core-hooks `hook`, such as
     "safety guard", with a message that names `error` and tells how to turn
-    off the plugin. The hook cannot decide, so it fails closed (#487, #710).
+    off the plugin. The hook cannot decide, so it fails closed (#487).
     """
     print(
         f"BLOCKED: The core-hooks {hook} failed, so it cannot check this "

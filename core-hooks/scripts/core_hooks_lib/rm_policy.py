@@ -36,11 +36,9 @@ SYSTEM_TEMP_DIRS = ("/tmp", "/private/tmp")
 def _mentions_removal(command):
     """Report whether text that failed tokenization can still invoke `rm`.
 
-    Quote characters and escaping backslashes are removed first, so a
-    quote- or backslash-obfuscated invocation (`r''m`, `r\\m`) still counts.
-    The check is deliberately broad: it runs only for text the tokenizer
-    rejected, where a false match blocks one command but a missed invocation
-    removes files.
+    Quotes and backslashes are removed first, so `r''m` and `r\\m` count.
+    The check is broad on purpose: a false match blocks one command, but a
+    missed invocation removes files.
     """
     collapsed = remove_line_continuations(command)
     collapsed = re.sub(r"[\\'\"]", "", collapsed)
@@ -272,9 +270,9 @@ def _dangerous_rm_reason(command, depth):
         if reason:
             return reason
 
-    # Strip heredoc bodies before tokenizing; `nested_commands` reads the
-    # bodies that run as code. Keep the stripped text for the fallback below
-    # so prose cannot decide the outcome.
+    # `nested_commands` reads the heredoc bodies that run as code. The
+    # fallback below reads the text without bodies, so prose cannot decide
+    # the outcome.
     text = executable_text(command)
     try:
         tokens = shell_tokens(without_substitutions(text))
