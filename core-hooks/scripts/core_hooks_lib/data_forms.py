@@ -146,8 +146,9 @@ def _python_reads_body(words):
     """Report whether the words of one segment are a Python form: Python
     reads its program from standard input.
 
-    Any other word, such as `-c`, `-m`, a script, a path, or an unknown
-    option, fails closed.
+    `PYTHON_PROGRAM_RE`, `PYTHON_FLAGS_RE`, and the `UV_RUN_*` options define
+    the form. Any other word, such as `-c`, `-m`, a script, a path, or an
+    unknown option, fails closed.
     """
     if words[:2] == ["uv", "run"]:
         index = 2

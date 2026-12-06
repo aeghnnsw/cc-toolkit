@@ -68,10 +68,11 @@ def heredoc_operators(line, state):
 
     Where the guard cannot tell where the shell reads a body, the line gets
     an UNREADABLE_OPERATOR, and a `((` that stays open adds "open" to the
-    state. The open quotes and substitutions at the end of the line must
-    match those at the last operator: one that opens after the operator and
-    stays open delays the bodies until it closes, and one that closes after
-    the operator leaves the shells free to differ.
+    state. The line also gets an UNREADABLE_OPERATOR when the open quotes and
+    substitutions at its end differ from those at the last operator: one that
+    opens after the operator and stays open delays the bodies until it
+    closes, and one that closes after the operator leaves the shells free to
+    differ.
     """
     stack = list(state or ())
     operators = []

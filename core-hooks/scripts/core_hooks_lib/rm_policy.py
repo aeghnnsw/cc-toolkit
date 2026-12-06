@@ -270,9 +270,9 @@ def _dangerous_rm_reason(command, depth):
         if reason:
             return reason
 
-    # `nested_commands` reads the heredoc bodies that run as code. The
-    # fallback below reads the text without bodies, so prose cannot decide
-    # the outcome.
+    # `executable_text` removes the heredoc bodies before tokenizing;
+    # `nested_commands` reads the bodies that run as code. The fallback below
+    # reads the text without bodies, so prose cannot decide the outcome.
     text = executable_text(command)
     try:
         tokens = shell_tokens(without_substitutions(text))

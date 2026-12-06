@@ -374,11 +374,11 @@ def strip_shell_comments(command):
 
 def expansion_end(text, index):
     """Return the index after the `${...}` or `$[...]` that starts at
-    `text[index]`, or None when it does not close in `text` (#867).
+    `text[index]`, or None when it does not close in `text`.
 
     Bash ends `${` at the first `}` outside a nested expansion, and zsh at
     the `}` that matches it when the braces inside are counted. The end here
-    is the one of zsh, the later one. Both shells count the brackets of
+    is the one of zsh, the later one (#867). Both shells count the brackets of
     `$[...]`. Quotes and command substitutions inside are skipped. A `$$`
     before a character of AMBIGUOUS_AFTER_PID also gives None.
     """
@@ -457,14 +457,15 @@ def command_segments(tokens):
 
 
 def without_substitutions(command):
-    """Return `command` with each substitution replaced by one word (#710).
+    """Return `command` with each substitution replaced by one word.
 
     A `$(...)` or backtick substitution becomes `SUBSTITUTION_WORD`, which
     holds `$`, so a program word or code that the shell takes from a
-    program's output stays a word that the guard cannot read. A `<(...)` or
-    `>(...)` process substitution becomes `PROCESS_SUBSTITUTION_WORD`, a file
-    path, and a `<` redirection from it becomes an operand. A substitution in
-    single quotes, or one that is not closed, stays text.
+    program's output stays a word that the guard cannot read (#710). A
+    `<(...)` or `>(...)` process substitution becomes
+    `PROCESS_SUBSTITUTION_WORD`, a file path, and a `<` redirection from it
+    becomes an operand. A substitution in single quotes, or one that is not
+    closed, stays text.
     """
     result = []
     quote = None
