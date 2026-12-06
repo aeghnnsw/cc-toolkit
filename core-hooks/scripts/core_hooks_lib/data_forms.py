@@ -3,17 +3,17 @@
 A data form is a whole command whose quoted heredoc body is data, such as a
 `cat` file write, a `git commit` message, a `gh` body, or a Python program on
 standard input; `remove_data_heredoc_bodies` removes such bodies.
-`_items_in_data_pipelines` finds the bodies and here strings that a data
+`items_in_data_pipelines` finds the bodies and here strings that a data
 pipeline reads.
 """
 import re
 from collections import namedtuple
 
 from core_hooks_lib.command_wrappers import SHELL_PROGRAMS
-from core_hooks_lib.heredoc_lexer import _HEREDOC_NAME
+from core_hooks_lib.heredoc_lexer import HEREDOC_NAME
 from core_hooks_lib.shell_lexer import (
-    LIST_OPERATORS, PIPE_OPERATORS, SHELL_PUNCTUATION, _shell_tokens,
-    _without_redirections,
+    LIST_OPERATORS, PIPE_OPERATORS, SHELL_PUNCTUATION, shell_tokens,
+    without_redirections,
 )
 
 
@@ -37,8 +37,8 @@ ITEM_MARK = "\ue100"
 # strings without expansions other than `$NAME`; redirections with their
 # targets; `&&`; `;`; and one heredoc operator. A line outside this grammar
 # is not an allowed form.
-_PARAMETER = rf"\${_HEREDOC_NAME}|\$\{{{_HEREDOC_NAME}\}}"
-_QUOTED_DELIMITER = rf"'{_HEREDOC_NAME}'|\"{_HEREDOC_NAME}\"|\\{_HEREDOC_NAME}"
+_PARAMETER = rf"\${HEREDOC_NAME}|\$\{{{HEREDOC_NAME}\}}"
+_QUOTED_DELIMITER = rf"'{HEREDOC_NAME}'|\"{HEREDOC_NAME}\"|\\{HEREDOC_NAME}"
 _FORM_WORD = (
     r"(?:[A-Za-z0-9_@%+=:,./~-]|'[^'\n]*'"
     rf"|\"(?:[^\"$`\\!\n]|{_PARAMETER})*\")+"
@@ -60,7 +60,7 @@ DATA_FORM_TOKEN_RE = re.compile(
 # takes all the name characters that follow `$`, so a failed match stays
 # fast.
 _PLAIN_PARAMETER = (
-    rf"\$(?:{_HEREDOC_NAME}(?![A-Za-z0-9_])|\{{{_HEREDOC_NAME}\}})"
+    rf"\$(?:{HEREDOC_NAME}(?![A-Za-z0-9_])|\{{{HEREDOC_NAME}\}})"
 )
 PLAIN_LIST_RE = re.compile(
     rf"(?:[A-Za-z0-9_@%+=:,./~ \t\n;&|<>{ITEM_MARK}-]|{_PLAIN_PARAMETER}"
@@ -380,12 +380,12 @@ def remove_data_heredoc_bodies(command, after_code=False):
     return command if reduced is None else reduced
 
 
-def _items_in_data_pipelines(code, here_matches, bodies):
+def items_in_data_pipelines(code, here_matches, bodies):
     """Return the indexes of the here strings and heredoc bodies of `code`
     that a data pipeline reads (#844).
 
     The items are the matches of `here_matches`, then `bodies`, as
-    `_placed_heredoc_bodies` returns them. The guard puts the operator and
+    `placed_heredoc_bodies` returns them. The guard puts the operator and
     a mark word in place of each item, and splits the text into
     pipelines. The result is empty, so that the caller reads every item as
     before, unless the place of each body is exact, the text is a plain
@@ -411,7 +411,7 @@ def _items_in_data_pipelines(code, here_matches, bodies):
     if not PLAIN_LIST_RE.fullmatch(text):
         return set()
     try:
-        tokens = _shell_tokens(text)
+        tokens = shell_tokens(text)
     except ValueError:
         return set()
     marks = {
@@ -466,7 +466,7 @@ def _plain_pipelines(tokens):
         for segment in pipeline:
             if pipeline == [[]]:
                 continue
-            words = _without_redirections(segment)
+            words = without_redirections(segment)
             if not words or not (
                 words[0] in DATA_PIPELINE_PROGRAMS | SHELL_PROGRAMS
                 or PYTHON_PROGRAM_RE.fullmatch(words[0])
@@ -488,7 +488,7 @@ def _is_data_pipeline(pipeline):
                 or token == ">&" and target in ("1", "2", "-")
             ):
                 return False
-        words = _without_redirections(segment)
+        words = without_redirections(segment)
         if not words or not (
             words[0] in DATA_PIPELINE_PROGRAMS or _python_reads_body(words)
         ):

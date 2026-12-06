@@ -347,7 +347,7 @@ ISSUE_913_BLOCKED = (
     ('trap "$(cat f)" EXIT', HIDDEN_CODE),
 )
 # The split cannot read a body line of a heredoc in `"$(...)"`, such as one
-# with `$[1<<2]`, but `_heredoc_operators` reads the body. A quote in a later
+# with `$[1<<2]`, but `heredoc_operators` reads the body. A quote in a later
 # body cannot hide a later line from the checks, also in a subshell, or before
 # a line that neither heredoc scan reads (#916).
 ISSUE_916_FIRST = "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\""

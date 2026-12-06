@@ -14,25 +14,25 @@ from core_hooks_lib.command_wrappers import (
     XARGS_VALUE_OPTIONS,
 )
 from core_hooks_lib.data_forms import (
-    _items_in_data_pipelines, remove_data_heredoc_bodies,
+    items_in_data_pipelines, remove_data_heredoc_bodies,
 )
 from core_hooks_lib.heredoc_lexer import (
-    HERE_STRING_RE, _executable_text, _heredoc_delimiter_candidates,
-    _placed_heredoc_bodies, code_readings, strip_heredoc_bodies,
+    HERE_STRING_RE, executable_text, heredoc_delimiter_candidates,
+    placed_heredoc_bodies, code_readings, strip_heredoc_bodies,
 )
 from core_hooks_lib.shell_commands import (
-    _before_parallel_inputs, _command_analysis, _command_index,
-    _command_starts, _env_split_invocations, _expands,
-    _has_unknown_parallel_option, _holds_expansion, _invocation_segments,
-    _launcher_templates, _nested_commands, _nested_launcher_commands,
-    _next_wrapped_command_index, _program_name, _reads_input_path,
-    _shell_call, _shell_code_strings, _sudo_runs_shell,
+    before_parallel_inputs, command_analysis, command_index,
+    command_starts, env_split_invocations, expands,
+    has_unknown_parallel_option, holds_expansion, invocation_segments,
+    launcher_templates, nested_commands, nested_launcher_commands,
+    next_wrapped_command_index, program_name, reads_input_path,
+    shell_call, shell_code_strings, sudo_runs_shell,
 )
 from core_hooks_lib.shell_lexer import (
     AMBIGUOUS_PID_RE, PATTERN_WORD_RE, PROCESS_SUBSTITUTION_WORD,
     SUBSTITUTION_WORD, UNREADABLE_REASON, UnreadableCommand,
-    _command_segments, _segments_with_boundaries, _shell_tokens,
-    _without_substitutions,
+    command_segments, segments_with_boundaries, shell_tokens,
+    without_substitutions,
 )
 
 
@@ -80,11 +80,11 @@ def _hides_program(segment, replaced):
     """Report whether the program word of `segment` names a program that
     the guard cannot read, as in `$RM -rf /`, `"$(which rm)" -rf /`,
     `{} -rf /`, `/bin/r? -rf /`, or `{rm,-rf,/}` (#710)."""
-    index = _command_index(segment)
+    index = command_index(segment)
     if index >= len(segment):
         return False
     word = segment[index]
-    return _holds_expansion(word, replaced) or (
+    return holds_expansion(word, replaced) or (
         PATTERN_WORD_RE.search(word) is not None
         and ARRAY_ASSIGNMENT_RE.match(word) is None
     )
@@ -94,11 +94,11 @@ def _find_action_word(segment):
     """Return the first word after the `find` of `segment` that can become
     `-exec` and a program, or None: it holds `$` outside quotes, or a glob
     or brace pattern that can start with `-`."""
-    index = _command_index(segment)
-    if index >= len(segment) or _program_name(segment[index]) not in FIND_PROGRAMS:
+    index = command_index(segment)
+    if index >= len(segment) or program_name(segment[index]) not in FIND_PROGRAMS:
         return None
     for word in segment[index + 1:]:
-        if _expands(word) and ("$" in word or word[:1] in "-*?[{"):
+        if expands(word) and ("$" in word or word[:1] in "-*?[{"):
             return word
     return None
 
@@ -108,10 +108,10 @@ def _takes_program_from_input(segment):
     word from its input, as in `xargs sudo` or `parallel nice ::: rm`: a
     wrapper comes after it, with no program word after that wrapper (#710).
     """
-    words = _before_parallel_inputs(segment)
-    positions, index = _command_analysis(words)
+    words = before_parallel_inputs(segment)
+    positions, index = command_analysis(words)
     return index >= len(words) and any(
-        _program_name(words[position]) in ("xargs", "parallel")
+        program_name(words[position]) in ("xargs", "parallel")
         for position in positions[:-1]
     )
 
@@ -122,9 +122,9 @@ def _replace_patterns(segment):
     of `-I`, `-J`, `-i<word>`, or a REPLACE_OPTIONS option, also in a bundle
     such as `-0I{}` (#710)."""
     words = set()
-    positions, index = _command_analysis(segment)
+    positions, index = command_analysis(segment)
     for number, position in enumerate(positions):
-        if _program_name(segment[position]) not in ("xargs", "parallel"):
+        if program_name(segment[position]) not in ("xargs", "parallel"):
             continue
         end = positions[number + 1] if number + 1 < len(positions) else index
         options = segment[position + 1:end]
@@ -165,41 +165,41 @@ def _reads_input_code(segment):
     This is a shell with no `-c` string and no script operand, or with
     `-s`; a shell, `source`, or `.` whose script, `--init-file`,
     `--rcfile`, `BASH_ENV`, or `ENV` file can be its input (see
-    `_reads_input_path`); `sudo` with `-s` or `-i` and no command; and
+    `reads_input_path`); `sudo` with `-s` or `-i` and no command; and
     `parallel` that reads its commands from standard input. A named file
     stays out of scope, as for `./script.sh`.
     """
-    positions, index = _command_analysis(segment)
+    positions, index = command_analysis(segment)
     for position in positions:
-        program = _program_name(segment[position])
+        program = program_name(segment[position])
         if program == "parallel" and _parallel_reads_commands(segment, position):
             return True
         if (
             program == "sudo"
             and index >= len(segment)
-            and _sudo_runs_shell(segment[position + 1:])
+            and sudo_runs_shell(segment[position + 1:])
         ):
             return True
     if index >= len(segment):
         return False
-    program = _program_name(segment[index])
+    program = program_name(segment[index])
     arguments = segment[index + 1:]
     if program in ("source", "."):
         operands = arguments[1:] if arguments[:1] == ["--"] else arguments
-        return bool(operands) and _reads_input_path(operands[0])
+        return bool(operands) and reads_input_path(operands[0])
     if program not in SHELL_PROGRAMS:
         return False
-    call = _shell_call(program, arguments)
+    call = shell_call(program, arguments)
     startup_files = call.startup_files + [
         word.split("=", 1)[1] for word in segment[:index]
         if "=" in word and word.split("=", 1)[0] in STARTUP_FILE_VARIABLES
     ]
-    if any(_reads_input_path(path) for path in startup_files):
+    if any(reads_input_path(path) for path in startup_files):
         return True
     return not call.has_command and (
         call.reads_stdin
         or call.operand is None
-        or _reads_input_path(call.operand)
+        or reads_input_path(call.operand)
     )
 
 
@@ -207,30 +207,30 @@ def _parallel_reads_commands(segment, position):
     """Report whether `parallel` at `position` of `segment` can read its
     commands from standard input: it has no input group and no `-a` file,
     and no command or an option that the guard does not know (#710)."""
-    command_index = _next_wrapped_command_index(segment, position)
-    options = segment[position + 1:command_index]
-    arguments = segment[command_index:]
+    wrapped_index = next_wrapped_command_index(segment, position)
+    options = segment[position + 1:wrapped_index]
+    arguments = segment[wrapped_index:]
     if any(word in PARALLEL_INPUT_SEPARATORS for word in arguments) or any(
         option.startswith(("-a", "--arg-file")) for option in options
     ):
         return False
-    return not arguments or _has_unknown_parallel_option(options)
+    return not arguments or has_unknown_parallel_option(options)
 
 
 def _parallel_hides_commands(segment):
     """Report whether `parallel` in `segment` builds each command from more
     than one input group, as in `parallel ::: sh ::: -c ::: CMD`, so that
     the guard cannot read the commands (#710)."""
-    positions, _ = _command_analysis(segment)
+    positions, _ = command_analysis(segment)
     for position in positions:
-        if _program_name(segment[position]) != "parallel":
+        if program_name(segment[position]) != "parallel":
             continue
-        command_index = _next_wrapped_command_index(segment, position)
-        arguments = segment[command_index:]
+        wrapped_index = next_wrapped_command_index(segment, position)
+        arguments = segment[wrapped_index:]
         groups = sum(word in PARALLEL_INPUT_SEPARATORS for word in arguments)
         if groups > 1 and (
             arguments[0] in PARALLEL_INPUT_SEPARATORS
-            or _has_unknown_parallel_option(segment[position + 1:command_index])
+            or has_unknown_parallel_option(segment[position + 1:wrapped_index])
         ):
             return True
     return False
@@ -239,14 +239,14 @@ def _parallel_hides_commands(segment):
 def _lacks_command_string(segment):
     """Report whether `segment` runs a shell with `-c` and no code string,
     so that the code comes from words that `xargs` adds (#710)."""
-    index = _command_index(segment)
+    index = command_index(segment)
     if index >= len(segment):
         return False
-    program = _program_name(segment[index])
+    program = program_name(segment[index])
     return (
         program in SHELL_PROGRAMS
-        and _shell_call(program, segment[index + 1:]).has_command
-        and next(_shell_code_strings(segment), None) is None
+        and shell_call(program, segment[index + 1:]).has_command
+        and next(shell_code_strings(segment), None) is None
     )
 
 
@@ -258,11 +258,11 @@ def _writes_program_output(segment, input_is_program):
     output is a program's output when it reads a process substitution, or
     when its input is a program's output and it reads that input, with no
     operand or with an operand such as `-` or `/dev/stdin` (see
-    `_reads_input_path`). Each other program writes a program's output
+    `reads_input_path`). Each other program writes a program's output
     (#710).
     """
-    index = _command_index(segment)
-    if index >= len(segment) or _program_name(segment[index]) != "cat":
+    index = command_index(segment)
+    if index >= len(segment) or program_name(segment[index]) != "cat":
         return True
     operands = [
         word for word in segment[index + 1:]
@@ -271,7 +271,7 @@ def _writes_program_output(segment, input_is_program):
     if any(PROCESS_SUBSTITUTION_WORD in word for word in operands):
         return True
     return input_is_program and (
-        not operands or any(_reads_input_path(word) for word in operands)
+        not operands or any(reads_input_path(word) for word in operands)
     )
 
 
@@ -319,12 +319,12 @@ def _hidden_reason(command, depth, context):
     reason = _expanded_input_reason(command)
     if reason:
         return reason
-    for nested_command in _nested_commands(command):
+    for nested_command in nested_commands(command):
         reason = _hidden_reason(nested_command, depth + 1, context)
         if reason:
             return reason
     try:
-        tokens = _shell_tokens(_without_substitutions(_executable_text(command)))
+        tokens = shell_tokens(without_substitutions(executable_text(command)))
     except ValueError:
         return UNREADABLE_REASON
     if any(PROCESS_SUBSTITUTION_WORD in token for token in tokens) and (
@@ -332,7 +332,7 @@ def _hidden_reason(command, depth, context):
     ):
         return HIDDEN_CODE_REASON
     segments = _segment_inputs(
-        _segments_with_boundaries(tokens), context.program_input
+        segments_with_boundaries(tokens), context.program_input
     )
     for readings, before, input_is_program in segments:
         if before and before[-1].endswith("(("):
@@ -349,7 +349,7 @@ def _hidden_reason(command, depth, context):
 def _hidden_segment_reason(segment, depth, context):
     """Return the hidden reason of the first command start of `segment`
     that has one, or None; see `_hidden_reason`."""
-    starts = list(_command_starts(segment))
+    starts = list(command_starts(segment))
     if len(starts) > MAX_COMMAND_STARTS:
         return UNREADABLE_REASON
     for start in starts:
@@ -373,30 +373,30 @@ def _hidden_command_reason(segment, depth, context):
         return HIDDEN_PROGRAM_REASON
     replaced = context.replaced + _replace_patterns(segment)
     nested_context = context._replace(replaced=replaced)
-    for invocation in _invocation_segments(segment):
+    for invocation in invocation_segments(segment):
         word = _find_action_word(invocation)
         if word is not None:
             shown = word.replace(SUBSTITUTION_WORD, "$(...)")
             return FIND_WORD_REASON.format(shown)
         if _lacks_command_string(invocation) or _parallel_hides_commands(invocation):
             return HIDDEN_CODE_REASON
-        for code in _shell_code_strings(invocation):
-            if _holds_expansion(code, replaced):
+        for code in shell_code_strings(invocation):
+            if holds_expansion(code, replaced):
                 return HIDDEN_CODE_REASON
             reason = _hidden_reason(code, depth + 1, nested_context)
             if reason:
                 return reason
-        for command in _launcher_templates(invocation):
+        for command in launcher_templates(invocation):
             # `parallel` gives each input to its command as one quoted word,
             # so a `{}` argument there hides nothing.
-            if _holds_expansion(command):
+            if holds_expansion(command):
                 return HIDDEN_CODE_REASON
             reason = _hidden_reason(command, depth + 1, nested_context)
             if reason:
                 return reason
         if _hides_program(invocation, replaced):
             return HIDDEN_PROGRAM_REASON
-        for nested_invocation in _env_split_invocations(invocation):
+        for nested_invocation in env_split_invocations(invocation):
             reason = _hidden_segment_reason(
                 nested_invocation, depth + 1, nested_context
             )
@@ -414,19 +414,19 @@ def _expanded_input_reason(command):
     in single quotes and a quoted heredoc body expand nothing. A data
     pipeline reads its text as data (#844).
     """
-    code, bodies, _ = _placed_heredoc_bodies(command, _heredoc_delimiter_candidates)
+    code, bodies, _ = placed_heredoc_bodies(command, heredoc_delimiter_candidates)
     here_matches = list(HERE_STRING_RE.finditer(code))
     expanded = [
         index
         for index, match in enumerate(here_matches)
-        if not match.group(1).startswith("'") and _holds_expansion(match.group(1))
+        if not match.group(1).startswith("'") and holds_expansion(match.group(1))
     ] + [
         index
         for index, (body, operator, _) in enumerate(bodies, len(here_matches))
-        if not operator.quoted and _holds_expansion(body)
+        if not operator.quoted and holds_expansion(body)
     ]
     if expanded and _runs_code_reader(code, 0):
-        data = _items_in_data_pipelines(code, here_matches, bodies)
+        data = items_in_data_pipelines(code, here_matches, bodies)
         if any(index not in data for index in expanded):
             return HIDDEN_CODE_REASON
     return None
@@ -443,30 +443,30 @@ def _runs_code_reader(command, depth):
         return True
     if any(
         _runs_code_reader(nested_command, depth + 1)
-        for nested_command in _nested_commands(command)
+        for nested_command in nested_commands(command)
     ):
         return True
     try:
-        tokens = _shell_tokens(_without_substitutions(_executable_text(command)))
+        tokens = shell_tokens(without_substitutions(executable_text(command)))
     except ValueError:
         return True
-    for segment in _command_segments(tokens):
-        starts = list(_command_starts(segment))
+    for segment in command_segments(tokens):
+        starts = list(command_starts(segment))
         if len(starts) > MAX_COMMAND_STARTS:
             return True
         for start in starts:
             words = segment[start:]
-            positions, index = _command_analysis(words)
-            names = {_program_name(words[position]) for position in positions}
+            positions, index = command_analysis(words)
+            names = {program_name(words[position]) for position in positions}
             if index < len(words):
-                names.add(_program_name(words[index]))
+                names.add(program_name(words[index]))
             elif "sudo" in names:
                 return True
             if names & (CODE_READERS | {"parallel"}):
                 return True
             if any(
                 _runs_code_reader(code, depth + 1)
-                for code in _nested_launcher_commands(words)
+                for code in nested_launcher_commands(words)
             ):
                 return True
     return False

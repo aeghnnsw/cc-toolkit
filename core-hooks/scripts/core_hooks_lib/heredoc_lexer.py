@@ -1,10 +1,10 @@
 """Find the heredoc operators, bodies, and here strings of a shell text.
 
 The guard has two heredoc scans: `split_heredoc_bodies` and
-`_heredoc_operators`. A body ends only where bash and zsh end it, and a line
+`heredoc_operators`. A body ends only where bash and zsh end it, and a line
 whose bodies the guard cannot place stays code. `code_readings` returns the
 texts that the checks read when a scan stops (see `heredoc_readings`).
-`_executable_text` returns the code of a text, ready to split.
+`executable_text` returns the code of a text, ready to split.
 """
 import codecs
 import re
@@ -13,9 +13,9 @@ from collections import namedtuple
 from core_hooks_lib import arithmetic, heredoc_readings
 from core_hooks_lib.shell_lexer import (
     AMBIGUOUS_AFTER_PID, EXPANSION_OPENERS, MAX_UNREAD_LINES,
-    SHELL_PUNCTUATION, SINGLE_QUOTES, _continued_lines, _expansion_end,
-    _find_substitution_end, _joins_next_line, _remove_line_continuations,
-    _strip_shell_comments, _substitution_parts,
+    SHELL_PUNCTUATION, SINGLE_QUOTES, continued_lines, expansion_end,
+    find_substitution_end, joins_next_line, remove_line_continuations,
+    strip_shell_comments, substitution_parts,
 )
 
 
@@ -44,16 +44,16 @@ ANSI_C_STRING_RE = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
 HERE_STRING_RE = re.compile(
     r"<<<[ \t]*('[^']*'|\"(?:[^\"\\]|\\.)*\"|(?:\\.|[^\s;&|()<>'\"])+)"
 )
-_HEREDOC_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+HEREDOC_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 # A heredoc operator whose body bash and zsh end at the same line as the
 # guard (#844): the word is a name, plain, quoted, or escaped.
 EXACT_HEREDOC_RE = re.compile(
-    rf"<<(?P<tabs>-?)[ \t]*(?:'(?P<single>{_HEREDOC_NAME})'"
-    rf"|\"(?P<double>{_HEREDOC_NAME})\"|\\?(?P<plain>{_HEREDOC_NAME}))"
+    rf"<<(?P<tabs>-?)[ \t]*(?:'(?P<single>{HEREDOC_NAME})'"
+    rf"|\"(?P<double>{HEREDOC_NAME})\"|\\?(?P<plain>{HEREDOC_NAME}))"
 )
 
 
-def _heredoc_operators(line, state):
+def heredoc_operators(line, state):
     """Return the heredoc operators that one command line opens.
 
     Each operator is (delimiters, nested, span): the words that can end its
@@ -202,7 +202,7 @@ def _readable_expansion_end(line, index):
     `line[index]`, or None when the guard cannot read it: it does not close
     in `line`, or it holds a `<<`, which bash and zsh read in other ways
     (#867)."""
-    end = _expansion_end(line, index)
+    end = expansion_end(line, index)
     if end is None or HEREDOC_MARK_RE.search(line, index, end):
         return None
     return end
@@ -222,7 +222,7 @@ def _whole_heredoc_word(line, match):
         return False
     word = match.group("word")
     return all(
-        _expansion_end(word, index) is not None
+        expansion_end(word, index) is not None
         for index in range(len(word))
         if word.startswith(EXPANSION_OPENERS, index)
     )
@@ -232,12 +232,12 @@ def _opens_unclosed_part(line, index, quote):
     """Report whether a `$(`, `$((`, `<(`, `>(`, zsh `=(`, or backtick part
     starts at `line[index]` and does not close in `line` (#867)."""
     if quote is None and line.startswith("=(", index):
-        return _find_substitution_end(line, index + 2) is None
-    parts = _substitution_parts(line, index, quote)
+        return find_substitution_end(line, index + 2) is None
+    parts = substitution_parts(line, index, quote)
     return parts is not None and not parts[2]
 
 
-def _heredoc_delimiter_candidates(line, quote):
+def heredoc_delimiter_candidates(line, quote):
     """Return the delimiter words of each heredoc that one command line
     opens, in the order the shell reads their bodies.
 
@@ -245,7 +245,7 @@ def _heredoc_delimiter_candidates(line, quote):
     (see `_heredoc_delimiter_words`), a HeredocOperator, and the start and
     end of the operator and its word in `line` (#844). Also returns the
     quote state at the end of the line, so a quoted string that spans lines
-    cannot be read as a heredoc operator. It works as `_heredoc_operators`,
+    cannot be read as a heredoc operator. It works as `heredoc_operators`,
     but a `<<` in double quotes is no operator here, and at the end of the
     line only a quote or a substitution that opens after an operator and
     stays open gives an UNREADABLE_OPERATOR.
@@ -313,7 +313,7 @@ def _heredoc_delimiter_candidates(line, quote):
                 return delimiters + [UNREADABLE_OPERATOR], quote
             delimiters.append((
                 _heredoc_delimiter_words(match),
-                _heredoc_operator(match.group()),
+                heredoc_operator(match.group()),
                 match.span(),
             ))
             index = match.end()
@@ -363,7 +363,7 @@ def _unquoted_heredoc_word(word):
     )
 
 
-def _heredoc_operator(text):
+def heredoc_operator(text):
     """Return the HeredocOperator of an operator and its word, such as
     `<<-'EOF'`."""
     word = HEREDOC_OPERATOR_RE.match(text).group("word")
@@ -386,14 +386,14 @@ def _heredoc_body_end(lines, start, words, operator):
     different lines, as for `<<$'A'`, the result is None.
     """
     ends = {
-        _body_end_line(lines, start, word, operator, first_line_tabs)
+        body_end_line(lines, start, word, operator, first_line_tabs)
         for word in words
         for first_line_tabs in (False, True)
     }
     return ends.pop() if len(ends) == 1 else None
 
 
-def _body_end_line(lines, start, word, operator, first_line_tabs):
+def body_end_line(lines, start, word, operator, first_line_tabs):
     """Return the index of the first line from `lines[start]` that is
     `word`, as `_heredoc_body_end` describes, or None. For `<<-`, remove
     the leading tabs of the first line of each joined line when
@@ -441,7 +441,7 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
     None), or a body never ends, the rest of `command` stays code, and no
     later operator opens a body that could hide a command line.
     """
-    lines = _continued_lines(command)
+    lines = continued_lines(command)
     kept = []
     bodies = []
     state = None
@@ -461,7 +461,7 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
         index += 1
         joined = False
         while True:
-            if index < len(lines) and _joins_next_line(code, lines[index - 1]):
+            if index < len(lines) and joins_next_line(code, lines[index - 1]):
                 line, code, cut = line[:-1], code[:-1], ""
             else:
                 operators, next_state = scan(line, state)
@@ -506,7 +506,7 @@ def split_heredoc_bodies(command, body_end=None):
     body as (text, HeredocOperator). `body_end` replaces `_heredoc_body_end`.
     """
     code, bodies, unread = _read_heredoc_lines(
-        command, _heredoc_delimiter_candidates, body_end or _heredoc_body_end
+        command, heredoc_delimiter_candidates, body_end or _heredoc_body_end
     )
     return code, [(text, operator) for text, operator, _ in bodies], unread
 
@@ -518,14 +518,14 @@ def code_readings(command):
     return heredoc_readings.code_readings(
         command,
         lambda text: split_heredoc_bodies(text)[2],
-        lambda text, starts: _placed_heredoc_bodies(
-            text, _heredoc_operators, starts=starts
+        lambda text, starts: placed_heredoc_bodies(
+            text, heredoc_operators, starts=starts
         )[2],
         MAX_UNREAD_LINES,
     )
 
 
-def _placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end, starts=None):
+def placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end, starts=None):
     """Split `command` as `_read_heredoc_lines` does with `scan`, `body_end`,
     and `starts`, and give each body the place of its operator (#844).
 
@@ -544,7 +544,7 @@ def _placed_heredoc_bodies(command, scan, body_end=_heredoc_body_end, starts=Non
 
     def placed_end(lines, start, words, placed):
         operator = placed[1]
-        end = body_end(lines, start, words, _heredoc_operator(operator))
+        end = body_end(lines, start, words, heredoc_operator(operator))
         if end is not None and not _ends_body_exactly(
             operator, lines[start:end + 1]
         ):
@@ -579,9 +579,9 @@ def _ends_body_exactly(operator, lines):
     )
 
 
-def _executable_text(command):
+def executable_text(command):
     """Return `command` without heredoc bodies, line continuations, and
     comments, ready to tokenize."""
-    return _strip_shell_comments(
-        _remove_line_continuations(strip_heredoc_bodies(command))
+    return strip_shell_comments(
+        remove_line_continuations(strip_heredoc_bodies(command))
     )

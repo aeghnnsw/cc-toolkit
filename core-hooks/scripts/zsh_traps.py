@@ -97,15 +97,15 @@ from collections import namedtuple
 from core_hooks_lib.command_wrappers import CONTROL_PREFIXES, MAX_NESTED_SHELL_DEPTH
 from core_hooks_lib.data_forms import remove_data_heredoc_bodies
 from core_hooks_lib.heredoc_lexer import (
-    _body_end_line, _heredoc_operators, _placed_heredoc_bodies, split_heredoc_bodies,
+    body_end_line, heredoc_operators, placed_heredoc_bodies, split_heredoc_bodies,
 )
 from core_hooks_lib.heredoc_readings import restart_text
 from core_hooks_lib.hook_errors import TURN_OFF_PLUGIN_STEPS
 from core_hooks_lib.shell_lexer import (
-    UNREADABLE_REASON, UnreadableCommand, _find_backtick_end, _find_substitution_end,
+    UNREADABLE_REASON, UnreadableCommand, find_backtick_end, find_substitution_end,
 )
 from core_hooks_lib.zsh_words import (
-    _brace_end, _is_glob, _matches_no_file, _names_no_command, _single_quote_end,
+    brace_end, is_glob, matches_no_file, names_no_command, single_quote_end,
     code_strings, glob_subst_end, reads_input_code, unquote,
 )
 from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
@@ -412,13 +412,13 @@ def _substitution_end(text, index, bodies, command=True):
     elements of an array assignment, which `_record_array` reads.
     """
     if text[index] == "`":
-        end = _find_backtick_end(text, index + 1)
+        end = find_backtick_end(text, index + 1)
         if end is None:
             return len(text)
         bodies.append((index + 1, text[index + 1:end]))
         return end + 1
     if not command:
-        end = _find_substitution_end(text, index + 2)
+        end = find_substitution_end(text, index + 2)
         return len(text) if end is None else end + 1
     if text[index] == "$" and text.startswith("((", index + 1):
         end = _arithmetic_end(text, index + 1)
@@ -440,7 +440,7 @@ def _arithmetic_end(text, index):
     Otherwise, as in `((echo a) ; echo b)`, the parentheses are a subshell
     in a subshell, or a command substitution that starts with a subshell.
     """
-    inner = _find_substitution_end(text, index + 2)
+    inner = find_substitution_end(text, index + 2)
     if inner is None or not text.startswith(")", inner + 1):
         return None
     return inner + 2
@@ -461,7 +461,7 @@ def _nested_bodies(text, start, end, bodies, quotes=True):
         elif text.startswith("$$", index):
             index += 2
         elif quotes and text[index] == "'":
-            index = _single_quote_end(text, index + 1) + 1
+            index = single_quote_end(text, index + 1) + 1
         else:
             index += 2 if text[index] == "\\" else 1
 
@@ -553,7 +553,7 @@ def _read_word(text, index, bodies):
             quoted_space = quoted_space or text[index + 1:index + 2].isspace()
             index += 2
         elif character == "'":
-            end = _single_quote_end(text, index + 1)
+            end = single_quote_end(text, index + 1)
             quoted_space = quoted_space or any(
                 c.isspace() for c in text[index:end]
             )
@@ -571,7 +571,7 @@ def _read_word(text, index, bodies):
             command = character != "=" or index == start
             index = _substitution_end(text, index, bodies, command)
         elif text.startswith("${", index):
-            end = _brace_end(text, index + 2)
+            end = brace_end(text, index + 2)
             _nested_bodies(text, index + 2, end, bodies)
             index = end + 1
         elif character in WORD_BREAKS:
@@ -627,7 +627,7 @@ def _expansion_end(text, index):
     if text[index] == "`" or text.startswith("$(", index):
         return _substitution_end(text, index, [])
     if text.startswith("${", index):
-        return _brace_end(text, index + 2) + 1
+        return brace_end(text, index + 2) + 1
     if text.startswith("$[", index):
         end = text.find("]", index)
         return None if end < 0 else end + 1
@@ -642,7 +642,7 @@ def _part_end(text, index):
     if character == "\\":
         return index + 2
     if character == "'":
-        return _single_quote_end(text, index + 1) + 1
+        return single_quote_end(text, index + 1) + 1
     if character == '"':
         return _double_quote_end(text, index + 1, [])[0]
     if character in "$`":
@@ -824,7 +824,7 @@ def _expansions(text):
         if character == "\\":
             index += 2
         elif character == "'" and not double:
-            index = _single_quote_end(text, index + 1) + 1
+            index = single_quote_end(text, index + 1) + 1
         elif character == '"':
             double = not double
             index += 1
@@ -875,7 +875,7 @@ def _record_expansions(text, start, findings):
             findings.modifiers.append(modifier.groups())
         word_start = None if quoted else _default_word_start(text, index)
         if word_start is not None:
-            close = _brace_end(text, index + 2)
+            close = brace_end(text, index + 2)
             findings.equals_words.extend(_equals_words(text, start, word_start, close))
 
 
@@ -888,7 +888,7 @@ def _record_array(text, start, base, findings, depth, equals_words):
     element as a word, with the parts after a `:`, and the value after a
     `[key]=` start.
     """
-    close = _find_substitution_end(text, start + 1)
+    close = find_substitution_end(text, start + 1)
     body_start = start + 1
     body = text[body_start:len(text) if close is None else close]
     bodies = []
@@ -1083,7 +1083,7 @@ def _analyze(text, findings, depth, offset=0):
     code, heredocs, unread = split_heredoc_bodies(text, _zsh_body_end)
     if unread is not None:  # see `heredoc_readings.code_readings`
         starts, split_unread = [], unread
-        unread = _placed_heredoc_bodies(text, _heredoc_operators, _zsh_body_end, starts)[2]
+        unread = placed_heredoc_bodies(text, heredoc_operators, _zsh_body_end, starts)[2]
         later = restart_text(text, split_unread, starts)
         if later is not None:  # a restart counts as a depth, so restarts stay bounded
             _analyze(later, findings, depth + 1, offset + len(text) - len(later))
@@ -1217,7 +1217,7 @@ def _analyze(text, findings, depth, offset=0):
         equals = _equals_words(word, offset + start)
         if equals:
             findings.equals_words.extend(equals)
-        elif not in_case and command_word != "noglob" and _is_glob(word):
+        elif not in_case and command_word != "noglob" and is_glob(word):
             findings.glob_words.append(word)
         if split_words is not None and not (
             command_word == "set" and word.startswith("-")
@@ -1255,11 +1255,11 @@ def _zsh_body_end(lines, start, words, operator):
     """Return the index of the line that ends a heredoc body that starts at
     `lines[start]`, as zsh reads it, or None.
 
-    The zsh rule of `_body_end_line` decides it, with the end word after
+    The zsh rule of `body_end_line` decides it, with the end word after
     quote removal: for `<<-`, zsh removes the leading tabs of the first
     line of a joined line only (#872).
     """
-    return _body_end_line(lines, start, words[0], operator, first_line_tabs=True)
+    return body_end_line(lines, start, words[0], operator, first_line_tabs=True)
 
 
 def _record_heredoc_body(body, findings, depth):
@@ -1298,7 +1298,7 @@ def corrected_command(command, cwd=None, host=None):
     findings = Findings()
     _analyze(command, findings, 0)
     starts = sorted({
-        word.start for word in findings.equals_words if _names_no_command(word.text)
+        word.start for word in findings.equals_words if names_no_command(word.text)
     })
     if not starts or any(command[start] != "=" for start in starts):
         return None
@@ -1329,7 +1329,7 @@ def separator_correction(command, cwd=None, host=None):
     findings = Findings()
     _analyze(command, findings, 0)
     missing = [
-        word.text for word in findings.equals_words if _names_no_command(word.text)
+        word.text for word in findings.equals_words if names_no_command(word.text)
     ]
     if not missing or not all(SEPARATOR_RE.fullmatch(word) for word in missing):
         return None
@@ -1376,7 +1376,7 @@ def _quote_echo_separators(command):
                 separators.extend(words)
                 last_end = end
     # Every equals word must qualify before any edit is made.
-    if not separators or any(not _names_no_command(word.group()) for word in separators):
+    if not separators or any(not names_no_command(word.group()) for word in separators):
         return None
     if UNSAFE_SPLIT_RE.search(command, 0, last_end):
         return None
@@ -1419,10 +1419,10 @@ def zsh_traps(command, cwd=None, host=None):
     # An `=word` or a GLOB_SUBST expansion, which starts with `$`.
     equals_words = [word.text for word in findings.equals_words if word.text[0] == "="]
     expansions = [word.text for word in findings.equals_words if word.text[0] == "$"]
-    missing = [word for word in equals_words if _names_no_command(word)]
+    missing = [word for word in equals_words if names_no_command(word)]
     directory = None if findings.changes_directory else cwd
     glob_words = [] if host == ANTIGRAVITY else findings.glob_words
-    unmatched = [word for word in glob_words if _matches_no_file(word, directory)]
+    unmatched = [word for word in glob_words if matches_no_file(word, directory)]
     traps = []
     if findings.flags and host == "claude":
         traps.append(Trap(FLAG_DENIAL.format(flag=findings.flags[0]), True))
