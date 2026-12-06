@@ -24,7 +24,7 @@ from package_support import ROOT, git_files, validator
 HOOK_SCRIPTS = ROOT / 'core-hooks' / 'scripts'
 SPEC = importlib.util.spec_from_file_location('zsh_traps', HOOK_SCRIPTS / 'zsh_traps.py')
 zsh_traps = importlib.util.module_from_spec(SPEC)
-sys.path.insert(0, str(HOOK_SCRIPTS))  # zsh_traps imports hook_payload and safety_guard from its folder
+sys.path.insert(0, str(HOOK_SCRIPTS))  # zsh_traps imports hook_payload and core_hooks_lib from its folder
 try:
     SPEC.loader.exec_module(zsh_traps)
 finally:

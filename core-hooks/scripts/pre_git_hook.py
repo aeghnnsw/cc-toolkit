@@ -15,21 +15,19 @@ try:
     # The text that a command receives for a shell word, without its quotes and
     # escapes. Expansions stay as written.
     from core_hooks_lib.zsh_words import unquote as received_word
-    from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
-    from safety_guard import (
+    from core_hooks_lib.command_wrappers import (
         CONTROL_PREFIXES,
         MAX_NESTED_SHELL_DEPTH,
         PROCESS_WRAPPERS,
         SHELL_PROGRAMS,
         SHELL_VALUE_OPTIONS,
         SIMPLE_WRAPPERS,
-        UNREADABLE_REASON,
-        UnreadableCommand,
-        code_readings,
-        exit_after_error,
-        remove_data_heredoc_bodies,
-        strip_heredoc_bodies,
     )
+    from core_hooks_lib.data_forms import remove_data_heredoc_bodies
+    from core_hooks_lib.heredoc_lexer import code_readings, strip_heredoc_bodies
+    from core_hooks_lib.hook_errors import exit_after_error
+    from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
+    from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
 except Exception as import_error:
     if __name__ != "__main__":
         raise
@@ -894,7 +892,7 @@ def main():
     hook failure. Another error blocks it on every host (#710): Claude Code
     runs the hook with no wrapper and blocks only on status 2, and the Codex
     and Antigravity wrappers block on status 1 with their "hook failed"
-    line; see `safety_guard.error_status`."""
+    line; see `hook_errors.error_status`."""
     host = None
     try:
         host = host_argument(sys.argv[1:])

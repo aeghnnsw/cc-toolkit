@@ -1,6 +1,6 @@
 """The texts that the checks read for a command whose heredoc lines the guard cannot all read (#916).
 
-The guard has two heredoc scans: the split of `split_heredoc_bodies` and `_heredoc_operators` of `safety_guard.py`.
+The guard has two heredoc scans: the split of `split_heredoc_bodies` and `_heredoc_operators` of `heredoc_lexer.py`.
 Each alone fails at some lines that bash and zsh read. Where the split stops at a line that it cannot read, the rest of
 the command stays code, and a quote in a later body can hide a later command line from the checks.
 """

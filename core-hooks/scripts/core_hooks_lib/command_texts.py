@@ -6,11 +6,11 @@ process substitution that bash or zsh runs for a text, so that the hook applies 
 import functools
 import re
 
-from core_hooks_lib.zsh_words import _single_quote_end
-from safety_guard import (
-    UNREADABLE_REASON, UnreadableCommand, _find_backtick_end, _heredoc_operator, _heredoc_operators,
-    _placed_heredoc_bodies, _remove_line_continuations,
+from core_hooks_lib.heredoc_lexer import _heredoc_operator, _heredoc_operators, _placed_heredoc_bodies
+from core_hooks_lib.shell_lexer import (
+    UNREADABLE_REASON, UnreadableCommand, _find_backtick_end, _remove_line_continuations,
 )
+from core_hooks_lib.zsh_words import _single_quote_end
 
 # A word starts after one of these characters, or at the start of the text. There a `#` starts a comment, and zsh
 # reads `=(...)` as a process substitution, as it reads `<(...)`. In `name=(...)`, the `=(` assigns an array.

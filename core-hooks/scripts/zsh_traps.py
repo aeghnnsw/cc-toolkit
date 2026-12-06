@@ -94,26 +94,21 @@ import shutil
 import sys
 from collections import namedtuple
 
+from core_hooks_lib.command_wrappers import CONTROL_PREFIXES, MAX_NESTED_SHELL_DEPTH
+from core_hooks_lib.data_forms import remove_data_heredoc_bodies
+from core_hooks_lib.heredoc_lexer import (
+    _body_end_line, _heredoc_operators, _placed_heredoc_bodies, split_heredoc_bodies,
+)
 from core_hooks_lib.heredoc_readings import restart_text
+from core_hooks_lib.hook_errors import TURN_OFF_PLUGIN_STEPS
+from core_hooks_lib.shell_lexer import (
+    UNREADABLE_REASON, UnreadableCommand, _find_backtick_end, _find_substitution_end,
+)
 from core_hooks_lib.zsh_words import (
     _brace_end, _is_glob, _matches_no_file, _names_no_command, _single_quote_end,
     code_strings, glob_subst_end, reads_input_code, unquote,
 )
 from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
-from safety_guard import (
-    CONTROL_PREFIXES,
-    MAX_NESTED_SHELL_DEPTH,
-    TURN_OFF_PLUGIN_STEPS,
-    UNREADABLE_REASON,
-    UnreadableCommand,
-    _body_end_line,
-    _find_backtick_end,
-    _find_substitution_end,
-    _heredoc_operators,
-    _placed_heredoc_bodies,
-    remove_data_heredoc_bodies,
-    split_heredoc_bodies,
-)
 
 
 ESCAPE_RE = re.compile(r"\\.", re.DOTALL)
@@ -657,7 +652,7 @@ def _part_end(text, index):
 
 def _only_expansions(text, start, end):
     """Report whether text[start:end], the inside of a "..." string, holds
-    only expansions, which can all be empty."""
+    only expansions."""
     index = start
     while index < end:
         index = _expansion_end(text, index) if text[index] in "$`" else None

@@ -1,0 +1,514 @@
+"""The command helpers that more than one check of the guard uses.
+
+They find the command word after wrappers (`_command_analysis`), the commands
+that `find` runs (`_invocation_segments`), the code that a shell, `eval`,
+`trap`, `parallel`, or `watch` runs from its words, the words of an `env -S`
+string, the command starts of a segment, and the code that a text runs beside
+its own words (`_nested_commands`).
+"""
+import os
+import shlex
+from collections import namedtuple
+
+from core_hooks_lib.command_wrappers import (
+    ASSIGNMENT_RE, ATTACHED_VALUE_LETTERS, CODE_READERS, CONTROL_PREFIXES,
+    ENV_VALUE_OPTIONS, FIND_PROGRAMS, NO_COMMAND_PROGRAMS, PARALLEL_FLAGS,
+    PARALLEL_INPUT_SEPARATORS, PARALLEL_VALUE_OPTIONS, PROCESS_WRAPPERS,
+    READ_PROGRAMS, SHELL_PROGRAMS, SIMPLE_WRAPPERS, SUDO_VALUE_OPTIONS,
+)
+from core_hooks_lib.data_forms import _items_in_data_pipelines
+from core_hooks_lib.heredoc_lexer import (
+    HERE_STRING_RE, _heredoc_operators, _placed_heredoc_bodies,
+)
+from core_hooks_lib.shell_lexer import (
+    PATTERN_WORD_RE, SUBSTITUTION_WORD, _body_substitutions,
+    _command_segments, _command_substitutions, _find_substitution_end,
+    _remove_line_continuations, _shell_tokens, _strip_shell_comments,
+)
+
+
+# The options of a shell call; see `_shell_call`.
+ShellCall = namedtuple(
+    "ShellCall", "has_command command operand startup_files reads_stdin hides_code"
+)
+
+
+def _holds_expansion(text, replaced=()):
+    """Report whether `text` holds a `$`, a backtick, or a match of a
+    pattern of `replaced`, which become text that the guard cannot read
+    (#710).
+
+    Tokens lose their quotes, so a `$` in single quotes counts too: the
+    check fails closed.
+    """
+    return "$" in text or "`" in text or any(
+        pattern.search(text) for pattern in replaced
+    )
+
+
+def _expands(word):
+    """Report whether the shell can split or match `word`. A word that is not
+    a `ShellWord`, as of an `env -S` string, counts by its text."""
+    expands = getattr(word, "expands", None)
+    if expands is None:
+        return "$" in word or PATTERN_WORD_RE.search(word) is not None
+    return expands
+
+
+def _before_parallel_inputs(segment):
+    """Return the words of `segment` before its first `parallel` input
+    group, such as `::: a b`."""
+    for index, word in enumerate(segment):
+        if word in PARALLEL_INPUT_SEPARATORS:
+            return segment[:index]
+    return segment
+
+
+def _shell_call(program, arguments):
+    """Read the options of `<program> <arguments>` for a shell of
+    SHELL_PROGRAMS, and return a ShellCall (#710).
+
+    Options end at `--`, at `-`, or at the first other word. A `-c` can
+    come anywhere in them, and the first word after them is then the
+    command string, as in `bash -c -x CMD`; else it is the script operand.
+    Each `o` or `O` of a short option, as in `-o errexit` or `-eo errexit`,
+    takes the next word, and so does a fish `C`. `--init-file` and
+    `--rcfile` name a startup file, and a fish `--init-command` takes a
+    value. `-s` reads the commands from standard input. `hides_code` is true
+    when an option, its value, the command string, or an operand that starts
+    with `$`, `*`, `?`, `[`, or `{` holds a `$`, glob, or brace pattern
+    outside quotes: the shell can expand it to `-c` and code (#927).
+    """
+    value_letters = "oOC" if program == "fish" else "oO"
+    has_command = reads_stdin = may_be_option = False
+    startup_files = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        index += 1
+        if argument in ("--", "-"):
+            break
+        if argument.startswith("--"):
+            name, equals, value = argument.partition("=")
+            if name in ("--init-file", "--rcfile", "--init-command"):
+                if not equals:
+                    value = arguments[index] if index < len(arguments) else ""
+                    index += 1
+                if name != "--init-command":
+                    startup_files.append(value)
+            elif name == "--command":
+                has_command = True
+            continue
+        if argument[:1] not in ("-", "+") or len(argument) == 1:
+            may_be_option = argument[:1] in "$*?[{"
+            index -= 1
+            break
+        letters = argument[1:]
+        has_command = has_command or "c" in letters
+        reads_stdin = reads_stdin or "s" in letters
+        index += sum(letter in value_letters for letter in letters)
+    word = arguments[index] if index < len(arguments) else None
+    end = index + 1 if has_command or may_be_option else index
+    hides_code = any(_expands(argument) for argument in arguments[:end])
+    if has_command:
+        return ShellCall(True, word, None, startup_files, reads_stdin, hides_code)
+    return ShellCall(False, None, word, startup_files, reads_stdin, hides_code)
+
+
+def _reads_input_path(word):
+    """Report whether the file `word` can be the standard input, a pipe, or
+    a process substitution: `-`, a path under /dev or /proc, a path with a
+    `..` part, or a word that the guard cannot read (#710)."""
+    if (
+        word == "-"
+        or _holds_expansion(word)
+        or PATTERN_WORD_RE.search(word)
+        or ".." in word.split("/")
+    ):
+        return True
+    path = os.path.normpath("/" + word.lstrip("/"))
+    return word.startswith("/") and path.startswith(("/dev/", "/proc/"))
+
+
+def _sudo_runs_shell(arguments):
+    """Report whether the `sudo` options in `arguments` hold `-s`, `-i`,
+    `--shell`, or `--login`, which run a shell."""
+    return any(
+        word in ("--shell", "--login")
+        or (
+            word.startswith("-")
+            and not word.startswith("--")
+            and ("s" in word[1:] or "i" in word[1:])
+        )
+        for word in arguments
+    )
+
+
+def _has_unknown_parallel_option(options):
+    """Report whether the `parallel` option words `options` hold an option
+    of neither PARALLEL_FLAGS nor PARALLEL_VALUE_OPTIONS."""
+    words = iter(options)
+    for word in words:
+        name = word.split("=", 1)[0]
+        if word == "--" or name in PARALLEL_FLAGS or ASSIGNMENT_RE.match(word):
+            continue
+        if name in PARALLEL_VALUE_OPTIONS:
+            if "=" not in word:
+                next(words, None)
+            continue
+        if not word.startswith("--") and word[:2] in PARALLEL_VALUE_OPTIONS | {"-i"}:
+            continue
+        return True
+    return False
+
+
+def _program_name(token):
+    """Return the program name of a program word: its last path part, in
+    lower case. zsh expands `=NAME` to the path of the program NAME, so a
+    leading `=` is dropped, as in `=bash` (#867)."""
+    if token.startswith("="):
+        token = token[1:]
+    return token.rsplit("/", 1)[-1].lower()
+
+
+def _skip_wrapper_options(tokens, index, value_options, attached_letters=""):
+    """Return the index of the first word after the options of a wrapper.
+
+    A short option of `attached_letters` takes the rest of its word as its
+    value, and no separate word, as GNU `xargs -iR` does (#710).
+    """
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            return index + 1
+        if ASSIGNMENT_RE.match(token):
+            index += 1
+            continue
+        if not token.startswith("-") or token == "-":
+            return index
+        option = token.split("=", 1)[0]
+        takes_separate_value = (
+            option in value_options
+            and "=" not in token
+        )
+        if (
+            token.startswith("-")
+            and not token.startswith("--")
+            and len(token) > 2
+            and "=" not in token
+        ):
+            for option_index, character in enumerate(token[1:]):
+                if character in attached_letters:
+                    takes_separate_value = False
+                    break
+                if f"-{character}" not in value_options:
+                    continue
+                takes_separate_value = (
+                    option_index == len(token[1:]) - 1
+                )
+                break
+        index += 1
+        if (
+            takes_separate_value
+            and index < len(tokens)
+        ):
+            index += 1
+    return index
+
+
+def _initial_command_index(segment):
+    index = 0
+    if len(segment) >= 2 and segment[0] == "function":
+        index = 2
+    while index < len(segment) and segment[index] in CONTROL_PREFIXES:
+        index += 1
+    while index < len(segment) and ASSIGNMENT_RE.match(segment[index]):
+        index += 1
+    return index
+
+
+def _next_wrapped_command_index(segment, index):
+    program = _program_name(segment[index])
+    if program in SIMPLE_WRAPPERS:
+        return _skip_wrapper_options(segment, index + 1, SIMPLE_WRAPPERS[program])
+    if program == "env":
+        return _skip_wrapper_options(segment, index + 1, ENV_VALUE_OPTIONS)
+    if program == "sudo":
+        return _skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
+    if program in PROCESS_WRAPPERS:
+        value_options, positional_arguments = PROCESS_WRAPPERS[program]
+        command_index = _skip_wrapper_options(
+            segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, "")
+        )
+        return min(len(segment), command_index + positional_arguments)
+    return None
+
+
+def _command_analysis(segment):
+    positions = []
+    index = _initial_command_index(segment)
+    while index < len(segment):
+        positions.append(index)
+        next_index = _next_wrapped_command_index(segment, index)
+        if next_index is None:
+            break
+        index = next_index
+    return positions, index
+
+
+def _command_index(segment):
+    _, index = _command_analysis(segment)
+    return index
+
+
+def _invocation_segments(segment):
+    """Yield `segment`, then each command that its `find` runs: the words
+    after an `-exec`, `-execdir`, `-ok`, or `-okdir` word, up to the next
+    `;` or `+`.
+
+    Each such word starts a command, also one inside an earlier command or
+    the value of a test, as in `find . -name -exec -o -exec env \\;`. The
+    guard does not know the arguments of each test, so it reads more
+    commands than `find` runs, and the checks fail closed (#871).
+    """
+    yield segment
+    index = _command_index(segment)
+    if index >= len(segment) or _program_name(segment[index]) not in FIND_PROGRAMS:
+        return
+    for marker_index in range(index + 1, len(segment)):
+        if segment[marker_index] not in {"-exec", "-execdir", "-ok", "-okdir"}:
+            continue
+        command_end = marker_index + 1
+        while command_end < len(segment) and segment[command_end] not in {";", "+"}:
+            command_end += 1
+        yield segment[marker_index + 1:command_end]
+
+
+def _fish_shell_commands(segment):
+    index = _command_index(segment)
+    if index >= len(segment) or _program_name(segment[index]) != "fish":
+        return
+    arguments = segment[index + 1:]
+    argument_index = 0
+    while argument_index < len(arguments):
+        argument = arguments[argument_index]
+        if argument == "--" or not argument.startswith("-"):
+            return
+        if argument in {"-c", "--command", "-C", "--init-command"}:
+            if argument_index + 1 < len(arguments):
+                yield arguments[argument_index + 1]
+            argument_index += 2
+            continue
+        if argument.startswith(("--command=", "--init-command=")):
+            yield argument.split("=", 1)[1]
+        elif argument.startswith("-") and not argument.startswith("--"):
+            short_options = argument[1:]
+            for option_index, option in enumerate(short_options):
+                if option not in {"c", "C"}:
+                    continue
+                inline_command = short_options[option_index + 1:]
+                if inline_command:
+                    yield inline_command
+                elif argument_index + 1 < len(arguments):
+                    yield arguments[argument_index + 1]
+                    argument_index += 1
+                break
+        argument_index += 1
+
+
+def _nested_launcher_commands(segment):
+    """Yield the code that the command of `segment` runs from its words."""
+    yield from _shell_code_strings(segment)
+    yield from _launcher_templates(segment)
+
+
+def _shell_code_strings(segment):
+    """Yield the code strings that the command of `segment` runs: the `-c`
+    strings of a shell, and the words of `eval` and `trap`."""
+    index = _command_index(segment)
+    if index >= len(segment):
+        return
+    program = _program_name(segment[index])
+    if program in SHELL_PROGRAMS:
+        call = _shell_call(program, segment[index + 1:])
+        if program == "fish":
+            yield from _fish_shell_commands(segment)
+        elif call.command is not None:
+            yield call.command
+        if call.hides_code:
+            yield SUBSTITUTION_WORD
+    elif program == "eval":
+        yield " ".join(segment[index + 1:])
+        # A `$`, glob, or brace pattern can turn the words into other code.
+        if any(_expands(word) for word in segment[index + 1:]):
+            yield SUBSTITUTION_WORD
+    elif program == "trap":
+        # The shells run the first word after one `--`, but a word that the
+        # guard reads in another way, such as `{fd}` of zsh's `{fd}>f`, moves
+        # it, so each word is code. A word with an unquoted `$`, glob, or brace
+        # pattern, or a leading `~`, becomes code that the guard cannot read
+        # (#913).
+        for word in segment[index + 1:]:
+            hidden = getattr(word, "expands", True) or word.startswith("~")
+            yield SUBSTITUTION_WORD if hidden else word
+
+
+def _launcher_templates(segment):
+    """Yield the command text that `parallel` or `watch` in `segment` runs
+    through a shell.
+
+    With no command, `parallel` runs each input as a command. With an
+    option that the guard does not know, the guard cannot tell where the
+    command starts, so each input counts as a command too (#710).
+    """
+    positions, _ = _command_analysis(segment)
+    for position in positions:
+        program = _program_name(segment[position])
+        if program not in {"parallel", "watch"}:
+            continue
+        nested_index = _next_wrapped_command_index(segment, position)
+        if nested_index is None or nested_index >= len(segment):
+            continue
+        arguments = segment[nested_index:]
+        if program == "watch":
+            if not any(
+                argument == "--exec"
+                or (
+                    argument.startswith("-")
+                    and not argument.startswith("--")
+                    and "x" in argument[1:]
+                )
+                for argument in segment[position + 1:nested_index]
+            ):
+                yield " ".join(arguments)
+            continue
+        command_length = len(_before_parallel_inputs(arguments))
+        if command_length:
+            yield " ".join(arguments[:command_length])
+        if not command_length or _has_unknown_parallel_option(
+            segment[position + 1:nested_index]
+        ):
+            for argument in arguments[command_length:]:
+                if argument not in PARALLEL_INPUT_SEPARATORS:
+                    yield argument
+
+
+def _env_split_invocations(segment):
+    positions, _ = _command_analysis(segment)
+    for position in positions:
+        if _program_name(segment[position]) != "env":
+            continue
+        split_string = None
+        remaining_index = None
+        argument_index = position + 1
+        while argument_index < len(segment):
+            argument = segment[argument_index]
+            if argument == "--" or ASSIGNMENT_RE.match(argument):
+                break
+            if argument in {"-S", "--split-string"}:
+                if argument_index + 1 < len(segment):
+                    split_string = segment[argument_index + 1]
+                    remaining_index = argument_index + 2
+                break
+            if argument.startswith("--split-string="):
+                split_string = argument.split("=", 1)[1]
+                remaining_index = argument_index + 1
+                break
+            if argument.startswith("-S") and argument != "-S":
+                split_string = argument[2:].lstrip("=")
+                remaining_index = argument_index + 1
+                break
+            if not argument.startswith("-") or argument == "-":
+                break
+            option = argument.split("=", 1)[0]
+            argument_index += 1
+            if (
+                option in ENV_VALUE_OPTIONS
+                and "=" not in argument
+                and argument_index < len(segment)
+            ):
+                argument_index += 1
+        if split_string is None or remaining_index is None:
+            continue
+        # `env -S` also splits at `\_` and drops the text after `\c`, but
+        # not in single quotes. Each check reads both splits: it fails closed.
+        with_escapes = split_string.split("\\c")[0].replace("\\_", " ")
+        for text in dict.fromkeys((split_string, with_escapes)):
+            yield shlex.split(text, posix=True) + segment[remaining_index:]
+
+
+def _command_starts(segment):
+    """Yield 0, the start of the command of `segment`, and, unless its
+    program is in `NO_COMMAND_PROGRAMS`, each later word that names a program
+    of `READ_PROGRAMS`: the guard cannot tell whether the program runs it,
+    as `doas rm -rf /` does (#710)."""
+    yield 0
+    index = _command_index(segment)
+    if index < len(segment) and _program_name(segment[index]) in NO_COMMAND_PROGRAMS:
+        return
+    for start in range(index + 1, len(segment)):
+        if _program_name(segment[start]) in READ_PROGRAMS:
+            yield start
+
+
+def _reads_code(code):
+    """Report whether a command of `code` reads its input or an argument as
+    shell code: a shell, `eval`, `source`, `.`, or a program named by a
+    path, such as a script that the command writes and runs as `./f.sh`
+    (#479).
+
+    Text that does not tokenize counts as code, so the check fails closed.
+    """
+    try:
+        tokens = _shell_tokens(
+            _strip_shell_comments(_remove_line_continuations(code))
+        )
+    except ValueError:
+        return True
+    for segment in _command_segments(tokens):
+        index = _command_index(segment)
+        if index < len(segment) and (
+            "/" in segment[index]
+            or _program_name(segment[index]) in CODE_READERS
+        ):
+            return True
+    return False
+
+
+def _nested_commands(command):
+    """Return the text that `command` runs as code beside its own words,
+    without repeats.
+
+    This is each command substitution and each substitution in a heredoc
+    body. When a command reads code, each body and each here string is code
+    too, as in `bash <<'EOF'`, `eval "$(cat <<'EOF' ...)"`, or
+    `bash <<< WORD`, unless a data pipeline reads it (#844). Bash 3.2 ends a
+    substitution at the first unbalanced `)` of a body inside it and runs
+    the text after that `)` (#479).
+    """
+    code, bodies, _ = _placed_heredoc_bodies(command, _heredoc_operators)
+    found = []
+    # The whole command is read as well, so a body that the split misreads
+    # stays under inspection.
+    for text in (code, command):
+        found.extend(_command_substitutions(
+            _strip_shell_comments(_remove_line_continuations(text))
+        ))
+    here_matches = list(HERE_STRING_RE.finditer(code))
+    reads_code = bool(bodies or here_matches) and _reads_code(code)
+    data = (
+        _items_in_data_pipelines(code, here_matches, bodies)
+        if reads_code else set()
+    )
+    for index, match in enumerate(here_matches):
+        word = match.group(1)
+        if reads_code and index not in data:
+            found.append(word[1:-1] if word[0] in "'\"" else word)
+    for index, (body, nested, _) in enumerate(bodies, len(here_matches)):
+        found.extend(_body_substitutions(body))
+        if reads_code and index not in data:
+            found.append(body)
+        end = _find_substitution_end(body, 0) if nested else None
+        if end is not None:
+            found.append(body[end + 1:])
+    return list(dict.fromkeys(found))

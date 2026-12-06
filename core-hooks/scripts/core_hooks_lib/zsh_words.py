@@ -12,10 +12,10 @@ import os
 import re
 import shutil
 
-from safety_guard import (
-    _find_backtick_end, _find_substitution_end, _reads_input_path, _shell_call,
-    _sudo_runs_shell,
+from core_hooks_lib.shell_commands import (
+    _reads_input_path, _shell_call, _sudo_runs_shell,
 )
+from core_hooks_lib.shell_lexer import _find_backtick_end, _find_substitution_end
 
 
 # A backslash escape of a `$'...'` string, as zsh reads it: an octal code; a
