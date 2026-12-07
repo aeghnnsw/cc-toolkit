@@ -87,9 +87,9 @@ in their order, one at a time:
    choice or an item that waits on another person, write a `skip` with the
    id `new:1`, the lock UUID, the item UUID, the item revision of the
    candidate row, and a one-line reason. The queue then skips the item
-   until it changes. The length of the work is no reason for a skip: a
-   long human action with a decision for the user gets a packet. Go to
-   item 6.
+   until it changes. A long human action time is no reason for a skip:
+   an action that takes the user a long time and holds a decision for the
+   user gets a packet. Go to item 6.
 5. Otherwise, write the content. Give the context in at most five short
    sentences, with dates. Give each decision 2 to 6 options, recommend one,
    and give the reason with its evidence. List each fact that the sources

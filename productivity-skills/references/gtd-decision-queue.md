@@ -1,6 +1,6 @@
 # Decision queue
 
-The decision queue is optional. It holds decision packets: GTD actions
+The decision queue is optional. It holds decision packets: GTD items
 prepared for the user's decision, each with its context, the decisions to
 make, the options for each decision, and one recommended option.
 `gtd-decision-prepare` fills the queue, and `gtd-decision-next` shows the
@@ -10,9 +10,9 @@ packet state. Each change uses the operations below. The other GTD skills
 do not use the queue.
 
 The queue takes only GTD actions, never an inbox item. An inbox item is a
-raw capture that is not processed yet. `gtd-process` makes it an action
-first, and the action keeps the `Source` line and the decision context of
-an agent capture.
+raw capture that is not processed yet. `gtd-process` first makes an action
+from the inbox item. For an agent capture, the action keeps the `Source`,
+`Context`, `Options`, and `Recommendation` lines of the capture.
 
 Read the [cloud operating contract](gtd-cloud.md) first. Its rules for the
 GTD binding, the connected SQL tool, request files, receipts, and recovery
@@ -38,20 +38,18 @@ Queue writes never touch `gtd_requests`. So a queue write never changes the
 request count of a GTD inventory read, and never makes that read restart.
 
 The queue file marks its version in a comment on the queue write function:
-`gtd-decision-queue 3`. A database with an older queue write function
-differs in two ways:
+`gtd-decision-queue 3`. The step "Add the decision queue" of `gtd-setup`
+finds an older queue write function and offers to apply the queue file
+again. The file keeps the queue tables and their rows, and changes no GTD
+table or record. An older queue write function differs in two ways:
 
 - A function without a marker refuses a `hide` with `hours`: the write
   fails with `unsupported or missing operation fields`, and nothing is
-  saved.
+  saved. When a write fails in this way, stop and name the step "Add the
+  decision queue" of `gtd-setup`.
 - A function with a marker below 3 adds or skips a packet for an inbox
-  item. The `candidates` read returns no inbox item, so a refill sends no
-  such request.
-
-Stop and name the step "Add the decision queue" of `gtd-setup`. That step
-finds an older queue write function and offers to apply the queue file
-again. The file keeps the queue tables and their rows, and changes no GTD
-table or record.
+  item. No write fails because of this difference: the `candidates` read
+  returns no inbox item, so a refill sends no such request.
 
 ## Commands
 
@@ -146,10 +144,11 @@ order, as GTD item rows with their project `links`, and the current
 `gtd_request_count`. The limit is 1 to 50; `has_more` shows more rows. A
 candidate is a live action that is not completed. An inbox item is never a
 candidate, also when its notes have an `Options:` or `Recommendation:`
-line. The effort of an action does not matter: a long human action is a
-candidate too. An action is not a candidate while it has an open packet, a
-packet with a `hidden_until` time in the future, also a stale packet, or an
-answered, delivered, or skipped packet at its current revision.
+line. The human action time of an action does not matter: an action that
+takes the user a long time is a candidate too. An action is not a
+candidate while it has an open packet, a packet with a `hidden_until` time
+in the future, also a stale packet, or an answered, delivered, or skipped
+packet at its current revision.
 
 ## Writes
 

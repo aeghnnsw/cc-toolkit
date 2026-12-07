@@ -80,11 +80,16 @@ class QueueCase(base.DatabaseCase):
                                "item_revision": revision, "content": content(decisions)}], ok=ok)
         return packet if ok else receipt
 
+    def skip(self, lock_id, item_id, revision=1, ok=True):
+        return self.write([{"op": "skip", "id": str(uuid.uuid4()), "lock_id": lock_id, "item_id": item_id,
+                            "item_revision": revision, "reason": "No choice."}], ok=ok)
+
     def packet_op(self, op, packet, revision, ok=True, **fields):
         return self.write([{"op": op, "id": packet, "expected_revision": revision, **fields}], ok=ok)
 
-    def request_count(self):
-        return self.sql(f"SELECT to_jsonb(count(*)) FROM public.gtd_requests WHERE owner_id = '{OWNER}';")
+    def request_count(self, command=None):
+        return self.sql(f"SELECT to_jsonb(count(*)) FROM public.gtd_requests WHERE owner_id = '{OWNER}';",
+                        command=command)
 
     def hidden_hours(self, packet, command=None):
         """The hours from now to the hidden_until time of the packet, rounded."""
@@ -141,10 +146,6 @@ class RefillTests(QueueCase):
         self.assertIn("refill lock not held", self.write([{"op": "finish", "lock_id": first, "outcome": "filled",
                                                             "gtd_request_count": 0}], ok=False))
         self.add(second, item_id)
-
-    def skip(self, lock_id, item_id, revision=1, ok=True):
-        return self.write([{"op": "skip", "id": str(uuid.uuid4()), "lock_id": lock_id, "item_id": item_id,
-                            "item_revision": revision, "reason": "No choice."}], ok=ok)
 
     def test_add_and_skip_take_only_a_live_open_action_at_its_revision_without_a_current_packet(self):
         lock_id = self.lock()
@@ -529,18 +530,20 @@ class SecurityTests(QueueCase):
         self.sql(self.queue("apply", str(self.request(hide))), command=command)
         self.assertEqual(self.hidden_hours(packet, command=command), 72)
 
-    def test_a_version_2_function_takes_inbox_items_and_a_second_apply_refuses_them_but_keeps_their_packets(self):
-        shipped = QUEUE.read_text()
+    def test_a_second_apply_over_version_2_refuses_inbox_items_and_keeps_their_packets(self):
+        shipped, marker = QUEUE.read_text(), MARKER_LINE.format(MARKER)
         kind_check = """                OR v_item.data->>'kind' IS DISTINCT FROM 'action'
             THEN
                 RAISE EXCEPTION 'owned open action missing';
 """
-        self.assertEqual((shipped.count(kind_check), shipped.count(MARKER_LINE.format(MARKER))), (1, 1))
-        older = self.root / "version-2-queue.sql"
-        older.write_text(shipped.replace(kind_check, """                OR v_item.data->>'kind' NOT IN ('action', 'inbox')
+        version_2_check = """                OR v_item.data->>'kind' NOT IN ('action', 'inbox')
             THEN
                 RAISE EXCEPTION 'owned open action or inbox item missing';
-""").replace(MARKER_LINE.format(MARKER), MARKER_LINE.format("gtd-decision-queue 2")))
+"""
+        self.assertEqual((shipped.count(kind_check), shipped.count(marker)), (1, 1))
+        older = self.root / "version-2-queue.sql"
+        older.write_text(shipped.replace(kind_check, version_2_check).replace(
+            marker, MARKER_LINE.format("gtd-decision-queue 2")))
         command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION, older)
         self.assertEqual(self.sql(MARKER_QUERY, command=command), "gtd-decision-queue 2")
         capture, inbox = str(uuid.uuid4()), str(uuid.uuid4())
@@ -566,11 +569,11 @@ class SecurityTests(QueueCase):
         # The open packet of the inbox item stays, and a stale operation still takes it, with no GTD change.
         rows = self.sql(self.queue("packets", "--view", "open"), command=command)["rows"]
         self.assertEqual([(row["id"], row["item"]["kind"], row["revision"]) for row in rows], [(packet, "inbox", 1)])
-        count = self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_requests;", command=command)
+        count = self.request_count(command)
         receipt = self.sql(self.queue("apply", str(self.request([
             {"op": "stale", "id": packet, "expected_revision": 1}]))), command=command)
         self.assertEqual(receipt["results"], [{"op": "stale", "id": packet, "revision": 2, "state": "stale"}])
-        self.assertEqual(self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_requests;", command=command), count)
+        self.assertEqual(self.request_count(command), count)
         self.assertEqual(self.sql(self.queue("packets", "--view", "open"), command=command)["rows"], [])
 
     def test_a_queue_call_without_the_queue_fails_and_saves_nothing(self):

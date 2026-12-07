@@ -399,7 +399,7 @@ that is wrapped on more than one line.
 
 Run this step only when the GTD binding is valid, as for step 9. The
 decision queue is optional. `gtd-decision-prepare` fills it with decision
-packets: GTD actions prepared for the user's decision, with options and a
+packets: GTD items prepared for the user's decision, with options and a
 recommendation. `gtd-decision-next` shows them and records the answers.
 See the [decision queue contract](../../references/gtd-decision-queue.md).
 
@@ -443,8 +443,8 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    `executable_by` is empty, and `function_version` is less than 3: the
    queue write function is older. Below 2, it refuses a `hide` with
    `hours`, so the user cannot choose how long "not now" hides a packet.
-   Below 3, it adds a packet for an inbox item, although the queue takes
-   only actions. Show the
+   Below 3, it adds or skips a packet for an inbox item, although the queue
+   takes only actions. Show the
    [shipped queue file](../../references/gtd-decision-queue.sql). Say that
    it replaces the queue write function, keeps the queue tables and their
    rows, and changes no GTD table, grant, policy, or record. Ask whether
