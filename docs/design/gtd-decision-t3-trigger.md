@@ -160,7 +160,11 @@ available but not installed by default.
            (SELECT count(*) FROM public.gtd_requests WHERE owner_id = '<owner-uuid>'::uuid) AS request_count,
            (SELECT count(*) FROM public.gtd_decision_packets AS p
                CROSS JOIN jsonb_array_elements(p.answers) AS a (answer)
-               WHERE p.owner_id = '<owner-uuid>'::uuid AND a.answer->>'delivered_at' IS NULL) AS undelivered
+               WHERE p.owner_id = '<owner-uuid>'::uuid AND a.answer->>'delivered_at' IS NULL) AS undelivered,
+           (SELECT count(*) FROM public.gtd_decision_packets AS p CROSS JOIN settings AS s
+               WHERE p.owner_id = '<owner-uuid>'::uuid
+                   AND p.hidden_until > (s.last_refill->>'finished_at')::timestamptz
+                   AND p.hidden_until <= now()) AS ended_hides
    )
    SELECT net.http_post(
        url := (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'gtd_decision_webhook_url'),
@@ -170,12 +174,15 @@ available but not installed by default.
    WHERE (s.lock_until IS NULL OR s.lock_until <= now())
        AND (n.undelivered > 0 OR (n.fresh < s.refill_level AND NOT COALESCE(
            s.last_refill->>'outcome' = 'no_more_candidates'
-               AND (s.last_refill->>'gtd_request_count')::bigint = n.request_count AND n.stale = 0, false)));
+               AND (s.last_refill->>'gtd_request_count')::bigint = n.request_count AND n.stale = 0
+               AND n.ended_hides = 0, false)));
    $job$);
    ```
 
 `pg_cron` runs the cron job as the role that scheduled it. The cron job
-reads only counts and sends no GTD data.
+reads only counts and sends no GTD data. To change the cron job, run its
+`cron.schedule` statement again: a cron job with the same name gets the
+new command.
 
 ## Relay rule
 
