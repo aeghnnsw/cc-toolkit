@@ -172,11 +172,13 @@ def packets(owner):
 
 
 def status_query(owner):
+    # hidden counts a packet that a refill marked stale while its hidden_until time is in the future: it keeps its
+    # item out of the candidates until that time. refill_needed keeps the no_more_candidates exception only while no
+    # hidden_until time passed after the last refill, because that item can be a candidate again.
     return """WITH {settings}, {packets}, ledger AS (
     SELECT count(*) AS request_count FROM public.gtd_requests WHERE owner_id = '{owner}'::uuid
 ), counts AS (
     SELECT count(*) FILTER (WHERE fresh) AS fresh,
-        -- A packet that a refill marked stale still holds its item until its hide ends.
         count(*) FILTER (WHERE (hidden AND stale_reason IS NULL)
             OR (state = 'stale' AND hidden_until > now())) AS hidden,
         count(*) FILTER (WHERE stale_reason IS NOT NULL) AS stale, count(*) FILTER (WHERE undelivered) AS undelivered
@@ -192,7 +194,6 @@ SELECT jsonb_build_object(
     'refill_needed', n.fresh < s.refill_level AND NOT COALESCE(
         s.last_refill->>'outcome' = 'no_more_candidates'
             AND (s.last_refill->>'gtd_request_count')::bigint = c.request_count AND n.stale = 0
-            -- A hide that ended after the last refill can make its item a candidate again.
             AND NOT EXISTS (SELECT 1 FROM packets AS p
                 WHERE p.hidden_until > (s.last_refill->>'finished_at')::timestamptz AND p.hidden_until <= now()),
         false)

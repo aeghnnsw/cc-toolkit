@@ -230,16 +230,16 @@ class CandidateTests(QueueCase):
         self.packet_op("stale", packet, 2)
         self.write([{"op": "finish", "lock_id": lock_id, "outcome": "no_more_candidates",
                      "gtd_request_count": self.request_count()}])
-        # The hide still holds the item, so the refill found every candidate.
+        # The hidden_until time is in the future, so the item is not a candidate, and the refill found every one.
         self.assertFalse(self.status()["refill_needed"])
         self.sql(f"""UPDATE public.gtd_decision_queue
             SET last_refill = jsonb_set(last_refill, '{{finished_at}}', to_jsonb(now() - interval '1 hour'))
             WHERE owner_id = '{OWNER}';""")
-        # A hide that ended before the last refill adds no candidate.
+        # A hidden_until time that passed before the last refill adds no candidate.
         self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '2 hours' "
                  f"WHERE id = '{packet}';")
         self.assertFalse(self.status()["refill_needed"])
-        # A hide that ended after the last refill makes its item a candidate again.
+        # A hidden_until time that passed after the last refill makes the item a candidate again.
         self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '1 second' "
                  f"WHERE id = '{packet}';")
         self.assertTrue(self.status()["refill_needed"])

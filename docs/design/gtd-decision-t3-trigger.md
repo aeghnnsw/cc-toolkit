@@ -181,8 +181,8 @@ available but not installed by default.
 
 `pg_cron` runs the cron job as the role that scheduled it. The cron job
 reads only counts and sends no GTD data. To change the cron job, run its
-`cron.schedule` statement again: a job with the same name gets the new
-command.
+`cron.schedule` statement again: a cron job with the same name gets the
+new command.
 
 ## Relay rule
 

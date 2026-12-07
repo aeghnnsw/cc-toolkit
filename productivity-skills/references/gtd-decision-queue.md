@@ -108,8 +108,9 @@ packet that has a `stale_reason`. No packet is in both counts.
 unless all of these are true: the last refill found no more candidates, the
 GTD request count is the same as then, no open packet is stale, and no
 packet has a `hidden_until` time after the `finished_at` time of that
-refill and at or before now. When a hide ends, its item can become a
-candidate again, so the result of the last refill no longer holds.
+refill and at or before now. When a `hidden_until` time passes, its item
+can become a candidate again, so the result of the last refill is no longer
+correct.
 
 `packets --view next` returns the fresh packets in queue order, `--view
 open` each open packet with `fresh`, `hidden_until`, and `stale_reason`,
