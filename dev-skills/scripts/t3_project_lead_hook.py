@@ -50,12 +50,14 @@ BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a
               "`t3_project_lead.py dispatch`.")
 # The first line of a block that is not BLOCK_LINE: no worker may settle or archive a lead thread (#645,
 # #659) or do the work of another project (#666) either, an issue without its source thread needs the
-# link, not a worker (#732), and a flagged worker's thread takes no message from anyone (#756).
+# link, not a worker (#732), an agent capture without the lead thread needs the link too, and a flagged worker's
+# thread takes no message from anyone (#756).
 FIRST_LINES = {"settle": "BLOCKED: t3-project-lead: Only the user settles a lead thread.",
                "archive": "BLOCKED: t3-project-lead: Only the user archives a lead thread.",
                "unmark": "BLOCKED: t3-project-lead: The hook keeps the lead record of this session.",
                "project": "BLOCKED: t3-project-lead: A lead works only in its own project.",
                "issue": "BLOCKED: t3-project-lead: A lead's issue names its source thread.",
+               "capture": "BLOCKED: t3-project-lead: A lead's agent capture names the lead thread.",
                "send": "BLOCKED: t3-project-lead: Send nothing more to a flagged worker."}
 ALLOWED = {
     "project": ("Leave out projectId, allProjects, and scratch: the call then uses this project. For work of "
@@ -64,6 +66,11 @@ ALLOWED = {
     "issue": ("Give the issue body the T3 thread link of its source thread, the thread where the user asked "
               "for it, as t3_thread_read returns it: t3-thread://v2/<environmentId>/<threadId>. Quote the "
               "user's request, and mark each rule that the user did not ask for as a proposal."),
+    "capture": ('Start the notes of each agent capture with "Source: t3-thread://v2/<environmentId>/<threadId>, '
+                'item <number>": the T3 thread link of this lead thread, as t3_thread_read returns it, and the '
+                "waiting item number. Put a worker's thread link in the Context line. Run prepare as gtd-cloud.md "
+                "shows: "
+                "--config <binding copy> prepare <request file> '<operations>'."),
     "shell": ('Allowed commands: python3 "{script}" <step or command> [arguments]; uv run '
               "--no-project --python '>=3.11' python <installed Productivity Skills>/scripts/gtd_sql.py "
               "[arguments]; python3 <absolute path of an installed approval_relay.py> --help; one cat, head, tail, "
