@@ -235,10 +235,7 @@ def candidates_query(owner, limit):
     SELECT i.*, {rank} AS priority_rank, {due_day} AS due_day, i.created_at AS item_created_at, i.id AS item_id
     FROM public.gtd_items AS i
     WHERE i.owner_id = '{owner}'::uuid AND i.deleted_at IS NULL
-        AND i.data->'is_completed' IS DISTINCT FROM 'true'::jsonb
-        AND (i.data->>'kind' = 'action' OR (i.data->>'kind' = 'inbox' AND EXISTS (
-            SELECT 1 FROM regexp_split_to_table(i.data->>'notes', chr(10)) AS line
-            WHERE line ~ '^[[:space:]]*(Options|Recommendation):')))
+        AND i.data->'is_completed' IS DISTINCT FROM 'true'::jsonb AND i.data->>'kind' = 'action'
         AND NOT EXISTS (SELECT 1 FROM public.gtd_decision_packets AS p
             WHERE p.owner_id = i.owner_id AND p.item_id = i.id
                 AND (p.state = 'open' OR p.hidden_until > now()

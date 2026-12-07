@@ -162,8 +162,9 @@ write is one call of it, and it applies the whole request or nothing.
 _Avoid_: RPC, stored procedure
 
 **Decision packet**:
-A GTD item prepared for the user's decision: its context, the decisions to
-make, the options for each decision, and one recommended option.
+A GTD action prepared for the user's decision: its context, the decisions
+to make, the options for each decision, and one recommended option. An
+inbox item gets none until it is processed into an action.
 _Avoid_: Brief, review item, ready item
 
 **Decision queue**:

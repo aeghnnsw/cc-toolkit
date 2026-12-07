@@ -20,6 +20,12 @@ OWNER = base.OWNER
 TABLES = ("gtd_decision_packets", "gtd_decision_queue", "gtd_decision_requests")
 TRUNCATE = ("TRUNCATE public.gtd_decision_packets, public.gtd_decision_queue, public.gtd_decision_requests, "
             "public.gtd_links, public.gtd_items, public.gtd_requests;")
+# The version marker of the shipped queue file, and the statement that sets it. gtd-setup offers to apply the file
+# again to a database whose queue write function has a lower number.
+MARKER = "gtd-decision-queue 3"
+MARKER_LINE = "COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS '{}';\n"
+MARKER_QUERY = ("SELECT to_jsonb(obj_description("
+                "'public.gtd_decision_apply_v1(uuid, uuid, jsonb)'::regprocedure, 'pg_proc'));")
 
 
 def content(count=1, **changes):
@@ -136,19 +142,27 @@ class RefillTests(QueueCase):
                                                             "gtd_request_count": 0}], ok=False))
         self.add(second, item_id)
 
-    def test_add_takes_only_a_live_open_action_or_inbox_item_at_its_revision_without_a_current_packet(self):
+    def skip(self, lock_id, item_id, revision=1, ok=True):
+        return self.write([{"op": "skip", "id": str(uuid.uuid4()), "lock_id": lock_id, "item_id": item_id,
+                            "item_revision": revision, "reason": "No choice."}], ok=ok)
+
+    def test_add_and_skip_take_only_a_live_open_action_at_its_revision_without_a_current_packet(self):
         lock_id = self.lock()
         action, project = self.item(), self.item(kind="project")
+        inbox = self.item(kind="inbox")
+        capture = self.item(kind="inbox", notes="Source: x\nOptions: A or B\nRecommendation: B")
         done, gone = self.item(), self.item()
         self.apply([{"op": "complete", "id": done, "expected_revision": 1},
                     {"op": "delete", "id": gone, "expected_revision": 1}])
         other = str(uuid.uuid4())
         self.sql(f"""INSERT INTO public.gtd_items (id, owner_id, data)
             VALUES ('{other}', '{base.OTHER_OWNER}', '{{"kind":"action","title":"Other owner"}}');""")
-        for item_id, revision in ((project, 1), (done, 2), (gone, 2), (other, 1), (str(uuid.uuid4()), 1)):
+        for item_id, revision in ((project, 1), (inbox, 1), (capture, 1), (done, 2), (gone, 2), (other, 1),
+                                  (str(uuid.uuid4()), 1)):
             with self.subTest(item_id=item_id):
-                self.assertIn("owned open action or inbox item missing",
-                              self.add(lock_id, item_id, revision, ok=False))
+                self.assertIn("owned open action missing", self.add(lock_id, item_id, revision, ok=False))
+                self.assertIn("owned open action missing", self.skip(lock_id, item_id, revision, ok=False))
+        self.assertEqual(self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_decision_packets;"), 0)
         self.assertIn("item revision conflict", self.add(lock_id, action, 2, ok=False))
         packet = self.add(lock_id, action)
         self.assertIn("item already has a current packet", self.add(lock_id, action, ok=False))
@@ -160,7 +174,7 @@ class RefillTests(QueueCase):
 
 
 class CandidateTests(QueueCase):
-    def test_candidates_are_open_actions_and_inbox_items_with_a_choice_in_order(self):
+    def test_candidates_are_open_actions_in_order_and_never_inbox_items(self):
         def date(day):
             return {"kind": "date_only", "date": day}
 
@@ -171,18 +185,18 @@ class CandidateTests(QueueCase):
             "kind": "zoned_datetime", "local": "2026-12-10T09:00:00", "time_zone": "America/New_York"})
         medium_undated = self.item(title="Medium undated", priority=5)
         high = self.item(title="High", priority=1, due=date("2027-01-31"))
-        options = self.item(kind="inbox", title="Inbox options", priority=5, notes="Source: x\n  Options: A or B")
+        # An inbox item is not processed yet, so it is never a candidate, also with the decision lines of an agent
+        # capture.
+        options = self.item(kind="inbox", title="Inbox options", priority=1, notes="Source: x\n  Options: A or B")
         self.item(kind="inbox", title="Inbox recommendation", notes="Recommendation: B", priority=9)
-        self.item(kind="inbox", title="Inbox plain", notes="Call the office.\noptions: lower case")
-        self.item(kind="inbox", title="Inbox inline", notes="The Options: A or B are inline.")
+        self.item(kind="inbox", title="Inbox plain", notes="Call the office.")
         self.item(kind="project", title="Project")
         done, gone = self.item(title="Done"), self.item(title="Gone")
         self.apply([{"op": "complete", "id": done, "expected_revision": 1},
                     {"op": "delete", "id": gone, "expected_revision": 1}])
         result = self.candidates(limit=50)
         self.assertEqual([row["data"]["title"] for row in result["rows"]], [
-            "High", "Medium early", "Medium late", "Medium undated", "Inbox options", "None", "Low",
-            "Inbox recommendation"])
+            "High", "Medium early", "Medium late", "Medium undated", "None", "Low"])
         self.assertEqual((result["has_more"], result["gtd_request_count"]), (False, self.request_count()))
         page = self.candidates(limit=2)
         self.assertEqual(([row["id"] for row in page["rows"]], page["has_more"]), ([high, medium_early], True))
@@ -198,8 +212,8 @@ class CandidateTests(QueueCase):
         self.assertIn("Medium late", titles)
         self.patch(low, 1, title="Low changed")
         self.assertIn("Low changed", [row["data"]["title"] for row in self.candidates(limit=50)["rows"]])
-        self.assertEqual({none, medium_undated, options} - {row["id"] for row in self.candidates(50)["rows"]},
-                         set())
+        ids = {row["id"] for row in self.candidates(50)["rows"]}
+        self.assertEqual(({none, medium_undated} - ids, options in ids), (set(), False))
 
     def test_a_hidden_packet_keeps_its_item_out_until_the_end_of_the_hide_also_when_it_is_stale(self):
         item_id = self.item()
@@ -486,16 +500,14 @@ class SecurityTests(QueueCase):
                     v_fields := v_fields || 'hours'::text;
                 END IF;
 """
-        marker = "COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS 'gtd-decision-queue 2';\n"
+        marker = MARKER_LINE.format(MARKER)
         self.assertEqual((shipped.count(hide_fields), shipped.count(marker)), (1, 1))
         older = self.root / "older-queue.sql"
         older.write_text(shipped.replace(
             hide_fields, "            WHEN 'hide' THEN v_fields := ARRAY['op', 'id', 'expected_revision'];\n"
         ).replace(marker, ""))
         command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION, older)
-        marker_query = ("SELECT to_jsonb(obj_description("
-                        "'public.gtd_decision_apply_v1(uuid, uuid, jsonb)'::regprocedure, 'pg_proc'));")
-        self.assertIsNone(self.sql(marker_query, command=command))
+        self.assertIsNone(self.sql(MARKER_QUERY, command=command))
         item_id = str(uuid.uuid4())
         self.sql(self.cli("apply", str(self.request([{"op": "create", "id": item_id,
                                                       "data": {"kind": "action", "title": "Item"}}]))),
@@ -512,10 +524,54 @@ class SecurityTests(QueueCase):
         self.assertEqual(self.sql(self.queue("receipt", request_id), command=command)["status"], "missing")
         self.assertIsNone(self.sql(self.queue("packet", packet), command=command)["packet"]["hidden_until"])
         self.sql(shipped, command=command)
-        self.assertEqual(self.sql(marker_query, command=command), "gtd-decision-queue 2")
+        self.assertEqual(self.sql(MARKER_QUERY, command=command), MARKER)
         self.assertEqual(self.sql(self.queue("packet", packet), command=command)["packet"]["revision"], 1)
         self.sql(self.queue("apply", str(self.request(hide))), command=command)
         self.assertEqual(self.hidden_hours(packet, command=command), 72)
+
+    def test_a_version_2_function_takes_inbox_items_and_a_second_apply_refuses_them_but_keeps_their_packets(self):
+        shipped = QUEUE.read_text()
+        kind_check = """                OR v_item.data->>'kind' IS DISTINCT FROM 'action'
+            THEN
+                RAISE EXCEPTION 'owned open action missing';
+"""
+        self.assertEqual((shipped.count(kind_check), shipped.count(MARKER_LINE.format(MARKER))), (1, 1))
+        older = self.root / "version-2-queue.sql"
+        older.write_text(shipped.replace(kind_check, """                OR v_item.data->>'kind' NOT IN ('action', 'inbox')
+            THEN
+                RAISE EXCEPTION 'owned open action or inbox item missing';
+""").replace(MARKER_LINE.format(MARKER), MARKER_LINE.format("gtd-decision-queue 2")))
+        command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION, older)
+        self.assertEqual(self.sql(MARKER_QUERY, command=command), "gtd-decision-queue 2")
+        capture, inbox = str(uuid.uuid4()), str(uuid.uuid4())
+        self.sql(self.cli("apply", str(self.request([
+            {"op": "create", "id": capture, "data": {"kind": "inbox", "title": "Capture",
+                                                     "notes": "Source: x\nOptions: A or B"}},
+            {"op": "create", "id": inbox, "data": {"kind": "inbox", "title": "Idea"}}]))), command=command)
+        # A refill of version 2 adds a packet for an inbox item.
+        lock_id, packet = str(uuid.uuid4()), str(uuid.uuid4())
+        self.sql(self.queue("apply", str(self.request([
+            {"op": "lock", "id": lock_id, "minutes": 30},
+            {"op": "add", "id": packet, "lock_id": lock_id, "item_id": capture, "item_revision": 1,
+             "content": content()}]))), command=command)
+        # The step "Add the decision queue" of gtd-setup applies the shipped file again.
+        self.sql(shipped, command=command)
+        self.assertEqual(self.sql(MARKER_QUERY, command=command), MARKER)
+        self.assertEqual(self.sql(self.queue("candidates"), command=command)["rows"], [])
+        for operation in ({"op": "add", "content": content()}, {"op": "skip", "reason": "No choice."}):
+            with self.subTest(op=operation["op"]):
+                self.assertIn("owned open action missing", self.sql(self.queue("apply", str(self.request([
+                    {**operation, "id": str(uuid.uuid4()), "lock_id": lock_id, "item_id": inbox,
+                     "item_revision": 1}]))), ok=False, command=command))
+        # The open packet of the inbox item stays, and a stale operation still takes it, with no GTD change.
+        rows = self.sql(self.queue("packets", "--view", "open"), command=command)["rows"]
+        self.assertEqual([(row["id"], row["item"]["kind"], row["revision"]) for row in rows], [(packet, "inbox", 1)])
+        count = self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_requests;", command=command)
+        receipt = self.sql(self.queue("apply", str(self.request([
+            {"op": "stale", "id": packet, "expected_revision": 1}]))), command=command)
+        self.assertEqual(receipt["results"], [{"op": "stale", "id": packet, "revision": 2, "state": "stale"}])
+        self.assertEqual(self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_requests;", command=command), count)
+        self.assertEqual(self.sql(self.queue("packets", "--view", "open"), command=command)["rows"], [])
 
     def test_a_queue_call_without_the_queue_fails_and_saves_nothing(self):
         command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION)
