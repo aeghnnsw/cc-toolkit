@@ -38,6 +38,8 @@ OP_FIELDS = {
     "track": {"op", "id", "expected_revision", "item_revision"},
     "deliver": {"op", "id", "expected_revision", "decision"},
 }
+# The fields that an operation can leave out. A hide without hours hides the packet for 24 hours.
+OPTIONAL_FIELDS = {"hide": {"hours"}}
 # A packet operation that makes a new packet UUID, and a lock that makes a new lock UUID for a placeholder id; a
 # lock with the UUID of the held lock extends it. A placeholder can stand in id and lock_id.
 CREATES = ("add", "skip")
@@ -91,7 +93,8 @@ def validate_request(request):
         if not isinstance(operation, dict) or not isinstance(operation.get("op"), str):
             raise ValueError("invalid operation")
         name = operation["op"]
-        if name not in OP_FIELDS or set(operation) != OP_FIELDS[name]:
+        required = OP_FIELDS.get(name)
+        if required is None or not required <= set(operation) <= required | OPTIONAL_FIELDS.get(name, set()):
             raise ValueError("unsupported operation or fields")
         for key in ("id", "lock_id", "item_id"):
             if key in operation:
@@ -108,6 +111,8 @@ def validate_request(request):
             raise ValueError("invalid settings: target_size 1-50, refill_level 1-target_size, max_age_hours 1-720")
         if name == "lock" and not is_integer(operation["minutes"], 1, 120):
             raise ValueError("minutes must be 1 through 120")
+        if name == "hide" and "hours" in operation and not is_integer(operation["hours"], 1, 720):
+            raise ValueError("hours must be 1 through 720")
         if name == "finish" and operation["outcome"] not in OUTCOMES:
             raise ValueError("outcome must be filled, no_more_candidates, or stopped")
         if name in ("answer", "deliver") and not is_integer(operation["decision"], 1, 10):
@@ -228,7 +233,7 @@ def candidates_query(owner, limit):
             WHERE line ~ '^[[:space:]]*(Options|Recommendation):')))
         AND NOT EXISTS (SELECT 1 FROM public.gtd_decision_packets AS p
             WHERE p.owner_id = i.owner_id AND p.item_id = i.id
-                AND (p.state = 'open'
+                AND (p.state = 'open' OR p.hidden_until > now()
                     OR (p.state IN ('answered', 'delivered', 'skipped') AND p.item_revision = i.revision)))
     ORDER BY {order} LIMIT {more}
 ), page AS (

@@ -80,6 +80,11 @@ class QueueCase(base.DatabaseCase):
     def request_count(self):
         return self.sql(f"SELECT to_jsonb(count(*)) FROM public.gtd_requests WHERE owner_id = '{OWNER}';")
 
+    def hidden_hours(self, packet, command=None):
+        """The hours from now to the hidden_until time of the packet, rounded."""
+        return self.sql(f"""SELECT to_jsonb(round(extract(epoch FROM hidden_until - now()) / 3600))
+            FROM public.gtd_decision_packets WHERE id = '{packet}';""", command=command)
+
 
 class RefillTests(QueueCase):
     def test_status_before_any_write_shows_the_table_defaults(self):
@@ -196,6 +201,26 @@ class CandidateTests(QueueCase):
         self.assertEqual({none, medium_undated, options} - {row["id"] for row in self.candidates(50)["rows"]},
                          set())
 
+    def test_a_hidden_packet_keeps_its_item_out_until_the_end_of_the_hide_also_when_it_is_stale(self):
+        item_id = self.item()
+        lock_id = self.lock()
+        packet = self.add(lock_id, item_id)
+        self.packet_op("hide", packet, 1, hours=72)
+        hidden_until = self.view("open")["rows"][0]["hidden_until"]
+        self.patch(item_id, 1, title="Changed while hidden")
+        self.assertEqual(self.view("open")["rows"][0]["stale_reason"], "item_changed")
+        self.assertEqual(self.status()["stale_count"], 1)
+        self.packet_op("stale", packet, 2)
+        read = self.sql(self.queue("packet", packet))["packet"]
+        self.assertEqual((read["state"], read["hidden_until"]), ("stale", hidden_until))
+        self.assertEqual(self.candidates()["rows"], [])
+        self.assertIn("item already has a current packet", self.add(lock_id, item_id, 2, ok=False))
+        self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '1 second' "
+                 f"WHERE id = '{packet}';")
+        self.assertEqual([row["id"] for row in self.candidates()["rows"]], [item_id])
+        fresh = self.add(lock_id, item_id, 2)
+        self.assertEqual([row["id"] for row in self.view()["rows"]], [fresh])
+
 
 class PacketTests(QueueCase):
     def test_views_show_fresh_packets_in_order_and_open_packets_with_their_state(self):
@@ -233,13 +258,34 @@ class PacketTests(QueueCase):
         self.assertEqual(receipt["results"], [{"op": "hide", "id": packet, "revision": 2, "state": "open"}])
         self.assertEqual(self.view()["rows"], [])
         row = self.view("open")["rows"][0]
-        hours = self.sql(f"""SELECT to_jsonb(round(extract(epoch FROM hidden_until - now()) / 3600))
-            FROM public.gtd_decision_packets WHERE id = '{packet}';""")
-        self.assertEqual((row["fresh"], hours), (False, 24))
+        self.assertEqual((row["fresh"], self.hidden_hours(packet)), (False, 24))
         status = self.status()
         self.assertEqual((status["fresh_count"], status["hidden_count"]), (0, 1))
         self.sql("UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '1 second';")
         self.assertEqual([row["id"] for row in self.view()["rows"]], [packet])
+
+    def test_not_now_takes_hours_from_1_to_720(self):
+        lock_id = self.lock()
+        for hours in (1, 720):
+            with self.subTest(hours=hours):
+                packet = self.add(lock_id, self.item(title=f"Hidden {hours}"))
+                self.packet_op("hide", packet, 1, hours=hours)
+                self.assertEqual(self.hidden_hours(packet), hours)
+        packet = self.add(lock_id, self.item())
+        self.assertEqual([row["id"] for row in self.view()["rows"]], [packet])
+        for hours in (0, 721, 1.5, "24", True, None):
+            with self.subTest(hours=hours):
+                request_id = str(uuid.uuid4())
+                payload = json.dumps([{"op": "hide", "id": packet, "expected_revision": 1, "hours": hours}])
+                error = self.sql(f"SELECT public.gtd_decision_apply_v1('{OWNER}'::uuid, '{request_id}'::uuid, "
+                                 f"$payload${payload}$payload$::jsonb);", ok=False)
+                self.assertRegex(error, "hours must be (1 through 720|a nonnegative integer)")
+                self.assertEqual(self.sql(self.queue("receipt", request_id))["status"], "missing")
+        self.assertIn("unsupported or missing operation fields", self.sql(
+            f"SELECT public.gtd_decision_apply_v1('{OWNER}'::uuid, '{uuid.uuid4()}'::uuid, "
+            f"""'[{{"op": "stale", "id": "{packet}", "expected_revision": 1, "hours": 24}}]'::jsonb);""",
+            ok=False))
+        self.assertEqual(self.view()["rows"][0]["revision"], 1)
 
     def test_answers_track_the_item_and_deliveries_close_the_packet(self):
         item_id = self.item()
@@ -390,6 +436,45 @@ class SecurityTests(QueueCase):
                      command=command)
         self.assertEqual(self.sql("SELECT to_jsonb(count(*)) FROM public.gtd_decision_queue;", command=command), 2)
 
+    def test_an_older_queue_write_function_refuses_hours_and_a_second_apply_updates_it(self):
+        shipped = QUEUE.read_text()
+        hide_fields = """            WHEN 'hide' THEN
+                v_fields := ARRAY['op', 'id', 'expected_revision'];
+                IF v_operation ? 'hours' THEN
+                    v_fields := v_fields || 'hours'::text;
+                END IF;
+"""
+        marker = "COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS 'gtd-decision-queue 2';\n"
+        self.assertEqual((shipped.count(hide_fields), shipped.count(marker)), (1, 1))
+        older = self.root / "older-queue.sql"
+        older.write_text(shipped.replace(
+            hide_fields, "            WHEN 'hide' THEN v_fields := ARRAY['op', 'id', 'expected_revision'];\n"
+        ).replace(marker, ""))
+        command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION, older)
+        marker_query = ("SELECT to_jsonb(obj_description("
+                        "'public.gtd_decision_apply_v1(uuid, uuid, jsonb)'::regprocedure, 'pg_proc'));")
+        self.assertIsNone(self.sql(marker_query, command=command))
+        item_id = str(uuid.uuid4())
+        self.sql(self.cli("apply", str(self.request([{"op": "create", "id": item_id,
+                                                      "data": {"kind": "action", "title": "Item"}}]))),
+                 command=command)
+        lock_id, packet = str(uuid.uuid4()), str(uuid.uuid4())
+        self.sql(self.queue("apply", str(self.request([
+            {"op": "lock", "id": lock_id, "minutes": 30},
+            {"op": "add", "id": packet, "lock_id": lock_id, "item_id": item_id, "item_revision": 1,
+             "content": content()}]))), command=command)
+        request_id = str(uuid.uuid4())
+        hide = [{"op": "hide", "id": packet, "expected_revision": 1, "hours": 72}]
+        self.assertIn("unsupported or missing operation fields",
+                      self.sql(self.queue("apply", str(self.request(hide, request_id))), ok=False, command=command))
+        self.assertEqual(self.sql(self.queue("receipt", request_id), command=command)["status"], "missing")
+        self.assertIsNone(self.sql(self.queue("packet", packet), command=command)["packet"]["hidden_until"])
+        self.sql(shipped, command=command)
+        self.assertEqual(self.sql(marker_query, command=command), "gtd-decision-queue 2")
+        self.assertEqual(self.sql(self.queue("packet", packet), command=command)["packet"]["revision"], 1)
+        self.sql(self.queue("apply", str(self.request(hide))), command=command)
+        self.assertEqual(self.hidden_hours(packet, command=command), 72)
+
     def test_a_queue_call_without_the_queue_fails_and_saves_nothing(self):
         command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION)
         query = self.queue("apply", str(self.request([{"op": "lock", "id": str(uuid.uuid4()), "minutes": 30}])))
@@ -466,6 +551,20 @@ class RendererTests(base.RendererCase):
                      ("packet", "not-a-uuid")):
             with self.subTest(args=args):
                 self.queue(*args, ok=False)
+
+    def test_hide_takes_hours_as_an_integer_from_1_to_720_or_leaves_them_out(self):
+        packet = str(uuid.uuid4())
+        hide = {"op": "hide", "id": packet, "expected_revision": 1}
+        for operation in (hide, {**hide, "hours": 1}, {**hide, "hours": 720}):
+            with self.subTest(operation=operation):
+                query = self.queue("apply", str(self.request([operation])))
+                payload = base64.b64decode(re.search(r"decode\('([A-Za-z0-9+/=]+)', 'base64'\)", query).group(1))
+                self.assertEqual(json.loads(payload), [operation])
+        for hours in (0, 721, -1, 1.5, 24.0, "24", True, False, None):
+            with self.subTest(hours=hours):
+                self.queue("apply", str(self.request([{**hide, "hours": hours}])), ok=False)
+        self.queue("apply", str(self.request([{"op": "stale", "id": packet, "expected_revision": 1, "hours": 24}])),
+                   ok=False)
 
     def test_the_module_parses_as_python_3_6_and_older_python_stops_at_the_guard(self):
         ast.parse(SCRIPT.read_text(encoding="utf-8"), feature_version=(3, 6))

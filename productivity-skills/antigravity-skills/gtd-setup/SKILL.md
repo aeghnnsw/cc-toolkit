@@ -415,6 +415,8 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
            WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE'
                AND t.table_name IN ('gtd_decision_packets', 'gtd_decision_queue', 'gtd_decision_requests')),
        'function', f.fn IS NOT NULL,
+       'function_version', COALESCE(substring(obj_description(f.fn::oid, 'pg_proc')
+           FROM '^gtd-decision-queue ([0-9]{1,6})$')::integer, 0),
        'executable_by', (
            SELECT COALESCE(jsonb_agg(r.rolname ORDER BY r.rolname), '[]'::jsonb)
            FROM pg_roles AS r
@@ -424,8 +426,11 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    FROM (SELECT to_regprocedure('public.gtd_decision_apply_v1(uuid, uuid, jsonb)') AS fn) AS f;
    ```
 
-2. `tables` lists the three queue tables, `function` is true, and
-   `executable_by` is empty: the decision queue is ready. Go to step 11.
+   `function_version` is the number of the version marker on the queue
+   write function, or 0 when the function has no marker.
+2. `tables` lists the three queue tables, `function` is true,
+   `executable_by` is empty, and `function_version` is 2 or more: the
+   decision queue is ready. Go to step 11.
 3. `tables` is empty and `function` is false: the decision queue is off.
    `tables` lists the three queue tables, and `function` is false or
    `executable_by` is not empty: the queue write function is missing, or
@@ -435,13 +440,22 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    when they are missing, and changes no GTD table, grant, policy, or
    record. Ask whether setup applies it to this project. Without a yes, the
    decision queue stays off; go to step 11.
-4. Each other state is a partial decision queue. Report each missing table
+4. `tables` lists the three queue tables, `function` is true,
+   `executable_by` is empty, and `function_version` is less than 2: the
+   queue write function is older. It refuses a `hide` with `hours`, so the
+   user cannot choose how long "not now" hides a packet. Show the
+   [shipped queue file](../../references/gtd-decision-queue.sql). Say that
+   it replaces the queue write function, keeps the queue tables and their
+   rows, and changes no GTD table, grant, policy, or record. Ask whether
+   setup applies it to this project. Without a yes, keep the older queue
+   write function; go to step 11.
+5. Each other state is a partial decision queue. Report each missing table
    and whether the function exists. Do not add, change, or remove a table.
    Go to step 11.
-5. Apply the file's content unchanged through the connector's migration
+6. Apply the file's content unchanged through the connector's migration
    tool, under the migration name `gtd_decision_queue_v1`. Use the SQL
    tool only if the connector has no migration tool, and tell the user.
-6. Run the query of item 1 again. Require the ready state of item 2. If
+7. Run the query of item 1 again. Require the ready state of item 2. If
    the state differs, report it.
 
 ## 11. Report
@@ -461,7 +475,8 @@ Report these results:
   had the rule, including each file for which item 4 of step 9 printed
   `present`, each failed file, or off. A tool that replaces a global
   instruction file removes the rule. A new run of `gtd-setup` adds it again.
-- The decision queue: ready, added, off, or the partial state of step 10.
+- The decision queue: ready, added, updated, off, an older queue write
+  function that the user kept, or the partial state of step 10.
 
 Add the Supabase Free plan notes:
 

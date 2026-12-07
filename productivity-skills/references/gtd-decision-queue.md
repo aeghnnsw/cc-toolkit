@@ -32,6 +32,15 @@ queue in its step "Add the decision queue".
 Queue writes never touch `gtd_requests`. So a queue write never changes the
 request count of a GTD inventory read, and never makes that read restart.
 
+The queue file marks its version in a comment on the queue write function:
+`gtd-decision-queue 2`. A database with an older queue write function
+refuses a `hide` with `hours`: the write fails with
+`unsupported or missing operation fields`, and nothing is saved. Stop and
+name the step "Add the decision queue" of `gtd-setup`. That step finds an
+older queue write function and offers to apply the queue file again. The
+file keeps the queue tables and their rows, and changes no GTD table or
+record.
+
 ## Commands
 
 The queue renderer works as the GTD renderer does. It prints one JSON object
@@ -68,6 +77,14 @@ An open packet that is not fresh for another reason than "not now" has a
 `too_old`. A packet with open questions is still fresh. Thread activity
 does not make a packet stale here; a caller that reads threads marks such a
 packet stale.
+
+"Not now" hides an open packet until its `hidden_until` time. The packet
+can become stale before that time. While any packet of an item has a
+`hidden_until` time in the future, the item is not a candidate, also when
+that packet is stale. So a refill prepares no new packet for the item
+before that time. After that time, a packet that is still fresh comes back
+to the queue, and a refill prepares a fresh packet for an item whose packet
+is stale.
 
 The queue order is computed at each read: priority High (1), Medium (5),
 None (0) or another value, then Low (9); then the earliest due date, with
@@ -106,8 +123,9 @@ order, as GTD item rows with their project `links`, and the current
 candidate is a live action that is not completed, or a live inbox item that
 is not completed and whose notes have a line that starts with `Options:` or
 `Recommendation:`, after leading white space, with this exact case. An item
-is not a candidate while it has an open packet, or an answered, delivered,
-or skipped packet at its current revision.
+is not a candidate while it has an open packet, a packet with a
+`hidden_until` time in the future, also a stale packet, or an answered,
+delivered, or skipped packet at its current revision.
 
 ## Writes
 
@@ -127,8 +145,8 @@ an operation can name the lock placeholder of the same request.
 | `add` | New `id`, `lock_id`, `item_id`, `item_revision`, `content` | Adds an open packet under the lock, for a live action or inbox item that is not completed, at its current revision. |
 | `skip` | New `id`, `lock_id`, `item_id`, `item_revision`, `reason` | Records under the lock that the item has no decision for the user. The queue skips the item until it changes. |
 | `finish` | `lock_id`, `outcome` (`filled`, `no_more_candidates`, or `stopped`), `gtd_request_count` | Records the refill result and releases the lock. |
-| `stale` | `id`, `expected_revision` | Marks an open packet stale. |
-| `hide` | `id`, `expected_revision` | Hides an open packet for 24 hours ("not now"). |
+| `stale` | `id`, `expected_revision` | Marks an open packet stale. The packet keeps its `hidden_until` time. |
+| `hide` | `id`, `expected_revision`, and optionally `hours` (1 to 720) | Hides an open packet for `hours` hours, or for 24 hours without `hours` ("not now"). |
 | `answer` | `id`, `expected_revision`, `decision` (its number, from 1), `answer` | Records the user's exact words for one decision of an open or stale packet. When each decision has an answer, the packet is `answered`. |
 | `track` | `id`, `expected_revision`, `item_revision` | Records the item's current revision after a verified GTD write. Fails for a skipped packet. |
 | `deliver` | `id`, `expected_revision`, `decision` | Records that the answer of that decision reached its source. When the packet is `answered` and each answer is delivered, the packet is `delivered`. |
@@ -137,10 +155,11 @@ an operation can name the lock placeholder of the same request.
 another refill holds it, with `item revision conflict` when the item
 changed, with `owned open action or inbox item missing` when the item is
 not a live open action or inbox item, and with `item already has a current
-packet` when the item has an open packet, or an answered, delivered, or
-skipped packet at its current revision. Each other operation on a packet
-fails with `packet revision conflict` when the revision differs. A failed
-operation saves nothing of its request.
+packet` when the item has an open packet, a packet with a `hidden_until`
+time in the future, or an answered, delivered, or skipped packet at its
+current revision. Each other operation on a packet fails with
+`packet revision conflict` when the revision differs. A failed operation
+saves nothing of its request.
 
 `answer` and `track` also take a stale packet: a refill can mark a packet
 stale between the GTD write of an answer and the queue write of that
