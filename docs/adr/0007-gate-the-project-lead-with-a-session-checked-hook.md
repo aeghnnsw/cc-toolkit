@@ -178,8 +178,9 @@ So in a recorded session, the hook also passes exactly these calls:
   relative path, `~`, or a `..` that a host can resolve in another way also
   stays blocked.
 
-(Superseded in part by #973: a `prepare` and a request write whose inbox
-`create` has no `Source` line with a T3 thread link block; read
+(Superseded in part by #973: the hook blocks a `prepare` and a request
+write when an inbox `create` has no `Source` line with a T3 thread link;
+read
 [Agent captures name the lead thread](#agent-captures-name-the-lead-thread).)
 
 The renderer reads files only to validate them and writes none, so it gives
@@ -538,8 +539,8 @@ where an answer goes.
 
 Now lead action 8 of `start` says: start the notes of each capture with
 `Source: <T3 thread link of this thread>, item <waiting item number>`, and
-put a worker's link in the Context line. A worker's link stays out of the
-`Source` line, because the user's decision relay sends an answer to the
+put a worker's thread link in the Context line. A worker's thread link stays
+out of the `Source` line, because the user's decision relay sends an answer to the
 thread of that link, and never to a worker thread.
 
 In a recorded session, the hook reads each `create` whose `data.kind` is
@@ -550,14 +551,19 @@ notes have a `Source` line with a word that is a T3 thread link with a UUID
 in each ID, the link form of
 [A lead's issue names its source thread](0008-keep-project-lead-state-in-a-cli.md#a-leads-issue-names-its-source-thread).
 The hook reads the line as `read --source` does, so a link in `<link>`,
-`[text](link)`, backticks, or with a trailing comma passes. It cannot tell
-which thread the link names, because a Codex hook may lack
-`T3CODE_THREAD_ID`. Other operations, such as `delete_capture`, pass. The
-check fails closed: notes that are missing or not a string, a `prepare` in
-another form, such as after an abbreviated `--config` or with other words,
-and operations that are not a JSON list of objects block. Like the other
-checks, it is a backstop for a cooperative lead, and it gates only a
-recorded lead session.
+`[text](link)`, backticks, or with a trailing comma passes. Only ASCII white
+space separates the words. The PostgreSQL class `[[:space:]]` of
+`read --source` depends on the database locale, and each locale holds the
+ASCII white space. So the hook finds no link that `read --source` cannot
+find. The hook cannot tell which thread the link names, because a Codex
+hook may lack `T3CODE_THREAD_ID`. Other operations, such as
+`delete_capture`, pass.
+
+The check fails closed. The hook blocks notes that are missing or not a
+string, a `prepare` in another form, such as after an abbreviated
+`--config` or with other words, and operations that are not a JSON list of
+objects. Like the other checks, it catches the mistakes of a cooperative
+lead, and it gates only a recorded lead session.
 
 `dev-skills/tests/test_lead_hook_gtd_inbox.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.

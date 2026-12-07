@@ -50,8 +50,10 @@ UV_OPTIONS = frozenset({"--no-cache", "--offline", "-q", "--quiet"})
 # Each agent capture of a lead names the lead thread in its Source line (#973). The hook reads the line as
 # `read --source` of gtd_sql.py does: a line of the notes that starts with "Source:" after white space, with this
 # exact case, whose words split at white space and at the marks around a link and lose a trailing punctuation mark.
-SOURCE_LINE = re.compile(r"\s*Source:(.*)")
-SOURCE_SEPARATORS = re.compile(r"[][\s<>()*`\"']+")
+# Only ASCII white space counts: the PostgreSQL class [[:space:]] of `read --source` depends on the database
+# locale, and each locale holds the ASCII white space. So the hook finds no link that `read --source` cannot find.
+SOURCE_LINE = re.compile(r"\s*Source:(.*)", re.ASCII)
+SOURCE_SEPARATORS = re.compile(r"[][\s<>()*`\"']+", re.ASCII)
 SOURCE_TRAILERS = ".,;:!?"
 
 
@@ -246,17 +248,17 @@ def check_issue(hook, tool, arguments):
     body = arguments.get("body") if isinstance(arguments, dict) else None
     if not isinstance(body, str):
         raise hook.Blocked("issue")
-    if not any(thread_link(link) for link in re.finditer(THREAD_LINK, body)):
+    if not any(is_thread_link(link) for link in re.finditer(THREAD_LINK, body)):
         raise hook.Blocked("issue")
 
 
-def thread_link(match):
+def is_thread_link(match):
     """Return whether a match of THREAD_LINK holds a UUID in each of its two IDs."""
     return match is not None and all(re.search(UUID, part) for part in match.groups())
 
 
 def check_captures(hook, operations):
-    """Raise Blocked unless each inbox create of `operations` names a thread in a Source line of its notes (#973).
+    """Raise Blocked unless each inbox create of `operations` names a thread in a Source line of its notes.
 
     A create whose `data.kind` is `inbox` needs notes with a Source line that holds a word of THREAD_LINK with a
     UUID in each ID, as `read --source` splits the line. The hook cannot tell which thread the link names (#672).
@@ -267,24 +269,24 @@ def check_captures(hook, operations):
     for operation in operations:
         data = operation.get("data")
         if operation.get("op") == "create" and isinstance(data, dict) and data.get("kind") == "inbox" \
-                and not source_thread(data.get("notes")):
+                and not has_source_link(data.get("notes")):
             raise hook.Blocked("capture")
 
 
-def source_thread(notes):
-    """Return whether `notes` has a Source line with a T3 thread link as one word (#973)."""
+def has_source_link(notes):
+    """Return whether `notes` has a Source line with a T3 thread link as one word."""
     if not isinstance(notes, str):
         return False
     for line in notes.split("\n"):
         match = SOURCE_LINE.match(line)
-        if match and any(thread_link(re.fullmatch(THREAD_LINK, word.rstrip(SOURCE_TRAILERS)))
+        if match and any(is_thread_link(re.fullmatch(THREAD_LINK, word.rstrip(SOURCE_TRAILERS)))
                          for word in SOURCE_SEPARATORS.split(match.group(1))):
             return True
     return False
 
 
 def check_prepare(hook, arguments):
-    """Raise Blocked when the gtd_sql.py `arguments` run a prepare whose captures name no thread (#973).
+    """Raise Blocked when the gtd_sql.py `arguments` run a prepare whose captures name no thread.
 
     gtd_sql.py takes `--config <path>` or `--config=<path>` before its command, and `prepare` takes the request
     file and the operations. A command that is not a prepare passes. A prepare in another form, such as after an

@@ -19,23 +19,27 @@ REQUEST = json.dumps({"request_id": "22222222-2222-4222-8222-222222222222", "ope
     "op": "create", "id": "33333333-3333-4333-8333-333333333333",
     "data": {"kind": "inbox", "title": "Review the travel options", "notes": NOTES}}]}, indent=2)
 CAPTURE_LINES = ["BLOCKED: t3-project-lead: A lead's agent capture names the lead thread.",
-                 "Start the notes of each inbox create with \"Source: t3-thread://v2/<environmentId>/<threadId>, "
+                 "Start the notes of each agent capture with \"Source: t3-thread://v2/<environmentId>/<threadId>, "
                  "item <number>\": the T3 thread link of this lead thread, as t3_thread_read returns it, and the "
-                 "waiting item number. Put a worker's link in the Context line. Run prepare as gtd-cloud.md shows: "
+                 "waiting item number. Put a worker's thread link in the Context line. Run prepare as gtd-cloud.md "
+                 "shows: "
                  "--config <binding copy> prepare <request file> '<operations>'."]
 # The hook reads a Source line as `read --source` of gtd_sql.py does: the line starts with "Source:" after white
 # space, its words split at white space and at the marks around a link, and each word loses a trailing . , ; : ! ?
-# One word must be a whole T3 thread link with a UUID in each ID.
+# One word must be a whole T3 thread link with a UUID in each ID. Only ASCII white space separates words: the
+# PostgreSQL class [[:space:]] of read --source holds no other white space in some database locales.
 LINKED_NOTES = (NOTES, f"Source: {LEAD_LINK}", f"Source: <{LEAD_LINK}>, item 3",
                 f"Source: [lead thread]({LEAD_LINK}), item 3", f"Source: `{LEAD_LINK}`",
                 f"Context: a decision\n  Source:{TASK_LINK}.", f"Source: https://github.com/o/r/pull/1 **{LEAD_LINK}**!",
-                f"Source: the lead\nSource: {LEAD_LINK}\r\nContext: x")
+                f"Source: the lead\nSource: {LEAD_LINK}\r\nContext: x", f"Source:\t{LEAD_LINK}\x0b, item 3\x0c")
 # None leaves out the notes.
 UNLINKED_NOTES = (None, "", 7, [NOTES], "Source: lead-1, item 3", f"Context: {LEAD_LINK}", f"source: {LEAD_LINK}",
                   f"- Source: {LEAD_LINK}", f"Source:\n{LEAD_LINK}", f"Source: x{LEAD_LINK}",
                   f"Source: {LEAD_LINK}/more", f"Source: {LEAD_LINK}#c", f"Source: {LEAD_LINK.replace('v2', 'v1')}",
                   "Source: t3-thread://v2/<environmentId>/<threadId>, item 3",
-                  "Source: t3-thread://v2/env-1/thread-lead-1", f"Source: t3-thread://v2/{ENVIRONMENT_ID}/thread-lead-1")
+                  "Source: t3-thread://v2/env-1/thread-lead-1", f"Source: t3-thread://v2/{ENVIRONMENT_ID}/thread-lead-1",
+                  f"Source: {LEAD_LINK}\u00a0, item 3", f"Source:\u00a0{LEAD_LINK}", f"\u00a0Source: {LEAD_LINK}",
+                  f"Source: \u001c{LEAD_LINK}", f"Source: {LEAD_LINK}\u2007", f"Source: {LEAD_LINK}\u3000item 3")
 PREFIX = "uv run --no-project --python '>=3.11' python"
 
 

@@ -34,7 +34,7 @@ of the worker that files the issue.
 for them. Write a gtd-inbox request file with gtd_sql.py prepare, and a binding
 copy with your edit tool; use no other shell command for them. Start the notes
 of each capture with "Source: <T3 thread link of this thread>, item <waiting
-item number>". Put a worker's link in the Context line.
+item number>". Put a worker's thread link in the Context line.
 9. Work only in this project. For another project, only report to its lead
 with t3_thread_send, or have a worker file an issue there. The issue gives the
 T3 thread link of its source thread: the thread where the user asked for it.

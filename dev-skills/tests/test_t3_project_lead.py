@@ -160,7 +160,7 @@ LEAD_ACTIONS = (
     "8. Keep agent captures of what waits on the user when your instructions ask for them. Write a gtd-inbox "
     "request file with gtd_sql.py prepare, and a binding copy with your edit tool; use no other shell command "
     'for them. Start the notes of each capture with "Source: <T3 thread link of this thread>, item <waiting item '
-    'number>". Put a worker\'s link in the Context line.',
+    'number>". Put a worker\'s thread link in the Context line.',
 )
 # Lines that each step must keep, from the decisions of issues #448, #468, #476, #478, #493, #520,
 # and #529. Each brief, the close-out brief too, tells its worker to add no GTD capture (#529).
