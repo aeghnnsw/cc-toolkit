@@ -1,6 +1,8 @@
 -- Optional decision queue for the Productivity Skills GTD workflows: decision packets, the queue state of each
 -- owner, the queue write log, and the queue write function. The gtd-setup skill applies this file unchanged, after
--- the user says yes, to a database that has the GTD schema. It is safe to apply more than one time.
+-- the user says yes, to a database that has the GTD schema. It is safe to apply more than one time: a second apply
+-- keeps the tables and their rows, and replaces the queue write function. The comment on the function at the end
+-- marks the version of this file, so that gtd-setup can find an older queue write function.
 -- It is plain PostgreSQL. Row-level security is enabled with no policy, and no public role gets a table grant. The
 -- function runs with the privileges of the caller (SECURITY INVOKER), and no public role can execute it.
 -- Queue writes never touch public.gtd_requests, so a queue write never invalidates a GTD inventory read.
@@ -89,7 +91,12 @@ BEGIN
             WHEN 'add' THEN v_fields := ARRAY['op', 'id', 'lock_id', 'item_id', 'item_revision', 'content'];
             WHEN 'skip' THEN v_fields := ARRAY['op', 'id', 'lock_id', 'item_id', 'item_revision', 'reason'];
             WHEN 'finish' THEN v_fields := ARRAY['op', 'lock_id', 'outcome', 'gtd_request_count'];
-            WHEN 'stale', 'hide' THEN v_fields := ARRAY['op', 'id', 'expected_revision'];
+            WHEN 'stale' THEN v_fields := ARRAY['op', 'id', 'expected_revision'];
+            WHEN 'hide' THEN
+                v_fields := ARRAY['op', 'id', 'expected_revision'];
+                IF v_operation ? 'hours' THEN
+                    v_fields := v_fields || 'hours'::text;
+                END IF;
             WHEN 'answer' THEN v_fields := ARRAY['op', 'id', 'expected_revision', 'decision', 'answer'];
             WHEN 'track' THEN v_fields := ARRAY['op', 'id', 'expected_revision', 'item_revision'];
             WHEN 'deliver' THEN v_fields := ARRAY['op', 'id', 'expected_revision', 'decision'];
@@ -108,7 +115,7 @@ BEGIN
         END LOOP;
         -- Each count field is a JSON integer without a sign, a fraction, or an exponent.
         FOREACH v_key IN ARRAY ARRAY['expected_revision', 'item_revision', 'gtd_request_count', 'minutes',
-            'decision', 'target_size', 'refill_level', 'max_age_hours']
+            'decision', 'target_size', 'refill_level', 'max_age_hours', 'hours']
         LOOP
             IF v_operation ? v_key AND (jsonb_typeof(v_operation->v_key) IS DISTINCT FROM 'number'
                 OR v_operation->>v_key !~ '^(0|[1-9][0-9]{0,17})$')
@@ -139,6 +146,10 @@ BEGIN
             WHEN 'lock' THEN
                 IF (v_operation->>'minutes')::bigint NOT BETWEEN 1 AND 120 THEN
                     RAISE EXCEPTION 'minutes must be 1 through 120';
+                END IF;
+            WHEN 'hide' THEN
+                IF v_operation ? 'hours' AND (v_operation->>'hours')::bigint NOT BETWEEN 1 AND 720 THEN
+                    RAISE EXCEPTION 'hours must be 1 through 720';
                 END IF;
             WHEN 'finish' THEN
                 IF v_operation->'outcome' NOT IN ('"filled"', '"no_more_candidates"', '"stopped"') THEN
@@ -275,7 +286,7 @@ BEGIN
             END IF;
             IF EXISTS (SELECT 1 FROM public.gtd_decision_packets AS p
                 WHERE p.owner_id = v_owner AND p.item_id = v_item.id
-                    AND (p.state = 'open'
+                    AND (p.state = 'open' OR p.hidden_until > clock_timestamp()
                         OR (p.state IN ('answered', 'delivered', 'skipped') AND p.item_revision = v_item.revision)))
             THEN
                 RAISE EXCEPTION 'item already has a current packet';
@@ -309,7 +320,8 @@ BEGIN
                     IF v_packet.state <> 'open' THEN
                         RAISE EXCEPTION 'only an open packet can be hidden';
                     END IF;
-                    v_packet.hidden_until := clock_timestamp() + interval '24 hours';
+                    v_packet.hidden_until := clock_timestamp()
+                        + make_interval(hours => COALESCE((v_operation->>'hours')::integer, 24));
                 WHEN 'answer' THEN
                     -- A refill can mark a packet stale between the GTD write of an answer and this write.
                     IF v_packet.state NOT IN ('open', 'stale') THEN
@@ -376,6 +388,8 @@ BEGIN
 END;
 $gtd_decision$;
 REVOKE ALL ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) FROM PUBLIC;
+-- The version marker of this file. Change its number with each change of the queue write function.
+COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS 'gtd-decision-queue 2';
 -- Supabase can grant table privileges to its public API roles, and EXECUTE on each new function in public to its
 -- Data API roles. Plain PostgreSQL does not have these roles.
 DO $gtd_decision_grants$

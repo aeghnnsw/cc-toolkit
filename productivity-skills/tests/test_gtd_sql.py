@@ -1211,15 +1211,29 @@ class SetupSkillSqlTests(DatabaseCase):
                                    f"TO PUBLIC; {query} ROLLBACK;")
                 self.assertEqual(granted, {"present": True, "executable_by": list(API_ROLES)})
 
-    def test_queue_query_reports_the_queue_tables_the_function_and_the_roles_that_can_execute_it(self):
+    def test_queue_query_reports_the_queue_tables_the_function_its_version_and_the_roles_that_can_execute_it(self):
         self.sql(CREATE_API_ROLES)
         queue = self.create_database(SCHEMA, WRITE_FUNCTION, QUEUE)
+        comment = "COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS {};"
         for path in self.COPIES:
             with self.subTest(path=path):
-                query, _ = self.step_sql(path, "Add the decision queue")
-                ready = {"tables": self.QUEUE_TABLES, "function": True, "executable_by": []}
-                self.assertEqual(self.sql(query), {"tables": [], "function": False, "executable_by": []})
+                query, text = self.step_sql(path, "Add the decision queue")
+                # The ready state of item 2 names the version of the shipped marker.
+                version = int(re.search(r"^gtd-decision-queue (\d+)$", self.sql(
+                    "SELECT to_jsonb(obj_description('public.gtd_decision_apply_v1(uuid, uuid, jsonb)'::regprocedure,"
+                    " 'pg_proc'));", command=queue), re.M).group(1))
+                self.assertRegex(text, rf"`function_version` is {version} or more: the\s+decision queue is ready")
+                self.assertRegex(text,
+                                 rf"`function_version` is less than {version}: the\s+queue write function is older")
+                ready = {"tables": self.QUEUE_TABLES, "function": True, "function_version": version,
+                         "executable_by": []}
+                self.assertEqual(self.sql(query), {"tables": [], "function": False, "function_version": 0,
+                                                   "executable_by": []})
                 self.assertEqual(self.sql(query, command=queue), ready)
+                for marker, found in (("NULL", 0), (f"'gtd-decision-queue {version - 1}'", version - 1),
+                                      ("'another comment'", 0)):
+                    older = self.sql(f"BEGIN; {comment.format(marker)} {query} ROLLBACK;", command=queue)
+                    self.assertEqual(older, {**ready, "function_version": found}, marker)
                 partial = self.sql(f"BEGIN; DROP TABLE public.gtd_decision_requests; {query} ROLLBACK;",
                                    command=queue)
                 self.assertEqual(partial, {**ready, "tables": self.QUEUE_TABLES[:2]})

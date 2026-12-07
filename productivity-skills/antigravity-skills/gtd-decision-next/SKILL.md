@@ -82,8 +82,29 @@ An answer can cover one or more decisions of the packet.
 
 ## Not now
 
-Send one `hide` at the packet revision. The queue hides the packet for 24
-hours. Show the next packet only when the user asks.
+"Not now" hides the packet until an end time. Until then, the queue does
+not show the packet, and a refill prepares no new packet for its item.
+
+1. Find the length in the user's words. Convert it to whole hours, and
+   round up a part of an hour:
+   - For a length, such as "for 3 days", use that length.
+   - For an end time, such as "until Monday 9:00", first run `date` to read
+     the current local time. Use the time from now to the end time.
+   - Without a length or an end time, send no `hours`. The queue hides the
+     packet for 24 hours.
+2. When the length is unclear, or it is not 1 to 720 hours (30 days), ask
+   the user for a length. Send nothing before the answer.
+3. Send one `hide` at the packet revision, with `hours` when item 1 found a
+   length.
+4. When a `hide` with `hours` fails with
+   `unsupported or missing operation fields`, nothing was saved: the queue
+   write function of the database is older. Name step 10 "Add the decision
+   queue" of `gtd-setup`, which updates it. Offer a `hide` without `hours`,
+   which hides the packet for 24 hours.
+5. After the write, render and send `packet <packet-uuid>`. Tell the user
+   the end time from its `hidden_until`, in local time.
+
+Show the next packet only when the user asks.
 
 ## Change the priority
 

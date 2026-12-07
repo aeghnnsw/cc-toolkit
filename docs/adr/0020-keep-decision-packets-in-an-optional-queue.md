@@ -1,5 +1,10 @@
 # Keep decision packets in an optional queue that no skill fills from sessions
 
+> **Superseded in part (2026-12-07, issue #987).** A new optional field
+> that the older queue write function refuses keeps the function name, and
+> the queue file marks the version of the function. Read
+> [Version marker](#version-marker).
+
 `gtd-next` picks one action but gives no context, options, or
 recommendation, so the user must research each decision when it comes up.
 The plugin now ships an optional decision queue: three tables and a queue
@@ -23,6 +28,7 @@ form of the GTD write function
 SECURITY INVOKER, an empty search path, and no EXECUTE for a public role.
 Its first version holds each operation that the two skills and a caller
 use, because a later change of the operations needs a new function name.
+(Superseded in part; read [Version marker](#version-marker).)
 
 Only `gtd-decision-prepare` writes packet content. `gtd-decision-next` and
 a caller change only the packet state: answers, "not now", the item
@@ -66,3 +72,27 @@ Consequences:
 See [#969](https://github.com/aeghnnsw/cc-toolkit/issues/969), the
 [queue contract](../../productivity-skills/references/gtd-decision-queue.md),
 and the [queue file](../../productivity-skills/references/gtd-decision-queue.sql).
+
+## Version marker
+
+A `hide` can give the number of hours that it hides a packet, from 1 to
+720. The queue write function keeps its name `gtd_decision_apply_v1`. The
+`hours` field is optional, so each request without it works as before. The
+older function rejects the field: the write fails with
+`unsupported or missing operation fields` before it saves anything. So it
+fails closed, as a function with a new name does. A new name would make
+each queue write fail on a database that has only the older function, until
+`gtd-setup` adds the new function.
+
+The queue file marks its version in a comment on the queue write function,
+such as `gtd-decision-queue 2`. Each change of the function raises the
+number. `gtd-setup` reads the marker. When the marker is missing or has a
+lower number, it offers to apply the queue file again. The file replaces
+the function and keeps the queue tables and their rows. A change that an
+older function accepts with another meaning still needs a new function
+name.
+
+While a packet of an item has a `hidden_until` time in the future, the item
+is not a candidate, also when the packet is stale. Otherwise a long "not
+now" ends early: the item changes, or the packet passes the age limit, and
+the next refill prepares a new packet for the item.
