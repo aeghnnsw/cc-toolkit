@@ -1,10 +1,12 @@
 # GTD decision queue: T3 Code kit
 
 This kit runs the decision queue from T3 Code: a scheduled task that relays
-the user's answers, checks the source threads, refills the queue, and asks
-project leads. A cron job in the GTD database starts the task through a
-webhook. The plugin does not ship this kit, and no skill links to it. It is
-personal setup: each value in angle brackets is a placeholder. See
+the user's answers, checks the source threads, processes the agent
+captures, refills the queue, and asks project leads. A cron job in the GTD
+database starts the task through a webhook, and a second task runs the
+same prompt each day. The plugin does not ship this kit, and no skill
+links to it. It is personal setup: each value in angle brackets is a
+placeholder. See
 [ADR 0020](../adr/0020-keep-decision-packets-in-an-optional-queue.md) and
 the [decision queue contract](../../productivity-skills/references/gtd-decision-queue.md).
 
@@ -26,9 +28,13 @@ the [decision queue contract](../../productivity-skills/references/gtd-decision-
   below in a fresh session. The first request opens a coalesce window, and
   T3 starts one run when the window ends. The requests that arrive in the
   window join that run.
+- **Daily task:** a second T3 task with the same prompt and a fixed time,
+  such as 07:00. It runs the prompt also on a day when the cron job sends
+  no request, for example while the queue is full.
 - **Relay rule:** a rule in the user's global instruction file. It makes
   each T3 session that records an answer relay it to its source thread at
-  once. The scheduled task relays each answer that is still undelivered.
+  once. Each run of the two tasks relays each answer that is still
+  undelivered.
 
 The skills never contact other sessions. Only the prompt and the relay rule
 use `t3_thread_read`, `t3_thread_send`, and `t3_thread_wait`.
@@ -61,6 +67,13 @@ of 120 seconds, starts the run sooner.
 
 The tool has no model field, so T3 chooses the model of the task. To
 choose another model, edit the task in T3 Settings.
+
+Create the daily task with the same tool, the title
+"GTD decision queue (daily)", the same prompt, and this schedule:
+
+```json
+{"type": "fixed_time", "timeOfDay": "07:00"}
+```
 
 Creation returns `webhookUrl` only when T3 Connect is on. Without a
 `signature`, the URL token alone authorizes a request, so keep the URL
@@ -97,24 +110,46 @@ Start each message that you send with the line "GTD decision queue:".
    makes or cancels its decision, answers an open question of the packet,
    or changes a fact or an option that the packet states. Other messages in
    the thread, such as work on other items, do not make the packet stale.
-3. Refill. Use gtd-decision-prepare with this request: "Refill the decision
+3. Process. Use gtd-process with this request: "Process the GTD inbox in
+   unattended mode. The user approves in advance the changes that the
+   unattended mode of gtd-process defines, and no other change. Extra
+   sources: for each Source line of the notes in the form
+   t3-thread://v2/<environment>/<thread>, read that thread with
+   t3_thread_read, read-only, with environmentId for a linked environment."
+4. Refill. Use gtd-decision-prepare with this request: "Refill the decision
    queue. Extra sources: for each Source line of the notes in the form
    t3-thread://v2/<environment>/<thread>, read that thread with
    t3_thread_read, read-only, with environmentId for a linked environment.
    Follow the links of that thread to a worker thread and to GitHub,
    read-only."
-4. Ask the leads. For each packet that step 3 added, with open questions and
+5. Ask the leads. For each packet that step 4 added, with open questions and
    a T3 Source thread, send one question to that thread with t3_thread_send
    in queue mode. Ask only the lead of the Source thread, never a worker.
    Send at most 3 questions in this run. Wait for each answer with
    t3_thread_wait, at most 2 calls of 45 seconds. When the lead answers, send
    one stale operation for the packet, so that a later refill prepares it
    again with the answer. Otherwise the questions stay open in the packet.
-5. Report the answers delivered, the packets marked stale, the refill
-   outcome, and the questions sent and answered.
+6. Report the answers delivered, the packets marked stale, the outcome of
+   the process step, the refill outcome, and the questions sent and
+   answered.
 ```
 
-The order of step 3 and step 4 is the source-contact order: read the source
+Step 3 comes before the refill, so that an action that it makes from an
+agent capture can get its decision packet in the same run. Its request is
+the user's standing approval: the user sets up the task with this prompt.
+The approval covers only the changes that the "Unattended mode" section of
+`gtd-process` defines.
+
+The cron job sends no request for a pending agent capture. A capture write
+changes the GTD request count, so `refill_needed` is already true for a
+new capture while fewer than `refill_level` packets are fresh. While the
+queue holds that many fresh packets, a refill adds none, so an earlier
+process step gives no packet sooner. The daily task, or the next request
+of the cron job, processes the waiting captures. A request for each
+pending agent capture would start a run every 30 minutes for a capture
+that the unattended mode keeps pending.
+
+The order of step 4 and step 5 is the source-contact order: read the source
 thread, then follow its links to the worker thread and GitHub, and only
 then ask the lead.
 
@@ -216,7 +251,7 @@ for the item that it names, and relays it to its worker as an approval.
 1. Run `gtd-setup`, and add the decision queue in its step "Add the
    decision queue".
 2. Turn on T3 Connect. Create the scheduled task as in "Scheduled task",
-   and keep its `webhookUrl`.
+   and keep its `webhookUrl`. Create the daily task too.
 3. Run the statements of "Cron job SQL" with the placeholders filled in.
 4. Add the relay rule to the global instruction file.
 5. Test the cron job: run its statement once by hand. Then read
@@ -224,5 +259,5 @@ for the item that it names, and relays it to its worker as an approval.
    the task ran. Read `cron.job_run_details` after the next scheduled run.
 
 To remove the kit, run `SELECT cron.unschedule('gtd-decision-trigger');`,
-delete the Vault secret `gtd_decision_webhook_url`, delete the scheduled
-task, and remove the relay rule.
+delete the Vault secret `gtd_decision_webhook_url`, delete both scheduled
+tasks, and remove the relay rule.

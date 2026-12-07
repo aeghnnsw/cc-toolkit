@@ -1,6 +1,6 @@
 ---
 name: gtd-inbox
-version: 1.9.0
+version: 1.10.0
 description: "Use when capturing thoughts or tasks into the GTD inbox, when the user's instructions ask you to add waiting items to the GTD inbox (agent captures), when the work of an agent capture is done, or when listing, counting, removing, clearing, or restoring inbox items."
 ---
 
@@ -89,8 +89,9 @@ An agent capture is an inbox item that an agent adds when a task that it
 was given stops and waits on the user. Add agent captures only when the
 user's instructions ask for them, for example the rule that `gtd-setup`
 adds to the global `CLAUDE.md` or `AGENTS.md`, or to
-`~/.gemini/GEMINI.md` for Antigravity. The user processes each agent
-capture with `gtd-process`, unless its work is done first; see
+`~/.gemini/GEMINI.md` for Antigravity. `gtd-process` processes each
+agent capture, in a run that the user starts or in its unattended mode,
+unless its work is done first; see
 [Done agent captures](#done-agent-captures). The decision queue takes no
 inbox item. An agent capture reaches the queue only after `gtd-process`
 makes an action from the capture. The action keeps the `Source`,
@@ -181,9 +182,15 @@ receipt and readback procedure before you report the deletion. The receipt
 names the operation `delete`.
 
 When the call fails with `delete_capture refused; nothing was saved`, the
-record is no longer a pending inbox item at that revision: for example, the
-user processed, completed, or deleted it. Keep the record, and do not read
-its new revision to send the delete again. Report its title and the error.
+record is no longer a pending inbox item at that revision: for example,
+`gtd-process` processed it, or the user completed or deleted it. Keep the
+record, and do not read its new revision to send the delete again. Report
+its title and the error.
+
+When a read shows that a done agent capture is no longer a pending inbox
+item, such as a capture from which `gtd-process` made an action, send no
+delete. The unattended mode of `gtd-process` completes that action when
+the user gave its answer and its work is done.
 
 ## Report
 

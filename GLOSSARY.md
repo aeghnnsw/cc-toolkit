@@ -138,9 +138,20 @@ remains part of the report.
 An inbox item that an agent adds when a task that it was given stops and
 waits on the user: a decision that only the user can make, a finding that
 needs attention, or a result to review. Its notes hold a proposal for
-processing. The user processes it with `gtd-process`. When its work is
-already done, the agent that did the work or `gtd-process` soft-deletes it.
+processing. `gtd-process` processes it, in a run that the user starts or in
+its unattended mode. When its work is already done, the agent that did the
+work or `gtd-process` soft-deletes it.
 _Avoid_: Agent task, agent inbox item
+
+**Agent action**:
+An open GTD action that `gtd-process` made from an agent capture. Its notes
+keep the source and the context of the capture. When the user gave its
+answer and its work is done, the unattended mode completes it.
+
+**Unattended mode**:
+The mode of `gtd-process` that runs under the user's standing approval,
+such as the prompt of a scheduled task, and asks the user no question.
+_Avoid_: Unattended processing, automatic processing
 
 **GTD binding**:
 The private pair of Supabase project reference and owner UUID that selects
