@@ -88,8 +88,9 @@ An agent capture is an inbox item that an agent adds when a task that it
 was given stops and waits on the user. Add agent captures only when the
 user's instructions ask for them, for example the rule that `gtd-setup`
 adds to the global `CLAUDE.md` or `AGENTS.md`, or to
-`~/.gemini/GEMINI.md` for Antigravity. The user processes each agent
-capture with `gtd-process`, unless its work is done first; see
+`~/.gemini/GEMINI.md` for Antigravity. `gtd-process` processes each
+agent capture, in a run that the user starts or in its unattended mode,
+unless its work is done first; see
 [Done agent captures](#done-agent-captures). The decision queue takes no
 inbox item. An agent capture reaches the queue only after `gtd-process`
 makes an action from the capture. The action keeps the `Source`,
@@ -171,18 +172,22 @@ sure that all of it is done. A subagent or a child task deletes no done
 agent capture; see the rule at the start of this skill.
 
 Delete only a pending inbox item with a `Source` line and `Proposed` lines
-in its notes. Use a soft delete under the cloud contract: one `prepare`
-call with a `delete_capture` of its UUID at its current revision, then one
-connected SQL tool call. Never use a plain `delete` for an agent capture:
-only the call of a `delete_capture` checks that the record is still a live
-pending inbox item at that revision. Change no other record. Use the cloud
-receipt and readback procedure before you report the deletion. The receipt
-names the operation `delete`.
+in its notes. When a read shows that the capture is no longer a pending
+inbox item, such as a capture that `gtd-process` made an action, send no
+delete. The unattended mode of `gtd-process` completes that action when
+the user gave its answer and its work is done. Use a soft delete under the
+cloud contract: one `prepare` call with a `delete_capture` of its UUID at
+its current revision, then one connected SQL tool call. Never use a plain
+`delete` for an agent capture: only the call of a `delete_capture` checks
+that the record is still a live pending inbox item at that revision.
+Change no other record. Use the cloud receipt and readback procedure
+before you report the deletion. The receipt names the operation `delete`.
 
 When the call fails with `delete_capture refused; nothing was saved`, the
-record is no longer a pending inbox item at that revision: for example, the
-user processed, completed, or deleted it. Keep the record, and do not read
-its new revision to send the delete again. Report its title and the error.
+record is no longer a pending inbox item at that revision: for example,
+`gtd-process` processed it, or the user completed or deleted it. Keep the
+record, and do not read its new revision to send the delete again. Report
+its title and the error.
 
 ## Report
 

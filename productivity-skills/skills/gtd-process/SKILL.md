@@ -1,11 +1,13 @@
 ---
 name: gtd-process
-version: 3.6.0
+version: 3.7.0
 description: "Use when processing, triaging, or clarifying GTD inbox items into projects and human next actions."
 ---
 
 Process pending cloud captures into concrete human actions and projects.
-Present one batch proposal. Honor existing explicit authorization.
+Present one batch proposal. Honor existing explicit authorization. A
+request for the [unattended mode](#unattended-mode) asks no question; that
+section says what it changes.
 
 Before every invocation, read the [cloud operating contract](../../references/gtd-cloud.md)
 and [shared planning policy](../../references/gtd-planning.md). Use the cloud
@@ -32,10 +34,13 @@ already done. An agent capture often waits on an answer that the user gives
 soon after in the same thread. The agent then does the work, but the
 capture can stay pending.
 
-Check only agent captures: the captures with a `Source` line and
-`Proposed` lines in their notes. Process other captures as usual. Check
-each reference that the agent capture names, including a number such as
-`#411` in the repository of its `Source` link. Use only read-only checks,
+Among the captures, check only agent captures: the captures with a
+`Source` line and `Proposed` lines in their notes. Process other captures
+as usual. In the unattended mode, also check each open agent action: an
+open action whose notes have the `Source` and `Context` lines that this
+skill copies from an agent capture. Check each reference that the agent
+capture or agent action names, including a number such as `#411` in the
+repository of its `Source` link. Use only read-only checks,
 and change no source:
 
 - **Pull request:** read its state, merge time, and labels, for example
@@ -43,8 +48,8 @@ and change no source:
 - **Issue:** read its state, `stateReason`, and labels, for example with
   `gh issue view <number> --json state,stateReason,labels`.
 - **Thread:** when the host can read the thread, read the turns after the
-  capture's `created_at`. A thread that the host cannot read gives no
-  evidence.
+  `created_at` of the capture or the agent action. A thread that the host
+  cannot read gives no evidence.
 - **Other record** that the capture names, such as a report file: read it
   only when one read can settle the verdict.
 
@@ -61,7 +66,9 @@ work of the capture. Give each checked capture one verdict:
   thread shows the requested recovery. A pull request that is closed
   without a merge, or an issue that is closed as not planned, is Done only
   when the capture asks for that decision and the evidence shows that it
-  was made.
+  was made. An agent action is **Done** only when the user also gave the
+  answer that it waits on: a `Decided:` line of its notes, or the user's
+  answer in its `Source` thread.
 - **Partly done:** the evidence shows that some of the work is done.
 - **Open:** the evidence shows that the work still waits.
 - **Unknown:** no check was possible, or the evidence does not settle the
@@ -126,7 +133,8 @@ corrections, skips, or a stop request. An instruction to process the inbox
 alone does not approve an inferred proposal. Use prior explicit approval
 when it covers the concrete changes. Apply clear corrections without
 another approval round. If the user stops, leave unprocessed captures
-pending and finish.
+pending and finish. A request for the [unattended mode](#unattended-mode)
+is the only standing approval of an inferred proposal.
 
 ## Apply
 
@@ -162,3 +170,53 @@ that the user can restore it with `gtd-inbox`. Give reasons for skipped,
 unclear, non-actionable, or failed items. State any unresolved result
 accurately. Finish after this batch. Do not loop through retained items or
 ask whether to continue.
+
+## Unattended mode
+
+A request that names the unattended mode, such as
+`Process the GTD inbox in unattended mode`, starts it. A scheduled task
+that the user set up sends such a request. The request is the user's
+standing approval of the changes that this section defines, and of no
+other change. Another request uses the sections above unchanged. In the
+unattended mode, the sections above apply with these changes:
+
+- Ask no question, and show no batch for approval. Apply the changes, then
+  report them.
+- Process only agent captures. Leave each other capture pending for a run
+  that the user starts.
+- Take the pending agent captures oldest first, by `created_at`. Stop when
+  10 of them are processed or deleted. A capture that the run keeps
+  pending does not count. Leave the rest pending for the next run.
+- Read each `Source` thread and each reference once in the run, and use
+  that read for each capture and each agent action that names it. Read
+  each extra source that the request names, in the way that it names.
+- For a **Done** capture, soft-delete it, as "Apply" says. For a **Partly
+  done** capture, create an action for the remaining work only. For an
+  **Open** or **Unknown** capture, create the action from its `Proposed`
+  lines.
+- Keep each `Proposed` value that follows the shared policy and the
+  current data. When the policy gives another value, such as the priority
+  that a project action inherits, use the policy value and report the
+  change.
+- Set no deadline without evidence. Set the proposed deadline only when
+  the `Proposed deadline` line gives a date and the evidence of a real
+  deadline, such as a date that a source states. A preferred work date is
+  not a deadline.
+- Keep an agent capture pending, and report the reason, where a run that
+  the user starts would ask a question, where no first action with ready
+  inputs is established, or where it is not clear which project the
+  capture names or whether an open action already covers it.
+- Create actions, projects, and links, and complete each processed
+  capture. Change no existing action or project, except for the completion
+  of an agent action below. Do no startup completion, review creation, or
+  legacy conversion.
+- Complete each **Done** agent action with `complete` at its current
+  revision, and change no field or note. For another verdict, change
+  nothing. The agent that did the work cannot close an agent action: it
+  deletes only a pending capture.
+
+Report as "Report" says. Also give each completed agent action with its
+title, its evidence, and its full UUID, so that the user can reopen it
+with `gtd-project`. Give each `Proposed` value that the run changed, with
+its reason. Give the number of agent captures left for the next run, and
+the number of other captures left pending for the user.
