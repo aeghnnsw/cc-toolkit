@@ -91,9 +91,12 @@ Start each message that you send with the line "GTD decision queue:".
    (packets --view open). For each packet whose item notes have a T3 Source
    line, read that thread with t3_thread_read. Skip each message that holds
    the text "GTD decision queue:": this task and the relay rule send them.
-   When the thread has another message after the packet's created_at, send
-   one stale operation for the packet at its revision, as the decision queue
-   contract says.
+   Read the other messages after the packet's created_at. Send one stale
+   operation for the packet at its revision, as the decision queue contract
+   says, only when one of these messages is about the packet's item and
+   makes or cancels its decision, answers an open question of the packet,
+   or changes a fact or an option that the packet states. Other messages in
+   the thread, such as work on other items, do not make the packet stale.
 3. Refill. Use gtd-decision-prepare with this request: "Refill the decision
    queue. Extra sources: for each Source line of the notes in the form
    t3-thread://v2/<environment>/<thread>, read that thread with
@@ -114,6 +117,11 @@ Start each message that you send with the line "GTD decision queue:".
 The order of step 3 and step 4 is the source-contact order: read the source
 thread, then follow its links to the worker thread and GitHub, and only
 then ask the lead.
+
+Step 2 counts only a message that changes the packet. A lead thread gets
+messages about many items. A rule that counted each message would mark the
+packets of those items stale at each run, and each refill would prepare a
+new packet for the same item.
 
 ## Cron job SQL
 

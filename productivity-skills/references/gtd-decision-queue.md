@@ -75,8 +75,11 @@ A packet is fresh when all of these are true:
 An open packet that is not fresh for another reason than "not now" has a
 `stale_reason`: `item_changed`, `item_completed`, `item_deleted`, or
 `too_old`. A packet with open questions is still fresh. Thread activity
-does not make a packet stale here; a caller that reads threads marks such a
-packet stale.
+does not make a packet stale here. A caller that reads threads can mark a
+packet stale when a thread message about its item makes or cancels its
+decision, answers an open question of the packet, or changes a fact or an
+option that the packet states. Other thread messages do not make a packet
+stale.
 
 "Not now" hides an open packet until its `hidden_until` time. The packet
 can become stale before that time. While any packet of an item has a
