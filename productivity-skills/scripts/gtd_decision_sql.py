@@ -175,7 +175,10 @@ def status_query(owner):
     return """WITH {settings}, {packets}, ledger AS (
     SELECT count(*) AS request_count FROM public.gtd_requests WHERE owner_id = '{owner}'::uuid
 ), counts AS (
-    SELECT count(*) FILTER (WHERE fresh) AS fresh, count(*) FILTER (WHERE hidden AND stale_reason IS NULL) AS hidden,
+    SELECT count(*) FILTER (WHERE fresh) AS fresh,
+        -- A packet that a refill marked stale still holds its item until its hide ends.
+        count(*) FILTER (WHERE (hidden AND stale_reason IS NULL)
+            OR (state = 'stale' AND hidden_until > now())) AS hidden,
         count(*) FILTER (WHERE stale_reason IS NOT NULL) AS stale, count(*) FILTER (WHERE undelivered) AS undelivered
     FROM packets
 )
@@ -188,7 +191,11 @@ SELECT jsonb_build_object(
     'gtd_request_count', c.request_count,
     'refill_needed', n.fresh < s.refill_level AND NOT COALESCE(
         s.last_refill->>'outcome' = 'no_more_candidates'
-            AND (s.last_refill->>'gtd_request_count')::bigint = c.request_count AND n.stale = 0, false)
+            AND (s.last_refill->>'gtd_request_count')::bigint = c.request_count AND n.stale = 0
+            -- A hide that ended after the last refill can make its item a candidate again.
+            AND NOT EXISTS (SELECT 1 FROM packets AS p
+                WHERE p.hidden_until > (s.last_refill->>'finished_at')::timestamptz AND p.hidden_until <= now()),
+        false)
 ) AS result FROM settings AS s CROSS JOIN ledger AS c CROSS JOIN counts AS n;
 """.format(owner=owner, settings=settings(owner), packets=packets(owner))
 

@@ -99,9 +99,17 @@ null), `last_refill` (`finished_at`, `outcome`, and `gtd_request_count`, or
 null), `fresh_count`, `hidden_count`, `stale_count`, `undelivered_count`,
 the current `gtd_request_count`, and `refill_needed`. Before the first
 queue write, it shows the defaults: target size 10, refill level 8, and age
-limit 72 hours. `refill_needed` is true when fewer than `refill_level`
-packets are fresh, unless the last refill found no more candidates, the GTD
-request count is the same as then, and no open packet is stale.
+limit 72 hours. `hidden_count` counts each packet that "not now" hides
+now: an open packet that is hidden and not stale, and a packet marked stale
+whose `hidden_until` time is in the future. `stale_count` counts each open
+packet that has a `stale_reason`. No packet is in both counts.
+
+`refill_needed` is true when fewer than `refill_level` packets are fresh,
+unless all of these are true: the last refill found no more candidates, the
+GTD request count is the same as then, no open packet is stale, and no
+packet has a `hidden_until` time after the `finished_at` time of that
+refill and at or before now. When a hide ends, its item can become a
+candidate again, so the result of the last refill no longer holds.
 
 `packets --view next` returns the fresh packets in queue order, `--view
 open` each open packet with `fresh`, `hidden_until`, and `stale_reason`,

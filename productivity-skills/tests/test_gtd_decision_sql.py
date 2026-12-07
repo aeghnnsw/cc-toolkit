@@ -221,6 +221,30 @@ class CandidateTests(QueueCase):
         fresh = self.add(lock_id, item_id, 2)
         self.assertEqual([row["id"] for row in self.view()["rows"]], [fresh])
 
+    def test_a_hide_that_ends_after_a_refill_with_no_more_candidates_needs_a_refill(self):
+        item_id = self.item()
+        lock_id = self.lock()
+        packet = self.add(lock_id, item_id)
+        self.packet_op("hide", packet, 1, hours=72)
+        self.patch(item_id, 1, title="Changed while hidden")
+        self.packet_op("stale", packet, 2)
+        self.write([{"op": "finish", "lock_id": lock_id, "outcome": "no_more_candidates",
+                     "gtd_request_count": self.request_count()}])
+        # The hide still holds the item, so the refill found every candidate.
+        self.assertFalse(self.status()["refill_needed"])
+        self.sql(f"""UPDATE public.gtd_decision_queue
+            SET last_refill = jsonb_set(last_refill, '{{finished_at}}', to_jsonb(now() - interval '1 hour'))
+            WHERE owner_id = '{OWNER}';""")
+        # A hide that ended before the last refill adds no candidate.
+        self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '2 hours' "
+                 f"WHERE id = '{packet}';")
+        self.assertFalse(self.status()["refill_needed"])
+        # A hide that ended after the last refill makes its item a candidate again.
+        self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '1 second' "
+                 f"WHERE id = '{packet}';")
+        self.assertTrue(self.status()["refill_needed"])
+        self.assertEqual([row["id"] for row in self.candidates()["rows"]], [item_id])
+
 
 class PacketTests(QueueCase):
     def test_views_show_fresh_packets_in_order_and_open_packets_with_their_state(self):
@@ -263,6 +287,24 @@ class PacketTests(QueueCase):
         self.assertEqual((status["fresh_count"], status["hidden_count"]), (0, 1))
         self.sql("UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '1 second';")
         self.assertEqual([row["id"] for row in self.view()["rows"]], [packet])
+
+    def test_hidden_count_counts_each_packet_that_not_now_hides_also_after_a_refill_marks_it_stale(self):
+        item_id = self.item()
+        packet = self.add(self.lock(), item_id)
+        self.packet_op("hide", packet, 1, hours=72)
+        self.patch(item_id, 1, title="Changed while hidden")
+
+        def counts():
+            status = self.status()
+            return status["hidden_count"], status["stale_count"]
+
+        # An open hidden packet with a stale reason counts as stale until a refill marks it.
+        self.assertEqual(counts(), (0, 1))
+        self.packet_op("stale", packet, 2)
+        self.assertEqual(counts(), (1, 0))
+        self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '1 second' "
+                 f"WHERE id = '{packet}';")
+        self.assertEqual(counts(), (0, 0))
 
     def test_not_now_takes_hours_from_1_to_720(self):
         lock_id = self.lock()
