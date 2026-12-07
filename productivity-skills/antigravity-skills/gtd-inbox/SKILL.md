@@ -90,7 +90,10 @@ user's instructions ask for them, for example the rule that `gtd-setup`
 adds to the global `CLAUDE.md` or `AGENTS.md`, or to
 `~/.gemini/GEMINI.md` for Antigravity. The user processes each agent
 capture with `gtd-process`, unless its work is done first; see
-[Done agent captures](#done-agent-captures).
+[Done agent captures](#done-agent-captures). The decision queue takes no
+inbox item. An agent capture reaches the queue only after `gtd-process`
+makes an action from the capture. The action keeps the `Source`,
+`Context`, `Options`, and `Recommendation` lines of the capture.
 
 Add one agent capture for each of these items:
 

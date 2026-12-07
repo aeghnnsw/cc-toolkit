@@ -102,9 +102,12 @@ agent capture whose work is already done, or leaving the capture pending.
   default: the proposed next action, project, priority, deadline, and
   effort. Keep each proposed value that follows the shared policy and the
   current data. Mark each value that you change, and give the reason. Show
-  a proposed deadline with its evidence. Add the `Source` line to the notes
-  of each action that the capture creates or changes, and keep the
-  existing notes.
+  a proposed deadline with its evidence. Add the `Source`, `Context`,
+  `Options`, and `Recommendation` lines of the capture, unchanged, to the
+  notes of each action that the capture creates or changes, and keep the
+  existing notes. The decision queue takes only actions, so these lines
+  let a refill prepare the decision packet of the action, and let the
+  user's answer reach the `Source` thread.
 - Ask one focused question only when a missing fact changes the action,
   outcome, or deadline. Keep that capture pending while processing clear
   items. Keep skipped and non-actionable captures pending too. A **Done**

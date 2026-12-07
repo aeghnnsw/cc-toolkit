@@ -429,7 +429,7 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    `function_version` is the number of the version marker on the queue
    write function, or 0 when the function has no marker.
 2. `tables` lists the three queue tables, `function` is true,
-   `executable_by` is empty, and `function_version` is 2 or more: the
+   `executable_by` is empty, and `function_version` is 3 or more: the
    decision queue is ready. Go to step 11.
 3. `tables` is empty and `function` is false: the decision queue is off.
    `tables` lists the three queue tables, and `function` is false or
@@ -441,9 +441,11 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    record. Ask whether setup applies it to this project. Without a yes, the
    decision queue stays off; go to step 11.
 4. `tables` lists the three queue tables, `function` is true,
-   `executable_by` is empty, and `function_version` is less than 2: the
-   queue write function is older. It refuses a `hide` with `hours`, so the
-   user cannot choose how long "not now" hides a packet. Show the
+   `executable_by` is empty, and `function_version` is less than 3: the
+   queue write function is older. Below 2, it refuses a `hide` with
+   `hours`, so the user cannot choose how long "not now" hides a packet.
+   Below 3, it adds or skips a packet for an inbox item, although the queue
+   takes only actions. Show the
    [shipped queue file](../../references/gtd-decision-queue.sql). Say that
    it replaces the queue write function, keeps the queue tables and their
    rows, and changes no GTD table, grant, policy, or record. Ask whether

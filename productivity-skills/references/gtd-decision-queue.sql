@@ -274,12 +274,13 @@ BEGIN
             THEN
                 RAISE EXCEPTION 'refill lock not held';
             END IF;
+            -- The queue takes only actions: an inbox item is not processed yet, so it gets no packet.
             SELECT * INTO v_item FROM public.gtd_items
             WHERE owner_id = v_owner AND id = (v_operation->>'item_id')::uuid FOR SHARE;
             IF NOT FOUND OR v_item.deleted_at IS NOT NULL OR v_item.data->'is_completed' = 'true'::jsonb
-                OR v_item.data->>'kind' NOT IN ('action', 'inbox')
+                OR v_item.data->>'kind' IS DISTINCT FROM 'action'
             THEN
-                RAISE EXCEPTION 'owned open action or inbox item missing';
+                RAISE EXCEPTION 'owned open action missing';
             END IF;
             IF v_item.revision <> (v_operation->>'item_revision')::bigint THEN
                 RAISE EXCEPTION 'item revision conflict';
@@ -389,7 +390,7 @@ END;
 $gtd_decision$;
 REVOKE ALL ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) FROM PUBLIC;
 -- The version marker of this file. Change its number with each change of the queue write function.
-COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS 'gtd-decision-queue 2';
+COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS 'gtd-decision-queue 3';
 -- Supabase can grant table privileges to its public API roles, and EXECUTE on each new function in public to its
 -- Data API roles. Plain PostgreSQL does not have these roles.
 DO $gtd_decision_grants$

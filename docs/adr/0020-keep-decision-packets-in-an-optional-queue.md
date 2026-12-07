@@ -96,3 +96,28 @@ While a packet of an item has a `hidden_until` time in the future, the item
 is not a candidate, also when the packet is stale. Otherwise a long "not
 now" ends early: the item changes, or the packet passes the age limit, and
 the next refill prepares a new packet for the item.
+
+## Candidates are actions
+
+The inbox is a temporary container for raw ideas and draft tasks, and an
+inbox item is not always an action. `gtd-process` reads its context and
+makes an action with a clear next step, a priority, and a deadline. So the
+queue takes only actions: the candidate read returns no inbox item, and the
+queue write function refuses `add` and `skip` for one. When an inbox item
+with an `Options:` or `Recommendation:` line is a candidate, each agent
+capture gets a packet before the user processes it. `gtd-process` keeps the
+`Source`, `Context`, `Options`, and `Recommendation` lines of an agent
+capture in the notes of its action. So a refill can prepare the packet of
+the action, and the relay finds the source thread.
+
+The queue write function keeps its name, and the marker of this version is
+3. The function is narrower than version 2: each request that the candidate
+read leads to means the same to version 2, which only accepts more. So no
+request changes its meaning, and `gtd-setup` offers the update as for
+`hide` with `hours`. The packet operations read no item kind, so a caller
+can mark stale a packet that version 2 made for an inbox item.
+
+The human action time of an action does not make it a candidate or keep it
+out. The refill writes a packet when the action holds a decision for the
+user, and a `skip` when it holds none. See
+[#995](https://github.com/aeghnnsw/cc-toolkit/issues/995).

@@ -9,6 +9,11 @@ packet content. `gtd-decision-next` and other callers change only the
 packet state. Each change uses the operations below. The other GTD skills
 do not use the queue.
 
+The queue takes only GTD actions, never an inbox item. An inbox item is a
+raw capture that is not processed yet. `gtd-process` first makes an action
+from the inbox item. For an agent capture, the action keeps the `Source`,
+`Context`, `Options`, and `Recommendation` lines of the capture.
+
 Read the [cloud operating contract](gtd-cloud.md) first. Its rules for the
 GTD binding, the connected SQL tool, request files, receipts, and recovery
 apply to the queue too.
@@ -33,13 +38,18 @@ Queue writes never touch `gtd_requests`. So a queue write never changes the
 request count of a GTD inventory read, and never makes that read restart.
 
 The queue file marks its version in a comment on the queue write function:
-`gtd-decision-queue 2`. A database with an older queue write function
-refuses a `hide` with `hours`: the write fails with
-`unsupported or missing operation fields`, and nothing is saved. Stop and
-name the step "Add the decision queue" of `gtd-setup`. That step finds an
-older queue write function and offers to apply the queue file again. The
-file keeps the queue tables and their rows, and changes no GTD table or
-record.
+`gtd-decision-queue 3`. The step "Add the decision queue" of `gtd-setup`
+finds an older queue write function and offers to apply the queue file
+again. The file keeps the queue tables and their rows, and changes no GTD
+table or record. An older queue write function differs in two ways:
+
+- A function without a marker refuses a `hide` with `hours`: the write
+  fails with `unsupported or missing operation fields`, and nothing is
+  saved. When a write fails in this way, stop and name the step "Add the
+  decision queue" of `gtd-setup`.
+- A function with a marker below 3 adds or skips a packet for an inbox
+  item. No write fails because of this difference: the `candidates` read
+  returns no inbox item, so a refill sends no such request.
 
 ## Commands
 
@@ -132,12 +142,13 @@ the fields of a `packets` row, under `packet`. Its status is `missing`, and
 `candidates` returns the GTD items that need a decision packet, in queue
 order, as GTD item rows with their project `links`, and the current
 `gtd_request_count`. The limit is 1 to 50; `has_more` shows more rows. A
-candidate is a live action that is not completed, or a live inbox item that
-is not completed and whose notes have a line that starts with `Options:` or
-`Recommendation:`, after leading white space, with this exact case. An item
-is not a candidate while it has an open packet, a packet with a
-`hidden_until` time in the future, also a stale packet, or an answered,
-delivered, or skipped packet at its current revision.
+candidate is a live action that is not completed. An inbox item is never a
+candidate, also when its notes have an `Options:` or `Recommendation:`
+line. The human action time of an action does not matter: an action that
+takes the user a long time is a candidate too. An action is not a
+candidate while it has an open packet, a packet with a `hidden_until` time
+in the future, also a stale packet, or an answered, delivered, or skipped
+packet at its current revision.
 
 ## Writes
 
@@ -154,7 +165,7 @@ an operation can name the lock placeholder of the same request.
 | --- | --- | --- |
 | `settings` | `target_size` (1 to 50), `refill_level` (1 to `target_size`), `max_age_hours` (1 to 720) | Changes the settings. Only on request. |
 | `lock` | New `id` or the UUID of the held lock, `minutes` (1 to 120) | Takes the refill lock, or extends the held lock, until `minutes` from now. Fails with `refill lock held until <time>` while another unexpired lock exists. |
-| `add` | New `id`, `lock_id`, `item_id`, `item_revision`, `content` | Adds an open packet under the lock, for a live action or inbox item that is not completed, at its current revision. |
+| `add` | New `id`, `lock_id`, `item_id`, `item_revision`, `content` | Adds an open packet under the lock, for a live action that is not completed, at its current revision. |
 | `skip` | New `id`, `lock_id`, `item_id`, `item_revision`, `reason` | Records under the lock that the item has no decision for the user. The queue skips the item until it changes. |
 | `finish` | `lock_id`, `outcome` (`filled`, `no_more_candidates`, or `stopped`), `gtd_request_count` | Records the refill result and releases the lock. |
 | `stale` | `id`, `expected_revision` | Marks an open packet stale. The packet keeps its `hidden_until` time. |
@@ -165,8 +176,8 @@ an operation can name the lock placeholder of the same request.
 
 `add` and `skip` fail with `refill lock not held` when the lock expired or
 another refill holds it, with `item revision conflict` when the item
-changed, with `owned open action or inbox item missing` when the item is
-not a live open action or inbox item, and with `item already has a current
+changed, with `owned open action missing` when the item is not a live open
+action, such as an inbox item, and with `item already has a current
 packet` when the item has an open packet, a packet with a `hidden_until`
 time in the future, or an answered, delivered, or skipped packet at its
 current revision. Each other operation on a packet fails with
@@ -176,6 +187,10 @@ saves nothing of its request.
 `answer` and `track` also take a stale packet: a refill can mark a packet
 stale between the GTD write of an answer and the queue write of that
 answer. The answer then still waits for delivery.
+
+The packet operations `stale`, `hide`, `answer`, `track`, and `deliver`
+read no item kind. So they also take a packet that an older queue write
+function made for an inbox item: a caller can mark such a packet stale.
 
 `content` has exactly these fields:
 
