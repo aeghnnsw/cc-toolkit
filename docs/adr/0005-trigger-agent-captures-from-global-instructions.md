@@ -7,8 +7,8 @@
 >
 > **Superseded in part (2026-12-07, issue #997).** `gtd-process` has an
 > unattended mode. It processes agent captures under the user's standing
-> approval, and completes an agent action whose work is done. Read
-> [Unattended processing](#unattended-processing).
+> approval. It completes an agent action when the user gave its answer and
+> its work is done. Read [Unattended mode](#unattended-mode).
 
 Agents on large tasks found decisions that only the user could make, and
 results that needed review. These items stayed in agent sessions, so the
@@ -18,7 +18,7 @@ on the user. The user processes each agent capture with `gtd-process` and
 completes each record. The agent that adds an agent capture only creates
 inbox items. (These two sentences are superseded in part; read
 [Done agent captures](#done-agent-captures) and
-[Unattended processing](#unattended-processing).)
+[Unattended mode](#unattended-mode).)
 
 One rule in the user's global instruction files, `CLAUDE.md` for Claude
 Code, `AGENTS.md` for Codex, and `~/.gemini/GEMINI.md` for Antigravity,
@@ -34,7 +34,7 @@ project, a priority, a GTD deadline, and an effort. The other record fields
 keep their defaults, so a proposal never becomes a commitment before the
 user approves it in `gtd-process`. (Superseded in part: a request for the
 unattended mode is the user's standing approval; read
-[Unattended processing](#unattended-processing).)
+[Unattended mode](#unattended-mode).)
 
 Rejected alternatives:
 
@@ -52,7 +52,7 @@ Rejected alternatives:
   holds for a processed record. It did not cover a capture that is still
   pending; read [Done agent captures](#done-agent-captures). The unattended
   mode of `gtd-process`, not the agent, completes a processed record from
-  the evidence; read [Unattended processing](#unattended-processing).)
+  the evidence; read [Unattended mode](#unattended-mode).)
 
 Consequences:
 
@@ -85,7 +85,7 @@ soft delete, not by completion:
   "Delete: already done", with the evidence, and the user's batch approval
   covers the deletion. (Superseded in part: in the unattended mode, the
   standing approval covers it; read
-  [Unattended processing](#unattended-processing).)
+  [Unattended mode](#unattended-mode).)
 
 A soft delete keeps the record, and the user can restore it by its UUID.
 The agent still never changes, completes, or restores a record, and it
@@ -107,7 +107,7 @@ See [#406](https://github.com/aeghnnsw/cc-toolkit/issues/406) for agent
 captures and [#416](https://github.com/aeghnnsw/cc-toolkit/issues/416) for
 done agent captures.
 
-## Unattended processing
+## Unattended mode
 
 The decision queue takes only actions
 ([ADR 0020](0020-keep-decision-packets-in-an-optional-queue.md)), so an
@@ -132,6 +132,10 @@ kit runs it before each refill:
   answer that it waits on, in a `Decided:` line or in its `Source` thread,
   and the evidence shows all the work that the answer asks for. The report
   gives its full UUID, so that the user can reopen it.
+- The action keeps a `Captured:` line with the time of the capture. The
+  user often answers in the source thread before the capture becomes an
+  action, so the check reads the thread from that time, not from the
+  creation of the action.
 
 The cap of 10 is the default target size of the decision queue. A backlog
 enters GTD at most that many actions at a time, and one run stays short

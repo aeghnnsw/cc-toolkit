@@ -28,12 +28,13 @@ the [decision queue contract](../../productivity-skills/references/gtd-decision-
   below in a fresh session. The first request opens a coalesce window, and
   T3 starts one run when the window ends. The requests that arrive in the
   window join that run.
-- **Daily task:** a T3 task with the same prompt and a fixed time, such as
-  07:00. It runs the parts when the cron job sends no request, for example
-  while the queue is full.
+- **Daily task:** a second T3 task with the same prompt and a fixed time,
+  such as 07:00. It runs the prompt also on a day when the cron job sends
+  no request, for example while the queue is full.
 - **Relay rule:** a rule in the user's global instruction file. It makes
   each T3 session that records an answer relay it to its source thread at
-  once. The scheduled task relays each answer that is still undelivered.
+  once. Each run of the two tasks relays each answer that is still
+  undelivered.
 
 The skills never contact other sessions. Only the prompt and the relay rule
 use `t3_thread_read`, `t3_thread_send`, and `t3_thread_wait`.
@@ -136,11 +137,8 @@ Start each message that you send with the line "GTD decision queue:".
 Step 3 comes before the refill, so that an action that it makes from an
 agent capture can get its decision packet in the same run. Its request is
 the user's standing approval: the user sets up the task with this prompt.
-The approval covers only the unattended mode of `gtd-process`. That mode
-processes only agent captures, at most 10 in one run, and leaves the
-user's own captures for a run that the user starts. It also completes an
-agent action when the user gave its answer and the evidence shows the work
-done.
+The approval covers only the changes that the "Unattended mode" section of
+`gtd-process` defines.
 
 The cron job sends no request for a pending agent capture. A capture write
 changes the GTD request count, so `refill_needed` is already true for a
