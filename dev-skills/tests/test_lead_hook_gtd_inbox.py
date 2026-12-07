@@ -1,17 +1,55 @@
 """GTD inbox checks of the t3-project-lead hook: a recorded session can run the calls of a gtd-inbox capture."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 
-from t3_project_lead_hook_support import HookCase, tool_payload
+from t3_project_lead_hook_support import ENVIRONMENT_ID, HOSTS, TASK_LINK, HookCase, shell_payload, tool_payload
 
+# Each agent capture of a lead names the lead thread in its Source line, with the waiting item number (#973): the
+# duplicate check of gtd-inbox and the decision relay find a capture by that link.
+LEAD_LINK = f"t3-thread://v2/{ENVIRONMENT_ID}/4c6f8a2e-1b3d-4f5a-8e7c-9d0b1a2c3e4f"
+NOTES = f"Source: {LEAD_LINK}, item 3\nContext: {TASK_LINK} waits on the merge order."
 BINDING = '{"project_id": "abcdefghijklmnopqrst", "owner_id": "11111111-1111-4111-8111-111111111111"}'
 REQUEST = json.dumps({"request_id": "22222222-2222-4222-8222-222222222222", "operations": [{
     "op": "create", "id": "33333333-3333-4333-8333-333333333333",
-    "data": {"kind": "inbox", "title": "Review the travel options"}}]}, indent=2)
+    "data": {"kind": "inbox", "title": "Review the travel options", "notes": NOTES}}]}, indent=2)
+CAPTURE_LINES = ["BLOCKED: t3-project-lead: A lead's agent capture names the lead thread.",
+                 "Start the notes of each inbox create with \"Source: t3-thread://v2/<environmentId>/<threadId>, "
+                 "item <number>\": the T3 thread link of this lead thread, as t3_thread_read returns it, and the "
+                 "waiting item number. Put a worker's link in the Context line. Run prepare as gtd-cloud.md shows: "
+                 "--config <binding copy> prepare <request file> '<operations>'."]
+# The hook reads a Source line as `read --source` of gtd_sql.py does: the line starts with "Source:" after white
+# space, its words split at white space and at the marks around a link, and each word loses a trailing . , ; : ! ?
+# One word must be a whole T3 thread link with a UUID in each ID.
+LINKED_NOTES = (NOTES, f"Source: {LEAD_LINK}", f"Source: <{LEAD_LINK}>, item 3",
+                f"Source: [lead thread]({LEAD_LINK}), item 3", f"Source: `{LEAD_LINK}`",
+                f"Context: a decision\n  Source:{TASK_LINK}.", f"Source: https://github.com/o/r/pull/1 **{LEAD_LINK}**!",
+                f"Source: the lead\nSource: {LEAD_LINK}\r\nContext: x")
+# None leaves out the notes.
+UNLINKED_NOTES = (None, "", 7, [NOTES], "Source: lead-1, item 3", f"Context: {LEAD_LINK}", f"source: {LEAD_LINK}",
+                  f"- Source: {LEAD_LINK}", f"Source:\n{LEAD_LINK}", f"Source: x{LEAD_LINK}",
+                  f"Source: {LEAD_LINK}/more", f"Source: {LEAD_LINK}#c", f"Source: {LEAD_LINK.replace('v2', 'v1')}",
+                  "Source: t3-thread://v2/<environmentId>/<threadId>, item 3",
+                  "Source: t3-thread://v2/env-1/thread-lead-1", f"Source: t3-thread://v2/{ENVIRONMENT_ID}/thread-lead-1")
+PREFIX = "uv run --no-project --python '>=3.11' python"
+
+
+def capture(notes, kind="inbox", label="new:1"):
+    """Return a create operation of a GTD item; notes None leaves out the notes."""
+    data = {"kind": kind, "title": "Decide the merge order (#973)"}
+    if notes is not None:
+        data["notes"] = notes
+    return {"op": "create", "id": label, "data": data}
+
+
+def request(operations):
+    """Return the text of a GTD request file with `operations`."""
+    return json.dumps({"request_id": "22222222-2222-4222-8222-222222222222", "operations": operations})
 
 
 def add_file_patch(path, text):
@@ -207,6 +245,75 @@ class GtdInboxTests(HookCase):
                 self.assert_blocks(self.run_hook("claude", payload, {"HOME": str(self.home), "PATH": "/nonexistent"}))
                 self.assert_passes(self.run_hook("claude", payload, {"HOME": str(self.home),
                                                                      "LC_ALL": "de_DE.UTF-8"}))
+
+    def prepare(self, operations, config=None):
+        """Return a renderer prepare command; `operations` is a list to write as JSON, or the word as it is."""
+        config = f"--config {self.private}/b.json" if config is None else config
+        word = operations if isinstance(operations, str) else json.dumps(operations)
+        return " ".join(part for part in (PREFIX, str(self.script), config, "prepare",
+                                          f"{self.private}/r-new.json", shlex.quote(word)) if part)
+
+    def writes(self, text):
+        """Return a whole-file write of `text` to a new request file in each host's write tool."""
+        return (("claude", "Write", {"file_path": str(self.private / "r-new.json"), "content": text}),
+                ("codex", "apply_patch", add_file_patch(self.private / "r-new.json", text)),
+                ("antigravity", "write_to_file", {"TargetFile": str(self.private / "r-new.json"),
+                                                  "CodeContent": text}),
+                ("antigravity", "write_file", {"Path": str(self.private / "r-new.json"), "Content": text}))
+
+    def check_captures(self, commands, writes, *, allowed):
+        """Check prepare commands, in each host's shell form, and whole-file writes; a blocked call prints the
+        capture lines."""
+        jobs = [(HOSTS[index % len(HOSTS)], shell_payload(HOSTS[index % len(HOSTS)], command, self.main))
+                for index, command in enumerate(commands)]
+        jobs += [(host, tool_payload(host, name, tool_input, self.main)) for host, name, tool_input in writes]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda job: self.run_hook(*job, {"HOME": str(self.home)}), jobs))
+        for (host, payload), result in zip(jobs, results):
+            with self.subTest(host=host, payload=payload):
+                if allowed:
+                    self.assert_passes(result)
+                else:
+                    self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                    self.assertEqual(result.stderr.splitlines(), CAPTURE_LINES)
+
+    def test_a_capture_without_a_lead_thread_link_is_blocked(self):
+        requests = [[capture(notes)] for notes in UNLINKED_NOTES]
+        requests.append([capture(NOTES), capture("Source: lead-1, item 4", label="new:2")])
+        requests.append([{"op": "delete_capture", "id": "33333333-3333-4333-8333-333333333333",
+                          "expected_revision": 1}, capture(None)])
+        commands = [self.prepare(operations) for operations in requests]
+        commands.append(self.prepare([capture(None)], config=f"--config={self.private}/b.json"))
+        commands.append(self.prepare([capture(None)], config=""))
+        writes = [call for operations in requests for call in self.writes(request(operations))]
+        self.check_captures(commands, writes, allowed=False)
+
+    def test_a_capture_with_a_lead_thread_link_passes(self):
+        requests = [[capture(notes)] for notes in LINKED_NOTES]
+        requests.append([capture(NOTES), capture(LINKED_NOTES[3], label="new:2")])
+        # Only an inbox create is a capture: other operations and kinds pass.
+        requests.append([{"op": "delete_capture", "id": "33333333-3333-4333-8333-333333333333",
+                          "expected_revision": 1}])
+        requests.append([capture(None, kind="action"), capture("Goal: ship it.", kind="project", label="new:2"),
+                         {"op": "patch", "id": "33333333-3333-4333-8333-333333333333", "expected_revision": 1,
+                          "patch": {"notes": "Context: none"}}])
+        commands = [self.prepare(operations) for operations in requests]
+        commands += [self.prepare([capture(NOTES)], config=f"--config={self.private}/b.json"),
+                     self.prepare([capture(NOTES)], config=""),
+                     f"{PREFIX} {self.script} --config {self.private}/b.json read --kind inbox --source prepare",
+                     f"{PREFIX} {self.script} --config {self.private}/b.json apply {self.private}/held.json"]
+        writes = [call for operations in requests for call in self.writes(request(operations))]
+        self.check_captures(commands, writes, allowed=True)
+
+    def test_a_prepare_that_the_hook_cannot_read_is_blocked(self):
+        linked = json.dumps([capture(NOTES)])
+        commands = (self.prepare([capture(NOTES)], config=f"--conf {self.private}/b.json"),
+                    self.prepare([capture(NOTES)], config=f"--config {self.private}/b.json --config b.json"),
+                    self.prepare("not json"), self.prepare(json.dumps(capture(NOTES))), self.prepare("[1]"),
+                    f"{PREFIX} {self.script} prepare {self.private}/r-new.json",
+                    f"{PREFIX} {self.script} prepare {self.private}/r-new.json {shlex.quote(linked)} more",
+                    f"{PREFIX} {self.script} -h prepare {self.private}/r-new.json {shlex.quote(linked)}")
+        self.check_captures(commands, (), allowed=False)
 
 
 if __name__ == "__main__":

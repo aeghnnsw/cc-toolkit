@@ -47,6 +47,12 @@ PATH_KEYS = ("file_path", "notebook_path", "path", "AbsolutePath", "Path", "File
 GTD_SCRIPT = "gtd_sql.py"
 GTD_CONTRACT = "gtd-cloud.md"
 UV_OPTIONS = frozenset({"--no-cache", "--offline", "-q", "--quiet"})
+# Each agent capture of a lead names the lead thread in its Source line (#973). The hook reads the line as
+# `read --source` of gtd_sql.py does: a line of the notes that starts with "Source:" after white space, with this
+# exact case, whose words split at white space and at the marks around a link and lose a trailing punctuation mark.
+SOURCE_LINE = re.compile(r"\s*Source:(.*)")
+SOURCE_SEPARATORS = re.compile(r"[][\s<>()*`\"']+")
+SOURCE_TRAILERS = ".,;:!?"
 
 
 def gate(hook, payload, host, folder, session):
@@ -240,10 +246,66 @@ def check_issue(hook, tool, arguments):
     body = arguments.get("body") if isinstance(arguments, dict) else None
     if not isinstance(body, str):
         raise hook.Blocked("issue")
-    for link in re.finditer(THREAD_LINK, body):
-        if all(re.search(UUID, part) for part in link.groups()):
-            return
-    raise hook.Blocked("issue")
+    if not any(thread_link(link) for link in re.finditer(THREAD_LINK, body)):
+        raise hook.Blocked("issue")
+
+
+def thread_link(match):
+    """Return whether a match of THREAD_LINK holds a UUID in each of its two IDs."""
+    return match is not None and all(re.search(UUID, part) for part in match.groups())
+
+
+def check_captures(hook, operations):
+    """Raise Blocked unless each inbox create of `operations` names a thread in a Source line of its notes (#973).
+
+    A create whose `data.kind` is `inbox` needs notes with a Source line that holds a word of THREAD_LINK with a
+    UUID in each ID, as `read --source` splits the line. The hook cannot tell which thread the link names (#672).
+    Other operations pass: gtd_sql.py validates them. Operations that are not a list of objects fail closed.
+    """
+    if not isinstance(operations, list) or not all(isinstance(operation, dict) for operation in operations):
+        raise hook.Blocked("capture")
+    for operation in operations:
+        data = operation.get("data")
+        if operation.get("op") == "create" and isinstance(data, dict) and data.get("kind") == "inbox" \
+                and not source_thread(data.get("notes")):
+            raise hook.Blocked("capture")
+
+
+def source_thread(notes):
+    """Return whether `notes` has a Source line with a T3 thread link as one word (#973)."""
+    if not isinstance(notes, str):
+        return False
+    for line in notes.split("\n"):
+        match = SOURCE_LINE.match(line)
+        if match and any(thread_link(re.fullmatch(THREAD_LINK, word.rstrip(SOURCE_TRAILERS)))
+                         for word in SOURCE_SEPARATORS.split(match.group(1))):
+            return True
+    return False
+
+
+def check_prepare(hook, arguments):
+    """Raise Blocked when the gtd_sql.py `arguments` run a prepare whose captures name no thread (#973).
+
+    gtd_sql.py takes `--config <path>` or `--config=<path>` before its command, and `prepare` takes the request
+    file and the operations. A command that is not a prepare passes. A prepare in another form, such as after an
+    abbreviated option, or with other words, fails closed, and so do operations that are not JSON.
+    """
+    rest = arguments
+    if rest[:1] == ["--config"]:
+        rest = rest[2:]
+    elif rest[:1] and rest[0].startswith("--config="):
+        rest = rest[1:]
+    if rest[:1] != ["prepare"]:
+        if rest[:1] and rest[0].startswith("-") and "prepare" in rest:
+            raise hook.Blocked("capture")
+        return
+    if len(rest) != 3:
+        raise hook.Blocked("capture")
+    try:
+        operations = json.loads(rest[2])
+    except ValueError:
+        raise hook.Blocked("capture") from None
+    check_captures(hook, operations)
 
 
 def check_send(hook, tool, arguments, cwd):
@@ -440,6 +502,9 @@ def check_gtd_write(hook, name, arguments, cwd):
         with open(resolved, encoding="utf-8") as existing:
             if not is_gtd_json(existing.read(1_000_000)):
                 raise hook.Blocked("edit")
+    request = json.loads(content)
+    if "operations" in request:
+        check_captures(hook, request["operations"])
 
 
 def patch_file(command):
@@ -470,8 +535,10 @@ def check_shell(hook, arguments, key, cwd, folder, session, saved_outputs, host)
     if not words:
         raise hook.Blocked("shell")
     if words[0] == "uv":
-        if not renderer_command(hook, words, cwd):
+        arguments = renderer_arguments(hook, words, cwd)
+        if arguments is None:
             raise hook.Blocked("shell")
+        check_prepare(hook, arguments)
         return
     if words[0] not in ("python3", "python"):
         # One read command, for a host whose reads go through the shell.
@@ -522,15 +589,15 @@ def check_unmark(hook, cwd, session_cwd, folder, session, host):
         pass
 
 
-def renderer_command(hook, words, cwd):
-    """Return whether `words` run gtd_sql.py of an installed Productivity Skills plugin:
-    `uv run --no-project [uv options] python|python3 <script> [arguments...]`.
+def renderer_arguments(hook, words, cwd):
+    """Return the arguments after the script when `words` run gtd_sql.py of an installed Productivity Skills
+    plugin, `uv run --no-project [uv options] python|python3 <script> [arguments...]`; else None.
 
     Without --no-project, uv would create an environment in a project folder,
     and a --python value other than a version could name any program.
     """
     if words[:2] != ["uv", "run"]:
-        return False
+        return None
     index, options = 2, []
     while index < len(words) and words[index].startswith("-"):
         if words[index] == "--python" and index + 1 < len(words):
@@ -540,20 +607,22 @@ def renderer_command(hook, words, cwd):
             options.append(words[index])
             index += 1
     if "--no-project" not in options:
-        return False
+        return None
     for option in options:
         if option.startswith("--python="):
             if re.fullmatch(r"(?:>=|<=|==|~=|>|<)?\d+(?:\.\d+){0,2}", option[len("--python="):]) is None:
-                return False
+                return None
         elif option != "--no-project" and option not in UV_OPTIONS:
-            return False
+            return None
     if index + 1 >= len(words) or words[index] not in ("python", "python3"):
-        return False
+        return None
     path = hook.resolve(words[index + 1], cwd)
     if path is None or os.path.basename(path) != GTD_SCRIPT:
-        return False
+        return None
     root = os.path.dirname(os.path.dirname(path))
-    return os.path.basename(os.path.dirname(path)) == "scripts" and productivity_root(hook, path) == root
+    if os.path.basename(os.path.dirname(path)) != "scripts" or productivity_root(hook, path) != root:
+        return None
+    return words[index + 2:]
 
 
 def read_paths(program, args):

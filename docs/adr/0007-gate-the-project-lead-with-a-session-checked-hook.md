@@ -45,6 +45,12 @@
 > **Superseded in part (2026-12-03, issue #743).** In a recorded session,
 > the lead may also run `--help` of an installed `approval_relay.py` and
 > read that file. Read [Relay check reads](#relay-check-reads).
+>
+> **Superseded in part (2026-12-07, issue #973).** In a recorded session,
+> the hook blocks a renderer `prepare` and a whole-file write of a GTD
+> request when an inbox `create` has no `Source` line with a T3 thread
+> link. Read
+> [Agent captures name the lead thread](#agent-captures-name-the-lead-thread).
 
 A project lead must give every task except its own lead actions to a worker
 ([#520](https://github.com/aeghnnsw/cc-toolkit/issues/520)). Text alone did
@@ -171,6 +177,10 @@ So in a recorded session, the hook also passes exactly these calls:
   the GTD binding stays blocked, because only gtd-setup changes the binding. A
   relative path, `~`, or a `..` that a host can resolve in another way also
   stays blocked.
+
+(Superseded in part by #973: a `prepare` and a request write whose inbox
+`create` has no `Source` line with a T3 thread link block; read
+[Agent captures name the lead thread](#agent-captures-name-the-lead-thread).)
 
 The renderer reads files only to validate them and writes none, so it gives
 the lead no other read or write. (Superseded by #703: `prepare` writes one
@@ -516,3 +526,38 @@ Consequence: since a copy runs the newest installed copy
 ([ADR 0014](0014-relay-the-users-answer-to-any-decision.md#newest-installed-copy)),
 the `--help` of any installed copy from this change on prints the form of
 the newest installed copy, the form that a worker's check accepts.
+
+## Agent captures name the lead thread
+
+Some agent captures of a lead named their source only in words, such as
+`Source: <lead name>, item <N>`. `read --source '<link>'` keeps an item only
+when a word of a `Source` line equals the link, so the duplicate check of
+gtd-inbox could not find such a capture, and the user could not find its
+lead thread. The GTD decision queue also reads the `Source` line to find
+where an answer goes.
+
+Now lead action 8 of `start` says: start the notes of each capture with
+`Source: <T3 thread link of this thread>, item <waiting item number>`, and
+put a worker's link in the Context line. A worker's link stays out of the
+`Source` line, because the user's decision relay sends an answer to the
+thread of that link, and never to a worker thread.
+
+In a recorded session, the hook reads each `create` whose `data.kind` is
+`inbox`: in the operations of
+`gtd_sql.py [--config <path>] prepare <request> '<operations>'`, and in the
+content of a whole-file write of a GTD request. The call blocks unless the
+notes have a `Source` line with a word that is a T3 thread link with a UUID
+in each ID, the link form of
+[A lead's issue names its source thread](0008-keep-project-lead-state-in-a-cli.md#a-leads-issue-names-its-source-thread).
+The hook reads the line as `read --source` does, so a link in `<link>`,
+`[text](link)`, backticks, or with a trailing comma passes. It cannot tell
+which thread the link names, because a Codex hook may lack
+`T3CODE_THREAD_ID`. Other operations, such as `delete_capture`, pass. The
+check fails closed: notes that are missing or not a string, a `prepare` in
+another form, such as after an abbreviated `--config` or with other words,
+and operations that are not a JSON list of objects block. Like the other
+checks, it is a backstop for a cooperative lead, and it gates only a
+recorded lead session.
+
+`dev-skills/tests/test_lead_hook_gtd_inbox.py` and
+`dev-skills/tests/test_t3_project_lead.py` check these rules.
