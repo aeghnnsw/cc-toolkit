@@ -21,10 +21,12 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
 LINE_LIMIT = 40
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
-# The decisions of #716 that the text states, each as words that the body holds.
+# The decisions that the text states, each as words that the body holds: first those of #716, then the rules for a
+# panelist that T3 Code moved to another model.
 DECISIONS = {
     "four panelists by default": "Choose four panelists",
     "caller's models first": "first the models that the caller names, then flagship models",
+    "spread over the providers": "flagship models across enabled providers in `orchestrator_capabilities`",
     "model lines, not IDs": "such as Claude Opus and Sonnet and GPT Sol and Astra, at high effort",
     "providers from T3": "`orchestrator_capabilities`",
     "one T3 child task per panelist": "`delegate_task`",
@@ -38,8 +40,9 @@ DECISIONS = {
     "one round": "With one round, merge as step 4 says",
     "no view of its own": "add no view of your own",
     "no score": "give no score",
-    # T3 Code moved a flagged panelist to another model, its run ended as completed, and the panel session and its
-    # lead asked the user to accept the other model.
+    # T3 Code moved a flagged panelist to another model, and its run ended as completed. The panel session and its
+    # lead then asked the user to accept the other model, so the text names the sign and tells the session to ask
+    # nobody (#999).
     "run of each panelist": "When a panelist ends, read its run with `t3_thread_read`",
     "another model is a flag": "it is flagged when `executedModel` is set and differs from `model`",
     "flagged with an answer": "Leave out a panelist that fails or is flagged, also when another model finished the "

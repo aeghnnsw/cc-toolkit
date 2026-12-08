@@ -305,8 +305,9 @@ after another clear case.
 ### 2026-12-07, issue #999
 
 **Static checks.** `test_panel_review.py` checks step 6 and the Panel line
-of the three panel-review copies: the read of a panelist's run, the sign of
-another model, a flagged panelist that is left out also with an answer, with
+of the three panel-review copies: the read of a panelist's run, the flag of
+a run on another model, a flagged panelist that is left out also with an
+answer, with
 none of its findings in a list and no later round, the rule to ask nobody,
 the rule on a stated effort, and the line for a panelist that was left out.
 `test_t3_project_lead.py` checks the new lines of `flag`, `answer`,
@@ -337,12 +338,15 @@ the inputs of one case each, without the expected results.
 
 The reviewers also named what the texts leave open. The `Next:` line of
 `start` names `flag` only for a failed worker; `answer`, `verify`, and
-`report` send a worker with the new sign to `flag`. panel-review has no line
-for a caller that asks for a disclosure of each effort.
+`report` send a worker with a run on another model to `flag`. panel-review
+has no line for a caller that asks for a disclosure of each effort.
 
 **Not shown.** No live session has shown a panel session that reads the run
 of a panelist, or a lead that runs `task flag` for a worker on another
-model. No review of cases 44 and 45 ran on Codex or Antigravity.
+model. No review of cases 44 and 45 ran on Codex or Antigravity. No
+simulated review ran after the last wording changes: `answer` names the run
+of the worker, the first sentence of `verify` names a run on another model,
+and `brief` names the user's answer.
 
 ### 2026-12-04, issue #850
 

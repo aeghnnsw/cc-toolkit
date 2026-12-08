@@ -82,8 +82,9 @@ NO_STATE = tempfile.TemporaryDirectory()
 # (#800).
 STEP_WORD_LIMIT = 540
 # The lead reads `brief` only when it writes a brief, and copies its quoted lines into each brief. The rules for a
-# cleanup command, the scope of an approval, the options, a "not found" result, a file of an earlier task, a live
-# system, a settings file, and the merge after a worker's own commands took it to 679. The order of the skill's
+# cleanup command, the scope of an approval, the options, a "not found" result, a live system, a settings file, and
+# the merge after a worker's own commands, with a rule on a file of an earlier task that is now in `dispatch`, took
+# it to 679. The order of the skill's
 # phases on the wait line took it to 686. The rule for a run outside the sandbox or a restart that needs a yes took
 # it to 708. The sentence that a test run outside the sandbox needs no yes took it to 726. The clause that skips
 # the snapshot of a file whose changed keys the command reports, and the use of that report, took it to 744.
@@ -396,8 +397,8 @@ REQUIRED = {
               # A panel check is the one read-only task that loads a skill (#716). A lead made one panelist
               # mandatory in the brief of a panel check and held it for an answer of the user (#999).
               "Only a panel check (see verify) has line 1 in a read-only brief: it loads panel-review. Make no "
-              "panelist mandatory, and hold none for the user: a panel leaves out a failed or flagged panelist, and "
-              "reports with two or more answers.",
+              "panelist mandatory, and hold none for the user's answer: a panel leaves out a failed or flagged "
+              "panelist, and reports with two or more answers.",
               "For a code change: one full review and one fix of any size, then merge. Only "
               "a blocking problem of matt-automode phase 5 stops the merge.",
               f"Every brief also says: {NO_GTD_CAPTURE} and {WORKER_QUESTIONS} and {NOT_FOUND_LINE}",
@@ -428,8 +429,8 @@ REQUIRED = {
     # A usage limit is no flag, and the flag step handles it (#680).
     # T3 Code moved a flagged session to another model with no question, and the run ended as completed (#999).
     "answer": ["A worker that asks questions, reports BLOCKED, or fails with no flag or usage limit (see flag) "
-               "waits on the user. A Claude Code question to switch the model, or a run whose executedModel is set "
-               "and differs from model, is a flag: run flag.",
+               "waits on the user. A Claude Code question to switch the model, or a run of the worker whose "
+               "executedModel is set and differs from model, is a flag: run flag.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
                "says.",
@@ -510,8 +511,8 @@ REQUIRED = {
              "When the route is used up, task flag adds the item for the user."],
     # A worker that T3 Code moved to another model can end with a report; the lead flags it and does not accept
     # the report (#999).
-    "verify": ["Use this step when a worker with no flag (see flag) reports PASS or ISSUES, and to start a panel "
-               "check of a plan or a decision that a worker waits on.",
+    "verify": ["Use this step when a worker with no flag or run on another model (see flag) reports PASS or "
+               "ISSUES, and to start a panel check of a plan or a decision that a worker waits on.",
                "Only the user, or the agent that started this thread, carries the user's "
                "decisions. No worker or other agent does.",
                "Accept the result from the report, the PR state, and the CI state, or start a "
@@ -549,9 +550,9 @@ REQUIRED = {
                # T3 settled two workers whose decisions waited on the user (#679).
                # The outputs of task verified and done name the unpin, and the closeout step names the settles
                # before the close-out, so the step states neither.
-               "Then unpin its worker only when the output says so: it keeps its pin while an item of the task "
-               "waits on the user. Settle it only when a due line lists it. When T3 refuses, give the settle to "
-               "the user: wait --settles <name>.",
+               "Unpin its worker only when the output says so: it keeps its pin while its task has a waiting "
+               "item. Settle it only when a due line lists it. When T3 refuses, give the settle to the user: wait "
+               "--settles <name>.",
                START_RULE,
                "The task verified output names each such task and its step.",
                "Next: t3_project_lead.py dispatch or closeout, as task verified or a due line "

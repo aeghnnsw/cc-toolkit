@@ -11,8 +11,8 @@ child thread. You run the rounds and compare the answers: add no view of your
 own, give no score, and change, post, and write nothing.
 
 1. Choose four panelists: first the models that the caller names, then
-   flagship models of enabled providers in `orchestrator_capabilities`, such
-   as Claude Opus and Sonnet and GPT Sol and Astra, at high effort.
+   flagship models across enabled providers in `orchestrator_capabilities`,
+   such as Claude Opus and Sonnet and GPT Sol and Astra, at high effort.
 2. Write one prompt: the target and where to read it, the question, and the
    answer form: a verdict, then numbered findings, each with its location and
    a one-line claim. Panelists only read, and answer in their final message.

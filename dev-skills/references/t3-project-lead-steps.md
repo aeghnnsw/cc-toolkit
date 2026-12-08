@@ -159,8 +159,9 @@ Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
 For a read-only task (audit, research, or check), write no line 1, keep line 2,
 and name what the worker must not change.
 Only a panel check (see verify) has line 1 in a read-only brief: it loads
-panel-review. Make no panelist mandatory, and hold none for the user: a panel
-leaves out a failed or flagged panelist, and reports with two or more answers.
+panel-review. Make no panelist mandatory, and hold none for the user's answer:
+a panel leaves out a failed or flagged panelist, and reports with two or more
+answers.
 Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
@@ -213,8 +214,8 @@ Next: t3_project_lead.py dispatch.
 
 A worker that asks questions, reports BLOCKED, or fails with no flag or usage
 limit (see flag) waits on the user. A Claude Code question to switch the
-model, or a run whose executedModel is set and differs from model, is a flag:
-run flag. Before the user answers, you can start a
+model, or a run of the worker whose executedModel is set and differs from
+model, is a flag: run flag. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says. Only when the
 user cancels its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
@@ -310,8 +311,9 @@ Next: t3_project_lead.py report.
 
 ## verify
 
-Use this step when a worker with no flag (see flag) reports PASS or ISSUES,
-and to start a panel check of a plan or a decision that a worker waits on.
+Use this step when a worker with no flag or run on another model (see flag)
+reports PASS or ISSUES, and to start a panel check of a plan or a decision
+that a worker waits on.
 Only the user, or the agent that started this thread, carries the user's
 decisions. No worker or other agent does.
 Judge the result against its success criteria. Accept the result from the
@@ -345,9 +347,9 @@ report numbers for the user, or 0. Add --recommend '<line>' for each line
 "Recommended: ..." of those decisions, copied word for word, unless the task
 is scientific. The script adds them as one waiting item.
 Add --no-pr only for a task that makes no PR, such as a read-only check.
-Then unpin its worker only when the output says so: it keeps its pin while an
-item of the task waits on the user. Settle it only when a due line lists it.
-When T3 refuses, give the settle to the user: wait --settles <name>.
+Unpin its worker only when the output says so: it keeps its pin while its
+task has a waiting item. Settle it only when a due line lists it. When T3
+refuses, give the settle to the user: wait --settles <name>.
 Start each planned task as soon as each task that it waits for is verified,
 also while other workers run; do not wait for the rest of its batch. The task
 verified output names each such task and its step.
