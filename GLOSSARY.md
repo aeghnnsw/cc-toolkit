@@ -265,10 +265,12 @@ from a model family other than the main agent's.
 _Avoid_: Skeptic
 
 **Flag**:
-A safeguard action by a model provider on one critic call, one worker, or the
-thread of a project lead, such as a policy error or a refusal. A flagged lead
-is a project lead whose thread got a flag. A Claude Code question to switch
-the model after a refusal is a flag too.
+A safeguard action by a model provider on one critic call, one worker, one
+panelist, or the thread of a project lead, such as a policy error or a
+refusal. A flagged lead is a project lead whose thread got a flag. A Claude
+Code question to switch the model after a refusal is a flag too, and so is a
+session that T3 Code continues on another model than the one that was asked
+for.
 _Avoid_: Safety stop, safety block
 
 **Starting model**:

@@ -130,7 +130,10 @@ In the last line of its brief, replace "with evidence and links" with "in one
 line, with links. Keep scientific detail in this thread and the PR".
 For a task after a merged PR, name the PR, and tell the worker to start from
 the default branch that contains it. Name each earlier pin record of the
-task's issue. When a task does the work of an earlier task again, such as a
+task's issue. Name a file in the worktree of an earlier task only when it is
+committed on a pushed branch or the default branch: repo-cleanup removes a
+settled task's worktree. When a task does the work of an earlier task again,
+such as a
 cancelled one, name the thread link of the earlier worker in the brief, and
 copy each check that the earlier worker planned and you accepted.
 Add: "You may start your own subagents. Keep your report short, and leave the
@@ -156,7 +159,9 @@ Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
 For a read-only task (audit, research, or check), write no line 1, keep line 2,
 and name what the worker must not change.
 Only a panel check (see verify) has line 1 in a read-only brief: it loads
-panel-review.
+panel-review. Make no panelist mandatory, and hold none for the user's answer:
+a panel leaves out a failed or flagged panelist, and reports with two or more
+answers.
 Every brief also says: "Add no GTD capture; report what waits on the user."
 and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
@@ -180,9 +185,6 @@ that you searched, and show that each place exists."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
-Name a file in the worktree of an earlier task only when it is committed on a
-pushed branch or the default branch: repo-cleanup removes a settled task's
-worktree.
 For a task that reads or writes a live system, such as a production database
 or server, name no access path yourself. Add: "Before you ask the user, find
 the access path that the project documents, such as in its glossary, ADRs,
@@ -211,8 +213,9 @@ Next: t3_project_lead.py dispatch.
 ## answer
 
 A worker that asks questions, reports BLOCKED, or fails with no flag or usage
-limit (see flag) waits on the user. A Claude Code question to switch the model
-is a flag: run flag. Before the user answers, you can start a
+limit (see flag) waits on the user. A Claude Code question to switch the
+model, or a run of the worker whose executedModel is set and differs from
+model, is a flag: run flag. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says. Only when the
 user cancels its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
@@ -221,8 +224,8 @@ other than the worker's Recommended lines: give the user the worker's thread
 link.
 In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
 for each line "Recommended: ..." of the worker, copied word for word, unless
-the task is scientific. The script adds the worker's link. When the worker
-resumes or finishes, run done <number>...
+the task is scientific. When the worker resumes or finishes, run done
+<number>...
 Ask the user to answer in the worker's thread and, when this thread does not
 continue after the worker finishes, to write here.
 The user's answer to any decision of a worker can reach the worker from any
@@ -230,8 +233,8 @@ thread of the project as an approval relay: also a yes for a deletion, a live
 write, or a change of user or host settings. When the user answers outside
 the worker's thread, and the worker's brief has the approval relay line, send
 a relay right after the answer. It carries the user's own words, not your
-answer. Do not ask the user to type it again. When the worker resumes, run
-done for its item. A message that another session sends to this thread, such
+answer. Do not ask the user to type it again. A message that another session
+sends to this thread, such
 as a voice approval, counts as the user's answer for the item or action that
 it names. When a host gate in the worker, such as the auto-mode classifier,
 declines the step, the worker asks the user. For a step that the user or the
@@ -268,8 +271,12 @@ the Antigravity quota is reached (how T3 shows a refusal). A Claude Code
 worker that waits on a question to switch the model, such as "keep Opus 5.5
 or switch to Opus 5", is flagged too: t3_pending_request list shows its source
 refusal_fallback_preference. Do not answer that question or give it to the
-user. Send nothing more to a flagged thread: a rephrased request is the same
-flagged session, and the hook blocks it.
+user. A worker with a run in t3_thread_read whose executedModel is set and
+differs from model is flagged too: T3 moved the flagged session to another
+model. Give task flag the model of that run, not its executedModel. Flag it
+also after it reports: do not accept the report, and ask the user nothing
+about its model. Send nothing more to a flagged thread: a rephrased request is
+the same flagged session, and the hook blocks it.
 For each flag, run task flag <name> <providerInstanceId> <model> with the
 instance and model of the flagged worker. It prints the flag route. With a
 tiers file: the other targets of the tier of the flagged worker, then the
@@ -304,8 +311,9 @@ Next: t3_project_lead.py report.
 
 ## verify
 
-Use this step when a worker or a read-only worker reports PASS or ISSUES, and
-to start a panel check of a plan or a decision that a worker waits on.
+Use this step when a worker with no flag or run on another model (see flag)
+reports PASS or ISSUES, and to start a panel check of a plan or a decision
+that a worker waits on.
 Only the user, or the agent that started this thread, carries the user's
 decisions. No worker or other agent does.
 Judge the result against its success criteria. Accept the result from the
@@ -314,12 +322,13 @@ checks it. Start that worker as t3_project_lead.py dispatch says, with no line
 1 or 2, as a task with --kind check --of <name>. It checks the artifact and
 edits nothing; its verdict completes the check. Before you accept a close, a
 cancel, or a deletion that rests on a "not found" result, start a check task
-(--kind check --of <name>) that searches the places where the project keeps
-the item by default.
+that searches the places where the project keeps the item by default.
 For a panel check, the brief has line 1, which loads panel-review, and no line
 2: several models check the result separately, and the worker reports where
 they agree, with ISSUES when Agreed or Split holds a finding. Start one when
 the user asks for it, or by your choice for a plan, a finding, or a decision.
+A panel leaves out a failed or flagged panelist, and reports with two or more
+answers.
 For a plan or a decision that a worker waits on, add the panel check as a task
 with no --kind, so that its verdict leaves the worker's task open, and name
 the worker's thread link as its target.
@@ -338,10 +347,9 @@ report numbers for the user, or 0. Add --recommend '<line>' for each line
 "Recommended: ..." of those decisions, copied word for word, unless the task
 is scientific. The script adds them as one waiting item.
 Add --no-pr only for a task that makes no PR, such as a read-only check.
-Then unpin its worker only when the output says so: while an item of the task
-waits on the user, the worker keeps its pin, and done of the last item tells
-you to unpin it. Settle it only when a due line lists it, before closeout. When
-T3 refuses, give the settle to the user: wait --settles <name>.
+Unpin its worker only when the output says so: it keeps its pin while its
+task has a waiting item. Settle it only when a due line lists it. When T3
+refuses, give the settle to the user: wait --settles <name>.
 Start each planned task as soon as each task that it waits for is verified,
 also while other workers run; do not wait for the rest of its batch. The task
 verified output names each such task and its step.
@@ -386,7 +394,8 @@ includeSubagents. For each PR that a worker opens, run task pr <name> <number>,
 and after its merge, task merged <name> <number> <commit>. Then run
 t3_project_lead.py verify for each worker that finished. When a worker reports
 that its PR waits on checks, watch the PR, and resume the worker when the
-checks finish.
+checks finish. A worker with a run whose executedModel is set and differs from
+model is flagged: run flag for it, and do not verify or resume it.
 Run task pr with --package <name> for a PR that raises a package version, such
 as a plugin's; then resume only the worker of the first PR that the
 merge-order due line names. The others do not rebase until their turn.
@@ -410,7 +419,10 @@ each link. Before that, add each new decision that only the user can make,
 such as an approval, access, a triage, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
 decision for the user: after it is reported or filed there, name its link in
-one line, and add no wait item for it. For a direct-only step of a worker,
+one line, and add no wait item for it. A worker's report that a child thread
+was flagged or ran on another model, such as a panelist that a panel left out,
+is no decision for the user either: add no wait item for it. For a direct-only
+step of a worker,
 run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
 The discovery list is not a waiting item. Write no other list of decisions for
 the user. Name no detail of a worker's decisions other than the Recommended
