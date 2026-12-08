@@ -380,24 +380,29 @@ REQUIRED = {
                  # lost.
                  "When a task does the work of an earlier task again, such as a cancelled one, name the thread "
                  "link of the earlier worker in the brief, and copy each check that the earlier worker planned and "
-                 "you accepted."],
+                 "you accepted.",
+                 # repo-cleanup removes the worktree of a settled task with its uncommitted files, and a reopened brief
+                 # named such a file. A pin record is outside every worktree, so dispatch still names it. The rule is
+                 # with the other rules on an earlier task, which keeps brief inside its word limit.
+                 "Name each earlier pin record of the task's issue. Name a file in the worktree of an earlier task "
+                 "only when it is committed on a pushed branch or the default branch: repo-cleanup removes a settled "
+                 "task's worktree."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
               "When grilling must lead to implementation, end line 1 with:",
               'Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."',
               "For a read-only task (audit, research, or check), write no line 1, keep line 2, and "
               "name what the worker must not change.",
-              # A panel check is the one read-only task that loads a skill (#716).
-              "Only a panel check (see verify) has line 1 in a read-only brief: it loads panel-review.",
+              # A panel check is the one read-only task that loads a skill (#716). A lead made one panelist
+              # mandatory in the brief of a panel check and held it for an answer of the user (#999).
+              "Only a panel check (see verify) has line 1 in a read-only brief: it loads panel-review. Make no "
+              "panelist mandatory, and hold none for the user: a panel leaves out a failed or flagged panelist, and "
+              "reports with two or more answers.",
               "For a code change: one full review and one fix of any size, then merge. Only "
               "a blocking problem of matt-automode phase 5 stops the merge.",
               f"Every brief also says: {NO_GTD_CAPTURE} and {WORKER_QUESTIONS} and {NOT_FOUND_LINE}",
               REPORT_LINE,
               f"Add: {PR_WAIT_WORKER}",
-              # repo-cleanup removes the worktree of a settled task with its uncommitted files, and a reopened brief
-              # named such a file. A pin record is outside every worktree, so dispatch still names it.
-              "Name a file in the worktree of an earlier task only when it is committed on a pushed branch or the "
-              "default branch: repo-cleanup removes a settled task's worktree.",
               # A lead guessed the access path to a production database, and the worker offered a path that the
               # project does not document.
               "For a task that reads or writes a live system, such as a production database or server, name no "
@@ -421,8 +426,10 @@ REQUIRED = {
     # The lead neither answers a worker's question nor asks it again (#554).
     # T3 settles a waiting worker unless it is pinned (#668).
     # A usage limit is no flag, and the flag step handles it (#680).
+    # T3 Code moved a flagged session to another model with no question, and the run ended as completed (#999).
     "answer": ["A worker that asks questions, reports BLOCKED, or fails with no flag or usage limit (see flag) "
-               "waits on the user. A Claude Code question to switch the model is a flag: run flag.",
+               "waits on the user. A Claude Code question to switch the model, or a run whose executedModel is set "
+               "and differs from model, is a flag: run flag.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
                "says.",
@@ -440,7 +447,7 @@ REQUIRED = {
                "host settings.",
                "When the user answers outside the worker's thread, and the worker's brief has the approval relay "
                "line, send a relay right after the answer. It carries the user's own words, not your answer. Do "
-               "not ask the user to type it again. When the worker resumes, run done for its item.",
+               "not ask the user to type it again.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
                "A message that another session sends to this thread, such as a voice approval, counts as the "
                "user's answer for the item or action that it names.",
@@ -481,8 +488,16 @@ REQUIRED = {
              # question to the user; then it sent a rephrased request to the flagged thread (#756).
              'A Claude Code worker that waits on a question to switch the model, such as "keep Opus 5.5 or switch '
              'to Opus 5", is flagged too: t3_pending_request list shows its source refusal_fallback_preference. Do '
-             "not answer that question or give it to the user. Send nothing more to a flagged thread: a rephrased "
-             "request is the same flagged session, and the hook blocks it.",
+             "not answer that question or give it to the user.",
+             "Send nothing more to a flagged thread: a rephrased request is the same flagged session, and the hook "
+             "blocks it.",
+             # T3 Code continued a flagged Opus 5.5 session on Opus 5 with only a notice: the run ended as completed,
+             # and no question waited (#999). The flag belongs to the model that was asked for, so task flag takes
+             # that model, and the route then leaves out its targets.
+             "A worker with a run in t3_thread_read whose executedModel is set and differs from model is flagged "
+             "too: T3 moved the flagged session to another model. Give task flag the model of that run, not its "
+             "executedModel. Flag it also after it reports: do not accept the report, and ask the user nothing "
+             "about its model.",
              # The user's flag route (#756): task flag records each flag and names the next target. With tiers,
              # the tier of the flagged worker comes first (#942).
              "For each flag, run task flag <name> <providerInstanceId> <model> with the instance and model of the "
@@ -493,7 +508,9 @@ REQUIRED = {
              "flag of the task ran on.",
              "When the flagged worker still runs, stop it with task_cancel and the taskId of its delegate_task run.",
              "When the route is used up, task flag adds the item for the user."],
-    "verify": ["Use this step when a worker or a read-only worker reports PASS or ISSUES, and to start a panel "
+    # A worker that T3 Code moved to another model can end with a report; the lead flags it and does not accept
+    # the report (#999).
+    "verify": ["Use this step when a worker with no flag (see flag) reports PASS or ISSUES, and to start a panel "
                "check of a plan or a decision that a worker waits on.",
                "Only the user, or the agent that started this thread, carries the user's "
                "decisions. No worker or other agent does.",
@@ -503,13 +520,14 @@ REQUIRED = {
                "with no line 1 or 2", "edits nothing; its verdict completes the check",
                # A lead accepted a close on a search of a folder that did not exist.
                'Before you accept a close, a cancel, or a deletion that rests on a "not found" result, start a '
-               "check task (--kind check --of <name>) that searches the places where the project keeps the item "
-               "by default.",
+               "check task that searches the places where the project keeps the item by default.",
                # Several models check a plan, a finding, or a decision in a panel check (#716).
                "For a panel check, the brief has line 1, which loads panel-review, and no line 2: several models "
                "check the result separately, and the worker reports where they agree, with ISSUES when Agreed or "
                "Split holds a finding. Start one when the user asks for it, or by your choice for a plan, a "
                "finding, or a decision.",
+               # A panel session and its lead asked the user to accept the model of a flagged panelist (#999).
+               "A panel leaves out a failed or flagged panelist, and reports with two or more answers.",
                # A verified check task makes the lead verify the checked task, so the panel check of a plan that
                # waits on the user is a task of no kind, and its findings go to the user (#718).
                "For a plan or a decision that a worker waits on, add the panel check as a task with no --kind, so "
@@ -529,10 +547,11 @@ REQUIRED = {
                "Add --no-pr only for a task that makes no PR, such as a read-only check.",
                # A settle that T3 refuses goes to the user, and its due line goes (#633).
                # T3 settled two workers whose decisions waited on the user (#679).
-               "Then unpin its worker only when the output says so: while an item of the task waits on the "
-               "user, the worker keeps its pin, and done of the last item tells you to unpin it. Settle it only "
-               "when a due line lists it, before closeout. When T3 refuses, give the settle to the user: wait "
-               "--settles <name>.",
+               # The outputs of task verified and done name the unpin, and the closeout step names the settles
+               # before the close-out, so the step states neither.
+               "Then unpin its worker only when the output says so: it keeps its pin while an item of the task "
+               "waits on the user. Settle it only when a due line lists it. When T3 refuses, give the settle to "
+               "the user: wait --settles <name>.",
                START_RULE,
                "The task verified output names each such task and its step.",
                "Next: t3_project_lead.py dispatch or closeout, as task verified or a due line "
@@ -582,13 +601,19 @@ REQUIRED = {
                "step that cannot be undone: wait <text> [--link URL] [--recommend TEXT]. Work of another project "
                "is no decision for the user: after it is reported or filed there, name its link in one line, "
                "and add no wait item for it.",
+               # A lead added a waiting item that asked the user to accept the model of a flagged panelist (#999).
+               "A worker's report that a child thread was flagged or ran on another model, such as a panelist that "
+               "a panel left out, is no decision for the user either: add no wait item for it.",
                "The discovery list is not a waiting item. Write no other list of decisions for the user.",
                # A lead named a wrong cause for the time of a task (#723).
                "When you say where the time of a task went, cite the times that show and task verified print, "
                "or the worker's report.",
                "Run done <number> when the user decides an item.",
                "When your instructions ask for agent captures, keep one for each waiting item.",
-               PR_WAIT_LEAD,
+               # A worker that T3 Code moved to another model can report that its PR waits on checks: the lead
+               # then flags it, where the lines above tell it to verify or resume the worker (#999).
+               PR_WAIT_LEAD + " A worker with a run whose executedModel is set and differs from model is flagged: "
+               "run flag for it, and do not verify or resume it.",
                # The open PRs of one package merge one at a time, so the others do not rebase (#660).
                "Run task pr with --package <name> for a PR that raises a package version, such as a plugin's; "
                "then resume only the worker of the first PR that the merge-order due line names. The others do "

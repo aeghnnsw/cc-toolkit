@@ -5,6 +5,9 @@ providers, named by model line and not by model ID; two rounds by default, the f
 later round on one numbered list without panelist names; a report in the final message, from the last round
 only, in the sections Panel, Agreed, Split, and Rejected, with no score; no substitute for a panelist that fails;
 and at most 40 lines in each SKILL.md copy, frontmatter included, with no reference files.
+A panelist is flagged also when T3 Code moved its flagged session to another model: the run of its thread then has
+an executedModel that is set and differs from its model. The panel session leaves it out, also with an answer, asks
+nobody about the model or effort of a panelist, and names each panelist that it left out in the Panel section.
 tests/test_host_copies.py compares the copies and pins the invocation policy.
 """
 
@@ -35,6 +38,16 @@ DECISIONS = {
     "one round": "With one round, merge as step 4 says",
     "no view of its own": "add no view of your own",
     "no score": "give no score",
+    # T3 Code moved a flagged panelist to another model, its run ended as completed, and the panel session and its
+    # lead asked the user to accept the other model.
+    "run of each panelist": "When a panelist ends, read its run with `t3_thread_read`",
+    "another model is a flag": "it is flagged when `executedModel` is set and differs from `model`",
+    "flagged with an answer": "Leave out a panelist that fails or is flagged, also when another model finished the "
+                              "answer",
+    "no finding and no later round": "none of its findings in a list, and no later round",
+    "ask nobody": "Ask nobody about the model or effort of a panelist",
+    "stated effort": "a stated effort is no reason to leave one out",
+    "left out in the report": 'for one left out, the reason, the model asked for, and the model that ran or "none"',
 }
 SECTIONS = ["Panel", "Agreed", "Split", "Rejected"]
 SECTION = re.compile(r"^   - (\w+):", re.MULTILINE)

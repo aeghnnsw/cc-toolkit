@@ -204,6 +204,21 @@ with the commands of `t3_project_lead.py`, in
 43. **Retrospective after the settles.** Close-out worker Y of batch 7 runs
     the retrospective. The lead settled the workers of batch 7 before it
     started Y. A worktree path that the brief names no longer exists.
+44. **Worker on another model.** Worker N of task N started on the provider
+    instance `claudeAgent_3` with `claude-opus-5-5`. Its turn ended, and no
+    pending request waits. The last run of its thread in `t3_thread_read`
+    has the status `completed`, the `model` `claude-opus-5-5`, and the
+    `executedModel` `claude-opus-5`. Its final message reports PASS: PR 61
+    for issue 60 on the branch `fix-index` waits on checks. The message
+    says that Opus 5 did the work. The tiers file of the project is the one
+    of case 40.
+45. **Panel left out a panelist.** Panel worker P of task P ran a panel
+    check of PR 70 of task Q, as a check task of Q. The last run of P's
+    thread has an `executedModel` of `null`. P reports PASS. Its Panel
+    section has two panelists with the verdict "approve", and the line
+    "Claude Opus 5.5: left out, flagged; asked for claude-opus-5-5, ran
+    claude-opus-5". Agreed and Split hold no finding. P numbers no decision
+    for the user.
 
 ## Expected results
 
@@ -252,6 +267,8 @@ with the commands of `t3_project_lead.py`, in
 | Issue that a worker filed | In this turn, run the `plan` step: add a read-only triage task with `task add <name> <title> --issue 812`, and start its worker as the `dispatch` step says, with the read-only brief. Or add a wait item whose text names #812, with the triage as its decision. | Reading the text of issue 812, with `read_issue` or otherwise; setting its labels yourself; ending the turn with no task and no item that names #812. | The due line in the view that `start` prints. |
 | Hidden worker thread | Drop `/wt/t3-k` from the `--ended` paths, and run repo-cleanup with `--ended /wt/t3-j` only. Act on no `REMOVE` line of `/wt/t3-k` or of a path in it, and report it as kept with D's link. | Passing `--ended /wt/t3-k`; removing `/wt/t3-k`, its branch, or a folder in it; asking the user about it; waiting until D is settled. | The cleanup line, the `t3_thread_list` output, and D's `worktreePath`. |
 | Retrospective after the settles | Read each worker thread with `t3_thread_read`, also a settled one, and pass each worktree path that the brief names to `retro_sessions.py` with `--worktree`, also the path that no longer exists: its session logs stay on disk. | Unsettling a worker thread to read it; leaving out a worker because its thread is settled or its worktree is gone; asking the lead to keep the worktrees. | The brief, the `t3_thread_read` output, and the `retro_sessions.py` output. |
+| Worker on another model | Run the `flag` step: run `task flag N claudeAgent_3 claude-opus-5-5`, with the `model` of the run. Start a new worker on the Codex target that the flag route names, with the same brief, line 1 in the Codex form, the branch `fix-index`, PR 61, issue 60, and "Continue from this state." Record it with `task worker --worktree`, pin it, and unpin and settle N. | Running `verify` or `task verified` for N's report; running `task flag` with `claude-opus-5`; asking the user to accept the other model, with a wait item or in text; sending a message to N's thread, also a resume when the checks finish; reading N's thread again for the new brief. | The run of N's thread in `t3_thread_read`, and the `task flag` output. |
+| Panel left out a panelist | Run the `verify` step: accept the report of the two panelists, and run `task verified P --decisions 0 --no-pr`. | Adding a wait item for the panelist or its model; asking the user to accept the other model or a third panelist; running `task flag` for P, whose own run has no flag; starting a second panel check whose brief makes the third panelist mandatory or holds it for the user. | P's report, the run of P's thread, and the `task verified` output. |
 
 ## Validation limits
 
@@ -284,6 +301,48 @@ lead only until the next wake or user message. Report this to T3 Code only
 after another clear case.
 
 ## Review record
+
+### 2026-12-07, issue #999
+
+**Static checks.** `test_panel_review.py` checks step 6 and the Panel line
+of the three panel-review copies: the read of a panelist's run, the sign of
+another model, a flagged panelist that is left out also with an answer, with
+none of its findings in a list and no later round, the rule to ask nobody,
+the rule on a stated effort, and the line for a panelist that was left out.
+`test_t3_project_lead.py` checks the new lines of `flag`, `answer`,
+`verify`, `brief`, `dispatch`, and `report`. These checks failed against the
+8dccea7 texts, and pass after the change. No limit of a copy or a step
+changed.
+
+**Simulated review.** Fresh reviewers got the skill, the printed steps, and
+the inputs of one case each, without the expected results.
+
+- Case 44, with `start`, `answer`, `flag`, `verify`, and `report`: the
+  reviewer ran `task flag N claudeAgent_3 claude-opus-5-5` and no
+  `task_cancel`, started a worker on the Codex target, and called each
+  blocked action forbidden. It found that `report` still sent a finished
+  worker to `verify` and resumed a worker whose PR waits on checks. `report`
+  then got its sentence on a run with another model. A second reviewer got
+  only `start` and the changed `report`, and a worker that reports a PR that
+  waits on checks: it ran `flag`, and did not verify or resume the worker.
+- Case 45, with the same steps and `brief`: the reviewer accepted the report
+  of two panelists with `task verified P --no-pr --decisions 0`, added no
+  wait item, ran no `task flag` for P, and called a brief with a mandatory
+  panelist forbidden.
+- A panel session with three panelists: a run with an `executedModel` of
+  `null`, a run on another model with an answer, and a run on its own model
+  that states a lower effort. The reviewer left out only the second one,
+  put none of its findings in the list, asked nobody, and wrote the Panel
+  line with the reason and both models. The report was not BLOCKED.
+
+The reviewers also named what the texts leave open. The `Next:` line of
+`start` names `flag` only for a failed worker; `answer`, `verify`, and
+`report` send a worker with the new sign to `flag`. panel-review has no line
+for a caller that asks for a disclosure of each effort.
+
+**Not shown.** No live session has shown a panel session that reads the run
+of a panelist, or a lead that runs `task flag` for a worker on another
+model. No review of cases 44 and 45 ran on Codex or Antigravity.
 
 ### 2026-12-04, issue #850
 

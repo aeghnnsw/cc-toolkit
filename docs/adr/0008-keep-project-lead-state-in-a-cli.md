@@ -1632,3 +1632,69 @@ the first of them, or the tier line with the model that the user names.
 `dev-skills/tests/test_t3_project_lead.py`,
 `dev-skills/tests/test_lead_flag.py`, and
 `dev-skills/tests/test_codex_usage.py` check these rules.
+
+## A flagged session that continues on another model
+
+On 2026-12-07, a lead of another project started a panel check with three
+panelists. The safeguards of claude-opus-5-5 flagged the session of one
+panelist. T3 Code did not fail the run and opened no question: it showed a
+notice in the thread, continued the session on claude-opus-5, and ended the
+run as completed. The run of the thread in `t3_thread_read` had the `model`
+claude-opus-5-5 and the `executedModel` claude-opus-5. The panel session
+read this as an order that was not met, and asked the user to accept the
+other model. The lead added that question as a waiting item, made the
+panelist mandatory in the brief of a second panel check, and held it for the
+user's answer ([#999](https://github.com/aeghnnsw/cc-toolkit/issues/999)).
+The user answered: "we will just skip that reviewer". The `flag` step named
+only a failed worker and a worker that waits on the model-switch question,
+and step 6 of panel-review did not say how T3 Code shows a flagged panelist.
+
+A session now has a flag by one of three signs: its run failed with a flag
+message, it waits on the Claude Code question to switch the model, or a run
+of its thread in `t3_thread_read` has an `executedModel` that is set and
+differs from `model`. An `executedModel` of `null` is no sign.
+
+A panel session reads the run of each panelist when it ends. It leaves out a
+panelist that failed or has the third sign, also when the other model
+finished the answer: none of its findings goes into a list, and it gets no
+later round. This applies the rule of
+[#716](https://github.com/aeghnnsw/cc-toolkit/issues/716) that a flagged
+panelist is left out with no retry and no substitute, and the user's answer
+in this case. The panel session asks nobody about the model or the effort of
+a panelist. The run has no effort field, so an effort that a panelist states
+about itself has no second source, and it is no reason to leave the panelist
+out. The project lead of this repository, not the user, decided that the
+Panel section of the report names each panelist that was left out, with the
+reason, the model that was asked for, and the model that ran or "none". The
+caller then sees the smaller panel without a question.
+
+The project lead of this repository, not the user, also decided that a
+worker of a lead with the third sign takes the flag route. The user's rule
+of [#756](https://github.com/aeghnnsw/cc-toolkit/issues/756) gives the order
+of the route, and that order does not name claude-opus-5, so the worker does
+not stay on that model. `task flag` takes the `model` of the run, not the
+`executedModel`: the flag belongs to the model that was asked for, and the
+route then leaves out the targets of that model. The lead flags such a
+worker also after it reports, and does not accept the report. The next
+worker continues from the state of the branch, the PR, and the issue.
+`answer`, `verify`, and `report` each send such a worker to `flag`, because
+the lead can meet it in each of them: with a question, with a report, or
+with a PR that waits on checks.
+`task flag` and the hook did not change. `task flag` takes only the worker
+of a running or pr-open task, and a panelist is a child thread of the panel
+session, so the lead records no flag for a panelist.
+
+The lead does not load panel-review, so `verify` and `brief` state the panel
+rule for it: a panel leaves out a failed or flagged panelist, and reports
+with two or more answers. `brief` tells the lead to make no panelist
+mandatory and to hold none for the user. `report` says that a worker's
+report of a child thread that was flagged or ran on another model is no
+decision for the user: `report` is the step that let the lead add its own
+waiting item. A worker that still asks the user about such a child thread
+goes through `answer`, as each question of a worker does. To keep the word
+limits, the rule on a file in the worktree of an earlier task moved from
+`brief` to `dispatch`, and `answer` and `verify` lost words that the step or
+the output of the script states at another place.
+
+`dev-skills/tests/test_panel_review.py` and
+`dev-skills/tests/test_t3_project_lead.py` check these rules.
