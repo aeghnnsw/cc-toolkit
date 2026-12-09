@@ -58,15 +58,10 @@ def nested_segments(command, depth):
 
 
 def split_commands(command):
-    """Split a shell command line into its individual commands.
+    """Split a shell command text into its commands, at the unquoted control operators `;`, `&`, `|`, and newline.
 
-    Splits on the unquoted control operators `;`, `&`, `|` and newlines (so
-    `&&`, `||` and pipelines all break a command boundary). Quote- and
-    escape-aware: a separator inside '...' or "..." (e.g. a commit message or
-    PR body) does not create a spurious segment, and a backslash-escaped quote
-    does not prematurely close the surrounding string. `&` splits only as a
-    control operator, not when it is part of a redirection token such as
-    `2>&1` or `&>file`. This is a heuristic, not a full shell parser.
+    A separator in quotes, as in a commit message or a PR body, splits nothing, and an escaped quote does not close its
+    string. The `&` of a redirection such as `2>&1` or `&>file` splits nothing. This is a heuristic, not a shell parser.
     """
     segments = []
     buf = []
@@ -78,11 +73,9 @@ def split_commands(command):
             escaped = False
             continue
         if ch == '\\' and quote != "'" and command[i + 1:i + 2] != '\n':
-            # A backslash escapes the next char except inside single quotes,
-            # where bash reads it literally (#107). A line continuation is not
-            # escaped: bash joins the lines, but each segment stays one
-            # command, as the hook's check_branch_names reads only its first
-            # verb.
+            # In single quotes, bash reads a backslash as a plain character (#107). A line continuation is not
+            # escaped: bash joins the lines, but each segment stays one command, as the hook's check_branch_names
+            # reads only its first verb.
             escaped = True
             buf.append(ch)
             continue

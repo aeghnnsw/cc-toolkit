@@ -52,7 +52,7 @@ XARGS_VALUE_OPTIONS = {
 }
 # With a `parallel` option in neither set below, the guard cannot tell
 # where the command of `parallel` starts, so it reads each input as a
-# command too (#710).
+# command too.
 PARALLEL_VALUE_OPTIONS = {
     "-a", "--arg-file", "-C", "--colsep", "-d", "--delimiter", "--delay",
     "-E", "--env", "--halt", "--halt-on-error", "--header", "-I", "-j",
@@ -141,7 +141,7 @@ NO_COMMAND_PROGRAMS = {
     "tail", "test", "true", "type", "wc", "which",
 }
 # A segment with more command starts than this blocks, so that a long
-# command cannot run the guard out of time (#710).
+# command cannot run the guard out of time.
 MAX_COMMAND_STARTS = 64
 # Words that start a `parallel` input group.
 PARALLEL_INPUT_SEPARATORS = {":::", ":::+", "::::", "::::+"}

@@ -18,8 +18,8 @@ from core_hooks_lib.shell_commands import (
     program_name,
 )
 from core_hooks_lib.shell_lexer import (
-    UnreadableCommand, command_segments, remove_line_continuations,
-    shell_tokens, without_substitutions,
+    UnreadableCommand, command_segments, shell_tokens,
+    without_quote_characters, without_substitutions,
 )
 
 
@@ -36,13 +36,10 @@ SYSTEM_TEMP_DIRS = ("/tmp", "/private/tmp")
 def _mentions_removal(command):
     """Report whether text that failed tokenization can still invoke `rm`.
 
-    Quotes and backslashes are removed first, so `r''m` and `r\\m` count.
     The check is broad on purpose: a false match blocks one command, but a
     missed invocation removes files.
     """
-    collapsed = remove_line_continuations(command)
-    collapsed = re.sub(r"[\\'\"]", "", collapsed)
-    return bool(RM_MENTION_RE.search(collapsed))
+    return bool(RM_MENTION_RE.search(without_quote_characters(command)))
 
 
 def _rm_arguments(segment):
@@ -112,8 +109,9 @@ def _resolved_absolute_path(value):
     return path.resolve(strict=False)
 
 
-def _matching_protected_system_path(path):
-    lowered = path.as_posix().rstrip("/").lower()
+def _matching_protected_system_path(lowered):
+    """Return the path of PROTECTED_SYSTEM_PATHS that is `lowered`, a path
+    in lower case, or a parent of it, or None."""
     for protected in PROTECTED_SYSTEM_PATHS:
         if lowered == protected or lowered.startswith(protected + "/"):
             return protected
@@ -141,7 +139,9 @@ def _is_trusted_temp_root(root):
             continue
         return False
 
-    protected = _matching_protected_system_path(root)
+    protected = _matching_protected_system_path(
+        root.as_posix().rstrip("/").lower()
+    )
     if protected is None:
         return True
     if protected in {"/var", "/private/var"}:
@@ -217,10 +217,8 @@ def _dangerous_target_reason(target):
     if temp_relationship == "descendant":
         return None
 
-    for protected in PROTECTED_SYSTEM_PATHS:
-        if lowered == protected or lowered.startswith(protected + "/"):
-            return f"protected system path {protected}"
-    return None
+    protected = _matching_protected_system_path(lowered)
+    return f"protected system path {protected}" if protected else None
 
 
 def _dangerous_segment_reason(segment, depth):

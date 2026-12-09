@@ -18,7 +18,7 @@ COMMAND_BOUNDARY_PUNCTUATION = ";&|()\n`"
 # The operators of bash and zsh of more than one punctuation character
 # that can be part of a run that joins a separator character and `<` or
 # `>`. The shells read a run of punctuation by longest match, so `;<` is `;`
-# then `<`, and `&&<<<` is `&&` then `<<<`, but `&>` is one operator (#867).
+# then `<`, and `&&<<<` is `&&` then `<<<`, but `&>` is one operator.
 # zsh reads `>&|`, `&>|`, `>>|`, `>>&`, `>>&|`, and `&>>|` as one
 # redirection; bash reads each of them as a syntax error. The list leaves
 # out separators such as `;;` and `;&`: the split joins adjacent separator
@@ -50,7 +50,7 @@ MAX_COMMENT_CONTINUATIONS = 64
 MAX_COMMENT_SCAN = 2 ** 17
 MAX_UNREAD_LINES = 16  # see `code_readings`
 # `${...}` and `$[...]`: bash and zsh read a `<<` inside them as part of the
-# expansion, and a `#` inside them starts no comment (#867).
+# expansion, and a `#` inside them starts no comment.
 EXPANSION_OPENERS = ("${", "$[")
 # The quotes in which a `"` and a `$` are plain characters. In `$'...'`, a
 # backslash escapes the next character, as in `$'it\'s'`.
@@ -226,6 +226,13 @@ def remove_line_continuations(command):
     return joined
 
 
+def without_quote_characters(command):
+    """Return `command` without line continuations, quotes, and backslashes,
+    so that `r''m` and `r\\m` read as `rm` in text that `shell_tokens`
+    rejects."""
+    return re.sub(r"[\\'\"]", "", remove_line_continuations(command))
+
+
 class UnreadableCommand(Exception):
     """A text, at any depth, that `main` blocks with UNREADABLE_REASON."""
 
@@ -255,7 +262,7 @@ def _ends_in_backslash(line):
 
 def joins_next_line(code, line):
     """Report whether the backslash at the end of `code` joins the next
-    line, as the shell joins it (#867). `code` holds the code lines so far
+    line, as the shell joins it. `code` holds the code lines so far
     with their line continuations removed, and `line` is its last line as
     the text has it.
 
@@ -380,7 +387,7 @@ def expansion_end(text, index):
 
     Bash ends `${` at the first `}` outside a nested expansion, and zsh at
     the `}` that matches it when the braces inside are counted. The end here
-    is the one of zsh, the later one (#867). Both shells count the brackets of
+    is the one of zsh, the later one. Both shells count the brackets of
     `$[...]`. Quotes and command substitutions inside are skipped. A `$$`
     before a character of AMBIGUOUS_AFTER_PID also gives None.
     """
@@ -463,7 +470,7 @@ def without_substitutions(command):
 
     A `$(...)` or backtick substitution becomes `SUBSTITUTION_WORD`, which
     holds `$`, so a program word or code that the shell takes from a
-    program's output stays a word that the guard cannot read (#710). A
+    program's output stays a word that the guard cannot read. A
     `<(...)` or `>(...)` process substitution becomes
     `PROCESS_SUBSTITUTION_WORD`, a file path, and a `<` redirection from it
     becomes an operand. A substitution in single quotes, or one that is not
@@ -554,48 +561,24 @@ def command_substitutions(command):
             quote = None if quote == '"' else '"'
             index += 1
             continue
-        if quote == "'":
+        # A `$((` opens no substitution here; the scan reads the text in it.
+        parts = None if quote == "'" or command.startswith("$((", index) else (
+            substitution_parts(command, index, quote)
+        )
+        if parts is None:
             index += 1
             continue
-        if (
-            quote is None
-            and character in {"<", ">"}
-            and index + 1 < len(command)
-            and command[index + 1] == "("
-        ):
-            end = find_substitution_end(command, index + 2)
-            if end is None:
-                return
-            yield command[index + 2:end]
-            index = end + 1
-            continue
-        if (
-            character == "$"
-            and index + 1 < len(command)
-            and command[index + 1] == "("
-            and not command.startswith("$((", index)
-        ):
-            end = find_substitution_end(command, index + 2)
-            if end is None:
-                return
-            yield command[index + 2:end]
-            index = end + 1
-            continue
-        if character == "`":
-            end = find_backtick_end(command, index + 1)
-            if end is None:
-                return
-            yield command[index + 1:end]
-            index = end + 1
-            continue
-        index += 1
+        _, inner, closer, index = parts
+        if not closer:
+            return
+        yield inner
 
 
 def body_substitutions(body):
     """Yield the command substitutions of a heredoc body.
 
     The shell expands `$(...)` and backticks in an unquoted body, and quotes
-    there are text, so an apostrophe hides nothing (#479). The shell also
+    there are text, so an apostrophe hides nothing. The shell also
     removes each backslash-newline there. The guard reads a quoted body
     outside an allowed form the same way, so it fails closed. An unclosed
     substitution yields the rest of the body.

@@ -71,16 +71,13 @@ def host_log_dir(host, input_data=None, create=True):
     return log_dir(cwd, create=create)
 
 
-def append_log(name, record, directory=None):
-    """Append `record` as one JSON line to the log file `name`.
+def append_log(name, record, directory):
+    """Append `record` as one JSON line to the log file `name` in `directory`.
 
-    The file is in `directory`, or in `log_dir()` when `directory` is None.
     The line goes to the end of the file in one `write` call on a file
     opened with `O_APPEND`. Concurrent hook runs therefore keep every line,
     and no call reads or rewrites earlier lines.
     """
-    if directory is None:
-        directory = log_dir()
     line = (json.dumps(record) + "\n").encode()
     fd = os.open(directory / name, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:

@@ -23,63 +23,37 @@ def has_audio_output():
     return True
 
 
-def play_notification_sound(sound_type="default"):
-    """
-    Play notification sound using chime package with material theme.
+# The sound flags in their order of precedence, each with the chime function
+# that plays it.
+SOUNDS = (("success", "success"), ("error", "error"), ("info", "info"), ("attention", "warning"))
 
-    Args:
-        sound_type: Type of sound to play (success, error, info, attention, default)
-    """
+
+def play_notification_sound(sound_type="default"):
+    """Play the chime sound of `sound_type` with the material theme. A type
+    that SOUNDS does not list plays the warning sound."""
     if not has_audio_output():
         return
 
     try:
         import chime
 
-        # Set theme to material
         chime.theme('material')
-
-        # Play different sounds based on type - use sync=True to avoid hanging
-        if sound_type == "success":
-            chime.success(sync=True)
-        elif sound_type == "error":
-            chime.error(sync=True)
-        elif sound_type == "info":
-            chime.info(sync=True)
-        elif sound_type == "attention":
-            chime.warning(sync=True)
-        else:
-            chime.warning(sync=True)  # default
-
+        # sync=True avoids hanging.
+        getattr(chime, dict(SOUNDS).get(sound_type, "warning"))(sync=True)
     except Exception:
         pass  # Silent failure — no audio fallback
 
 
 def main():
     try:
-        # Check for command line arguments first
-        if len(sys.argv) > 1:
-            sound_type = None
-            if '--success' in sys.argv:
-                sound_type = 'success'
-            elif '--error' in sys.argv:
-                sound_type = 'error'
-            elif '--info' in sys.argv:
-                sound_type = 'info'
-            elif '--attention' in sys.argv:
-                sound_type = 'attention'
-
-            # Play the specified sound
-            if sound_type:
-                play_notification_sound(sound_type)
-
-        # No stdin processing needed for command line usage
-
-        sys.exit(0)
-
+        for flag, _ in SOUNDS:
+            if f"--{flag}" in sys.argv[1:]:
+                play_notification_sound(flag)
+                break
     except Exception:
-        # Handle any other errors gracefully
-        sys.exit(0)
+        pass
+    sys.exit(0)
+
 
 if __name__ == '__main__':
     main()

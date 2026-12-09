@@ -19,9 +19,7 @@ try:
     from core_hooks_lib.hidden_policy import hidden_command_reason
     from core_hooks_lib.hook_errors import exit_after_error
     from core_hooks_lib.rm_policy import dangerous_rm_reason
-    from core_hooks_lib.shell_lexer import (
-        UNREADABLE_REASON, UnreadableCommand, too_many_comment_continuations,
-    )
+    from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
     from hook_logs import append_log, host_log_dir
     from hook_payload import block_status, get_shell_command, host_argument
 except BaseException as import_error:
@@ -121,9 +119,8 @@ def main():
         if command:
             command = remove_data_heredoc_bodies(command)
 
-        # No check can read such a command, so the rm reason does not fit.
-        if command and too_many_comment_continuations(command):
-            exit_hidden_command(UNREADABLE_REASON, host)
+        # Over the cap of `continued_lines`, `code_readings` raises
+        # UnreadableCommand, before the rm check can give its reason.
         readings = code_readings(command) if command else []
         if readings is None:
             exit_hidden_command(UNREADABLE_REASON, host)
@@ -133,7 +130,6 @@ def main():
             print("BLOCKED: Potentially dangerous rm command detected", file=sys.stderr)
             print(f"Reason: {reason}", file=sys.stderr)
             print("Safe explicit removals like 'rm -rf specific_folder' are allowed", file=sys.stderr)
-            # The root hooks.json and hooks/hooks.codex.json map 3 to 2.
             sys.exit(block_status(host))
 
         if any(map(prints_environment, readings)):

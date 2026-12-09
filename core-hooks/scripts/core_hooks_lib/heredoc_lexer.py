@@ -35,7 +35,7 @@ HEREDOC_OPERATOR_RE = re.compile(
 # is `<<-`, which removes the leading tabs of each body line.
 HeredocOperator = namedtuple("HeredocOperator", "quoted tabs")
 # The mark of a heredoc operator that the guard cannot place. The split of
-# the text stops at its line, and the rest of the text stays code (#867).
+# the text stops at its line, and the rest of the text stays code.
 UNREADABLE_OPERATOR = ((), None, (0, 0))
 HEREDOC_MARK_RE = re.compile(r"(?<!<)<<(?!<)")
 HEREDOC_WORD_PART_RE = re.compile(r"'([^']*)'|\"([^\"]*)\"|\\(.)|([^'\"\\]+)")
@@ -170,27 +170,36 @@ def heredoc_operators(line, state):
             and _can_start_comment(line, index)
         ):
             break
-        elif line.startswith("<<<", index):
-            index += 3
-            continue
         elif line.startswith("<<", index):
-            match = HEREDOC_OPERATOR_RE.match(line, index)
-            if match is None or line[match.end():match.end() + 1] in (")", "]"):
-                index += 2
-                continue
-            if not _whole_heredoc_word(line, match):
+            match, index = _heredoc_mark(line, index)
+            if index is None:
                 return operators + [UNREADABLE_OPERATOR], tuple(stack) or None
-            nested = any(item in ("$(", "`") for item in stack)
-            operators.append(
-                (_heredoc_delimiter_words(match), nested, match.span())
-            )
-            operator_stack = tuple(stack)
-            index = match.end()
+            if match is not None:
+                nested = any(item in ("$(", "`") for item in stack)
+                operators.append(
+                    (_heredoc_delimiter_words(match), nested, match.span())
+                )
+                operator_stack = tuple(stack)
             continue
         index += 1
     if operators and tuple(stack) != operator_stack:
         operators.append(UNREADABLE_OPERATOR)
     return operators, tuple(stack) or None
+
+
+def _heredoc_mark(line, index):
+    """Read the `<<` at `line[index]`. Return (match, end): the match of the
+    heredoc operator there, or None for a here string or a `<<` that opens no
+    body, and the index where the scan goes on, or None when the guard cannot
+    read the operator's word (see `_whole_heredoc_word`)."""
+    if line.startswith("<<<", index):
+        return None, index + 3
+    match = HEREDOC_OPERATOR_RE.match(line, index)
+    if match is None or line[match.end():match.end() + 1] in (")", "]"):
+        return None, index + 2
+    if not _whole_heredoc_word(line, match):
+        return None, None
+    return match, match.end()
 
 
 def _readable_expansion_end(line, index):
@@ -296,22 +305,16 @@ def heredoc_delimiter_candidates(line, quote):
                 return delimiters + [UNREADABLE_OPERATOR], kind or quote
             index = end if kind == "arithmetic" else index + 2
             continue
-        if line.startswith("<<<", index):
-            index += 3
-            continue
         if line.startswith("<<", index):
-            match = HEREDOC_OPERATOR_RE.match(line, index)
-            if match is None or line[match.end():match.end() + 1] in (")", "]"):
-                index += 2
-                continue
-            if not _whole_heredoc_word(line, match):
+            match, index = _heredoc_mark(line, index)
+            if index is None:
                 return delimiters + [UNREADABLE_OPERATOR], quote
-            delimiters.append((
-                _heredoc_delimiter_words(match),
-                heredoc_operator(match.group()),
-                match.span(),
-            ))
-            index = match.end()
+            if match is not None:
+                delimiters.append((
+                    _heredoc_delimiter_words(match),
+                    heredoc_operator(match.group()),
+                    match.span(),
+                ))
             continue
         index += 1
     if delimiters and quote is not None:

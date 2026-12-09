@@ -1,41 +1,25 @@
+import functools
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import host_config_support
+from host_config_support import CLAUDE_HOOKS, ROOT, SHELLS, configured_hooks, write_failing_scripts
 
-ROOT = Path(__file__).resolve().parents[1]
+
 CODEX_MANIFEST = ROOT / ".codex-plugin" / "plugin.json"
-# The shells that can run a hook command: the wrappers must work in both.
-SHELLS = ("/bin/sh", shutil.which("zsh")) if shutil.which("zsh") else ("/bin/sh",)
 
 
 def load_manifest():
     return json.loads(CODEX_MANIFEST.read_text())
 
 
-def load_hook_config():
-    manifest = load_manifest()
-    hooks_path = ROOT / manifest["hooks"].removeprefix("./")
-    return json.loads(hooks_path.read_text())
-
-
-def configured_commands():
-    return [
-        hook["command"]
-        for entries in load_hook_config()["hooks"].values()
-        for entry in entries
-        for hook in entry["hooks"]
-    ]
-
-
-def command_for(script_name):
-    return next(
-        command for command in configured_commands() if script_name in command
-    )
+# The hook configuration file that the Codex manifest selects.
+CODEX_HOOKS = ROOT / load_manifest()["hooks"].removeprefix("./")
+command_for = functools.partial(host_config_support.command_for, CODEX_HOOKS)
 
 
 POLICY_CASES = (
@@ -65,15 +49,9 @@ class CodexHostAdapterTests(unittest.TestCase):
                 plugin_root = temp_path / "failing-plugin"
                 scripts_dir = plugin_root / "scripts"
                 scripts_dir.mkdir(parents=True)
-                failing_script = (
-                    "# /// script\n"
-                    '# requires-python = ">=3.8"\n'
-                    "# ///\n"
-                    "import sys\n"
-                    f"sys.exit({script_exit})\n"
+                write_failing_scripts(
+                    scripts_dir, [name for name, _, _ in POLICY_CASES], script_exit
                 )
-                for script_name, _, _ in POLICY_CASES:
-                    (scripts_dir / script_name).write_text(failing_script)
             process_env = os.environ.copy()
             # Codex gives hooks no project directory.
             process_env.pop("CLAUDE_PROJECT_DIR", None)
@@ -98,7 +76,7 @@ class CodexHostAdapterTests(unittest.TestCase):
         manifest = load_manifest()
         self.assertEqual(manifest["hooks"], "./hooks/hooks.codex.json")
 
-        commands = configured_commands()
+        commands = [command for _, _, command in configured_hooks(CODEX_HOOKS)]
 
         self.assertTrue(commands)
         for command in commands:
@@ -125,7 +103,7 @@ class CodexHostAdapterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_zsh_hook_uses_each_hosts_rewrite_contract(self):
-        claude_config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        claude_config = json.loads(CLAUDE_HOOKS.read_text())
         claude_command = next(
             hook["command"]
             for entry in claude_config["hooks"]["PreToolUse"]

@@ -115,7 +115,8 @@ class CommentContinuationTests(SafetyGuardTestCase):
     def checks_in_main_order(self, command):
         """Run the checks of `main` on `command` in its order, each under
         2 s, and return the name and result of the first that blocks, or
-        None."""
+        None. The cap check stands for `code_readings`, which raises on it
+        first."""
         checks = (
             data_forms.remove_data_heredoc_bodies,
             shell_lexer.too_many_comment_continuations,

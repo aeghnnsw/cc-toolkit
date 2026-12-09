@@ -6,7 +6,7 @@ ways in its own error message.
 """
 import sys
 
-from hook_payload import ANTIGRAVITY, CODEX
+from hook_payload import ANTIGRAVITY, CODEX, WRAPPED_HOSTS
 
 
 # How to turn off the plugin on each host, so that a bug in the guard does
@@ -30,7 +30,7 @@ def error_status(host):
     `hooks/hooks.codex.json` and root `hooks.json` wrappers block with their
     "hook failed" line.
     """
-    return 1 if host in (ANTIGRAVITY, CODEX) else 2
+    return 1 if host in WRAPPED_HOSTS else 2
 
 
 def exit_after_error(hook, error, host):
