@@ -1,11 +1,8 @@
 """Read the words of a zsh command for the zsh trap hook.
 
-The functions find the end of a quoted string or of a `${...}` expansion,
-remove the quotes of a word as zsh does, find the code that a command makes
-zsh read again, such as the string of `eval`, tell whether a command makes
-zsh read code from its standard input, find an expansion whose `~` flag
-turns on the GLOB_SUBST option, tell whether `=name` names a command, and
-tell whether a glob word matches no file.
+The functions find the end of a quoted string or of an expansion, remove
+quotes as zsh does, find the code that a command makes zsh read again or
+read from its standard input, and check `=name` words and glob words.
 """
 import glob
 import os

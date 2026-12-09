@@ -21,8 +21,8 @@ DOCSTRING_LIMIT = 30
 # does not edit the list.
 SLACK = 20
 LINES = {
-    'core-hooks/scripts/pre_git_hook.py': 887,
-    'core-hooks/scripts/zsh_traps.py': 1595,
+    'core-hooks/scripts/pre_git_hook.py': 856,
+    'core-hooks/scripts/zsh_traps.py': 1510,
     'creator-skills/antigravity-skills/sci-slides/scripts/lint_slides.py': 890,
     'creator-skills/codex-skills/sci-slides/scripts/lint_slides.py': 890,
     'creator-skills/skills/sci-slides/scripts/lint_slides.py': 890,
@@ -35,9 +35,7 @@ LINES = {
     'dev-skills/skills/lean-tests/scripts/lt_gate.py': 1444,
     'dev-skills/skills/lean-tests/scripts/lt_mutate.py': 1250,
 }
-DOCSTRING_LINES = {
-    'core-hooks/scripts/zsh_traps.py': 84,
-}
+DOCSTRING_LINES = {}
 # A plugin-relative path at the start of a word, or after the plugin root variable: ${CLAUDE_PLUGIN_ROOT}/scripts/x.py
 HOOK_SCRIPT = re.compile(r'(?:^|(?<=[\s"\'])|(?<=\}/))scripts/[\w/.-]+\.py\b')
 FIX = ('Move code into the package of its plugin, or delete the comment and docstring text that CONTRIBUTING.md, '

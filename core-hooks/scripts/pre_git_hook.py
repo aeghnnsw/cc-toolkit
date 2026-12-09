@@ -23,6 +23,9 @@ try:
         SIMPLE_WRAPPERS,
     )
     from core_hooks_lib.hook_errors import exit_after_error
+    # A word with `$` or a backtick: the hook cannot read the text that the
+    # command receives for it.
+    from core_hooks_lib.shell_commands import holds_expansion as hides_word
     from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
     from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
 except BaseException as import_error:
@@ -47,22 +50,19 @@ VALID_PREFIXES = ['feat-', 'bugfix-', 'doc-', 'refactor-', 'chore-', 'test-']
 AI_TOOL_NAME = r'\[?(?:Claude(?:[ \t]+Code)?|Codex(?:[ \t]+CLI)?|Anthropic|OpenAI)\b'
 CO_AUTHOR_TRAILER = r'Co-?Authored-?By:'
 ATTRIBUTION_PATTERNS = [
-    # Attribution wording, e.g. `Generated with [Claude Code](...)`,
-    # `Co-authored by Codex`, `🤖 Created by Claude`.
+    # Attribution wording, e.g. `Generated with [Claude Code](...)`.
     r'(?:Generated|Created|Written|Authored|Co-?authored)'
     r'[ \t]+(?:with|by)[ \t]+' + AI_TOOL_NAME,
     # Attribution trailer, e.g. `Co-Authored-By: Claude <noreply@...>`. A
-    # trailer that names a person stays allowed.
-    #
-    # The match starts at a line start and skips to the first trailer on the
-    # line; a later trailer reaches no text that the first one misses. A
-    # search from every trailer would read the rest of the line again from
-    # each one, which is quadratic (#280). `(?:(?!X)[^\n])*` cannot pass the
-    # first X. It needs no atomic group, which Python 3.11 added. The block
-    # message names the `shown` group, from the trailer word on (#687).
+    # trailer that names a person stays allowed. The match starts at a line
+    # start and skips to the first trailer on the line; a later trailer
+    # reaches no text that the first one misses. A search from every trailer
+    # would read the rest of the line again from each one, which is quadratic
+    # (#280). `(?:(?!X)[^\n])*` cannot pass the first X. It needs no atomic
+    # group, which Python 3.11 added. The block message names the `shown`
+    # group, from the trailer word on (#687).
     r'(?m)^(?:(?!' + CO_AUTHOR_TRAILER + r')[^\n])*(?P<shown>' + CO_AUTHOR_TRAILER
     + r'[^\n]*?(?:Claude|Codex|Anthropic|OpenAI)\b)',
-    # Attribution links and addresses.
     r'claude\.ai/code',
     r'claude\.com/claude-code',
     r'noreply@anthropic\.com',
@@ -83,7 +83,6 @@ GH_CONTRIBUTIONS = {
 # A Markdown heading of a test-plan section, at a line start or at the start
 # of a quoted body (#455).
 TEST_PLAN_HEADING_RE = re.compile(r'(?im)(?:^|(?<=["\']))#{1,6}[ \t]*test plan\b')
-# The most that the hook reads of one body file.
 MAX_BODY_FILE_BYTES = 1 << 20
 
 # Shell syntax that can come before the command word of one command segment
@@ -121,8 +120,8 @@ GIT_COMMAND = SEGMENT_START + GIT_WORDS
 # `NAME=value` assignments before a command word, e.g. `GH_REPO=x gh pr edit`.
 ASSIGNMENTS = r'(?:[A-Za-z_]\w*=(?:' + SHELL_WORD + r')?[ \t]+)*'
 
-# Commands at the start of one segment that the bulk-add and contribution
-# rules read (#455). They also allow leading assignments.
+# Commands at the start of one segment, after leading assignments, that the
+# bulk-add and contribution rules read.
 GIT_ADD_RE = re.compile(SEGMENT_START + ASSIGNMENTS + GIT_WORDS + r'add(?=[ \t]|$)')
 GIT_COMMIT_RE = re.compile(SEGMENT_START + ASSIGNMENTS + GIT_WORDS + r'commit(?=[ \t]|$)')
 GH_RE = re.compile(SEGMENT_START + ASSIGNMENTS + r'gh(?=[ \t]|$)')
@@ -131,20 +130,16 @@ COMMAND_PREFIX_RE = re.compile(SEGMENT_START + ASSIGNMENTS)
 BULK_PATHSPECS = {'.', './', ':/'}
 # Programs that run the command in their arguments, such as
 # `timeout 60 git commit`, and programs that run a command string.
-WRAPPER_PROGRAMS = (
-    set(SIMPLE_WRAPPERS) | set(PROCESS_WRAPPERS) | {'builtin', 'env', 'sudo', 'xargs'}
-)
+WRAPPER_PROGRAMS = set(SIMPLE_WRAPPERS) | set(PROCESS_WRAPPERS) | {'env', 'sudo'}
 LAUNCHER_PROGRAMS = SHELL_PROGRAMS | {'eval', 'trap'}
 # A mention of a contribution command anywhere in the text.
 CONTRIBUTION_MENTION_RE = re.compile(
     r'\b(?:commit|pr[ \t]+(?:create|edit|comment|review|merge)'
     r'|issue[ \t]+(?:create|edit|comment))\b'
 )
-# Options that name a file with the message or body.
 COMMIT_FILE_OPTIONS = GitOptions(set('F'), {'--file'})
 GH_BODY_FILE_OPTIONS = GitOptions(set('F'), {'--body-file'})
-# Options of `gh pr merge` that take a value (gh 2.x). The value of another
-# option, such as `--body`, is not a merge pin (#710).
+# Options of `gh pr merge` that take a value (gh 2.x); see read_merge.
 MERGE_VALUE_OPTIONS = GitOptions(set('AbFRt'), {
     '--author-email', '--body', '--body-file', '--match-head-commit',
     '--repo', '--subject',
@@ -160,7 +155,7 @@ PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 # A git subcommand that can create a branch, at the start of one command
 # segment. Its arguments are read as shell words (see shell_words). A segment
 # has no unquoted newline (see split_commands); [ \t]+ separators also keep a
-# quoted newline from joining two words (see issue #104).
+# quoted newline from joining two words (#104).
 GIT_SUBCOMMAND_RE = re.compile(
     GIT_COMMAND + r'(?P<subcommand>checkout|switch|branch|worktree[ \t]+add)(?=[ \t]|$)'
 )
@@ -182,12 +177,10 @@ BRANCH_OTHER_MODES = GitOptions(set('ladDru'), {
     '--set-upstream-to', '--unset-upstream', '--edit-description',
     '--show-current',
 })
-# `git branch` options that rename or copy a branch.
 BRANCH_RENAME_MODES = GitOptions(set('mMcC'), {'--move', '--copy'})
 # `git branch` options in creation mode that can take a separate value.
 BRANCH_VALUE_OPTIONS = GitOptions(set(), {'--sort', '--format'})
 
-# A `git grep` call at the start of one command segment (#389).
 GIT_GREP_RE = re.compile(GIT_COMMAND + r'grep(?=[ \t]|$)')
 # The pattern-type options of git grep; the last one decides the type.
 GREP_PATTERN_TYPES = {
@@ -234,20 +227,26 @@ def command_segments(command):
     return list(dict.fromkeys(segment for segment, _ in nested_segments(command, 0)))
 
 
-def raw_shell_words(text):
-    """Yield the words of `text` as written, with their quotes.
+def word_matches(text):
+    """Yield the match of each shell word of `text`.
 
     A redirection operator and its target are skipped, and a word that starts
     with `#` starts a comment, which ends the words.
     """
-    words = iter(WORD_RE.findall(text))
-    for word in words:
-        if word.startswith('#'):
+    matches = WORD_RE.finditer(text)
+    for match in matches:
+        if match.group().startswith('#'):
             return
-        if REDIRECTION_RE.fullmatch(word):
-            next(words, None)  # skip the redirection target
+        if REDIRECTION_RE.fullmatch(match.group()):
+            next(matches, None)  # skip the redirection target
         else:
-            yield word
+            yield match
+
+
+def raw_shell_words(text):
+    """Yield the words of `text` as written, with their quotes."""
+    for match in word_matches(text):
+        yield match.group()
 
 
 def shell_words(text):
@@ -322,9 +321,7 @@ def branch_created_by_git_branch(words):
     """Return the branch that `git branch <words>` creates, or None.
 
     An option that lists or deletes branches or changes a setting means the
-    command creates none. Callers pass one command at a time (see
-    check_branch_names), so a listing here cannot mask a creation elsewhere in
-    a compound command. With a rename or copy option and two names, the
+    command creates none. With a rename or copy option and two names, the
     second is the new branch.
     """
     rename = False
@@ -475,19 +472,6 @@ def has_bulk_add(command):
     return any(is_bulk_add(text) for text in invocations(command))
 
 
-def word_matches(text):
-    """Yield the match of each shell word of `text`. As in raw_shell_words, a
-    redirection and its target are skipped, and a comment ends the words."""
-    matches = WORD_RE.finditer(text)
-    for match in matches:
-        if match.group().startswith('#'):
-            return
-        if REDIRECTION_RE.fullmatch(match.group()):
-            next(matches, None)  # skip the redirection target
-        else:
-            yield match
-
-
 def program_name(word):
     """Return the program that the shell word `word` names, without a folder."""
     return os.path.basename(received_word(word))
@@ -532,8 +516,7 @@ def received_words(text):
 
 
 def segment_invocations(segment, depth):
-    """Yield the text of each command that one segment runs (see
-    invocations)."""
+    """Yield the text of each command that one segment runs; see invocations."""
     name, rest = segment_program(segment)
     if name == 'eval':
         yield from invocations(' '.join(received_words(rest)), depth + 1)
@@ -659,12 +642,6 @@ def body_file_texts(segment, kind, cwd):
             yield read_body_file(os.path.join(cwd, os.path.expanduser(path)))
 
 
-def hides_word(word):
-    """Report whether the shell word `word` holds `$` or a backtick, so
-    that the hook cannot read the text that the command receives (#710)."""
-    return '$' in word or '`' in word
-
-
 def read_merge(segment):
     """Return the MergeReading of a `gh pr merge` segment.
 
@@ -707,11 +684,7 @@ def payload_cwd(input_data):
 
 def find_attribution(texts):
     """Return the attribution text of the first pattern that one of `texts`
-    matches, or None.
-
-    The text is the `shown` group of the pattern, or else the whole match,
-    cut at MAX_SHOWN_CHARS characters (#687).
-    """
+    matches, cut at MAX_SHOWN_CHARS characters, or None."""
     for pattern in ATTRIBUTION_PATTERNS:
         for text in texts:
             match = re.search(pattern, text, re.IGNORECASE)
@@ -724,13 +697,12 @@ def find_attribution(texts):
 
 
 def check_branch_names(command):
-    """Inspect every sub-command for a branch being created.
+    """Return (invalid, saw_valid): the first created branch with no valid
+    prefix, or None, and whether a created branch has a valid prefix.
 
-    Evaluating each command separately stops an invalid creation from being
-    masked by a read-only/delete invocation or an earlier valid creation in the
-    same compound command (issue #107). Returns (invalid_name, saw_valid_name):
-    the first invalid-prefix branch found (or None) and whether any valid branch
-    name was seen.
+    Each command is read on its own, so that a listing, a deletion, or an
+    earlier valid creation in a compound command cannot mask an invalid
+    creation (#107).
     """
     invalid = None
     saw_valid = False
@@ -766,12 +738,11 @@ def check_tool_call(host):
 
         # AI attribution blocks before the reminders below, so that a reminder
         # exit for `gh pr edit ... && gh pr merge` cannot skip the block.
-        #
         # Once the command runs a contribution command, the whole command is
         # searched, heredoc bodies included, so a message built in an earlier
         # segment is checked too. When the text mentions a contribution
-        # command, `eval`, `trap`, or a shell with no `-c` string, which reads
-        # a script file or standard input, also starts the search (#455).
+        # command, a segment that can hide commands (runs_hidden_commands)
+        # also starts the search.
         contributions = []
         for text in invocations(command):
             kind = contribution_kind(text)
@@ -868,10 +839,8 @@ def check_tool_call(host):
 def main():
     """Check the tool call. A text that the hook cannot read, as the guard
     (`UnreadableCommand`), blocks with the guard's unreadable reason, not as a
-    hook failure. Another error blocks it on every host (#710): Claude Code
-    runs the hook with no wrapper and blocks only on status 2, and the Codex
-    and Antigravity wrappers block on status 1 with their "hook failed"
-    line; see `hook_errors.error_status`."""
+    hook failure. Another error blocks it on every host, with the status of
+    `hook_errors.error_status`."""
     host = None
     try:
         host = host_argument(sys.argv[1:])

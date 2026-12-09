@@ -17,7 +17,7 @@ from core_hooks_lib.shell_commands import (
 )
 from core_hooks_lib.shell_lexer import (
     PIPE_OPERATORS, bounded_segments, is_redirection, redirection_readings,
-    remove_line_continuations, shell_tokens,
+    shell_tokens, without_quote_characters,
 )
 
 
@@ -163,7 +163,7 @@ def prints_environment(command, depth=0, names_only=False):
     except ValueError:
         # Fail closed as the rm check does: rejected text, such as `$'it\'s'`,
         # blocks when it names a program or builtin that prints (#479).
-        collapsed = re.sub(r"[\\'\"]", "", remove_line_continuations(text))
+        collapsed = without_quote_characters(text)
         return VARIABLE_LISTING_MENTION_RE.search(collapsed) is not None
     names_only = names_only and not any(_moves_output(raw) for raw, _ in segments)
     for index, (segment, boundary) in enumerate(segments):

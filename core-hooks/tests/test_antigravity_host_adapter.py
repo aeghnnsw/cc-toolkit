@@ -1,3 +1,4 @@
+import functools
 import importlib.util
 import json
 import os
@@ -8,9 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import host_config_support
+from host_config_support import ROOT, SHELLS, write_failing_scripts
+from host_config_support import ANTIGRAVITY_HOOKS as HOOKS_PATH
 
-ROOT = Path(__file__).resolve().parents[1]
-HOOKS_PATH = ROOT / "hooks.json"
+
 SCRIPTS = ROOT / "scripts"
 ZSH = shutil.which("zsh") or "/bin/zsh"
 CONVERSATION_ID = "0e1e1830-ad54-4a2e-b756-99d69967d686"
@@ -28,31 +31,8 @@ POLICY_CASES = (
     ("post_tool_use.py", 0, "WARNING: core-hooks logging hook failed"),
     ("system_notification.py", 0, "WARNING: core-hooks notification hook failed"),
 )
-# The shells that can run a hook command: the wrappers must work in both.
-SHELLS = ("/bin/sh", ZSH) if shutil.which("zsh") else ("/bin/sh",)
-
-
-def load_hook_config():
-    return json.loads(HOOKS_PATH.read_text())
-
-
-def configured_hooks():
-    """Yield (event, matcher, command) for each command in the root hooks.json."""
-    for events in load_hook_config().values():
-        for event, entries in events.items():
-            for entry in entries:
-                if "hooks" in entry:
-                    for hook in entry["hooks"]:
-                        yield event, entry.get("matcher"), hook["command"]
-                else:
-                    # Stop entries have no matcher.
-                    yield event, None, entry["command"]
-
-
-def command_for(script_name):
-    return next(
-        command for _, _, command in configured_hooks() if script_name in command
-    )
+configured_hooks = functools.partial(host_config_support.configured_hooks, HOOKS_PATH)
+command_for = functools.partial(host_config_support.command_for, HOOKS_PATH)
 
 
 def payload(event, cwd, tool_call=None):
@@ -186,19 +166,11 @@ class AntigravityHostAdapterTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copy2(HOOKS_PATH, plugin_root / "hooks.json")
         if script_exit is not None:
-            failing_script = (
-                "# /// script\n"
-                '# requires-python = ">=3.8"\n'
-                "# ///\n"
-                "import sys\n"
-                f"sys.exit({script_exit})\n"
-            )
-            for script_name, _, _ in POLICY_CASES:
-                (scripts / script_name).write_text(failing_script)
+            write_failing_scripts(scripts, [name for name, _, _ in POLICY_CASES], script_exit)
         return plugin_root
 
     def test_root_hooks_json_runs_each_shared_script_in_antigravity_mode(self):
-        config = load_hook_config()
+        config = json.loads(HOOKS_PATH.read_text())
         self.assertEqual(list(config), ["core-hooks"])
         self.assertEqual(
             sorted(config["core-hooks"]), ["PostToolUse", "PreToolUse", "Stop"]

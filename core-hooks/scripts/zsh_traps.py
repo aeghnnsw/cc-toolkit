@@ -2,89 +2,34 @@
 # /// script
 # requires-python = ">=3.8"
 # ///
-"""Check a shell command for six zsh traps and three BSD tool traps before it runs.
+"""Check a shell command for zsh traps and BSD tool traps before it runs.
 
-1. zsh replaces an unquoted word `=name` with the path of the command
-   `name` (`=ls` gives `/bin/ls`). For `=====` or `==`, no such command
-   exists, so zsh prints "not found" and stops the rest of the command
-   line. The commands before the word have already run.
-2. zsh does not split an unquoted variable into words. After
-   `PY="uv run python"`, `$PY x` looks for one command named
-   `uv run python`, and `set -- $pr` sets one positional parameter.
-3. zsh stops a command when an unquoted glob matches no file, such as
-   `grep --include=*.md`. It prints "no matches found", and the command
-   does not run.
-4. The Claude Code Bash safety check cannot read a zsh parameter flag,
-   such as `${(f)...}`. It denies the whole command with a message about
-   `rm` operations, also when the command has no `rm`.
-5. zsh can read a letter after `$NAME:` as a modifier of the variable:
-   `$C:AGENTS.md` gives the absolute path of `$C` and then `GENTS.md`.
-6. zsh gives a pipeline the exit status of its last command. Without the
-   `pipefail` option, `pytest | tail` exits 0 when the tests fail, because
-   `tail` succeeds. The check covers `pytest`, `python -m unittest`, and
-   the package validator `validate_packages.py` when their output goes
-   through a pipe to `tail` or `head`.
-7. macOS has BSD tools, which reject some GNU options. BSD `head` rejects
-   a count of 0, as in `head -0` or `head -n 0`. BSD `cat` has no `-A`,
-   `-E`, `-T`, or long option, as in `cat -A`. Some macOS releases have
-   no `timeout` command, so the check warns about `timeout` when no
-   `timeout` command is on `PATH`.
+Usage: `zsh_traps.py [--host claude|codex|antigravity]`, with the PreToolUse
+payload as JSON on stdin. The hook runs only when the user's shell is zsh. It
+reads the command as shell words; it is a heuristic, not a full zsh parser.
 
-The hook runs when the user's shell is zsh, prints JSON, and exits 0. With
-`--host claude` or `--host codex`, it quotes missing-command separators in
-each simple `echo` command of a list that `;`, `&&`, `||`, or newlines join,
-such as `cat a; echo =====; cat b`. When that quoting does not apply, it
-runs the corrected command of trap 1, described below, in place of the
-command. It does so only when each word that names no command is a separator
-word, such as `======` in a `for` loop, and the check finds no trap in the
-corrected command. Normal host permissions still apply. It denies other
-commands with an unquoted `=name` word that zsh expands. When `name` is no
-command on `PATH`, zsh would stop the command line there. When it is a
-command, the command gets its path instead of the word. The word can start
-with parts that can expand to nothing, as in `""==a` or `$x=a`, and brace
-expansion can put the `=` first, as in `{=a,b}`. The check reads array
-elements, the parts after a `:` of an assignment value, `[[ ... ]]`
-operands, and the default word of `${name:-word}` too. It also denies an
-unquoted `${~name}` or `$~name` that can start a word: its `~` flag turns on
-GLOB_SUBST, which expands a leading `=` in the value. The denial of a word
-that names no command can end with a corrected command, with a backslash
-before each such `=` (see `corrected_command`). Where the check cannot read
-a command, it fails closed: it denies a command with substitutions nested
-deeper than it reads, with a command substitution whose end it cannot find,
-or with lines after a heredoc operator line that holds a part that it cannot
-read, such as a quote that stays open into the next line, when the unread
-text holds an `=`, and a command that it fails to read, with the unreadable
-reason of the safety guard when that reason applies. With `--host claude`,
-it denies a parameter flag, so that the agent reads how to replace it. For
-each other trap, it gives the agent a warning as `additionalContext`. A
-warning sends no `systemMessage`, so the user sees no notice for it; a
-denial shows its reason to the user as `systemMessage`. It reads the command
-as shell words, so single-quoted text, heredoc bodies, and comments give no
-finding. For trap 1, it also reads code that zsh runs: a command
-substitution of a heredoc body whose end word has no quote or backslash,
-such as `<<EOF`; the code of a word `eval`, `trap`, `emulate -c`, or
-`zsh -c` at any position; and each here string and heredoc body of a text
-where a command makes zsh read its input as code, such as `zsh`, `zsh -s`, or
-`source /dev/stdin`. Traps 1 to 3 also skip double-quoted text and `(( ... ))`
-arithmetic, and traps 2 and 3 skip `[[ ... ]]` tests; zsh expands traps 4
-and 5 in double quotes and tests too. This is a heuristic, not a full zsh
-parser. The `echo` quoting uses a separate strict recognizer for each `echo`
-command. It changes nothing in a command with a heredoc, or with a quote,
-backslash, backtick, `$`, or `#` before the end of the last `echo` command
-that it would change. The run of the corrected command skips a command with
-`${`, `$'`, or a backslash-newline, where the check can read quoted text as
-words, and a command with `eval`, which reads its words again.
+1. zsh replaces an unquoted word `=name` with the path of the command `name`.
+   When no such command exists, as for `=====`, zsh stops the command line.
+   An unquoted `${~name}` can give such a word.
+2. zsh does not split an unquoted variable into words, as in `$PY x`.
+3. zsh stops a command when an unquoted glob matches no file.
+4. Claude Code denies a command with a zsh parameter flag, such as `${(f)x}`.
+5. zsh can read a letter after `$NAME:` as a modifier of the variable.
+6. A pipe to `tail` or `head` hides the exit status of a test command when
+   the `pipefail` option is off.
+7. BSD `head` rejects a count of 0, BSD `cat` has no GNU option such as `-A`,
+   and on some macOS releases no `timeout` command is on `PATH`.
 
-An Antigravity PreToolUse hook cannot warn without blocking the command,
-and no measured Antigravity contract changes the command. So with
-`--host antigravity`, the hook writes nothing to stdout. It blocks a
-command that the `echo` quoting fixes, with a reason on stderr that names the
-corrected command, and it blocks a command with any other trap, with the
-trap messages on stderr. It skips the glob check: the check reads the
-files before the command runs, so it can block a command that first
-creates the files, and no warning can replace the block. It also skips
-the pipefail check and the `head` and `cat` checks, which must not block
-a command: GNU tools accept those options.
+`claude`, `codex`: the hook prints JSON and exits 0. For a `Bash` payload, it
+gives a changed command as `updatedInput`, under the conditions of
+`_quote_echo_separators` (quoted `echo` separators) and `separator_correction`.
+It denies each other command with trap 1, for `claude` with trap 4, and a
+command that it cannot read. Each other trap is a warning to the agent.
+
+`antigravity`: this host cannot warn without a block, and it takes no changed
+command. So the hook writes nothing to stdout, and gives the block status and
+the reason on stderr for trap 1, 2, or 5, for a command that it cannot read,
+and for `echo` separators that it can quote. It skips traps 3, 6, and 7.
 """
 
 import json
@@ -97,13 +42,15 @@ from collections import namedtuple
 from core_hooks_lib.command_wrappers import CONTROL_PREFIXES, MAX_NESTED_SHELL_DEPTH
 from core_hooks_lib.data_forms import remove_data_heredoc_bodies
 from core_hooks_lib.heredoc_lexer import (
-    body_end_line, heredoc_operators, placed_heredoc_bodies, split_heredoc_bodies,
+    HEREDOC_MARK_RE as HEREDOC_RE, body_end_line, heredoc_operators,
+    placed_heredoc_bodies, split_heredoc_bodies,
 )
 from core_hooks_lib.heredoc_readings import restart_text
 from core_hooks_lib.hook_errors import TURN_OFF_PLUGIN_STEPS
 from core_hooks_lib.shell_lexer import (
     UNREADABLE_REASON, UnreadableCommand, find_backtick_end, find_substitution_end,
 )
+from core_hooks_lib.substitution_ends import WORD_BREAKS
 from core_hooks_lib.zsh_words import (
     brace_end, is_glob, matches_no_file, names_no_command, single_quote_end,
     code_strings, glob_subst_end, reads_input_code, unquote,
@@ -119,7 +66,6 @@ DECLARATION_COMMANDS = {
     "declare", "export", "float", "integer", "local", "private", "readonly",
     "typeset",
 }
-WORD_BREAKS = set(" \t\n;&|()<>")
 OPERATOR_RE = re.compile(r";;&?|;&|;\||;|\|&|\|\||\||&&|&|\n|\(|\)")
 # Redirections, including the zsh forms with `|` or `!`, such as `>!`.
 REDIRECTION_RE = re.compile(
@@ -149,7 +95,6 @@ SUBSCRIPTS_RE = re.compile(r"(?:\[[^\]]*\])*")
 # `${x:-word}`. zsh does not expand an `=word` in the word of `?` or of a
 # pattern operator, such as `#`.
 DEFAULT_OPERATOR_RE = re.compile(r"::=|:?[-+=]")
-# The binary operators of a `[[ ... ]]` test that start with `=`.
 CONDITION_EQUALS_OPERATORS = {"=", "==", "=~"}
 # Precommand modifiers after which a declaration command still reads
 # assignments, as in `builtin local x==y`.
@@ -264,8 +209,6 @@ SEPARATOR_RE = re.compile(r"={2,}[A-Za-z0-9_]*=*")
 UNSAFE_CORRECTION_RE = re.compile(r"\$\{|\$'|\\\n|\beval\b")
 # Operators that join the commands of a list; None is an edge of the command.
 LIST_OPERATORS = {None, ";", "&&", "||", "\n"}
-# A heredoc redirection, such as `<<` or `<<-`, but not a `<<<` string.
-HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)")
 # Quotes, escapes, expansions, and comments, which the tokenizer can read
 # wrongly. With none of them, it splits a command at the right operators.
 UNSAFE_SPLIT_RE = re.compile(r"""['"\\`$#]""")
@@ -275,9 +218,7 @@ PIPEFAIL_WARNING = (
     "can exit 0 when `{test}` fails. Start the command with "
     "`set -o pipefail;`."
 )
-# Programs that print part of their input.
 PAGER_COMMANDS = {"head", "tail"}
-# Test and validator programs, and the test modules of `python -m`.
 TEST_PROGRAMS = {"py.test", "pytest", "validate_packages.py"}
 TEST_MODULES = {"pytest", "unittest"}
 # Words after which a test program is a command, as in `uv run pytest`.
@@ -330,7 +271,6 @@ class Findings:
     """What the analysis of one command and its substitutions found."""
 
     def __init__(self):
-        # EqualsWord items, such as `=====`.
         self.equals_words = []
         # Words that are one unquoted variable, such as `$PY`.
         self.variable_words = []
@@ -338,12 +278,8 @@ class Findings:
         self.split_lists = []
         # Variable name -> "array", "spaced", or "scalar".
         self.assignments = {}
-        # Unquoted globs, such as `*.md` or `--include=*.md`.
         self.glob_words = []
-        # True when the command changes the directory, so that a glob can
-        # expand in another directory.
         self.changes_directory = False
-        # zsh parameter flags, such as `${(f)...}`.
         self.flags = []
         # (name, letter) of each `$NAME:` followed by a letter.
         self.modifiers = []
@@ -352,11 +288,8 @@ class Findings:
         # (test, pager) of each test command whose output goes through a
         # pipe to `tail` or `head` while `pipefail` is off.
         self.hidden_statuses = []
-        # The options of `head` with the count 0, such as `-n 0`.
         self.head_zero_counts = []
-        # The GNU options of `cat`, such as `-A`.
         self.gnu_cat_options = []
-        # True when a command runs `timeout`.
         self.timeout = False
         # True when substitutions nest deeper than the analysis reads, and
         # the unread text holds an `=`.
@@ -407,7 +340,7 @@ def _substitution_end(text, index, bodies, command=True):
     Adds (start, text) of each command to `bodies`, so that it can be read
     as a command; `start` is the index of the text in `text`. When
     `_command_end` finds no end, it adds (start, None) instead: the text
-    from `start` is unread (#872). `$((` arithmetic is not a command, but
+    from `start` is unread. `$((` arithmetic is not a command, but
     a command substitution in it is. With `command` false, the part is the
     elements of an array assignment, which `_record_array` reads.
     """
@@ -473,7 +406,7 @@ def _command_end(text, start):
     A `)` that ends a `case` pattern does not end the commands, and neither
     does a `)` in a heredoc body, which is data. Also returns None when the
     text holds a heredoc operator that the split cannot read, because the
-    search then cannot tell which lines are body data (#872).
+    search then cannot tell which lines are body data.
     """
     blanked = _blank_heredoc_bodies(text[start:])
     if blanked is None:
@@ -524,7 +457,7 @@ def _blank_heredoc_bodies(text):
     body, with spaces.
 
     The bodies are those that `split_heredoc_bodies(text, _zsh_body_end)`
-    removes, so a body that never ends stays code (#872). So when the split
+    removes, so a body that never ends stays code. So when the split
     of `_analyze` has already removed a body, its operator finds no end
     line here, and the text after the operator stays code. Unlike the
     split, this keeps every index of `text`. Returns None when the split
@@ -1059,10 +992,9 @@ def _analyze(text, findings, depth, offset=0):
     for_state = None
     # The words of the current `set` command or `for ... in` list.
     split_words = None
-    # True between `case` and `esac`, where words are patterns.
-    in_case = False
-    # The part of a `case` statement: "word", "in", "pattern", or "body".
-    # zsh does no brace expansion in the word and the patterns.
+    # The part of a `case` statement: "word", "in", "pattern", or "body";
+    # None outside one. zsh does no brace expansion in the word and the
+    # patterns, and a glob between `case` and `esac` can be a pattern.
     case_state = None
     # The words of the current command, without redirection targets.
     words = []
@@ -1195,8 +1127,7 @@ def _analyze(text, findings, depth, offset=0):
             if word in DIRECTORY_COMMANDS:
                 findings.changes_directory = True
             if word in ("case", "esac"):
-                in_case = word == "case"
-                case_state = "word" if in_case else None
+                case_state = "word" if word == "case" else None
             if word == "for":
                 for_state = "name"
                 continue
@@ -1217,7 +1148,7 @@ def _analyze(text, findings, depth, offset=0):
         equals = _equals_words(word, offset + start)
         if equals:
             findings.equals_words.extend(equals)
-        elif not in_case and command_word != "noglob" and is_glob(word):
+        elif case_state is None and command_word != "noglob" and is_glob(word):
             findings.glob_words.append(word)
         if split_words is not None and not (
             command_word == "set" and word.startswith("-")
@@ -1242,7 +1173,7 @@ def _analyze_bodies(text, bodies, findings, depth, offset=0):
 
     A None command marks text from its start that the analysis cannot
     read. An `=` in that text can start an `=word`, so the check fails
-    closed (#872).
+    closed.
     """
     for start, body in bodies:
         if body is None:
@@ -1282,7 +1213,7 @@ def _record_heredoc_body(body, findings, depth):
     findings.add_equals_findings(body_findings)
 
 
-def corrected_command(command, cwd=None, host=None):
+def corrected_command(command, cwd=None, host=None, seen=None):
     """Return `command` with a backslash before the `=` of each `=name` word
     that names no command, or None.
 
@@ -1292,14 +1223,14 @@ def corrected_command(command, cwd=None, host=None):
     or when the hook blocks the corrected command. Also returns None for a
     command with a heredoc: the analysis can read a heredoc body as code,
     and a backslash in a body or in its end word changes the command.
+    A dict `seen` gets the words that name no command as "missing".
     """
     if len(command) > MAX_CORRECTED_LENGTH or HEREDOC_RE.search(command):
         return None
     findings = Findings()
     _analyze(command, findings, 0)
-    starts = sorted({
-        word.start for word in findings.equals_words if names_no_command(word.text)
-    })
+    missing = [word for word in findings.equals_words if names_no_command(word.text)]
+    starts = sorted({word.start for word in missing})
     if not starts or any(command[start] != "=" for start in starts):
         return None
     parts = []
@@ -1309,12 +1240,14 @@ def corrected_command(command, cwd=None, host=None):
         end = start
     parts.append(command[end:])
     corrected = "".join(parts)
+    if seen is not None:
+        seen["missing"] = [word.text for word in missing]
     if any(trap.blocks for trap in zsh_traps(corrected, cwd, host)):
         return None
     return corrected
 
 
-def separator_correction(command, cwd=None, host=None):
+def separator_correction(command, cwd=None, host=None, seen=None):
     """Return the corrected command that the hook runs in place of
     `command`, or None.
 
@@ -1322,21 +1255,19 @@ def separator_correction(command, cwd=None, host=None):
     word, such as `======`, and the check must find no trap in the corrected
     command, so that no other block or warning is lost. A command with text
     that the analysis can read wrongly gets None: a backslash in quoted text
-    would change what the command prints.
+    would change what the command prints. A dict `seen` gets the result of
+    `corrected_command` as "corrected", for `_trap_message`.
     """
     if UNSAFE_CORRECTION_RE.search(command):
         return None
-    findings = Findings()
-    _analyze(command, findings, 0)
-    missing = [
-        word.text for word in findings.equals_words if names_no_command(word.text)
-    ]
-    if not missing or not all(SEPARATOR_RE.fullmatch(word) for word in missing):
+    seen = {} if seen is None else seen
+    corrected = seen["corrected"] = corrected_command(command, cwd, host, seen)
+    if corrected is None or not all(
+        SEPARATOR_RE.fullmatch(word) for word in seen["missing"]
+    ):
         return None
-    corrected = corrected_command(command, cwd, host)
-    if corrected is None or zsh_traps(corrected, cwd, host):
-        return None
-    return corrected
+    # The check runs again: a file that a glob matched can be gone by now.
+    return None if zsh_traps(corrected, cwd, host) else corrected
 
 
 def _quote_echo_separators(command):
@@ -1349,13 +1280,11 @@ def _quote_echo_separators(command):
 
     The tokenizer is a heuristic, so the text up to the end of the last
     rewritten echo command must hold no quote, backslash, backtick, `$`, or
-    `#`. A command with a heredoc anywhere also keeps the existing
-    decision.
+    `#`. A command with a heredoc anywhere gets None.
     """
     if HEREDOC_RE.search(command):
         return None
     edges = [(None, 0, 0)]
-    # Operators inside a `[[ ... ]]` test join conditions, not commands.
     condition = False
     for kind, token, start, end in _spanned_tokens(command, []):
         if kind == "word" and token.text in ("[[", "]]"):
@@ -1396,11 +1325,8 @@ def zsh_traps(command, cwd=None, host=None):
     as `PY="uv run python"`, or when it is the only word of a `set` command
     or a `for` list, as in `set -- $pr`. An array is split in zsh too.
     `cwd` is the directory where the command runs. The glob check uses it
-    unless the command changes the directory. The glob and pipefail checks
-    do not run when `host` is "antigravity", and neither do the `head` and
-    `cat` checks. A parameter flag is a trap only when `host` is "claude",
-    because only the Claude Code safety check rejects it. `timeout` is a
-    trap only when no `timeout` command is on PATH.
+    unless the command changes the directory. `host` selects the checks,
+    as the module docstring describes.
     """
     findings = Findings()
     # As in the guard's `main`, a quoted data heredoc body is not read (#924).
@@ -1456,14 +1382,18 @@ def zsh_traps(command, cwd=None, host=None):
     return traps
 
 
-def _trap_message(traps, command, cwd, host):
+def _trap_message(traps, command, cwd, host, seen=()):
     """Join the messages of `traps`. A denial ends with the corrected
-    command of `corrected_command`, when there is one."""
+    command of `corrected_command`, when there is one; `seen` can hold it
+    as "corrected"."""
     message = "\n".join(trap.message for trap in traps)
     if not any(trap.blocks for trap in traps):
         return message
     try:
-        corrected = corrected_command(command, cwd, host)
+        if "corrected" in seen:
+            corrected = seen["corrected"]
+        else:
+            corrected = corrected_command(command, cwd, host)
     except Exception:
         # The corrected command is optional; the denial stays without it.
         return message
@@ -1508,9 +1438,11 @@ def main():
         reason = f"{type(error).__name__}: {error}"
         traps = [Trap(READ_ERROR_DENIAL.format(error=reason, steps=steps), True)]
     updated_input = corrected = None
+    # What `separator_correction` computed, so that the denial reuses it.
+    seen = {}
     try:
-        # Both current hosts supply Bash.command. Compatibility payloads
-        # keep their existing decisions and never select a rewrite contract.
+        # Claude Code and Codex take a rewrite only for a `Bash` payload.
+        # Each other payload form gets the decision of the checks.
         if read_failed:
             pass
         elif (
@@ -1522,7 +1454,7 @@ def main():
             if rewritten is not None and zsh_traps(rewritten, cwd, host):
                 rewritten = None
             if rewritten is None and any(trap.blocks for trap in traps):
-                rewritten = separator_correction(command, cwd, host)
+                rewritten = separator_correction(command, cwd, host, seen)
             if rewritten is not None:
                 updated_input = dict(input_data["tool_input"], command=rewritten)
         elif host == ANTIGRAVITY:
@@ -1549,7 +1481,7 @@ def main():
             output["permissionDecision"] = "allow"
         print(json.dumps({"hookSpecificOutput": output}))
     elif traps:
-        message = _trap_message(traps, command, cwd, host)
+        message = _trap_message(traps, command, cwd, host, seen)
         # Both hosts show `systemMessage` to the user as a notice, and give
         # PreToolUse `additionalContext` to the agent. A block shows its
         # reason to the user too; a warning reaches only the agent, because

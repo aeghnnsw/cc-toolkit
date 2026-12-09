@@ -12,6 +12,9 @@ SHELL_COMMAND_KEYS = {
 }
 ANTIGRAVITY = "antigravity"
 CODEX = "codex"
+# The hosts whose hook configuration wraps each script in a shell wrapper,
+# which reads the exit status of the script.
+WRAPPED_HOSTS = (ANTIGRAVITY, CODEX)
 
 
 def block_status(host):
@@ -24,7 +27,7 @@ def block_status(host):
     without their "hook failed" line. `uv` also exits 2 when it cannot start
     a script, so the wrappers must tell that failure from a block.
     """
-    return 3 if host in (ANTIGRAVITY, CODEX) else 2
+    return 3 if host in WRAPPED_HOSTS else 2
 
 
 def host_argument(argv):
