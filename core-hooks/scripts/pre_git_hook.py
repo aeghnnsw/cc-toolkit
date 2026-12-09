@@ -16,11 +16,16 @@ try:
     # escapes. Expansions stay as written.
     from core_hooks_lib.zsh_words import unquote as received_word
     from core_hooks_lib.command_wrappers import (
-        CONTROL_PREFIXES,
         PROCESS_WRAPPERS,
         SHELL_PROGRAMS,
         SHELL_VALUE_OPTIONS,
         SIMPLE_WRAPPERS,
+    )
+    from core_hooks_lib.git_branches import extract_branch_name
+    from core_hooks_lib.git_grep import plain_grep_escape
+    from core_hooks_lib.git_words import (
+        ASSIGNMENTS, GIT_VALUE_OPTIONS, GIT_WORDS, SEGMENT_START, GitOptions,
+        option_value, raw_shell_words, shell_words, short_option_letters, word_matches,
     )
     from core_hooks_lib.hook_errors import exit_after_error
     # A word with `$` or a backtick: the hook cannot read the text that the
@@ -85,41 +90,6 @@ GH_CONTRIBUTIONS = {
 TEST_PLAN_HEADING_RE = re.compile(r'(?im)(?:^|(?<=["\']))#{1,6}[ \t]*test plan\b')
 MAX_BODY_FILE_BYTES = 1 << 20
 
-# Shell syntax that can come before the command word of one command segment
-# (see split_commands): a subshell `(`, a control prefix, or `time`, e.g.
-# `(git add .)` or `if ...; then git switch -c x; fi`.
-COMMAND_PREFIXES = sorted(CONTROL_PREFIXES | {"time"})
-SEGMENT_START = (
-    r'(?:\(\s*|(?:' + '|'.join(re.escape(p) for p in COMMAND_PREFIXES) + r')\s+)*'
-)
-
-# Git options of one kind: short option letters and long option names.
-GitOptions = namedtuple('GitOptions', 'letters names')
-
-# The words of a segment for option parsing: a redirection operator such as
-# `>`, `2>&`, or `<`, or a shell word, which can contain quoted text.
-REDIRECTION = r'\d*[<>]+&?'
-SHELL_WORD = r'''(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s;|&()<>'"\\])+'''
-REDIRECTION_RE = re.compile(REDIRECTION)
-WORD_RE = re.compile(REDIRECTION + '|' + SHELL_WORD)
-# One quoted part of a shell word; a group holds the text inside the quotes.
-QUOTED_PART_RE = re.compile(r'"([^"]*)"' + r"|'([^']*)'")
-
-# Git options between `git` and its subcommand, e.g. `git -C dir` or
-# `git -c key=value` (#272). The listed options can take a separate value;
-# any other option is a flag with an optional `=value`. A separate value
-# cannot start with `-`. Otherwise each `-C` in `git -C -C -C ...` is a flag
-# or a value, and a failed match backtracks exponentially.
-GIT_VALUE_OPTIONS = ('-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env')
-GIT_GLOBAL_OPTION = (
-    r'(?:' + '|'.join(GIT_VALUE_OPTIONS) + r')[ \t]+(?!-)' + SHELL_WORD
-    + r'|--?[A-Za-z][\w-]*(?:=' + SHELL_WORD + r')?'
-)
-GIT_WORDS = r'git(?:[ \t]+(?:' + GIT_GLOBAL_OPTION + r'))*[ \t]+'
-GIT_COMMAND = SEGMENT_START + GIT_WORDS
-# `NAME=value` assignments before a command word, e.g. `GH_REPO=x gh pr edit`.
-ASSIGNMENTS = r'(?:[A-Za-z_]\w*=(?:' + SHELL_WORD + r')?[ \t]+)*'
-
 # Commands at the start of one segment, after leading assignments, that the
 # bulk-add and contribution rules read.
 GIT_ADD_RE = re.compile(SEGMENT_START + ASSIGNMENTS + GIT_WORDS + r'add(?=[ \t]|$)')
@@ -152,51 +122,6 @@ SQUASH_FLAG_RE = re.compile('-[^-' + ''.join(sorted(MERGE_VALUE_OPTIONS.letters)
 MergeReading = namedtuple('MergeReading', 'pinned squash')
 PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 
-# A git subcommand that can create a branch, at the start of one command
-# segment. Its arguments are read as shell words (see shell_words). A segment
-# has no unquoted newline (see split_commands); [ \t]+ separators also keep a
-# quoted newline from joining two words (#104).
-GIT_SUBCOMMAND_RE = re.compile(
-    GIT_COMMAND + r'(?P<subcommand>checkout|switch|branch|worktree[ \t]+add)(?=[ \t]|$)'
-)
-
-# Options that name the branch that checkout, switch, or `worktree add`
-# creates (#281). Each takes the branch name as its value.
-CREATE_OPTIONS = {
-    'checkout': GitOptions(set('bB'), {'--orphan'}),
-    'switch': GitOptions(set('cC'), {'--create', '--force-create', '--orphan'}),
-}
-WORKTREE_CREATE_OPTIONS = GitOptions(set('bB'), set())
-
-# `git branch` options that list or delete branches or change a setting, so
-# the command creates no branch (#281). git 2.52 keeps creation mode with any
-# other option, such as `-f`, `--track`, `--no-color`, or `--sort=<key>`.
-BRANCH_OTHER_MODES = GitOptions(set('ladDru'), {
-    '--list', '--all', '--remotes', '--delete', '--contains', '--no-contains',
-    '--merged', '--no-merged', '--points-at', '--set-upstream',
-    '--set-upstream-to', '--unset-upstream', '--edit-description',
-    '--show-current',
-})
-BRANCH_RENAME_MODES = GitOptions(set('mMcC'), {'--move', '--copy'})
-# `git branch` options in creation mode that can take a separate value.
-BRANCH_VALUE_OPTIONS = GitOptions(set(), {'--sort', '--format'})
-
-GIT_GREP_RE = re.compile(GIT_COMMAND + r'grep(?=[ \t]|$)')
-# The pattern-type options of git grep; the last one decides the type.
-GREP_PATTERN_TYPES = {
-    '-E': 'E', '--extended-regexp': 'E', '-G': 'G', '--basic-regexp': 'G',
-    '-P': 'P', '--perl-regexp': 'P', '-F': 'F', '--fixed-strings': 'F',
-}
-# git grep options that take a value. `-e` gives a pattern, and `-f` a file
-# of patterns.
-GREP_VALUE_OPTIONS = GitOptions(set('efABCm'), {
-    '--max-depth', '--context', '--before-context', '--after-context',
-    '--threads', '--max-count',
-})
-# On macOS, `git grep -E` reads these escapes as plain characters and gives
-# no error (git 2.52.0). `-P` reads them as escapes, except `\<` and `\>`.
-GREP_PLAIN_ESCAPES = set('bBsSdDwW<>')
-
 
 def block(reason, host=None):
     print(f"BLOCKED: {reason}", file=sys.stderr)
@@ -225,216 +150,6 @@ def remind(message, host=None):
 def command_segments(command):
     """Return the segments of `nested_segments(command, 0)`, each once."""
     return list(dict.fromkeys(segment for segment, _ in nested_segments(command, 0)))
-
-
-def word_matches(text):
-    """Yield the match of each shell word of `text`.
-
-    A redirection operator and its target are skipped, and a word that starts
-    with `#` starts a comment, which ends the words.
-    """
-    matches = WORD_RE.finditer(text)
-    for match in matches:
-        if match.group().startswith('#'):
-            return
-        if REDIRECTION_RE.fullmatch(match.group()):
-            next(matches, None)  # skip the redirection target
-        else:
-            yield match
-
-
-def raw_shell_words(text):
-    """Yield the words of `text` as written, with their quotes."""
-    for match in word_matches(text):
-        yield match.group()
-
-
-def shell_words(text):
-    """Yield the words of `text` as the command receives them.
-
-    As in the shell, each quoted part of a word loses one level of quotes, so
-    `"feat-1-x"` and `feat-"1"-x` give `feat-1-x` (#281). Variables and
-    backslash escapes are not expanded.
-    """
-    for word in raw_shell_words(text):
-        yield QUOTED_PART_RE.sub(r'\1\2', word)
-
-
-def short_option_letters(word):
-    """Return the letters of a short option or bundle such as `-fq`, or ''."""
-    return word[1:] if word.startswith('-') and not word.startswith('--') else ''
-
-
-def option_value(word, words, options):
-    """Return the value that `word` gives one of `options`, or None.
-
-    `options` is a GitOptions of options that take a value. As in git, a short
-    option can end a bundle of flags, and its value can be stuck to it
-    (`-qb name`, `-bname`). The other short options of checkout, switch, and
-    `worktree add` take no separate value. A long option takes
-    `--name value` or `--name=value`. A separate value is the next word in
-    `words`.
-    """
-    if word.startswith('--'):
-        name, equals, value = word.partition('=')
-        if name in options.names:
-            return value if equals else next(words, None)
-    for index, letter in enumerate(short_option_letters(word), start=2):
-        if letter in options.letters:
-            return word[index:] or next(words, None)
-    return None
-
-
-def extract_branch_name(segment):
-    """Return the branch that one command segment creates, or None.
-
-    The pattern matches at the segment start, so a git command inside a
-    quoted argument does not count (#272).
-    """
-    m = GIT_SUBCOMMAND_RE.match(segment)
-    if not m:
-        return None
-    words = shell_words(segment[m.end():])
-    subcommand = m.group('subcommand')
-    if subcommand in CREATE_OPTIONS:
-        return branch_named_by_option(words, CREATE_OPTIONS[subcommand])
-    if subcommand == 'branch':
-        return branch_created_by_git_branch(words)
-    return branch_created_by_worktree_add(words)
-
-
-def branch_named_by_option(words, options):
-    """Return the branch that the first of `options` in `words` names.
-
-    Reading stops at `--`; checkout reads paths after it.
-    """
-    for word in words:
-        if word == '--':
-            return None
-        name = option_value(word, words, options)
-        if name is not None:
-            return name
-    return None
-
-
-def branch_created_by_git_branch(words):
-    """Return the branch that `git branch <words>` creates, or None.
-
-    An option that lists or deletes branches or changes a setting means the
-    command creates none. With a rename or copy option and two names, the
-    second is the new branch.
-    """
-    rename = False
-    names = []
-    for word in words:
-        if word == '--':
-            names.extend(words)
-        elif word.startswith('--'):
-            option, equals, _ = word.partition('=')
-            if option in BRANCH_OTHER_MODES.names:
-                return None
-            rename = rename or option in BRANCH_RENAME_MODES.names
-            if option in BRANCH_VALUE_OPTIONS.names and not equals:
-                next(words, None)  # skip the option value
-        elif word.startswith('-'):
-            letters = set(short_option_letters(word))
-            if letters & BRANCH_OTHER_MODES.letters:
-                return None
-            rename = rename or bool(letters & BRANCH_RENAME_MODES.letters)
-        else:
-            names.append(word)
-    if rename and len(names) > 1:
-        return names[1]
-    return names[0] if names else None
-
-
-def branch_created_by_worktree_add(words):
-    """Return the branch that `git worktree add <words>` creates, or None.
-
-    Options can come before or after the path (#272). `-b` or `-B` names the
-    branch, and `--detach` creates none. Otherwise a path alone names the
-    branch after its basename. A commit-ish after the path names no branch
-    (#281). With one, git makes a local branch only by copying the name of an
-    existing remote-tracking branch, as `git checkout <name>` does. That is
-    not a branch creation (see GLOSSARY.md).
-    """
-    positional = []
-    detach = False
-    for word in words:
-        name = option_value(word, words, WORKTREE_CREATE_OPTIONS)
-        if name is not None:
-            return name
-        if word == '--reason':
-            next(words, None)  # skip the option value
-        elif word == '--detach' or 'd' in short_option_letters(word):
-            detach = True  # `--detach`, `-d`, or a bundle such as `-fd`
-        elif not word.startswith('-'):
-            positional.append(word)
-    if detach or len(positional) != 1:
-        return None
-    return os.path.basename(positional[0].rstrip('/'))
-
-
-def grep_patterns(words):
-    """Return the pattern type and the patterns of `git grep <words>`.
-
-    The type is the letter of the last pattern-type option, such as 'E', or
-    None. As in git, options end at `--` or at the first other argument. The
-    patterns are the `-e` values. With no `-e` or `-f`, the first argument
-    that is not an option is the pattern, also when it follows `--`.
-    """
-    pattern_type = None
-    patterns = []
-    has_pattern_option = False
-    for word in words:
-        if word == '--' or word == '-' or not word.startswith('-'):
-            pattern = next(words, None) if word == '--' else word
-            if not has_pattern_option and pattern is not None:
-                patterns.append(pattern)
-            break
-        if word.startswith('--'):
-            name, equals, _ = word.partition('=')
-            pattern_type = GREP_PATTERN_TYPES.get(name, pattern_type)
-            if name in GREP_VALUE_OPTIONS.names and not equals:
-                next(words, None)  # skip the option value
-            continue
-        for index, letter in enumerate(short_option_letters(word), start=2):
-            if letter in GREP_VALUE_OPTIONS.letters:
-                value = word[index:] or next(words, None)
-                has_pattern_option = has_pattern_option or letter in 'ef'
-                if letter == 'e' and value is not None:
-                    patterns.append(value)
-                break
-            if letter == 'O':
-                break  # the rest of the word is the pager
-            pattern_type = GREP_PATTERN_TYPES.get('-' + letter, pattern_type)
-    return pattern_type, patterns
-
-
-def plain_grep_escape(segment):
-    """Return the escape that `git grep -E` in `segment` reads as a plain
-    character, such as `\\b`, or None (#389).
-
-    Patterns are read as git receives them, and escapes are read in pairs,
-    so `a\\\\bc` holds an escaped backslash, not `\\b`.
-    """
-    match = GIT_GREP_RE.match(segment)
-    if not match:
-        return None
-    words = (received_word(word) for word in raw_shell_words(segment[match.end():]))
-    pattern_type, patterns = grep_patterns(words)
-    if pattern_type != 'E':
-        return None
-    for pattern in patterns:
-        index = 0
-        while index < len(pattern) - 1:
-            if pattern[index] != '\\':
-                index += 1
-            elif pattern[index + 1] in GREP_PLAIN_ESCAPES:
-                return pattern[index:index + 2]
-            else:
-                index += 2
-    return None
 
 
 def is_bulk_add(segment):
@@ -717,8 +432,139 @@ def check_branch_names(command):
     return invalid, saw_valid
 
 
+def block_bulk_add(command, host):
+    """Block a `git add` of the whole working tree."""
+    if has_bulk_add(command):
+        block(
+            "Bulk git add operations are prohibited. "
+            "Use specific file names instead of 'git add .', 'git add -A', "
+            "or 'git add --all'.",
+            host,
+        )
+
+
+def read_contributions(command):
+    """Return (contributions, is_contribution_cmd): each (text, kind) of a
+    contribution command that `command` runs, and whether the attribution
+    rule and the contribution reminder apply.
+
+    They apply once the command runs a contribution command. When the text
+    only mentions one, a segment that can hide commands
+    (runs_hidden_commands) also makes them apply.
+    """
+    contributions = []
+    for text in invocations(command):
+        kind = contribution_kind(text)
+        if kind:
+            contributions.append((text, kind))
+    is_contribution_cmd = bool(contributions) or (
+        bool(CONTRIBUTION_MENTION_RE.search(command))
+        and any(runs_hidden_commands(segment) for segment in command_segments(command))
+    )
+    return contributions, is_contribution_cmd
+
+
+def contribution_texts(command, contributions, cwd):
+    """Return (texts, pull_request_texts) for the attribution and test plan
+    rules: the whole command, heredoc bodies included, so that a message
+    built in an earlier segment is checked too, then the text of each body
+    file. The second list holds only the texts of a PR description."""
+    texts = [command]
+    pull_request_texts = [command]
+    for segment, kind in contributions:
+        for text in body_file_texts(segment, kind, cwd):
+            texts.append(text)
+            if kind in ('pr create', 'pr edit'):
+                pull_request_texts.append(text)
+    return texts, pull_request_texts
+
+
+def block_attribution(texts, host):
+    """Block AI attribution in one of `texts`."""
+    attribution = find_attribution(texts)
+    if attribution:
+        block(
+            f"AI tool attribution detected in git operation: '{attribution}'. "
+            "Remove AI contribution messages from commit messages, "
+            "issues, and PR descriptions/comments.",
+            host,
+        )
+
+
+def block_test_plan(contributions, pull_request_texts, host):
+    """Block a test plan heading in a PR description."""
+    if any(kind in ('pr create', 'pr edit') for _, kind in contributions) and any(
+        TEST_PLAN_HEADING_RE.search(text) for text in pull_request_texts
+    ):
+        block(
+            "Test plan section detected in a PR description. A PR description "
+            "must have no test plan section; drop the section.",
+            host,
+        )
+
+
+def block_unpinned_merge(merges, host):
+    """Block a `gh pr merge` that does not pin the full head SHA."""
+    if not all(merge.pinned for merge in merges):
+        block(
+            "`gh pr merge` needs `--match-head-commit <full head SHA>`, so "
+            "that it merges only the reviewed head. Write the 40-character "
+            "SHA itself, and write no `gh pr` word with `$` or a backtick, "
+            "because the hook cannot read it. Get the SHA with "
+            "`gh pr view <PR> --json headRefOid --jq .headRefOid`.",
+            host,
+        )
+
+
+def block_branch_prefix(command, host):
+    """Block a created branch with no valid prefix. Return whether a created
+    branch has a valid prefix."""
+    invalid_branch, saw_valid_branch = check_branch_names(command)
+    if invalid_branch:
+        block(
+            f"Branch name '{invalid_branch}' is invalid. "
+            f"Branch name must start with one of: {', '.join(VALID_PREFIXES)}",
+            host,
+        )
+    return saw_valid_branch
+
+
+def block_plain_grep_escape(command, host):
+    """Block a `git grep -E` escape that macOS reads as a plain character."""
+    for segment in command_segments(command):
+        escape = plain_grep_escape(segment)
+        if escape:
+            block(
+                f"`git grep -E` reads `{escape}` as the plain character "
+                f"`{escape[1]}` on macOS and gives no error, so the search "
+                "can miss lines or print nothing. Use `-P` instead of `-E`, "
+                "and write a word boundary as `\\b`.",
+                host,
+            )
+
+
+def remind_of_guidelines(contributions, is_contribution_cmd, merges, host):
+    """Remind of the merge strategy and the contribution guidelines, where
+    they apply; see `remind`."""
+    reminders = []
+    if not all(merge.squash for merge in merges):
+        reminders.append(
+            "Merge Strategy: Prefer --squash when merging PRs to keep history clean."
+        )
+    # A merge alone writes no new text in most cases, so it gets no contribution reminder.
+    merges_only = contributions and all(kind == 'pr merge' for _, kind in contributions)
+    if is_contribution_cmd and not merges_only:
+        reminders.append(
+            "Contribution Guidelines: Keep messages concise and accurate. "
+            "Avoid AI attribution in commit messages, issues, or PR descriptions/comments."
+        )
+    if reminders:
+        remind("\n".join(reminders), host)
+
+
 def check_tool_call(host):
-    """Read the hook payload on stdin, then block, remind, or allow.
+    """Read the hook payload on stdin, then block, remind, or allow. The
+    rules run in the order of the calls below.
 
     In Antigravity mode, stdout stays empty: a block is exit 3 with the
     reason on stderr, which the root hooks.json changes to 2, and an
@@ -728,110 +574,28 @@ def check_tool_call(host):
 
     command = get_shell_command(input_data)
     if command:
-        if has_bulk_add(command):
-            block(
-                "Bulk git add operations are prohibited. "
-                "Use specific file names instead of 'git add .', 'git add -A', "
-                "or 'git add --all'.",
-                host,
-            )
-
+        block_bulk_add(command, host)
         # AI attribution blocks before the reminders below, so that a reminder
         # exit for `gh pr edit ... && gh pr merge` cannot skip the block.
-        # Once the command runs a contribution command, the whole command is
-        # searched, heredoc bodies included, so a message built in an earlier
-        # segment is checked too. When the text mentions a contribution
-        # command, a segment that can hide commands (runs_hidden_commands)
-        # also starts the search.
-        contributions = []
-        for text in invocations(command):
-            kind = contribution_kind(text)
-            if kind:
-                contributions.append((text, kind))
-        is_contribution_cmd = bool(contributions) or (
-            bool(CONTRIBUTION_MENTION_RE.search(command))
-            and any(runs_hidden_commands(segment) for segment in command_segments(command))
+        contributions, is_contribution_cmd = read_contributions(command)
+        texts, pull_request_texts = contribution_texts(
+            command, contributions, payload_cwd(input_data)
         )
-        cwd = payload_cwd(input_data)
-        texts = [command]
-        pull_request_texts = [command]
-        for segment, kind in contributions:
-            for text in body_file_texts(segment, kind, cwd):
-                texts.append(text)
-                if kind in ('pr create', 'pr edit'):
-                    pull_request_texts.append(text)
-        attribution = find_attribution(texts) if is_contribution_cmd else None
-        if attribution:
-            block(
-                f"AI tool attribution detected in git operation: '{attribution}'. "
-                "Remove AI contribution messages from commit messages, "
-                "issues, and PR descriptions/comments.",
-                host,
-            )
-
-        if any(kind in ('pr create', 'pr edit') for _, kind in contributions) and any(
-            TEST_PLAN_HEADING_RE.search(text) for text in pull_request_texts
-        ):
-            block(
-                "Test plan section detected in a PR description. A PR description "
-                "must have no test plan section; drop the section.",
-                host,
-            )
-
+        if is_contribution_cmd:
+            block_attribution(texts, host)
+        block_test_plan(contributions, pull_request_texts, host)
         merges = [read_merge(segment) for segment, kind in contributions if kind == 'pr merge']
-        if not all(merge.pinned for merge in merges):
-            block(
-                "`gh pr merge` needs `--match-head-commit <full head SHA>`, so "
-                "that it merges only the reviewed head. Write the 40-character "
-                "SHA itself, and write no `gh pr` word with `$` or a backtick, "
-                "because the hook cannot read it. Get the SHA with "
-                "`gh pr view <PR> --json headRefOid --jq .headRefOid`.",
-                host,
-            )
-
-        invalid_branch, saw_valid_branch = check_branch_names(command)
-        if invalid_branch:
-            block(
-                f"Branch name '{invalid_branch}' is invalid. "
-                f"Branch name must start with one of: {', '.join(VALID_PREFIXES)}",
-                host,
-            )
-
-        for segment in command_segments(command):
-            escape = plain_grep_escape(segment)
-            if escape:
-                block(
-                    f"`git grep -E` reads `{escape}` as the plain character "
-                    f"`{escape[1]}` on macOS and gives no error, so the search "
-                    "can miss lines or print nothing. Use `-P` instead of `-E`, "
-                    "and write a word boundary as `\\b`.",
-                    host,
-                )
-
-        reminders = []
-        if not all(merge.squash for merge in merges):
-            reminders.append(
-                "Merge Strategy: Prefer --squash when merging PRs to keep history clean."
-            )
-        # A merge alone writes no new text in most cases, so it gets no contribution reminder.
-        merges_only = contributions and all(kind == 'pr merge' for _, kind in contributions)
-        if is_contribution_cmd and not merges_only:
-            reminders.append(
-                "Contribution Guidelines: Keep messages concise and accurate. "
-                "Avoid AI attribution in commit messages, issues, or PR descriptions/comments."
-            )
-        if reminders:
-            remind("\n".join(reminders), host)
-
+        block_unpinned_merge(merges, host)
+        saw_valid_branch = block_branch_prefix(command, host)
+        block_plain_grep_escape(command, host)
+        remind_of_guidelines(contributions, is_contribution_cmd, merges, host)
         # The praise goes last: it is for the user, and the reminders above
         # must reach the agent. Antigravity mode drops it, as it drops the
         # reminders.
         if saw_valid_branch and host != ANTIGRAVITY:
-            response = {
+            print(json.dumps({
                 "systemMessage": "Branch Naming Convention: Using approved prefix - good practice!"
-            }
-            print(json.dumps(response))
-            sys.exit(0)
+            }))
 
     sys.exit(0)
 
