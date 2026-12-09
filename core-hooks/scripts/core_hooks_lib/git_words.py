@@ -1,8 +1,8 @@
-"""Read the words and options of one command segment of a Git command.
+"""Read the words and options of one command segment.
 
-The Git policy hook and its branch and grep readers use these patterns and
-functions. A segment is one command of a command line, as
-`command_texts.nested_segments` returns it.
+The Git policy hook reads its commands with these patterns and functions,
+and so do its branch and grep readers. A segment is one command of a
+command line, as `command_texts.nested_segments` returns it.
 """
 import re
 from collections import namedtuple

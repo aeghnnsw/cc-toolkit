@@ -24,8 +24,16 @@ try:
     from core_hooks_lib.git_branches import extract_branch_name
     from core_hooks_lib.git_grep import plain_grep_escape
     from core_hooks_lib.git_words import (
-        ASSIGNMENTS, GIT_VALUE_OPTIONS, GIT_WORDS, SEGMENT_START, GitOptions,
-        option_value, raw_shell_words, shell_words, short_option_letters, word_matches,
+        ASSIGNMENTS,
+        GIT_VALUE_OPTIONS,
+        GIT_WORDS,
+        SEGMENT_START,
+        GitOptions,
+        option_value,
+        raw_shell_words,
+        shell_words,
+        short_option_letters,
+        word_matches,
     )
     from core_hooks_lib.hook_errors import exit_after_error
     # A word with `$` or a backtick: the hook cannot read the text that the
@@ -468,7 +476,8 @@ def contribution_texts(command, contributions, cwd):
     """Return (texts, pull_request_texts) for the attribution and test plan
     rules: the whole command, heredoc bodies included, so that a message
     built in an earlier segment is checked too, then the text of each body
-    file. The second list holds only the texts of a PR description."""
+    file. The second list holds the command and the body files of a PR
+    description."""
     texts = [command]
     pull_request_texts = [command]
     for segment, kind in contributions:
@@ -479,9 +488,9 @@ def contribution_texts(command, contributions, cwd):
     return texts, pull_request_texts
 
 
-def block_attribution(texts, host):
-    """Block AI attribution in one of `texts`."""
-    attribution = find_attribution(texts)
+def block_attribution(is_contribution_cmd, texts, host):
+    """Block AI attribution in one of `texts`, for a contribution command."""
+    attribution = find_attribution(texts) if is_contribution_cmd else None
     if attribution:
         block(
             f"AI tool attribution detected in git operation: '{attribution}'. "
@@ -563,8 +572,7 @@ def remind_of_guidelines(contributions, is_contribution_cmd, merges, host):
 
 
 def check_tool_call(host):
-    """Read the hook payload on stdin, then block, remind, or allow. The
-    rules run in the order of the calls below.
+    """Read the hook payload on stdin, then block, remind, or allow.
 
     In Antigravity mode, stdout stays empty: a block is exit 3 with the
     reason on stderr, which the root hooks.json changes to 2, and an
@@ -581,8 +589,7 @@ def check_tool_call(host):
         texts, pull_request_texts = contribution_texts(
             command, contributions, payload_cwd(input_data)
         )
-        if is_contribution_cmd:
-            block_attribution(texts, host)
+        block_attribution(is_contribution_cmd, texts, host)
         block_test_plan(contributions, pull_request_texts, host)
         merges = [read_merge(segment) for segment, kind in contributions if kind == 'pr merge']
         block_unpinned_merge(merges, host)

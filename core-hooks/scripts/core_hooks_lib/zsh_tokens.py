@@ -71,7 +71,7 @@ def substitution_end(text, index, bodies, command=True):
     `_command_end` finds no end, it adds (start, None) instead: the text
     from `start` is unread. `$((` arithmetic is not a command, but
     a command substitution in it is. With `command` false, the part is the
-    elements of an array assignment, which `zsh_analysis._record_array` reads.
+    elements of an array assignment, which `zsh_analysis` reads.
     """
     if text[index] == "`":
         end = find_backtick_end(text, index + 1)
@@ -187,7 +187,7 @@ def blank_heredoc_bodies(text):
 
     The bodies are those that `split_heredoc_bodies(text, zsh_body_end)`
     removes, so a body that never ends stays code. So when the split
-    of `analyze` has already removed a body, its operator finds no end
+    of `zsh_analysis.analyze` has already removed a body, its operator finds no end
     line here, and the text after the operator stays code. Unlike the
     split, this keeps every index of `text`. Returns None when the split
     stops at an operator that it cannot read.

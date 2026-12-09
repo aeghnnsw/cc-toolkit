@@ -2,6 +2,8 @@
 import re
 
 from core_hooks_lib.git_words import GIT_COMMAND, GitOptions, raw_shell_words, short_option_letters
+# The text that a command receives for a shell word, without its quotes and
+# escapes. Expansions stay as written.
 from core_hooks_lib.zsh_words import unquote as received_word
 
 
