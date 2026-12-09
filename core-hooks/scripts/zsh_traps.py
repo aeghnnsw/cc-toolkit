@@ -10,27 +10,26 @@ reads the command as shell words; it is a heuristic, not a full zsh parser.
 
 1. zsh replaces an unquoted word `=name` with the path of the command `name`.
    When no such command exists, as for `=====`, zsh stops the command line.
-2. zsh does not split an unquoted variable into words, as in `$PY x` after
-   `PY="uv run python"`.
+   An unquoted `${~name}` can give such a word.
+2. zsh does not split an unquoted variable into words, as in `$PY x`.
 3. zsh stops a command when an unquoted glob matches no file.
-4. The Claude Code Bash safety check denies a command with a zsh parameter
-   flag, such as `${(f)x}`.
+4. Claude Code denies a command with a zsh parameter flag, such as `${(f)x}`.
 5. zsh can read a letter after `$NAME:` as a modifier of the variable.
 6. A pipe to `tail` or `head` hides the exit status of a test command when
    the `pipefail` option is off.
 7. BSD `head` rejects a count of 0, BSD `cat` has no GNU option such as `-A`,
    and on some macOS releases no `timeout` command is on `PATH`.
 
-`claude`, `codex`: the hook prints JSON and exits 0. It denies trap 1, and for
-`claude` trap 4; where it cannot read a command, it fails closed and denies.
-When each `=name` word that names no command is a separator, such as `=====`,
-it runs a corrected command in place of the command, as `updatedInput`. Each
-other trap is a warning to the agent, as `additionalContext`.
+`claude`, `codex`: the hook prints JSON and exits 0. For a `Bash` payload, it
+gives a changed command as `updatedInput`, under the conditions of
+`_quote_echo_separators` (quoted `echo` separators) and `separator_correction`.
+It denies each other command with trap 1, for `claude` with trap 4, and a
+command that it cannot read. Each other trap is a warning to the agent.
 
 `antigravity`: this host cannot warn without a block, and it takes no changed
-command. So the hook writes nothing to stdout, and blocks a command with trap
-1, 2, or 5 with the block status and the reason on stderr. It skips traps 3,
-6, and 7, which must not block a command.
+command. So the hook writes nothing to stdout, and gives the block status and
+the reason on stderr for trap 1, 2, or 5, for a command that it cannot read,
+and for `echo` separators that it can quote. It skips traps 3, 6, and 7.
 """
 
 import json
@@ -1224,8 +1223,7 @@ def corrected_command(command, cwd=None, host=None, seen=None):
     or when the hook blocks the corrected command. Also returns None for a
     command with a heredoc: the analysis can read a heredoc body as code,
     and a backslash in a body or in its end word changes the command.
-    A dict `seen` gets the words that name no command as "missing" and the
-    traps of the corrected command as "traps".
+    A dict `seen` gets the words that name no command as "missing".
     """
     if len(command) > MAX_CORRECTED_LENGTH or HEREDOC_RE.search(command):
         return None
@@ -1242,10 +1240,11 @@ def corrected_command(command, cwd=None, host=None, seen=None):
         end = start
     parts.append(command[end:])
     corrected = "".join(parts)
-    traps = zsh_traps(corrected, cwd, host)
     if seen is not None:
-        seen.update(missing=[word.text for word in missing], traps=traps)
-    return None if any(trap.blocks for trap in traps) else corrected
+        seen["missing"] = [word.text for word in missing]
+    if any(trap.blocks for trap in zsh_traps(corrected, cwd, host)):
+        return None
+    return corrected
 
 
 def separator_correction(command, cwd=None, host=None, seen=None):
@@ -1263,11 +1262,12 @@ def separator_correction(command, cwd=None, host=None, seen=None):
         return None
     seen = {} if seen is None else seen
     corrected = seen["corrected"] = corrected_command(command, cwd, host, seen)
-    if corrected is None or seen["traps"] or not all(
+    if corrected is None or not all(
         SEPARATOR_RE.fullmatch(word) for word in seen["missing"]
     ):
         return None
-    return corrected
+    # The check runs again: a file that a glob matched can be gone by now.
+    return None if zsh_traps(corrected, cwd, host) else corrected
 
 
 def _quote_echo_separators(command):

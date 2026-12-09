@@ -19,14 +19,17 @@ def configured_hooks(path):
     configuration file.
 
     The Antigravity file nests events under "core-hooks", and its Stop entry
-    is itself a hook, with no matcher. The other files nest events under
-    "hooks".
+    is itself a hook, with no matcher. Each other file nests events under
+    "hooks", and each entry holds its hooks under "hooks": another form
+    raises KeyError.
     """
     config = json.loads(path.read_text())
-    events = config["core-hooks"] if "core-hooks" in config else config["hooks"]
+    antigravity = path == ANTIGRAVITY_HOOKS
+    events = config["core-hooks" if antigravity else "hooks"]
     for event, entries in events.items():
         for entry in entries:
-            for hook in entry.get("hooks", [entry]):
+            hooks = entry.get("hooks", [entry]) if antigravity else entry["hooks"]
+            for hook in hooks:
                 yield event, entry.get("matcher"), hook["command"]
 
 

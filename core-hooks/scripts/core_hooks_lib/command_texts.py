@@ -19,11 +19,11 @@ from core_hooks_lib.shell_lexer import (
     PIPE_OPERATORS, UNREADABLE_REASON, UnreadableCommand, bounded_segments, find_backtick_end, is_redirection,
     redirection_readings, remove_line_continuations, shell_tokens, strip_shell_comments,
 )
+# A word starts after one of the WORD_BREAKS, or at the start of the text. There a `#` starts a comment, and zsh
+# reads `=(...)` as a process substitution, as it reads `<(...)`. In `name=(...)`, the `=(` assigns an array.
+from core_hooks_lib.substitution_ends import WORD_BREAKS
 from core_hooks_lib.zsh_words import single_quote_end
 
-# A word starts after one of these characters, or at the start of the text. There a `#` starts a comment, and zsh
-# reads `=(...)` as a process substitution, as it reads `<(...)`. In `name=(...)`, the `=(` assigns an array.
-WORD_BREAKS = " \t\n;&|()<>"
 # The opener that each closer of a scanned part counts, so that `$( (a) )` ends at its last `)`.
 OPENERS = {")": "(", "}": "{", "]": "["}
 # In backtick text, a backslash before one of these characters is removed before the shell reads the text.

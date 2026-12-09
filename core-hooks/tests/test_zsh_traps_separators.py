@@ -33,6 +33,22 @@ class SeparatorWordTests(unittest.TestCase):
                 self.assertEqual(output["permissionDecision"], "deny")
                 self.assertNotIn("updatedInput", output)
 
+    def test_separator_correction_checks_the_corrected_command_twice(self):
+        """A file that a glob matched can go away after the first check. The
+        second check then finds a trap, and the hook keeps the denial."""
+        command = next(iter(SEPARATOR_CORRECTIONS))
+        check = zsh_traps.zsh_traps
+        checked = []
+
+        def trap_in_the_second_check(text, cwd=None, host=None):
+            checked.append(text)
+            traps = check(text, cwd, host)
+            return traps if len(checked) == 1 else [zsh_traps.Trap("no match", False)]
+
+        with mock.patch.object(zsh_traps, "zsh_traps", trap_in_the_second_check):
+            self.assertIsNone(zsh_traps.separator_correction(command, host="claude"))
+        self.assertEqual(checked, [SEPARATOR_CORRECTIONS[command]] * 2)
+
     @unittest.skipUnless(ZSH, "zsh is not installed")
     def test_current_hosts_run_the_corrected_command_for_separator_words(self):
         with tempfile.TemporaryDirectory() as temp_dir:

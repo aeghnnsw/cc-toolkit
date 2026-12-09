@@ -1,4 +1,3 @@
-import functools
 import json
 import os
 import subprocess
@@ -17,9 +16,13 @@ def load_manifest():
     return json.loads(CODEX_MANIFEST.read_text())
 
 
-# The hook configuration file that the Codex manifest selects.
-CODEX_HOOKS = ROOT / load_manifest()["hooks"].removeprefix("./")
-command_for = functools.partial(host_config_support.command_for, CODEX_HOOKS)
+def codex_hooks():
+    """Return the hook configuration file that the Codex manifest selects."""
+    return ROOT / load_manifest()["hooks"].removeprefix("./")
+
+
+def command_for(script_name):
+    return host_config_support.command_for(codex_hooks(), script_name)
 
 
 POLICY_CASES = (
@@ -76,7 +79,7 @@ class CodexHostAdapterTests(unittest.TestCase):
         manifest = load_manifest()
         self.assertEqual(manifest["hooks"], "./hooks/hooks.codex.json")
 
-        commands = [command for _, _, command in configured_hooks(CODEX_HOOKS)]
+        commands = [command for _, _, command in configured_hooks(codex_hooks())]
 
         self.assertTrue(commands)
         for command in commands:
