@@ -127,9 +127,9 @@ FULL_SHA_RE = re.compile(r'[0-9a-fA-F]{40}')
 PFLAG_TRUE_VALUES = {'1', 't', 'T', 'true', 'TRUE', 'True'}
 # A short flag of `gh pr merge`, also in a bundle with no value letter before
 # it, as in `-ds`: `-s` (`--squash`) and `-h` (`--help`).
-SHORT_FLAG = '-[^-' + ''.join(sorted(MERGE_VALUE_OPTIONS.letters)) + ']*'
-SQUASH_FLAG_RE = re.compile(SHORT_FLAG + 's')
-HELP_FLAG_RE = re.compile(SHORT_FLAG + 'h')
+SHORT_BUNDLE_PREFIX = '-[^-' + ''.join(sorted(MERGE_VALUE_OPTIONS.letters)) + ']*'
+SQUASH_FLAG_RE = re.compile(SHORT_BUNDLE_PREFIX + 's')
+HELP_FLAG_RE = re.compile(SHORT_BUNDLE_PREFIX + 'h')
 MergeReading = namedtuple('MergeReading', 'pinned squash')
 PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 
