@@ -125,8 +125,11 @@ MERGE_VALUE_OPTIONS = GitOptions(set('AbFRt'), {
 FULL_SHA_RE = re.compile(r'[0-9a-fA-F]{40}')
 # The values that gh reads as true in `--flag=<value>`.
 PFLAG_TRUE_VALUES = {'1', 't', 'T', 'true', 'TRUE', 'True'}
-# The flag `-s` of `gh pr merge`, also in a bundle with no value letter before it, as in `-ds`.
-SQUASH_FLAG_RE = re.compile('-[^-' + ''.join(sorted(MERGE_VALUE_OPTIONS.letters)) + ']*s')
+# A short flag of `gh pr merge`, also in a bundle with no value letter before
+# it, as in `-ds`: `-s` (`--squash`) and `-h` (`--help`).
+SHORT_BUNDLE_PREFIX = '-[^-' + ''.join(sorted(MERGE_VALUE_OPTIONS.letters)) + ']*'
+SQUASH_FLAG_RE = re.compile(SHORT_BUNDLE_PREFIX + 's')
+HELP_FLAG_RE = re.compile(SHORT_BUNDLE_PREFIX + 'h')
 MergeReading = namedtuple('MergeReading', 'pinned squash')
 PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 
@@ -288,6 +291,8 @@ def contribution_kind(segment):
     if not match:
         return None
     words = list(shell_words(segment[match.end():]))
+    if words[:1] == ['help']:  # `gh help <command>` prints help and runs nothing.
+        return None
     if words and hides_word(words[0]):
         # The hook cannot read the gh command, as in `gh $CMD`, so it reads
         # it as a merge, the command with the strictest rule (#710).
@@ -369,10 +374,12 @@ def read_merge(segment):
     """Return the MergeReading of a `gh pr merge` segment.
 
     gh uses the last value of an option, so each `--match-head-commit` value
-    must be a literal full 40-digit SHA. `--disable-auto` merges nothing. The
-    value of another option, such as `--body`, and each word after `--` is
-    not a pin or a flag. A word that the hook cannot read, such as `"$SHA"`,
-    can add a pin or an option, so the merge blocks (#710).
+    must be a literal full 40-digit SHA. `--disable-auto` merges nothing. With
+    `--help` or `-h`, gh prints help and merges nothing, so the reading needs
+    no pin and gets no squash reminder. The value of another option, such as
+    `--body`, and each word after `--` is not a pin or a flag. A word that
+    the hook cannot read, such as `"$SHA"`, can add a pin or an option, so
+    the merge blocks (#710).
     """
     words = shell_words(segment[GH_RE.match(segment).end():])
     pins = []
@@ -383,11 +390,13 @@ def read_merge(segment):
         if hides_word(word):
             return MergeReading(False, False)
         name, equals, flag = word.partition('=')
-        if name in ('--disable-auto', '--squash'):
+        if name in ('--disable-auto', '--help', '--squash'):
             flags[name] = not equals or flag in PFLAG_TRUE_VALUES
             continue
         if SQUASH_FLAG_RE.match(word):
             flags['--squash'] = True
+        if HELP_FLAG_RE.match(word):
+            flags['--help'] = True
         value = option_value(word, words, MERGE_VALUE_OPTIONS)
         if value is None:
             continue
@@ -395,6 +404,8 @@ def read_merge(segment):
             return MergeReading(False, False)
         if name == '--match-head-commit':
             pins.append(value)
+    if flags.get('--help'):
+        return MergeReading(True, True)
     pinned = bool(pins) and all(FULL_SHA_RE.fullmatch(pin) for pin in pins)
     return MergeReading(flags.get('--disable-auto') or pinned, flags.get('--squash', False))
 
