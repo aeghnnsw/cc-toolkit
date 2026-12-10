@@ -87,6 +87,21 @@ class MergeReminderTests(PreGitHookTestCase):
             CONTRIBUTION_REMINDER,
         )
 
+    def test_help_request_passes_with_no_reminder(self):
+        # gh prints help and merges nothing, so it needs no pin (#1001).
+        for command in (
+            "gh pr merge --help",
+            "gh pr merge -h",
+            "gh pr merge --help | head -20",
+            # gh prints help when a help flag is among the other flags.
+            "gh pr merge 5 --squash --help",
+            "gh pr merge 5 -sh",
+            "gh pr merge 5 --help=true",
+            # The help command of gh runs no command.
+            "gh help pr merge",
+        ):
+            self.assertShowsReminders(command)
+
 
 class PullRequestMergeTests(PreGitHookTestCase):
     def test_blocks_a_merge_that_is_not_pinned_to_the_full_head_sha(self):
@@ -124,6 +139,22 @@ class PullRequestMergeTests(PreGitHookTestCase):
                 with self.subTest(command=command, tool=payload["tool_name"]):
                     result = run_blocked_hook(payload)
                     self.assertIn("--match-head-commit", result.stderr)
+
+    def test_blocks_a_merge_with_a_help_word_that_is_no_help_flag(self):
+        # gh merges here: a help word that is an option value, after `--`, or
+        # turned off later is no help flag (#1001).
+        for command in [
+            "gh pr merge 5 --squash --help --help=false",
+            "gh pr merge 5 --squash -t -h",
+            "gh pr merge 5 --squash --body --help",
+            "gh pr merge 5 --squash -bh",
+            "gh pr merge --squash -- --help",
+            'gh pr merge 5 --squash --help "$X"',
+            "gh help pr merge && gh pr merge 5 --squash",
+        ]:
+            with self.subTest(command=command):
+                result = run_blocked_hook({"tool_name": "Bash", "tool_input": {"command": command}})
+                self.assertIn("--match-head-commit", result.stderr)
 
     def test_allows_a_merge_pinned_to_the_head_sha(self):
         for command in [
