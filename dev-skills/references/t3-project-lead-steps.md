@@ -279,10 +279,11 @@ also after it reports: do not accept the report, and ask the user nothing
 about its model. Send nothing more to a flagged thread: a rephrased request is
 the same flagged session, and the hook blocks it.
 For each flag, run task flag <name> <providerInstanceId> <model> with the
-instance and model of the flagged worker. It prints the flag route. With a
-tiers file: the other targets of the tier of the flagged worker, then the
-targets of the other tiers in tier order, then the user; the route leaves out
-each target whose model a flag of the task ran on. Without a tiers file: a
+instance and model of the flagged worker. It prints the flag route. With tiers, try
+eligible targets in the worker's tier first, then the other tiers in order.
+The route excludes each model flagged on this task across all instances.
+Limited targets follow the eligible targets to show reset times. If only
+limited targets remain, wait for a reset. Without a tiers file: a
 Codex instance, then claude-sonnet-5-5 on a Claude Code instance, then the
 user; the route leaves out each step that a flag of the task ran on.
 When the flagged worker still runs, stop it with task_cancel and the taskId
@@ -296,8 +297,9 @@ dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names. When the route is used up, task flag adds the item for the
 user.
 A usage limit is no flag: a failed worker whose message says "You've hit your
-... limit" (Claude Code). With tiers, run tiers choose --move INSTANCE MODEL
-for the failed target. Move to the returned target. It can use another model
+... limit" (Claude Code). With tiers, run tiers choose --move TASK INSTANCE MODEL
+for the failed target. This excludes each model flagged on the task.
+Move to the returned target. It can use another model
 on the same instance. Without a tiers file, move the worker to another
 provider instance of the same driverKind in
 orchestrator_capabilities, with the same model. In the same driverKind, move

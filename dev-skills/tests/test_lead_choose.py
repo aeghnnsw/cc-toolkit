@@ -15,6 +15,21 @@ class ChooseTests(LeadStateTestCase):
         super().setUp()
         self.env["HOME"] = str(self.tmp / "home")
 
+    def start_task(self):
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", WORKER.format(1))
+
+    def test_move_after_a_flag_excludes_the_flagged_model_on_every_instance(self):
+        later = {"providerInstanceId": "claudeAgent", "model": "claude-haiku-5-5"}
+        self.ok("tiers", "set", json.dumps([[OPUS, OTHER, SONNET], [later]]))
+        self.start_task()
+        route = self.ok("task", "flag", "a", "claudeAgent_3", "Claude-Opus-5-5[1m]")
+        self.assertIn("1. " + json.dumps(SONNET), route)
+        self.ok("task", "worker", "a", WORKER.format(2))
+        moved = self.ok("tiers", "choose", "--move", "a", "claudeAgent_3", "claude-sonnet-5-5")
+        self.assertEqual(json.loads(moved), later)
+
     def test_choose_draws_only_from_the_first_instance_in_the_first_tier(self):
         later = {"providerInstanceId": "claudeAgent_3", "model": "claude-haiku-5-5"}
         self.ok("tiers", "set", json.dumps([[OPUS, OTHER, SONNET], [later]]))
@@ -25,7 +40,8 @@ class ChooseTests(LeadStateTestCase):
     def test_move_tries_the_workers_tier_before_returning_to_tier_one(self):
         early = {"providerInstanceId": "claudeAgent", "model": "claude-opus-5-5"}
         self.ok("tiers", "set", json.dumps([[early], [OPUS, SONNET, OTHER]]))
-        move = ("tiers", "choose", "--move", "claudeAgent_3", "Claude-Opus-5-5[1m]")
+        self.start_task()
+        move = ("tiers", "choose", "--move", "a", "claudeAgent_3", "Claude-Opus-5-5[1m]")
         self.assertEqual(json.loads(self.ok(*move)), SONNET)
         skip = ("--skip", "claudeAgent_3", "claude-sonnet-5-5")
         self.assertEqual(json.loads(self.ok(*move, *skip)), OTHER)
@@ -43,9 +59,7 @@ class ChooseTests(LeadStateTestCase):
     def test_flag_draws_an_eligible_model_and_records_the_chosen_target(self):
         failed = {"providerInstanceId": "claudeAgent", "model": "claude-haiku-5-5"}
         self.ok("tiers", "set", json.dumps([[failed, OPUS, OTHER, SONNET]]))
-        self.ok("init", "demo")
-        self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.start_task()
         with mock.patch("random.choice", side_effect=lambda models: models[-1]):
             output = self.ok("task", "flag", "a", "claudeAgent", "claude-haiku-5-5")
         self.assertIn("1. " + json.dumps(SONNET), output)

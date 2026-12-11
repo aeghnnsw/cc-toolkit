@@ -32,7 +32,7 @@ import shlex
 import sys
 
 # Python puts the folder of this script on sys.path, so the modules of dev_skills_lib/lead import its siblings
-# planning_folder.py and codex_usage.py. Only state.py and changes.py call planning_folder.py; the script keeps the
+# planning_folder.py and matt_automode.py. Only state.py and changes.py call planning_folder.py; the script keeps the
 # import, as test_planning_folder.py checks in this script and in cleanup_plan.py.
 import planning_folder
 from dev_skills_lib import mdparts
@@ -413,8 +413,8 @@ def parser() -> argparse.ArgumentParser:
     choose = tiers_actions.add_parser("choose", help="print one delegate_task target from the provider tiers")
     choose.add_argument("--instance", help="use only the providerInstanceId the user named")
     choose.add_argument("--model", help="use only the model the user named")
-    choose.add_argument("--move", nargs=2, metavar=("INSTANCE", "MODEL"),
-                        help="skip this limited target and try its tier first")
+    choose.add_argument("--move", nargs=3, metavar=("TASK", "INSTANCE", "MODEL"),
+                        help="try this tier first, excluding the limited target and models flagged on the task")
     choose.add_argument("--skip", nargs=2, metavar=("INSTANCE", "MODEL"), action="append", default=[],
                         help="skip a known unavailable target (repeat as needed)")
     tiers_set = tiers_actions.add_parser("set", help="replace the tiers file of the project, after the user agrees")

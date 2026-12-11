@@ -1,16 +1,15 @@
 """The task commands of t3_project_lead.py: task add, start, start-failed, worker, flag with its flag route, pr,
 later, merged, verified, settled, cancel, pause, and resume, and the commands outcome and criteria.
 
-t3_project_lead.py imports this module. codex_usage.py, planning_folder.py, and matt_automode.py, siblings of the
-script, import through the sys.path of the script.
+t3_project_lead.py imports this module. The script puts its siblings planning_folder.py and matt_automode.py on sys.path.
 """
 from __future__ import annotations
 
 import os
 import re
 
-import codex_usage
 import planning_folder
+from dev_skills_lib.lead import provider_usage
 from dev_skills_lib.lead.github import COMMIT, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
 from dev_skills_lib.lead.state import (
@@ -21,7 +20,8 @@ from dev_skills_lib.lead.tasks import (
     find_task, link, merge_order, merged_prs, move, next_place, note_new_thread, open_failed_starts, order_text,
     require, reuse_refusal, same_thread, settle_refusal, settles_due, start_refusal, text, thread_worktree,
     waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
-from dev_skills_lib.lead.tiers import choices, limited, load_tiers, model_name, own_tier_first, tier_entry
+from dev_skills_lib.lead.tiers import (
+    choices, limited, load_tiers, model_name, own_tier_first, tier_entry, without_flagged_models)
 from dev_skills_lib.lead.view import failed_start_lines, item_text, task_times, time_text
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
@@ -208,8 +208,8 @@ def instance_drivers() -> dict | None:
     """Return the driver of each provider instance in the T3 settings file, or None when the file cannot be read
     (#828)."""
     try:
-        records = codex_usage.settings_records(codex_usage.settings_file())
-    except codex_usage.NotRead:
+        records = provider_usage.settings_records(provider_usage.settings_file())
+    except provider_usage.NotRead:
         return None
     return {instance: record["driver"] for instance, record in records.items()
             if isinstance(record, dict) and isinstance(record.get("driver"), str)}
@@ -258,16 +258,14 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
     if tiers is None:
         return None
     route = flag_tiers(tiers, task.get("flags", []) + [{"instance": instance, "model": model}])
-    return (task["worker"], tiers, *codex_usage.read_tiers(route))
+    return (task["worker"], tiers, *provider_usage.read_tiers(route))
 
 
 def flag_tiers(tiers: list, flags: list) -> list:
     """Return the tiers of the flag route: the first tier that lists the instance and model of the last flag, then
     the other tiers in tier order, each without the targets whose model a flag of `flags` ran on."""
-    used = {model_name(flag["model"]) for flag in flags}
     last = flags[-1]["instance"], model_name(flags[-1]["model"])
-    return [[target for target in tier if model_name(target["model"]) not in used]
-            for tier in own_tier_first(tiers, last)]
+    return without_flagged_models(own_tier_first(tiers, last), flags)
 
 
 def tier_route(tiers: list, flags: list, usage: dict, drivers: dict | None) -> tuple[list[str], str | None]:
@@ -302,7 +300,7 @@ def change_task_flag(state, args, time):
     task, instance, model = checked_flag(state, args)
     name, worker = task["name"], task["worker"]
     flags = task.get("flags") or []
-    # run_change reads the tiers and the Codex usage before it takes the lock (#784). The instance and model name
+    # run_change reads the tiers and provider usage before it takes the lock (#784). The instance and model name
     # the worker of that read: a worker that the lead replaced during the read is not the flagged one.
     read, tiers, usage, usage_lines = getattr(args, "usage", None) or (worker, None, None, [])
     if read != worker:

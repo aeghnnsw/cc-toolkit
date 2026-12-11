@@ -17,7 +17,7 @@ from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
-MODULE = PLUGIN_ROOT / "scripts" / "codex_usage.py"
+MODULE = PLUGIN_ROOT / "scripts" / "dev_skills_lib" / "lead" / "provider_usage.py"
 DAY = 24 * 3600
 
 # A fake `codex`: `app-server` records how it started, then answers with the reply file of its Codex home. A reply
@@ -141,6 +141,9 @@ class CodexUsageTests(unittest.TestCase):
             if reply is not None:
                 (folder / "reply.json").write_text(json.dumps(reply), encoding="utf-8")
         self.records[instance] = {"driver": driver, "displayName": instance, "enabled": True, "config": config}
+        self.write_settings()
+
+    def write_settings(self) -> None:
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         self.settings.write_text(json.dumps({"providerInstances": self.records}), encoding="utf-8")
 
@@ -152,8 +155,7 @@ class CodexUsageTests(unittest.TestCase):
                   "config": {"homePath": str(folder), "binaryPath": str(self.binary)},
                   "environment": [{"name": "CLAUDE_CODE_PLUGIN_CACHE_DIR", "value": "unused"}]}
         self.records[name] = dict(record, **overrides)
-        self.settings.parent.mkdir(parents=True, exist_ok=True)
-        self.settings.write_text(json.dumps({"providerInstances": self.records}), encoding="utf-8")
+        self.write_settings()
         return folder
 
     def lead(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -553,17 +555,17 @@ class ReadTimeLimitTests(unittest.TestCase):
     """A read of an app server that does not reply ends at its time limit, and a reply that arrived counts."""
 
     def load(self):
-        spec = importlib.util.spec_from_file_location("codex_usage", MODULE)
-        codex_usage = importlib.util.module_from_spec(spec)
+        spec = importlib.util.spec_from_file_location("provider_usage", MODULE)
+        provider_usage = importlib.util.module_from_spec(spec)
         # A dataclass reads its module from sys.modules while the module loads.
-        sys.modules[spec.name] = codex_usage
+        sys.modules[spec.name] = provider_usage
         self.addCleanup(sys.modules.pop, spec.name, None)
-        spec.loader.exec_module(codex_usage)
-        return codex_usage
+        spec.loader.exec_module(provider_usage)
+        return provider_usage
 
     def test_a_reply_that_arrived_counts_when_the_app_server_stops_slowly(self) -> None:
-        codex_usage = self.load()
-        codex_usage.STOP_LIMIT = 0.5
+        provider_usage = self.load()
+        provider_usage.STOP_LIMIT = 0.5
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / "bin").mkdir()
@@ -581,7 +583,7 @@ class ReadTimeLimitTests(unittest.TestCase):
             env = {"PATH": f"{folder / 'bin'}{os.pathsep}{os.environ['PATH']}", "T3CODE_HOME": str(folder / "t3")}
             with mock.patch.dict(os.environ, env):
                 began = time.monotonic()
-                usage, lines = codex_usage.read_tiers([[target("codex_a")]], time_limit=2.0)
+                usage, lines = provider_usage.read_tiers([[target("codex_a")]], time_limit=2.0)
                 spent = time.monotonic() - began
         self.assertEqual(lines, [])
         self.assertEqual(usage["codex_a"].used, 20)
@@ -589,7 +591,7 @@ class ReadTimeLimitTests(unittest.TestCase):
         self.assertLess(spent, 4)
 
     def test_a_read_without_a_reply_ends_at_its_time_limit(self) -> None:
-        codex_usage = self.load()
+        provider_usage = self.load()
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / "bin").mkdir()
@@ -605,8 +607,8 @@ class ReadTimeLimitTests(unittest.TestCase):
             os.environ["PATH"] = f"{folder / 'bin'}{os.pathsep}{path}"
             try:
                 began = time.monotonic()
-                with self.assertRaises(codex_usage.NotRead) as raised:
-                    codex_usage.read_usage(str(home), time_limit=0.5)
+                with self.assertRaises(provider_usage.NotRead) as raised:
+                    provider_usage.read_usage(str(home), time_limit=0.5)
                 spent = time.monotonic() - began
             finally:
                 os.environ["PATH"] = path

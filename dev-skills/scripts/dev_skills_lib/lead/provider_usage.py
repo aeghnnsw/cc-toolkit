@@ -59,6 +59,9 @@ class Usage:
     model_limits: dict[str, int | None] = dataclasses.field(default_factory=dict)
     no_headroom: str = "no 5-hour or weekly window"
 
+    def model_limited(self, model: str) -> bool:
+        return model_family(model) in self.model_limits
+
     def add_window(self, minutes: int | None, used: float, reset: int | None, now: float) -> None:
         if type(used) not in (int, float) or not 0 <= used <= 100:
             return
@@ -359,10 +362,6 @@ def model_family(model: str) -> str:
     return families[0] if len(families) == 1 else ""
 
 
-def model_limited(usage: Usage | None, model: str) -> bool:
-    return usage is not None and model_family(model) in usage.model_limits
-
-
 def describe(usage: Usage, model: str = "") -> str:
     """Return the note after a tier target: its headroom, and its usage limit when a window is at 100%."""
     parts = []
@@ -370,8 +369,9 @@ def describe(usage: Usage, model: str = "") -> str:
         parts.append(f"{usage.window} headroom {usage.headroom}%: {usage.used}% used, resets {utc(usage.resets)}")
     if usage.at_limit:
         parts.append(f"at its usage limit until {utc(usage.limit_until)}")
-    if model_limited(usage, model):
-        parts.append(f"at its model limit until {utc(usage.model_limits[model_family(model)])}")
+    family = model_family(model)
+    if family in usage.model_limits:
+        parts.append(f"at its model limit until {utc(usage.model_limits[family])}")
     return "; ".join(parts)
 
 
@@ -401,16 +401,16 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
         if any(instance.casefold().startswith(CODEX_DRIVER) for instance in ids):
             return {}, [f"Codex usage not read: {error}. The tier order stays."]
         return {}, []
+    labels = {CLAUDE_DRIVER: "Claude Code", CODEX_DRIVER: "Codex"}
     instances = {}
     for instance in ids:
         record = records.get(instance)
         if isinstance(record, dict):
-            if record.get("driver") == CLAUDE_DRIVER:
-                instances[instance] = "Claude Code"
-            elif record.get("driver") == CODEX_DRIVER:
-                instances[instance] = "Codex"
+            driver = record.get("driver")
+            if driver in (CLAUDE_DRIVER, CODEX_DRIVER):
+                instances[instance] = driver
         elif instance.casefold().startswith(CODEX_DRIVER):
-            instances[instance] = "Codex"
+            instances[instance] = CODEX_DRIVER
     results: dict = {}
 
     def run(instance: str) -> None:
@@ -421,10 +421,10 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
 
         try:
             # Existing Codex records can omit usageAccess. Claude Code requires an explicit grant.
-            default = "allowed" if instances[instance] == "Codex" else None
+            default = "allowed" if instances[instance] == CODEX_DRIVER else None
             if isinstance(record, dict) and record.get("usageAccess", default) != "allowed":
                 raise NotRead("usage access is not allowed")
-            if instances[instance] == "Claude Code":
+            if instances[instance] == CLAUDE_DRIVER:
                 results[instance] = claude_usage(record, time_limit)
             else:
                 results[instance] = read_usage(codex_home(instance, records, path), time_limit, keep)
@@ -443,7 +443,7 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
         thread.join(max(0.0, deadline - time.monotonic()))
     usage, lines = {}, []
     for instance in instances:
-        source = instances[instance]
+        source = labels[instances[instance]]
         found = results.get(instance, NotRead(f"no reply within {time_limit:g} s"))
         if isinstance(found, NotRead):
             lines.append(f"{source} usage of {instance} not read: {found}. Its place in the tier order stays.")

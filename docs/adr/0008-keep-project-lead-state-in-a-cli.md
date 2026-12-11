@@ -1639,7 +1639,10 @@ lead learns a Claude Code limit are superseded by #1011. Read
 
 With a tiers file, `task flag` prints the other targets of the tier that
 lists the flagged worker's instance and model, then the targets of the other
-tiers in tier order, then the user. A worker on no tier line, as on an
+tiers in tier order, then the user. (The order of limited targets is
+superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
+A worker on no tier line, as on an
 instance that the user named, takes the tiers in order. The route leaves
 out each target whose model a flag of the task ran on, on any instance,
 because a content flag belongs to the model. Inside each tier, the Codex
@@ -1653,6 +1656,8 @@ Sonnet steps gave, and the user
 adds such a target to the tiers. Without a tiers file, or with one that
 cannot be read, the route keeps the Codex step and the Sonnet step. The
 event of a flag names the first target as its instance and model.
+(The event rule is superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
 
 When the user names an instance that two tier lines list, its worker gets
 the first of them, or the tier line with the model that the user names.
@@ -1768,8 +1773,9 @@ order.
 
 `tiers choose` returns one target with its options. For a new task it uses
 the first tier with an eligible target. `--instance` and `--model` apply
-the user's choices. At a usage limit, `--move INSTANCE MODEL` excludes the
-failed target and tries its tier first, then the other tiers in order.
+the user's choices. At a usage limit, `--move TASK INSTANCE MODEL` reads
+the task and excludes the failed target and every model flagged on this
+task. It tries the worker's tier first, then the other tiers in order.
 `--skip INSTANCE MODEL` excludes a known unavailable target. If no target
 is free, the lead waits. A change in headroom alone never moves a worker.
 
@@ -1792,4 +1798,7 @@ same chance. `dispatch` and `flag` show the instance order. `tiers` shows
 the file order. For each model that got a flag on this task, `task flag`
 excludes that model on every instance. It tries the worker's tier first
 and uses the same selection rule. It lists the selected model first for each
-instance. Without a tiers file, the dispatch and flag routes stay the same.
+instance. Limited targets follow all eligible targets to show reset times.
+The flag event records the first eligible target, `wait` when only limited
+targets remain, or `user` when flags exclude every target. Without a tiers
+file, the dispatch and flag routes stay the same.
