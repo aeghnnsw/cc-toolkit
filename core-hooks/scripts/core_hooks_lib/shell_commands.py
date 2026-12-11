@@ -51,7 +51,7 @@ def expands(word):
     a `ShellWord`, as of an `env -S` string, counts by its text."""
     value = getattr(word, "expands", None)
     if value is None:
-        return "$" in word or PATTERN_WORD_RE.search(word) is not None
+        return "$" in word or matches(word)
     return value
 
 

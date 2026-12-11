@@ -205,16 +205,23 @@ class HiddenPolicyTests(SafetyGuardTestCase):
                 self.assert_allowed(command, tool_name="Bash")
 
     def test_blocks_a_find_word_that_can_become_an_action_word(self):
-        # Outside quotes, bash or zsh turns each of these glob or brace
-        # words into `-exec` and a program, so `find` runs `env` or
-        # `rm -rf /`.
+        # Outside quotes, bash or zsh turns each of these glob, brace, or
+        # substitution words into `-exec` and a program, so `find` runs
+        # `env` or `rm -rf /`.
         for command in (
             "find . -maxdepth 0 {-exec,env} \\;",
             "find . -maxdepth 0 -exe? env \\;",
+            "find . -maxdepth 0 $(echo -exec) env \\;",
+            "find . -maxdepth 0 $(echo -exec env) \\;",
             "find / -maxdepth 0 {-exec,rm} -rf {} +",
             "find . {-exec,sh} -c 'cat {}' \\;",
             "find . -maxdepth 0 -exe[c] env \\;",
             "find . -maxdepth 0 {-exec,$X} \\;",
+            "find . -maxdepth 0 $(echo '-exec env ;')",
+            # The environment check cannot read the `-exec` command after
+            # a command substitution outside quotes.
+            "find $(pwd) -exec env \\;",
+            "find `pwd` -exec env \\;",
             # A wrapped or nested `find`, and `gfind`.
             "find . -maxdepth 0 -exec find . {-exec,env} \\; \\;",
             "sudo find / -maxdepth 0 {-exec,rm} -rf {} +",
@@ -224,7 +231,7 @@ class HiddenPolicyTests(SafetyGuardTestCase):
                 self.assert_blocked(command, FIND_WORD, tool_name="Bash")
         # The reason names the word.
         self.assert_blocked(
-            "find . {-exec,$(echo env)} \\;", f"{FIND_WORD} `{{-exec,$(...)}}` holds"
+            "find . $(echo -exec) env \\;", f"{FIND_WORD} `$(...)` holds"
         )
         # A quoted word stays one word, and each match of a pattern starts
         # with the first character of the pattern.
@@ -243,16 +250,14 @@ class HiddenPolicyTests(SafetyGuardTestCase):
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
 
-    def test_allows_a_find_word_that_holds_dollar_outside_quotes(self):
-        # A variable or a substitution that becomes `-exec` only hides a
-        # command, which ADR 0019 puts out of scope (#1008).
+    def test_allows_a_find_word_that_holds_a_variable_outside_quotes(self):
+        # A variable that becomes `-exec` only hides a command, which
+        # ADR 0019 puts out of scope (#1008).
         for command in (
             "find $d -name '*.md'",
             "find ${d} -type f",
             "find . -name $x",
             "find . -mtime -$days",
-            "find $(pwd) -maxdepth 1",
-            "find `pwd` -maxdepth 1",
             "for d in a b; do find $d -name '*.md'; done",
         ):
             with self.subTest(command=command):
