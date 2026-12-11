@@ -287,15 +287,15 @@ class CandidateTests(QueueCase):
         self.assertFalse(self.status()["refill_needed"])
 
     def test_a_new_lock_records_its_start_and_finish_writes_it_to_the_last_refill(self):
-        start = f"SELECT to_jsonb(lock_started_at) FROM public.gtd_decision_queue WHERE owner_id = '{OWNER}';"
+        lock_start = f"SELECT to_jsonb(lock_started_at) FROM public.gtd_decision_queue WHERE owner_id = '{OWNER}';"
         lock_id = self.lock()
-        started = self.sql(start)
+        started = self.sql(lock_start)
         self.assertIsNotNone(started)
         # A lock with the UUID of the held lock extends it and keeps its start.
         self.lock(lock_id, minutes=60)
-        self.assertEqual(self.sql(start), started)
+        self.assertEqual(self.sql(lock_start), started)
         self.write([{"op": "finish", "lock_id": lock_id, "outcome": "stopped", "gtd_request_count": 0}])
-        self.assertIsNone(self.sql(start))
+        self.assertIsNone(self.sql(lock_start))
         self.assertEqual(self.status()["last_refill"]["started_at"], started)
         self.assertTrue(self.sql(f"""SELECT to_jsonb((last_refill->>'started_at')::timestamptz
                 < (last_refill->>'finished_at')::timestamptz)
@@ -623,9 +623,12 @@ class SecurityTests(QueueCase):
 
     def test_a_second_apply_over_version_3_adds_the_lock_start_and_keeps_the_queue_rows(self):
         shipped, marker = QUEUE.read_text(), MARKER_LINE.format(MARKER)
-        version_4 = ("-- The start of the held lock. A queue file below version 4 made the table without it.\n"
+        version_4 = ("-- A queue file below version 4 made the table without this column.\n"
                      "ALTER TABLE public.gtd_decision_queue ADD COLUMN IF NOT EXISTS lock_started_at timestamptz;\n",
-                     "                -- A refill reads its candidates after it takes its lock.\n"
+                     "                -- refill_needed compares each ended hide with this start: a refill reads its "
+                     "candidates after it\n"
+                     "                -- takes its lock. A lock with the UUID of the held lock extends it and keeps "
+                     "the start.\n"
                      "                lock_started_at = CASE WHEN v_queue.lock_id = (v_operation->>'id')::uuid\n"
                      "                    THEN v_queue.lock_started_at ELSE clock_timestamp() END,\n",
                      "                    'started_at', v_queue.lock_started_at,\n")
@@ -638,9 +641,9 @@ class SecurityTests(QueueCase):
         path = self.root / "version-3-queue.sql"
         path.write_text(older)
         command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION, path)
-        column = ("SELECT to_jsonb(count(*)) FROM information_schema.columns WHERE table_schema = 'public' "
-                  "AND table_name = 'gtd_decision_queue' AND column_name = 'lock_started_at';")
-        self.assertEqual((self.sql(MARKER_QUERY, command=command), self.sql(column, command=command)),
+        column_count = ("SELECT to_jsonb(count(*)) FROM information_schema.columns WHERE table_schema = 'public' "
+                        "AND table_name = 'gtd_decision_queue' AND column_name = 'lock_started_at';")
+        self.assertEqual((self.sql(MARKER_QUERY, command=command), self.sql(column_count, command=command)),
                          ("gtd-decision-queue 3", 0))
         item_id, first, held, packet = (str(uuid.uuid4()) for _ in range(4))
         self.sql(self.cli("apply", str(self.request([{"op": "create", "id": item_id,
@@ -655,7 +658,8 @@ class SecurityTests(QueueCase):
             {"op": "lock", "id": held, "minutes": 30}]))), command=command)
         # The step "Add the decision queue" of gtd-setup applies the shipped file again.
         self.sql(shipped, command=command)
-        self.assertEqual((self.sql(MARKER_QUERY, command=command), self.sql(column, command=command)), (MARKER, 1))
+        self.assertEqual((self.sql(MARKER_QUERY, command=command), self.sql(column_count, command=command)),
+                         (MARKER, 1))
         status = self.sql(self.queue("status"), command=command)
         self.assertEqual((status["lock"]["id"], status["fresh_count"], "started_at" in status["last_refill"]),
                          (held, 1, False))

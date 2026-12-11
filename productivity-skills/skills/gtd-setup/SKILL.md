@@ -444,9 +444,10 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    queue write function is older. Below 2, it refuses a `hide` with
    `hours`, so the user cannot choose how long "not now" hides a packet.
    Below 3, it adds or skips a packet for an inbox item, although the queue
-   takes only actions. Below 4, it records no start time of a refill, so a
-   hide that ends during a refill with no more candidates leaves its item
-   without a decision packet until another trigger. Show the
+   takes only actions. Below 4, it records no start time of the refill
+   lock, so a hide that ends during a refill with no more candidates leaves
+   its item without a decision packet until another change, such as a GTD
+   write, starts a refill. Show the
    [shipped queue file](../../references/gtd-decision-queue.sql). Say that
    it replaces the queue write function, adds the column `lock_started_at`
    to `gtd_decision_queue`, keeps the queue tables and each row, and

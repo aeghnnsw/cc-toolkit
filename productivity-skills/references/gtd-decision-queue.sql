@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS public.gtd_decision_queue (
     CHECK (refill_level BETWEEN 1 AND target_size),
     CHECK ((lock_id IS NULL) = (lock_until IS NULL))
 );
--- The start of the held lock. A queue file below version 4 made the table without it.
+-- A queue file below version 4 made the table without this column.
 ALTER TABLE public.gtd_decision_queue ADD COLUMN IF NOT EXISTS lock_started_at timestamptz;
 CREATE TABLE IF NOT EXISTS public.gtd_decision_packets (
     owner_id uuid NOT NULL,
@@ -253,7 +253,8 @@ BEGIN
             UPDATE public.gtd_decision_queue SET
                 lock_id = (v_operation->>'id')::uuid,
                 lock_until = clock_timestamp() + make_interval(mins => (v_operation->>'minutes')::integer),
-                -- A refill reads its candidates after it takes its lock.
+                -- refill_needed compares each ended hide with this start: a refill reads its candidates after it
+                -- takes its lock. A lock with the UUID of the held lock extends it and keeps the start.
                 lock_started_at = CASE WHEN v_queue.lock_id = (v_operation->>'id')::uuid
                     THEN v_queue.lock_started_at ELSE clock_timestamp() END,
                 updated_at = clock_timestamp()

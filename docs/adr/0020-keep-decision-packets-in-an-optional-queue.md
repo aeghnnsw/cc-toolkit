@@ -93,11 +93,9 @@ older function accepts with another meaning still needs a new function
 name.
 
 A queue file version can add a nullable column with `ADD COLUMN IF NOT
-EXISTS`. A second apply adds the column and keeps each row; a row that an
-older function wrote has no value in it. Version 4 adds the start time of
-the held lock, so that `finish` records when the refill took its lock, and
-`refill_needed` compares each `hidden_until` time with that start: the
-refill reads its candidates after it takes its lock. See
+EXISTS`. A second apply adds the column and keeps each row. A row that an
+older function wrote has no value in the column. Version 4 adds the start
+time of the refill lock in this way. See
 [#990](https://github.com/aeghnnsw/cc-toolkit/issues/990).
 
 While a packet of an item has a `hidden_until` time in the future, the item

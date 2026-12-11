@@ -54,8 +54,9 @@ ways:
   returns no inbox item, so a refill sends no such request.
 - A function with a marker below 4 records no `started_at` in
   `last_refill`. Then a hide that ends during a refill with no more
-  candidates leaves its item without a packet until another trigger. No
-  write fails because of this difference.
+  candidates leaves its item without a packet until another change, such
+  as a GTD write, makes `refill_needed` true. No write fails because of
+  this difference.
 
 ## Commands
 
@@ -119,8 +120,9 @@ null), `last_refill` (`started_at`, `finished_at`, `outcome`, and
 `stale_count`, `undelivered_count`, the current `gtd_request_count`, and
 `refill_needed`. Before the first queue write, it shows the defaults:
 target size 10, refill level 8, and age limit 72 hours. `hidden_count`
-counts each packet that "not now" hides now: an open packet that is hidden and not stale, and a packet marked stale
-whose `hidden_until` time is in the future. `stale_count` counts each open
+counts each packet that "not now" hides now: an open packet that is
+hidden and not stale, and a packet marked stale whose `hidden_until` time
+is in the future. `stale_count` counts each open
 packet that has a `stale_reason`. No packet is in both counts.
 
 `refill_needed` is true when fewer than `refill_level` packets are fresh,
@@ -131,8 +133,8 @@ refill and at or before now. When a `hidden_until` time passes, its item
 can become a candidate again. A refill reads its candidates after it takes
 its lock, so it did not see an item whose hide ended after `started_at`,
 and the result of the last refill is no longer correct. For a
-`last_refill` without `started_at`, which a queue write function below
-marker 4 wrote, the rule uses its `finished_at` time.
+`last_refill` without `started_at`, which a queue write function with a
+marker below 4 wrote, the rule uses its `finished_at` time.
 
 `packets --view next` returns the fresh packets in queue order, `--view
 open` each open packet with `fresh`, `hidden_until`, and `stale_reason`,
