@@ -194,6 +194,11 @@
 > takes the other targets of the flagged worker's tier, then the other tiers
 > in tier order. Read
 > [Two models on one instance](#two-models-on-one-instance).
+>
+> **Superseded in part (2026-12-10, issue #1007).** The cleanup plan reads
+> the merged PRs once for the whole plan, with one `gh pr list` call, in
+> place of one or two calls for each branch. Read
+> [One read of the merged PRs](#one-read-of-the-merged-prs).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -500,8 +505,11 @@ worktrees and 21 branches for this reason, and the list grew with each batch.
 Now a branch has no commit of its own when its tip is in the Default Branch
 or is the head commit of any merged PR. The plan finds that PR with
 `gh api repos/{owner}/{repo}/commits/<tip>/pulls`, filtered to merged PRs
-whose head is the tip. It treats such a branch as merged, but keeps it when
-its reflog shows that it was created less than 60 minutes ago, or when the
+whose head is the tip. (Superseded by #1007: the plan finds that PR in its
+one read of the merged PRs; read
+[One read of the merged PRs](#one-read-of-the-merged-prs).) It treats such a
+branch as merged, but keeps it when its reflog shows that it was created
+less than 60 minutes ago, or when the
 reflog cannot be read. The live session check, and this 60-minute rule for
 a session that has just started, replace the rule that kept such a branch
 because a session may have just started there. The Default Branch case is
@@ -1698,3 +1706,33 @@ the output of the script states at another place.
 
 `dev-skills/tests/test_panel_review.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
+
+## One read of the merged PRs
+
+The cleanup plan decided each branch with GitHub reads of its own: one
+`gh pr list --head <branch> --state merged` call, and for a tip outside the
+Default Branch also one `gh api repos/{owner}/{repo}/commits/<tip>/pulls`
+call. In a repository with about 700 plan items, these calls took about
+217 of 273 s, also when the caller acted on three lines.
+
+Now the plan reads the merged PRs once, with one `gh pr list --state merged`
+call that gives the number, the head branch, and the head commit of each
+PR. It answers both checks from that read: a merged PR of the branch with
+the tip as its head commit, and any merged PR with the tip as its head
+commit. The number of calls no longer grows with the number of branches.
+The read grows with the number of merged PRs: about 0.5 s for each 100 PRs.
+GraphQL lookups of many branches at a time were rejected, because their
+number of calls still grows with the number of branches.
+
+The deletion rules stay the same. `gh` lists the PRs newest first, as the
+read of one head branch did, so a reason names the other merged PRs of a
+branch in the same order. When the read fails, or returns as many PRs as
+its limit and so may miss some, the plan keeps each item that needs it,
+with the error. For the same repository state, each plan line stays the
+same, with two exceptions. The read of one head branch took at most its
+newest 100 merged PRs, and the new read takes all of them: so a branch
+with more than 100 merged PRs can get another reason, and its tip can now
+match an older PR of the branch directly. And when more than one merged PR
+has the tip as its head commit, the reason names the newest one.
+
+`dev-skills/tests/test_cleanup_plan.py` checks these rules.

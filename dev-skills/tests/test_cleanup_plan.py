@@ -16,7 +16,10 @@ write the config. Cases 49-56 check the dated planning folders that hold a
 matt-automode run state (#792), and cases 57-61 check the planning folders
 with an issue number that hold one (#846). Cases 62-71 check the FAST-FORWARD
 line of a local Default Branch that is behind its remote branch, and the
-repo-cleanup text that acts on it (#847). The checks named R1-1 to R1-14
+repo-cleanup text that acts on it (#847). Cases 72-79 check the exact line
+of each branch that the merged PRs decide, and that one read of the merged
+PRs serves a plan of many branches; case 80 checks a read that reaches its
+limit. The checks named R1-1 to R1-14
 are the regression cases of the standalone cleanup design in issue #819,
 with the --ended option. Of these, R1-7 is case 17, R1-8 is cases 19, 29,
 30, and 43, R1-9 is cases 32-35, and R1-13 is tests/test_host_copies.py of
@@ -37,7 +40,6 @@ import datetime
 import io
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -64,11 +66,17 @@ HOSTS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin-root>",
          "antigravity-skills": "<plugin-root>"}
 NEEDS_LSOF_AND_GIT = unittest.skipUnless(shutil.which("lsof") and shutil.which("git"),
                                          "needs lsof and git")
-COMMIT_PULLS = r"repos/\{owner\}/\{repo\}/commits/[0-9a-f]{40}/pulls\?per_page=100"
 # PATH without the folders that hold a t3, so that no check runs the real t3 CLI.
 PATH_WITHOUT_T3 = os.pathsep.join(
     folder for folder in os.environ.get("PATH", "").split(os.pathsep)
     if not os.access(os.path.join(folder, "t3"), os.X_OK))
+
+
+def fake_gh(folder: Path) -> None:
+    """Write a gh in the folder that runs fake_gh.py."""
+    gh = folder / "gh"
+    gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
+    gh.chmod(0o755)
 
 
 def fake_t3(folder: Path) -> Path:
@@ -91,9 +99,7 @@ class Repo:
         for folder in (self.tmp / "home", self.claude_dir, self.tmp / "codex-home", self.bin):
             folder.mkdir()
         (self.tmp / "gitconfig").write_text("")
-        gh = self.bin / "gh"
-        gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
-        gh.chmod(0o755)
+        fake_gh(self.bin)
         self.gh_data: dict = {"prs": {}, "issues": {}}
         self.env = {key: value for key, value in os.environ.items()
                     if key not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
@@ -158,14 +164,10 @@ class Repo:
         self.git("push", "-q", "origin", name, env=env)
         return path
 
-    def record_pr(self, branch: str, number: int, head: str) -> None:
-        self.gh_data["prs"].setdefault(branch, []).append({"number": number, "headRefOid": head})
-
-    def record_commit_pr(self, commit: str, number: int, merged: bool = True) -> None:
-        """Record a PR with the head commit, for the PRs of a commit on GitHub."""
-        self.gh_data.setdefault("commit_prs", {}).setdefault(commit, []).append(
-            {"number": number, "merged_at": "2026-11-23T10:00:00Z" if merged else None,
-             "head": {"sha": commit}})
+    def record_pr(self, branch: str, number: int, head: str, state: str = "MERGED") -> None:
+        """Record a PR of the head branch; record the PRs of a branch oldest first, as GitHub creates them."""
+        self.gh_data["prs"].setdefault(branch, []).insert(
+            0, {"number": number, "headRefOid": head, "state": state})
 
     def squash_merge(self, branch: str, number: int, pr_head: str | None = None) -> None:
         """Squash-merge the branch into master; its PR has head branch pr_head or its name."""
@@ -345,6 +347,9 @@ class TrackerFailureCase(PlanTestCase):
 
     def test_keeps_a_worktree_whose_pr_state_cannot_be_read(self):
         self.assert_kept_with_branches(self.feat, "PR state cannot be read", "HTTP 401")
+        self.assertEqual(self.line("branch", "feat-l"),
+                         ("KEEP", "PR state cannot be read: HTTP 401: Bad credentials "
+                                  "(https://api.github.com/graphql)"))
 
 
 @NEEDS_LSOF_AND_GIT
@@ -470,8 +475,7 @@ class WorktreeCases(PlanTestCase):
         self.assertEqual(self.before, self.after)
         for call in self.repo.gh_calls():
             with self.subTest(call=call):
-                self.assertTrue(call[:2] == ["pr", "list"] or (
-                    len(call) == 2 and call[0] == "api" and re.fullmatch(COMMIT_PULLS, call[1])))
+                self.assertEqual(call[:2], ["pr", "list"])
 
 
 @NEEDS_LSOF_AND_GIT
@@ -1459,11 +1463,9 @@ class MergedTipCases(PlanTestCase):
     def setUpClass(cls):
         repo = cls.repo = cls.make_repo()
         repo.worktree("feat-p")
-        pr_head = repo.tip("feat-p")
         repo.squash_merge("feat-p", 80)
-        repo.record_commit_pr(pr_head, 80)
         cls.queued = repo.worktree("feat-q", old=True)
-        repo.record_commit_pr(repo.tip("feat-q"), 81, merged=False)
+        repo.record_pr("feat-q", 81, repo.tip("feat-q"), state="OPEN")
         made = {}
         for name, start, old in (("t3-pr-old", "feat-p", True), ("t3-main-old", "master", True),
                                  ("t3-pr-new", "feat-p", False), ("t3-main-new", "master", False),
@@ -1509,6 +1511,130 @@ class MergedTipCases(PlanTestCase):
 
     def test_case_25_keeps_a_branch_whose_tip_is_the_head_of_an_open_pr(self):
         self.assert_kept_with_branches(self.queued, "not merged")
+
+
+@NEEDS_LSOF_AND_GIT
+class MergedPullRequestCases(PlanTestCase):
+    """Cases 72-79: the exact line of each branch that the merged PRs decide, and one read of them for the plan.
+
+    The branches have no worktree, and their reflog entries are of two hours ago. A branch with a commit of
+    its own has a commit that the Default Branch lacks. The plan has more than 30 branches.
+    """
+
+    MANY = 30
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        old = dict(repo.env, GIT_COMMITTER_DATE=f"{int(time.time()) - 7200} +0000")
+
+        def branch(name: str, start: str = "master", own_commit: bool = True) -> str:
+            """Make the branch at start, or at a commit of its own on start; return its tip."""
+            tip = repo.tip(start)
+            if own_commit:
+                tip = repo.git("commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", name, env=old).strip()
+            repo.git("branch", name, tip, env=old)
+            return tip
+
+        first = repo.tip()
+        repo.commit(repo.path, "second.txt")
+        repo.git("push", "-q", "origin", "master")
+        tips = cls.tips = {"first": first, "master": repo.tip()}
+        tips["merged-head"] = branch("merged-head")
+        repo.record_pr("merged-head", 101, tips["merged-head"])
+        tips["reused"] = branch("reused")
+        repo.record_pr("reused", 102, first)
+        repo.record_pr("reused", 103, tips["master"])
+        tips["at-default"] = branch("at-default", own_commit=False)
+        repo.record_pr("at-default", 104, first)
+        tips["at-other-head"] = branch("at-other-head", start="merged-head", own_commit=False)
+        tips["open-head"] = branch("open-head")
+        repo.record_pr("open-head", 105, tips["open-head"], state="OPEN")
+        tips["no-pr"] = branch("no-pr")
+        # A remote branch with no local branch.
+        tips["remote-only"] = branch("remote-only")
+        repo.git("push", "-q", "origin", "remote-only")
+        repo.git("branch", "-q", "-D", "remote-only")
+        repo.record_pr("remote-only", 106, tips["remote-only"])
+        for number in range(cls.MANY):
+            branch(f"many-{number:02}")
+        cls.plan = repo.plan()
+
+    def short(self, name: str) -> str:
+        return self.tips[name][:7]
+
+    def test_case_72_removes_a_branch_whose_merged_pr_has_its_tip_as_its_head(self):
+        self.assertEqual(self.line("branch", "merged-head"),
+                         ("REMOVE", f"merged PR #101 has the tip {self.short('merged-head')} as its head commit"))
+
+    def test_case_73_keeps_a_branch_whose_merged_prs_have_other_heads_and_names_them_newest_first(self):
+        self.assertEqual(self.line("branch", "reused"),
+                         ("KEEP", f"not merged: no merged PR has the tip {self.short('reused')} as its head "
+                                  f"commit; merged PR #103 has head {self.short('master')}; merged PR #102 "
+                                  f"has head {self.short('first')}"))
+
+    def test_case_74_removes_an_old_branch_in_the_default_branch_and_names_its_other_merged_prs(self):
+        self.assertEqual(self.line("branch", "at-default"),
+                         ("REMOVE", f"no commit of its own: the tip {self.short('master')} is in the Default "
+                                    f"Branch; merged PR #104 has head {self.short('first')}"))
+
+    def test_case_75_removes_an_old_branch_at_the_head_of_the_merged_pr_of_another_branch(self):
+        self.assertEqual(self.line("branch", "at-other-head"),
+                         ("REMOVE", f"no commit of its own: the tip {self.short('at-other-head')} is the head "
+                                    "commit of merged PR #101"))
+
+    def test_case_76_keeps_a_branch_whose_tip_is_the_head_of_an_open_pr_only(self):
+        self.assertEqual(self.line("branch", "open-head"),
+                         ("KEEP", f"not merged: no merged PR has the tip {self.short('open-head')} as its head "
+                                  "commit"))
+
+    def test_case_77_keeps_a_branch_with_a_commit_of_its_own_and_no_pr(self):
+        self.assertEqual(self.line("branch", "no-pr"),
+                         ("KEEP", f"not merged: no merged PR has the tip {self.short('no-pr')} as its head commit"))
+
+    def test_case_78_removes_a_remote_branch_whose_merged_pr_has_its_tip_as_its_head(self):
+        self.assertEqual(self.line("remote-branch", "origin/remote-only"),
+                         ("REMOVE", f"merged PR #106 has the tip {self.short('remote-only')} as its head commit"))
+
+    def test_case_79_one_read_of_the_merged_prs_serves_a_plan_of_many_branches(self):
+        for number in range(self.MANY):
+            self.assert_kept("branch", f"many-{number:02}", "not merged")
+        calls = self.repo.gh_calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][:2], ["pr", "list"])
+        self.assertNotIn("--head", calls[0])
+
+
+class MergedLimitCase(unittest.TestCase):
+    """Case 80: a read of the merged PRs that returns as many PRs as its limit may miss some.
+
+    The check calls Planner.branch of cleanup_plan.py with a fake gh on PATH and a limit of 2.
+    """
+
+    def branch(self, limit: int) -> tuple[str, str]:
+        sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(PLUGIN_ROOT / "scripts"))
+        import cleanup_plan
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "bin").mkdir()
+        fake_gh(tmp / "bin")
+        tip = "b" * 40
+        (tmp / "gh.json").write_text(json.dumps({"prs": {"feat": [{"number": 2, "headRefOid": tip}],
+                                                         "old": [{"number": 1, "headRefOid": "a" * 40}]}}))
+        with mock.patch.dict(os.environ, PATH=f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                             FAKE_GH_DATA=str(tmp / "gh.json"), FAKE_GH_LOG=str(tmp / "gh.log")), \
+                mock.patch.object(cleanup_plan, "MERGED_LIMIT", limit):
+            planner = cleanup_plan.Planner(str(tmp), "refs/heads/master", cleanup_plan.GitHub(str(tmp)))
+            return planner.branch("feat", tip, "refs/heads/feat")
+
+    def test_case_80_a_read_that_reaches_its_limit_keeps_the_branch(self):
+        self.assertEqual(self.branch(limit=2),
+                         ("KEEP", "PR state cannot be read: gh pr list read 2 merged PRs, its limit, so it "
+                                  "may miss some"))
+
+    def test_case_80_a_read_below_its_limit_decides_the_branch(self):
+        self.assertEqual(self.branch(limit=3), ("REMOVE", f"merged PR #2 has the tip {'b' * 7} as its head commit"))
 
 
 @NEEDS_LSOF_AND_GIT

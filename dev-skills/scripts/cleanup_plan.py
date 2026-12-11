@@ -80,12 +80,11 @@ never escaped. The rules:
 - Keep a worktree with a detached HEAD or with uncommitted changes.
 - A branch is merged when a merged PR of the branch has the branch tip as its
   head commit (headRefOid). The plan also treats a branch as merged when its
-  tip is in the Default Branch or is the head commit of any merged PR (gh api
-  repos/{owner}/{repo}/commits/<tip>/pulls): such a branch has no commit of
-  its own. Keep such a branch when its reflog shows that it was created less
-  than 60 minutes ago, or when the reflog cannot be read. The reflog of a remote branch shows when
-  this clone first had it. Keep every other branch, and each branch whose PR
-  state cannot be read.
+  tip is in the Default Branch or is the head commit of any merged PR: such a
+  branch has no commit of its own. Keep such a branch when its reflog shows
+  that it was created less than 60 minutes ago, or when the reflog cannot be
+  read. The reflog of a remote branch shows when this clone first had it.
+  Keep every other branch, and each branch whose PR state cannot be read.
 - Inspect the planning folders: the entries of --planning-location in the main
   checkout, in the current worktree, and in each worktree that the plan would
   otherwise remove. With --main-only, inspect the planning folders of the main
@@ -126,6 +125,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import functools
 import json
 import os
 import re
@@ -158,6 +158,8 @@ CANNOT_HOLD = "its path or name holds a tab or a line break, which a plan line c
 NO_T3_PROJECT = "No T3 Code project matches"
 # Seconds for each t3 call, as dev_skills_lib/gitx.py waits for git.
 T3_TIMEOUT = 10
+# The most merged PRs that the one read takes; a read that reaches it may miss some, so it fails closed.
+MERGED_LIMIT = 100000
 
 
 def fail(message: str) -> NoReturn:
@@ -205,7 +207,7 @@ def git(repo: str, *args: str, check: bool = True) -> str | None:
 
 
 class GitHub:
-    """Read merged PRs and issue states with gh, once for each branch or issue."""
+    """Read the merged PRs with gh once for the whole plan, and each issue state once."""
 
     def __init__(self, repo: str) -> None:
         self.repo = repo
@@ -229,13 +231,20 @@ class GitHub:
                         self.cache[args] = (None, "gh printed no JSON")
         return self.cache[args]
 
-    def merged_prs(self, branch: str) -> tuple[object, str | None]:
-        return self.read("pr", "list", "--head", branch, "--state", "merged",
-                         "--json", "number,headRefOid", "--limit", "100")
-
-    def commit_prs(self, commit: str) -> tuple[object, str | None]:
-        """Return the PRs of a commit; GitHub answers HTTP 422 for a commit that it lacks."""
-        return self.read("api", f"repos/{{owner}}/{{repo}}/commits/{commit}/pulls?per_page=100")
+    @functools.cached_property
+    def merged_prs(self) -> tuple[dict[str, list[dict]], dict[str, dict], str | None]:
+        """(the PRs of each head branch, the newest PR of each head commit, the error), read once."""
+        prs, error = self.read("pr", "list", "--state", "merged", "--limit", str(MERGED_LIMIT),
+                               "--json", "number,headRefName,headRefOid")
+        prs = prs if error is None and isinstance(prs, list) else []
+        if len(prs) >= MERGED_LIMIT:
+            error = f"gh pr list read {MERGED_LIMIT} merged PRs, its limit, so it may miss some"
+        by_branch, by_head = {}, {}
+        for pr in prs:
+            if isinstance(pr, dict):
+                by_branch.setdefault(pr.get("headRefName"), []).append(pr)
+                by_head.setdefault(pr.get("headRefOid"), pr)
+        return by_branch, by_head, error
 
     def issue(self, number: int) -> tuple[object, str | None]:
         return self.read("issue", "view", str(number), "--json", "state,stateReason")
@@ -271,10 +280,10 @@ class Planner:
         name is the head branch of the branch's PRs, and ref is the ref whose
         reflog shows when the branch was created.
         """
-        prs, error = self.github.merged_prs(name)
+        by_branch, by_head, error = self.github.merged_prs
         if error is not None:
             return KEEP, f"PR state cannot be read: {error}"
-        prs = [pr for pr in prs if isinstance(pr, dict)] if isinstance(prs, list) else []
+        prs = by_branch.get(name, [])
         for pr in prs:
             if pr.get("headRefOid") == tip:
                 return REMOVE, (f"merged PR #{pr.get('number')} has the tip {tip[:7]} "
@@ -282,21 +291,12 @@ class Planner:
         others = "".join(
             f"; merged PR #{pr.get('number')} has head {str(pr.get('headRefOid'))[:7]}"
             for pr in prs)
-        not_merged = f"not merged: no merged PR has the tip {tip[:7]} as its head commit{others}"
         if self.in_default(tip):
             where = "is in the Default Branch"
+        elif tip in by_head:
+            where = f"is the head commit of merged PR #{by_head[tip].get('number')}"
         else:
-            pulls, error = self.github.commit_prs(tip)
-            if error is not None and "No commit found" in error:
-                return KEEP, not_merged
-            if error is not None:
-                return KEEP, f"PR state cannot be read: {error}"
-            heads = [pr.get("number") for pr in pulls if isinstance(pr, dict)
-                     and pr.get("merged_at") and isinstance(pr.get("head"), dict)
-                     and pr["head"].get("sha") == tip] if isinstance(pulls, list) else []
-            if not heads:
-                return KEEP, not_merged
-            where = f"is the head commit of merged PR #{heads[0]}"
+            return KEEP, f"not merged: no merged PR has the tip {tip[:7]} as its head commit{others}"
         reason = f"no commit of its own: the tip {tip[:7]} {where}{others}"
         minutes, error = self.minutes_since_creation(ref)
         if error is not None:
