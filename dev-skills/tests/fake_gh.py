@@ -10,10 +10,9 @@ The data file has these optional keys:
 - "fail": an error message; every command prints it and exits 1.
 - "prs": PRs by head branch, each with "number" and "headRefOid", newest
   first. An entry with "state": "OPEN" is open; each other entry is merged.
-  It answers
   `gh pr list --state merged --limit N --json number,headRefName,headRefOid`
-  with the merged PRs of every head branch, "headRefName" added, at most N
-  of them.
+  gets the merged PRs of every head branch, "headRefName" added, at most N
+  of them; without --limit, at most 30, as gh does.
 - "pr_view": PRs by the argument of `gh pr view`.
 - "issues": issues by the argument of `gh issue view`, a number or a URL.
 - "comments": pages of repository comments, for

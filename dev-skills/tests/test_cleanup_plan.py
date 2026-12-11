@@ -72,6 +72,13 @@ PATH_WITHOUT_T3 = os.pathsep.join(
     if not os.access(os.path.join(folder, "t3"), os.X_OK))
 
 
+def fake_gh(folder: Path) -> None:
+    """Write a gh in the folder that runs fake_gh.py."""
+    gh = folder / "gh"
+    gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
+    gh.chmod(0o755)
+
+
 def fake_t3(folder: Path) -> Path:
     """Write a t3 in the folder that runs fake_t3.py, and return its path."""
     folder.mkdir(exist_ok=True)
@@ -92,9 +99,7 @@ class Repo:
         for folder in (self.tmp / "home", self.claude_dir, self.tmp / "codex-home", self.bin):
             folder.mkdir()
         (self.tmp / "gitconfig").write_text("")
-        gh = self.bin / "gh"
-        gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
-        gh.chmod(0o755)
+        fake_gh(self.bin)
         self.gh_data: dict = {"prs": {}, "issues": {}}
         self.env = {key: value for key, value in os.environ.items()
                     if key not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
@@ -1613,9 +1618,7 @@ class MergedLimitCase(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         (tmp / "bin").mkdir()
-        gh = tmp / "bin" / "gh"
-        gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
-        gh.chmod(0o755)
+        fake_gh(tmp / "bin")
         tip = "b" * 40
         (tmp / "gh.json").write_text(json.dumps({"prs": {"feat": [{"number": 2, "headRefOid": tip}],
                                                          "old": [{"number": 1, "headRefOid": "a" * 40}]}}))

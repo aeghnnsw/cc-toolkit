@@ -232,8 +232,8 @@ class GitHub:
         return self.cache[args]
 
     @functools.cached_property
-    def merged_prs(self) -> tuple[dict[str, list[dict]], dict[str, list[dict]], str | None]:
-        """(PRs by head branch, PRs by head commit, the error): one read of the merged PRs, newest first."""
+    def merged_prs(self) -> tuple[dict[str, list[dict]], dict[str, dict], str | None]:
+        """(the PRs of each head branch, the newest PR of each head commit, the error), read once."""
         prs, error = self.read("pr", "list", "--state", "merged", "--limit", str(MERGED_LIMIT),
                                "--json", "number,headRefName,headRefOid")
         prs = prs if error is None and isinstance(prs, list) else []
@@ -243,7 +243,7 @@ class GitHub:
         for pr in prs:
             if isinstance(pr, dict):
                 by_branch.setdefault(pr.get("headRefName"), []).append(pr)
-                by_head.setdefault(pr.get("headRefOid"), []).append(pr)
+                by_head.setdefault(pr.get("headRefOid"), pr)
         return by_branch, by_head, error
 
     def issue(self, number: int) -> tuple[object, str | None]:
@@ -294,7 +294,7 @@ class Planner:
         if self.in_default(tip):
             where = "is in the Default Branch"
         elif tip in by_head:
-            where = f"is the head commit of merged PR #{by_head[tip][0].get('number')}"
+            where = f"is the head commit of merged PR #{by_head[tip].get('number')}"
         else:
             return KEEP, f"not merged: no merged PR has the tip {tip[:7]} as its head commit{others}"
         reason = f"no commit of its own: the tip {tip[:7]} {where}{others}"

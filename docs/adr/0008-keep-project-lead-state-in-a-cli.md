@@ -1724,11 +1724,15 @@ The read grows with the number of merged PRs: about 0.5 s for each 100 PRs.
 GraphQL lookups of many branches at a time were rejected, because their
 number of calls still grows with the number of branches.
 
-The deletion rules and the plan lines stay the same. `gh` lists the PRs
-newest first, as the read of one head branch did, so a reason names the
-other merged PRs of a branch in the same order. When the read fails, or
-returns as many PRs as its limit and so may miss some, the plan keeps each
-item that needs it, with the error. When more than one merged PR has the
-tip as its head commit, the reason names the newest one.
+The deletion rules stay the same. `gh` lists the PRs newest first, as the
+read of one head branch did, so a reason names the other merged PRs of a
+branch in the same order. When the read fails, or returns as many PRs as
+its limit and so may miss some, the plan keeps each item that needs it,
+with the error. For the same repository state, each plan line stays the
+same, with two exceptions. The read of one head branch took at most its
+newest 100 merged PRs, and the new read takes all of them: so a branch
+with more than 100 merged PRs can get another reason, and its tip can now
+match an older PR of the branch directly. And when more than one merged PR
+has the tip as its head commit, the reason names the newest one.
 
 `dev-skills/tests/test_cleanup_plan.py` checks these rules.
