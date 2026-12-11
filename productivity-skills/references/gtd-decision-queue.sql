@@ -1,8 +1,8 @@
 -- Optional decision queue for the Productivity Skills GTD workflows: decision packets, the queue state of each
 -- owner, the queue write log, and the queue write function. The gtd-setup skill applies this file unchanged, after
 -- the user says yes, to a database that has the GTD schema. It is safe to apply more than one time: a second apply
--- keeps the tables and their rows, and replaces the queue write function. The comment on the function at the end
--- marks the version of this file, so that gtd-setup can find an older queue write function.
+-- keeps the tables and their rows, adds each missing column, and replaces the queue write function. The comment on the
+-- function at the end marks the version of this file, so that gtd-setup can find an older queue write function.
 -- It is plain PostgreSQL. Row-level security is enabled with no policy, and no public role gets a table grant. The
 -- function runs with the privileges of the caller (SECURITY INVOKER), and no public role can execute it.
 -- Queue writes never touch public.gtd_requests, so a queue write never invalidates a GTD inventory read.
@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS public.gtd_decision_queue (
     CHECK (refill_level BETWEEN 1 AND target_size),
     CHECK ((lock_id IS NULL) = (lock_until IS NULL))
 );
+-- The start of the held lock. A queue file below version 4 made the table without it.
+ALTER TABLE public.gtd_decision_queue ADD COLUMN IF NOT EXISTS lock_started_at timestamptz;
 CREATE TABLE IF NOT EXISTS public.gtd_decision_packets (
     owner_id uuid NOT NULL,
     id uuid NOT NULL,
@@ -251,6 +253,9 @@ BEGIN
             UPDATE public.gtd_decision_queue SET
                 lock_id = (v_operation->>'id')::uuid,
                 lock_until = clock_timestamp() + make_interval(mins => (v_operation->>'minutes')::integer),
+                -- A refill reads its candidates after it takes its lock.
+                lock_started_at = CASE WHEN v_queue.lock_id = (v_operation->>'id')::uuid
+                    THEN v_queue.lock_started_at ELSE clock_timestamp() END,
                 updated_at = clock_timestamp()
             WHERE owner_id = v_owner RETURNING * INTO v_queue;
             v_results := v_results || jsonb_build_array(jsonb_build_object(
@@ -260,8 +265,9 @@ BEGIN
                 RAISE EXCEPTION 'refill lock not held';
             END IF;
             UPDATE public.gtd_decision_queue SET
-                lock_id = NULL, lock_until = NULL,
+                lock_id = NULL, lock_until = NULL, lock_started_at = NULL,
                 last_refill = jsonb_build_object(
+                    'started_at', v_queue.lock_started_at,
                     'finished_at', clock_timestamp(), 'outcome', v_operation->'outcome',
                     'gtd_request_count', v_operation->'gtd_request_count'),
                 updated_at = clock_timestamp()
@@ -390,7 +396,7 @@ END;
 $gtd_decision$;
 REVOKE ALL ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) FROM PUBLIC;
 -- The version marker of this file. Change its number with each change of the queue write function.
-COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS 'gtd-decision-queue 3';
+COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS 'gtd-decision-queue 4';
 -- Supabase can grant table privileges to its public API roles, and EXECUTE on each new function in public to its
 -- Data API roles. Plain PostgreSQL does not have these roles.
 DO $gtd_decision_grants$

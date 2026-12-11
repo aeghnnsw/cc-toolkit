@@ -428,7 +428,7 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    `function_version` is the number of the version marker on the queue
    write function, or 0 when the function has no marker.
 2. `tables` lists the three queue tables, `function` is true,
-   `executable_by` is empty, and `function_version` is 3 or more: the
+   `executable_by` is empty, and `function_version` is 4 or more: the
    decision queue is ready. Go to step 11.
 3. `tables` is empty and `function` is false: the decision queue is off.
    `tables` lists the three queue tables, and `function` is false or
@@ -440,16 +440,19 @@ See the [decision queue contract](../../references/gtd-decision-queue.md).
    record. Ask whether setup applies it to this project. Without a yes, the
    decision queue stays off; go to step 11.
 4. `tables` lists the three queue tables, `function` is true,
-   `executable_by` is empty, and `function_version` is less than 3: the
+   `executable_by` is empty, and `function_version` is less than 4: the
    queue write function is older. Below 2, it refuses a `hide` with
    `hours`, so the user cannot choose how long "not now" hides a packet.
    Below 3, it adds or skips a packet for an inbox item, although the queue
-   takes only actions. Show the
+   takes only actions. Below 4, it records no start time of a refill, so a
+   hide that ends during a refill with no more candidates leaves its item
+   without a decision packet until another trigger. Show the
    [shipped queue file](../../references/gtd-decision-queue.sql). Say that
-   it replaces the queue write function, keeps the queue tables and their
-   rows, and changes no GTD table, grant, policy, or record. Ask whether
-   setup applies it to this project. Without a yes, keep the older queue
-   write function; go to step 11.
+   it replaces the queue write function, adds the column `lock_started_at`
+   to `gtd_decision_queue`, keeps the queue tables and each row, and
+   changes no GTD table, grant, policy, or record. Ask whether setup
+   applies it to this project. Without a yes, keep the older queue write
+   function; go to step 11.
 5. Each other state is a partial decision queue. Report each missing table
    and whether the function exists. Do not add, change, or remove a table.
    Go to step 11.

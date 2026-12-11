@@ -92,6 +92,14 @@ the function and keeps the queue tables and their rows. A change that an
 older function accepts with another meaning still needs a new function
 name.
 
+A queue file version can add a nullable column with `ADD COLUMN IF NOT
+EXISTS`. A second apply adds the column and keeps each row; a row that an
+older function wrote has no value in it. Version 4 adds the start time of
+the held lock, so that `finish` records when the refill took its lock, and
+`refill_needed` compares each `hidden_until` time with that start: the
+refill reads its candidates after it takes its lock. See
+[#990](https://github.com/aeghnnsw/cc-toolkit/issues/990).
+
 While a packet of an item has a `hidden_until` time in the future, the item
 is not a candidate, also when the packet is stale. Otherwise a long "not
 now" ends early: the item changes, or the packet passes the age limit, and
