@@ -174,7 +174,8 @@ def packets(owner):
 def status_query(owner):
     # hidden counts a packet that a refill marked stale while its hidden_until time is in the future: it keeps its
     # item out of the candidates until that time. refill_needed keeps the no_more_candidates exception only while no
-    # hidden_until time passed after the last refill, because that item can be a candidate again.
+    # hidden_until time passed after the last refill took its lock: the candidate read of that refill did not see the
+    # item. A last_refill without started_at, from a queue write function below version 4, falls back to finished_at.
     return """WITH {settings}, {packets}, ledger AS (
     SELECT count(*) AS request_count FROM public.gtd_requests WHERE owner_id = '{owner}'::uuid
 ), counts AS (
@@ -195,7 +196,8 @@ SELECT jsonb_build_object(
         s.last_refill->>'outcome' = 'no_more_candidates'
             AND (s.last_refill->>'gtd_request_count')::bigint = c.request_count AND n.stale = 0
             AND NOT EXISTS (SELECT 1 FROM packets AS p
-                WHERE p.hidden_until > (s.last_refill->>'finished_at')::timestamptz AND p.hidden_until <= now()),
+                WHERE p.hidden_until > COALESCE((s.last_refill->>'started_at')::timestamptz,
+                    (s.last_refill->>'finished_at')::timestamptz) AND p.hidden_until <= now()),
         false)
 ) AS result FROM settings AS s CROSS JOIN ledger AS c CROSS JOIN counts AS n;
 """.format(owner=owner, settings=settings(owner), packets=packets(owner))

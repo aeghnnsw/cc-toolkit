@@ -25,7 +25,7 @@ write function `public.gtd_decision_apply_v1`:
 
 - `gtd_decision_packets`: one row for each decision packet.
 - `gtd_decision_queue`: one row for each owner, with the settings, the
-  refill lock, and the result of the last refill.
+  refill lock and its start time, and the result of the last refill.
 - `gtd_decision_requests`: the write log of the queue.
 
 `gtd-setup` adds the queue only after the user says yes. A database without
@@ -38,10 +38,12 @@ Queue writes never touch `gtd_requests`. So a queue write never changes the
 request count of a GTD inventory read, and never makes that read restart.
 
 The queue file marks its version in a comment on the queue write function:
-`gtd-decision-queue 3`. The step "Add the decision queue" of `gtd-setup`
+`gtd-decision-queue 4`. The step "Add the decision queue" of `gtd-setup`
 finds an older queue write function and offers to apply the queue file
-again. The file keeps the queue tables and their rows, and changes no GTD
-table or record. An older queue write function differs in two ways:
+again. The file keeps the queue tables and their rows, adds the column
+`lock_started_at` to `gtd_decision_queue` when it is missing, and changes
+no GTD table or record. An older queue write function differs in three
+ways:
 
 - A function without a marker refuses a `hide` with `hours`: the write
   fails with `unsupported or missing operation fields`, and nothing is
@@ -50,6 +52,11 @@ table or record. An older queue write function differs in two ways:
 - A function with a marker below 3 adds or skips a packet for an inbox
   item. No write fails because of this difference: the `candidates` read
   returns no inbox item, so a refill sends no such request.
+- A function with a marker below 4 records no `started_at` in
+  `last_refill`. Then a hide that ends during a refill with no more
+  candidates leaves its item without a packet until another change, such
+  as a GTD write, makes `refill_needed` true. No write fails because of
+  this difference.
 
 ## Commands
 
@@ -108,22 +115,26 @@ moves its packet at once.
 
 `status` returns the settings (`target_size`, `refill_level`,
 `max_age_hours`), the `lock` that a refill holds (`id` and `until`, or
-null), `last_refill` (`finished_at`, `outcome`, and `gtd_request_count`, or
-null), `fresh_count`, `hidden_count`, `stale_count`, `undelivered_count`,
-the current `gtd_request_count`, and `refill_needed`. Before the first
-queue write, it shows the defaults: target size 10, refill level 8, and age
-limit 72 hours. `hidden_count` counts each packet that "not now" hides
-now: an open packet that is hidden and not stale, and a packet marked stale
-whose `hidden_until` time is in the future. `stale_count` counts each open
+null), `last_refill` (`started_at`, `finished_at`, `outcome`, and
+`gtd_request_count`, or null), `fresh_count`, `hidden_count`,
+`stale_count`, `undelivered_count`, the current `gtd_request_count`, and
+`refill_needed`. Before the first queue write, it shows the defaults:
+target size 10, refill level 8, and age limit 72 hours. `hidden_count`
+counts each packet that "not now" hides now: an open packet that is
+hidden and not stale, and a packet marked stale whose `hidden_until` time
+is in the future. `stale_count` counts each open
 packet that has a `stale_reason`. No packet is in both counts.
 
 `refill_needed` is true when fewer than `refill_level` packets are fresh,
 unless all of these are true: the last refill found no more candidates, the
 GTD request count is the same as then, no open packet is stale, and no
-packet has a `hidden_until` time after the `finished_at` time of that
+packet has a `hidden_until` time after the `started_at` time of that
 refill and at or before now. When a `hidden_until` time passes, its item
-can become a candidate again, so the result of the last refill is no longer
-correct.
+can become a candidate again. A refill reads its candidates after it takes
+its lock, so it did not see an item whose hide ended after `started_at`,
+and the result of the last refill is no longer correct. For a
+`last_refill` without `started_at`, which a queue write function with a
+marker below 4 wrote, the rule uses its `finished_at` time.
 
 `packets --view next` returns the fresh packets in queue order, `--view
 open` each open packet with `fresh`, `hidden_until`, and `stale_reason`,
@@ -164,10 +175,10 @@ an operation can name the lock placeholder of the same request.
 | Operation | Fields after `op` | Effect |
 | --- | --- | --- |
 | `settings` | `target_size` (1 to 50), `refill_level` (1 to `target_size`), `max_age_hours` (1 to 720) | Changes the settings. Only on request. |
-| `lock` | New `id` or the UUID of the held lock, `minutes` (1 to 120) | Takes the refill lock, or extends the held lock, until `minutes` from now. Fails with `refill lock held until <time>` while another unexpired lock exists. |
+| `lock` | New `id` or the UUID of the held lock, `minutes` (1 to 120) | Takes the refill lock and records its start, or extends the held lock and keeps its start, until `minutes` from now. Fails with `refill lock held until <time>` while another unexpired lock exists. |
 | `add` | New `id`, `lock_id`, `item_id`, `item_revision`, `content` | Adds an open packet under the lock, for a live action that is not completed, at its current revision. |
 | `skip` | New `id`, `lock_id`, `item_id`, `item_revision`, `reason` | Records under the lock that the item has no decision for the user. The queue skips the item until it changes. |
-| `finish` | `lock_id`, `outcome` (`filled`, `no_more_candidates`, or `stopped`), `gtd_request_count` | Records the refill result and releases the lock. |
+| `finish` | `lock_id`, `outcome` (`filled`, `no_more_candidates`, or `stopped`), `gtd_request_count` | Records the refill result, with the start of the lock as `started_at`, and releases the lock. |
 | `stale` | `id`, `expected_revision` | Marks an open packet stale. The packet keeps its `hidden_until` time. |
 | `hide` | `id`, `expected_revision`, and optionally `hours` (1 to 720) | Hides an open packet for `hours` hours, or for 24 hours without `hours` ("not now"). |
 | `answer` | `id`, `expected_revision`, `decision` (its number, from 1), `answer` | Records the user's exact words for one decision of an open or stale packet. When each decision has an answer, the packet is `answered`. |

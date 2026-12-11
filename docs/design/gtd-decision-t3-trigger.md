@@ -206,7 +206,8 @@ available but not installed by default.
                WHERE p.owner_id = '<owner-uuid>'::uuid AND a.answer->>'delivered_at' IS NULL) AS undelivered,
            (SELECT count(*) FROM public.gtd_decision_packets AS p CROSS JOIN settings AS s
                WHERE p.owner_id = '<owner-uuid>'::uuid
-                   AND p.hidden_until > (s.last_refill->>'finished_at')::timestamptz
+                   AND p.hidden_until > COALESCE((s.last_refill->>'started_at')::timestamptz,
+                       (s.last_refill->>'finished_at')::timestamptz)
                    AND p.hidden_until <= now()) AS ended_hides
    )
    SELECT net.http_post(
