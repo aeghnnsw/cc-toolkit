@@ -22,7 +22,7 @@ TRUNCATE = ("TRUNCATE public.gtd_decision_packets, public.gtd_decision_queue, pu
             "public.gtd_links, public.gtd_items, public.gtd_requests;")
 # The version marker of the shipped queue file, and the statement that sets it. gtd-setup offers to apply the file
 # again to a database whose queue write function has a lower number.
-MARKER = "gtd-decision-queue 3"
+MARKER = "gtd-decision-queue 4"
 MARKER_LINE = "COMMENT ON FUNCTION public.gtd_decision_apply_v1(uuid, uuid, jsonb) IS '{}';\n"
 MARKER_QUERY = ("SELECT to_jsonb(obj_description("
                 "'public.gtd_decision_apply_v1(uuid, uuid, jsonb)'::regprocedure, 'pg_proc'));")
@@ -247,8 +247,9 @@ class CandidateTests(QueueCase):
                      "gtd_request_count": self.request_count()}])
         # The hidden_until time is in the future, so the item is not a candidate, and the refill found every one.
         self.assertFalse(self.status()["refill_needed"])
-        self.sql(f"""UPDATE public.gtd_decision_queue
-            SET last_refill = jsonb_set(last_refill, '{{finished_at}}', to_jsonb(now() - interval '1 hour'))
+        # A last_refill that an older queue write function wrote has no started_at: status compares with finished_at.
+        self.sql(f"""UPDATE public.gtd_decision_queue SET last_refill = jsonb_set(
+                last_refill - 'started_at', '{{finished_at}}', to_jsonb(now() - interval '1 hour'))
             WHERE owner_id = '{OWNER}';""")
         # A hidden_until time that passed before the last refill adds no candidate.
         self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() - interval '2 hours' "
@@ -259,6 +260,50 @@ class CandidateTests(QueueCase):
                  f"WHERE id = '{packet}';")
         self.assertTrue(self.status()["refill_needed"])
         self.assertEqual([row["id"] for row in self.candidates()["rows"]], [item_id])
+
+    def test_a_hide_that_ends_during_a_refill_with_no_more_candidates_needs_a_refill(self):
+        item_id = self.item()
+        first = self.lock()
+        packet = self.add(first, item_id)
+        self.write([{"op": "finish", "lock_id": first, "outcome": "filled",
+                     "gtd_request_count": self.request_count()}])
+        self.packet_op("hide", packet, 1, hours=72)
+        self.patch(item_id, 1, title="Changed while hidden")
+        # The next refill takes its lock, marks the packet stale, and reads no candidate, because the hide goes on.
+        lock_id = self.lock()
+        self.packet_op("stale", packet, 2)
+        self.assertEqual(self.candidates()["rows"], [])
+        count = self.request_count()
+        # The hide ends after the candidate read and before the finish, while the refill does its research.
+        self.sql(f"UPDATE public.gtd_decision_packets SET hidden_until = now() WHERE id = '{packet}';")
+        self.write([{"op": "finish", "lock_id": lock_id, "outcome": "no_more_candidates", "gtd_request_count": count}])
+        status = self.status()
+        self.assertTrue(status["refill_needed"])
+        self.assertEqual([row["id"] for row in self.candidates()["rows"]], [item_id])
+        # A hide that ended before the refill took its lock adds no candidate that the refill did not see.
+        self.sql(f"""UPDATE public.gtd_decision_packets
+            SET hidden_until = '{status["last_refill"]["started_at"]}'::timestamptz - interval '1 second'
+            WHERE id = '{packet}';""")
+        self.assertFalse(self.status()["refill_needed"])
+
+    def test_a_new_lock_records_its_start_and_finish_writes_it_to_the_last_refill(self):
+        start = f"SELECT to_jsonb(lock_started_at) FROM public.gtd_decision_queue WHERE owner_id = '{OWNER}';"
+        lock_id = self.lock()
+        started = self.sql(start)
+        self.assertIsNotNone(started)
+        # A lock with the UUID of the held lock extends it and keeps its start.
+        self.lock(lock_id, minutes=60)
+        self.assertEqual(self.sql(start), started)
+        self.write([{"op": "finish", "lock_id": lock_id, "outcome": "stopped", "gtd_request_count": 0}])
+        self.assertIsNone(self.sql(start))
+        self.assertEqual(self.status()["last_refill"]["started_at"], started)
+        self.assertTrue(self.sql(f"""SELECT to_jsonb((last_refill->>'started_at')::timestamptz
+                < (last_refill->>'finished_at')::timestamptz)
+            FROM public.gtd_decision_queue WHERE owner_id = '{OWNER}';"""))
+        # The next refill takes a new lock with a new start.
+        self.lock()
+        self.assertTrue(self.sql(f"""SELECT to_jsonb(lock_started_at > (last_refill->>'finished_at')::timestamptz)
+            FROM public.gtd_decision_queue WHERE owner_id = '{OWNER}';"""))
 
 
 class PacketTests(QueueCase):
@@ -575,6 +620,51 @@ class SecurityTests(QueueCase):
         self.assertEqual(receipt["results"], [{"op": "stale", "id": packet, "revision": 2, "state": "stale"}])
         self.assertEqual(self.request_count(command), count)
         self.assertEqual(self.sql(self.queue("packets", "--view", "open"), command=command)["rows"], [])
+
+    def test_a_second_apply_over_version_3_adds_the_lock_start_and_keeps_the_queue_rows(self):
+        shipped, marker = QUEUE.read_text(), MARKER_LINE.format(MARKER)
+        version_4 = ("-- The start of the held lock. A queue file below version 4 made the table without it.\n"
+                     "ALTER TABLE public.gtd_decision_queue ADD COLUMN IF NOT EXISTS lock_started_at timestamptz;\n",
+                     "                -- A refill reads its candidates after it takes its lock.\n"
+                     "                lock_started_at = CASE WHEN v_queue.lock_id = (v_operation->>'id')::uuid\n"
+                     "                    THEN v_queue.lock_started_at ELSE clock_timestamp() END,\n",
+                     "                    'started_at', v_queue.lock_started_at,\n")
+        finish_clear = "lock_id = NULL, lock_until = NULL, lock_started_at = NULL,"
+        self.assertEqual([shipped.count(text) for text in (*version_4, finish_clear, marker)], [1] * 5)
+        older = shipped.replace(finish_clear, "lock_id = NULL, lock_until = NULL,").replace(
+            marker, MARKER_LINE.format("gtd-decision-queue 3"))
+        for text in version_4:
+            older = older.replace(text, "")
+        path = self.root / "version-3-queue.sql"
+        path.write_text(older)
+        command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION, path)
+        column = ("SELECT to_jsonb(count(*)) FROM information_schema.columns WHERE table_schema = 'public' "
+                  "AND table_name = 'gtd_decision_queue' AND column_name = 'lock_started_at';")
+        self.assertEqual((self.sql(MARKER_QUERY, command=command), self.sql(column, command=command)),
+                         ("gtd-decision-queue 3", 0))
+        item_id, first, held, packet = (str(uuid.uuid4()) for _ in range(4))
+        self.sql(self.cli("apply", str(self.request([{"op": "create", "id": item_id,
+                                                      "data": {"kind": "action", "title": "Item"}}]))),
+                 command=command)
+        # A refill of version 3 adds a packet and finishes. A second refill holds its lock during the update.
+        self.sql(self.queue("apply", str(self.request([
+            {"op": "lock", "id": first, "minutes": 30},
+            {"op": "add", "id": packet, "lock_id": first, "item_id": item_id, "item_revision": 1,
+             "content": content()},
+            {"op": "finish", "lock_id": first, "outcome": "filled", "gtd_request_count": 1},
+            {"op": "lock", "id": held, "minutes": 30}]))), command=command)
+        # The step "Add the decision queue" of gtd-setup applies the shipped file again.
+        self.sql(shipped, command=command)
+        self.assertEqual((self.sql(MARKER_QUERY, command=command), self.sql(column, command=command)), (MARKER, 1))
+        status = self.sql(self.queue("status"), command=command)
+        self.assertEqual((status["lock"]["id"], status["fresh_count"], "started_at" in status["last_refill"]),
+                         (held, 1, False))
+        self.assertEqual([row["id"] for row in self.sql(self.queue("packets"), command=command)["rows"]], [packet])
+        # The lock that version 3 took has no start, so its finish records a null start.
+        self.sql(self.queue("apply", str(self.request([
+            {"op": "finish", "lock_id": held, "outcome": "filled", "gtd_request_count": 1}]))), command=command)
+        last_refill = self.sql(self.queue("status"), command=command)["last_refill"]
+        self.assertEqual((last_refill["started_at"], last_refill["outcome"]), (None, "filled"))
 
     def test_a_queue_call_without_the_queue_fails_and_saves_nothing(self):
         command = self.create_database(base.SCHEMA, base.WRITE_FUNCTION)
