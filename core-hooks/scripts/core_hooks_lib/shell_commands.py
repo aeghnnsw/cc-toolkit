@@ -51,7 +51,16 @@ def expands(word):
     a `ShellWord`, as of an `env -S` string, counts by its text."""
     value = getattr(word, "expands", None)
     if value is None:
-        return "$" in word or PATTERN_WORD_RE.search(word) is not None
+        return "$" in word or matches(word)
+    return value
+
+
+def matches(word):
+    """Report whether the shell can match `word` as a glob or brace pattern.
+    A word that is not a `ShellWord` counts by its text."""
+    value = getattr(word, "matches", None)
+    if value is None:
+        return PATTERN_WORD_RE.search(word) is not None
     return value
 
 

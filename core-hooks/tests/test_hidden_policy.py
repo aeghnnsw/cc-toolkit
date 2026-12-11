@@ -205,36 +205,27 @@ class HiddenPolicyTests(SafetyGuardTestCase):
                 self.assert_allowed(command, tool_name="Bash")
 
     def test_blocks_a_find_word_that_can_become_an_action_word(self):
-        # Outside quotes, bash or zsh turns each of these words into
-        # `-exec` and a program, so `find` runs `env` or `rm -rf /`.
+        # Outside quotes, bash or zsh turns each of these glob, brace, or
+        # substitution words into `-exec` and a program, so `find` runs
+        # `env` or `rm -rf /`.
         for command in (
             "find . -maxdepth 0 {-exec,env} \\;",
-            "M=-exec; find . -maxdepth 0 $M env \\;",
             "find . -maxdepth 0 -exe? env \\;",
             "find . -maxdepth 0 $(echo -exec) env \\;",
-            "M='-exec env'; find . -maxdepth 0 $M \\;",
             "find . -maxdepth 0 $(echo -exec env) \\;",
             "find / -maxdepth 0 {-exec,rm} -rf {} +",
-            "M=-exec; find / -maxdepth 0 $M rm -rf {} +",
             "find . {-exec,sh} -c 'cat {}' \\;",
-            "M=-exec; find . -maxdepth 0 ${M} env \\;",
-            "find . -maxdepth 0 $'-exec' env \\;",
             "find . -maxdepth 0 -exe[c] env \\;",
-            # A split value can hold the `;` too, and an argument of a
-            # literal `-exec` can end it and start another.
-            "M='-exec env ;'; find . -maxdepth 0 $M",
+            "find . -maxdepth 0 {-exec,$X} \\;",
             "find . -maxdepth 0 $(echo '-exec env ;')",
-            "P='x ; -exec env'; find . -maxdepth 0 -exec echo $P \\;",
-            # Some expansions in double quotes make several words.
-            "set -- -exec ls; find . -maxdepth 0 \"$@\" \\;",
-            "set -- -exec ls; find . -maxdepth 0 \"${@:1}\" \\;",
-            "a=(-exec ls); find . -maxdepth 0 \"${a[@]}\" \\;",
-            "a=(-exec ls); find . -maxdepth 0 \"$a[@]\" \\;",
-            "a=(-exec ls); find . -maxdepth 0 \"${(@)a}\" \\;",
+            # The environment check cannot read the `-exec` command after
+            # a command substitution outside quotes.
+            "find $(pwd) -exec env \\;",
+            "find `pwd` -exec env \\;",
             # A wrapped or nested `find`, and `gfind`.
             "find . -maxdepth 0 -exec find . {-exec,env} \\; \\;",
-            "sudo find / -maxdepth 0 $M rm -rf {} +",
-            "gfind . -maxdepth 0 $M env \\;",
+            "sudo find / -maxdepth 0 {-exec,rm} -rf {} +",
+            "gfind . -maxdepth 0 -exe? env \\;",
         ):
             with self.subTest(command=command):
                 self.assert_blocked(command, FIND_WORD, tool_name="Bash")
@@ -255,6 +246,19 @@ class HiddenPolicyTests(SafetyGuardTestCase):
             "find ~/x/*/y -name z",
             "find src/{a,b} -name '*.md'",
             "find . -exec mv {} {}.bak \\;",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
+    def test_allows_a_find_word_that_holds_a_variable_outside_quotes(self):
+        # A variable that becomes `-exec` only hides a command, which
+        # ADR 0019 puts out of scope (#1008).
+        for command in (
+            "find $d -name '*.md'",
+            "find ${d} -type f",
+            "find . -name $x",
+            "find . -mtime -$days",
+            "for d in a b; do find $d -name '*.md'; done",
         ):
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
