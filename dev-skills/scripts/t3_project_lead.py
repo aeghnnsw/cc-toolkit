@@ -410,6 +410,13 @@ def parser() -> argparse.ArgumentParser:
     tiers = commands.add_parser("tiers", help="print the provider tiers of the project, which dispatch and flag "
                                               "print")
     tiers_actions = tiers.add_subparsers(dest="action")
+    choose = tiers_actions.add_parser("choose", help="print one delegate_task target from the provider tiers")
+    choose.add_argument("--instance", help="use only the providerInstanceId the user named")
+    choose.add_argument("--model", help="use only the model the user named")
+    choose.add_argument("--move", nargs=2, metavar=("INSTANCE", "MODEL"),
+                        help="skip this limited target and try its tier first")
+    choose.add_argument("--skip", nargs=2, metavar=("INSTANCE", "MODEL"), action="append", default=[],
+                        help="skip a known unavailable target (repeat as needed)")
     tiers_set = tiers_actions.add_parser("set", help="replace the tiers file of the project, after the user agrees")
     tiers_set.add_argument("--default", action="store_true",
                            help="replace the default tiers file, which a project without its own file reads")

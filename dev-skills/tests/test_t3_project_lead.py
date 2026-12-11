@@ -374,8 +374,9 @@ REQUIRED = {
                  # another provider.
                  'When the user names a provider instance for a task, such as "codex-1", start its worker on that '
                  "instance: give the providerInstanceId of the instance with that name in "
-                 "orchestrator_capabilities as the delegate_task target. When a tier lists it, give the model and "
-                 "options of its first tier line, or of its tier line with the model that the user names. "
+                 "orchestrator_capabilities as the delegate_task target. With tiers, run tiers choose for each "
+                 "new task. Give --instance INSTANCE or --model MODEL for each choice the user made. Pass the "
+                 "returned target to delegate_task with its options. "
                  "Read the name as a login inside the task only when the user says so.",
                  # A lead wrote the brief of a redone task from memory, and the checks of the earlier worker were
                  # lost.
@@ -472,9 +473,8 @@ REQUIRED = {
              # The move follows the user's provider tiers, and keeps the instance of the same driverKind
              # without a tiers file (#682). No one tested a move of a thread to another driverKind.
              'A usage limit is no flag: a failed worker whose message says "You\'ve hit your ... limit" (Claude '
-             "Code). Find the worker's tier in the tiers lines below. Move the worker to another target of that "
-             "tier that has not hit its usage limit. That target can be another model on the same instance. When "
-             "the tier has no such target, take the first one of the other tiers. Without a tiers file, move the "
+             "Code). With tiers, run tiers choose --move INSTANCE MODEL for the failed target. Move to the "
+             "returned target. It can use another model on the same instance. Without a tiers file, move the "
              "worker to another provider instance of the same driverKind in "
              "orchestrator_capabilities, with the same model. In the same driverKind, move the worker thread: "
              "t3_thread_configure with modelSelection instanceId, model, and options. Then resume it with "
@@ -1371,10 +1371,11 @@ class TiersTests(unittest.TestCase):
         ]
         self.assertEqual(result.stdout.splitlines()[:3], expected)
         self.assertEqual(self.lead("tiers").stdout, result.stdout)
-        # A worker at a usage limit takes another model or instance of its tier first (#942).
-        self.assertIn("Move a worker at a usage limit to another target of its tier that has not hit its usage "
-                      "limit. That target can be another model on the same instance. When its tier has no such "
-                      "target, take the first one of the other tiers, in tier order.", words(result.stdout))
+        self.assertIn("Run tiers choose for each new task. At a usage limit, run tiers choose --move INSTANCE "
+                      "MODEL. This skips that target and tries its tier first, then the other tiers in order.",
+                      words(result.stdout))
+        self.assertIn("The script chooses a model at random only among eligible models on that instance in that tier.",
+                      words(result.stdout))
         # The lead runs outside tier 1, so that one usage limit cannot stop it and its workers (#680).
         self.assertIn("Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
                       "modelSelection. When tier 1 lists it, warn the user", words(result.stdout))

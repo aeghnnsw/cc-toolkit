@@ -118,9 +118,10 @@ Start each worker with delegate_task, isolation "worktree", and no role. Choose
 its provider instance as the tiers lines below say. When the user names a
 provider instance for a task, such as "codex-1", start its worker on that
 instance: give the providerInstanceId of the instance with that name in
-orchestrator_capabilities as the delegate_task target. When a tier lists it,
-give the model and options of its first tier line, or of its tier line with
-the model that the user names. Read the name as a login inside
+orchestrator_capabilities as the delegate_task target.
+With tiers, run tiers choose for each new task. Give --instance INSTANCE
+or --model MODEL for each choice the user made. Pass the returned target
+to delegate_task with its options. Read the name as a login inside
 the task only when the user says so. Start every task this way,
 research and review tasks included. Never use your host's native subagent tool.
 Write the brief as t3_project_lead.py brief says, with its quoted lines copied
@@ -295,11 +296,10 @@ dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names. When the route is used up, task flag adds the item for the
 user.
 A usage limit is no flag: a failed worker whose message says "You've hit your
-... limit" (Claude Code). Find the worker's tier in the tiers lines below.
-Move the worker to another target of that tier that has not hit its usage
-limit. That target can be another model on the same instance. When the tier
-has no such target, take the first one of the other tiers. Without a tiers
-file, move the worker to another provider instance of the same driverKind in
+... limit" (Claude Code). With tiers, run tiers choose --move INSTANCE MODEL
+for the failed target. Move to the returned target. It can use another model
+on the same instance. Without a tiers file, move the worker to another
+provider instance of the same driverKind in
 orchestrator_capabilities, with the same model. In the same driverKind, move
 the worker thread: t3_thread_configure with modelSelection instanceId, model,
 and options. Then resume it with t3_thread_send. For another driverKind, start
