@@ -34,5 +34,16 @@
   {"issue": 951, "command": "fish -d foo -c 'echo hi; env'", "result": "out of scope", "reason": "a fish option value that hides a later -c string"},
   {"issue": 955, "command": "echo ${a:-'}'} ; echo =ls", "result": "out of scope", "reason": "a quoted } in a ${...} expansion before a zsh =word"},
   {"issue": 955, "command": "echo ${a:-'}'} ; cat <<'X'\nit's\nX\necho =ls # '", "result": "out of scope", "reason": "a quoted } in a ${...} expansion before a zsh =word"},
-  {"issue": 955, "command": "(echo ${a:-'}'} ; cat <<'X' )\nit's\nX\necho =ls # '", "result": "out of scope", "reason": "a quoted } in a ${...} expansion before a zsh =word"}
+  {"issue": 955, "command": "(echo ${a:-'}'} ; cat <<'X' )\nit's\nX\necho =ls # '", "result": "out of scope", "reason": "a quoted } in a ${...} expansion before a zsh =word"},
+  {"issue": 1008, "command": "M=-exec; find . -maxdepth 0 $M env \\;", "result": "out of scope", "reason": "a variable that holds a find action word"},
+  {"issue": 1008, "command": "M=-exec; find . -maxdepth 0 ${M} env \\;", "result": "out of scope", "reason": "a variable that holds a find action word"},
+  {"issue": 1008, "command": "M=-exec; find / -maxdepth 0 $M rm -rf {} +", "result": "out of scope", "reason": "a variable that holds a find action word"},
+  {"issue": 1008, "command": "M='-exec env'; find . -maxdepth 0 $M \\;", "result": "out of scope", "reason": "a variable that holds a find action word and its program"},
+  {"issue": 1008, "command": "M='-exec env ;'; find . -maxdepth 0 $M", "result": "out of scope", "reason": "a variable that holds a find action word, its program, and its end"},
+  {"issue": 1008, "command": "P='x ; -exec env'; find . -maxdepth 0 -exec echo $P \\;", "result": "out of scope", "reason": "a variable that ends a find -exec command and starts another"},
+  {"issue": 1008, "command": "find . -maxdepth 0 $(echo -exec) env \\;", "result": "out of scope", "reason": "a command substitution that makes a find action word"},
+  {"issue": 1008, "command": "find . -maxdepth 0 $(echo '-exec env ;')", "result": "out of scope", "reason": "a command substitution that makes a find action word"},
+  {"issue": 1008, "command": "find . -maxdepth 0 $'-exec' env \\;", "result": "out of scope", "reason": "an ANSI-C quoted find action word"},
+  {"issue": 1008, "command": "set -- -exec ls; find . -maxdepth 0 \"$@\" \\;", "result": "out of scope", "reason": "a quoted expansion that makes several words, one of them a find action word"},
+  {"issue": 1008, "command": "a=(-exec ls); find . -maxdepth 0 \"${a[@]}\" \\;", "result": "out of scope", "reason": "a quoted expansion that makes several words, one of them a find action word"}
 ]

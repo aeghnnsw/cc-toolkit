@@ -55,6 +55,15 @@ def expands(word):
     return value
 
 
+def matches(word):
+    """Report whether the shell can match `word` as a glob or brace pattern.
+    A word that is not a `ShellWord` counts by its text."""
+    value = getattr(word, "matches", None)
+    if value is None:
+        return PATTERN_WORD_RE.search(word) is not None
+    return value
+
+
 def before_parallel_inputs(segment):
     """Return the words of `segment` before its first `parallel` input
     group, such as `::: a b`."""

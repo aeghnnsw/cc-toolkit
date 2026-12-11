@@ -22,9 +22,9 @@ from core_hooks_lib.heredoc_lexer import (
 )
 from core_hooks_lib.shell_commands import (
     before_parallel_inputs, command_analysis, command_index,
-    command_starts, env_split_invocations, expands,
-    has_unknown_parallel_option, holds_expansion, invocation_segments,
-    launcher_templates, nested_commands, nested_launcher_commands,
+    command_starts, env_split_invocations, has_unknown_parallel_option,
+    holds_expansion, invocation_segments, launcher_templates, matches,
+    nested_commands, nested_launcher_commands,
     next_wrapped_command_index, program_name, reads_input_path,
     shell_call, shell_code_strings, sudo_runs_shell,
 )
@@ -43,9 +43,9 @@ HIDDEN_PROGRAM_REASON = (
     "cannot read the program"
 )
 FIND_WORD_REASON = (
-    "hidden program: the `find` word `{}` holds `$`, or a glob or brace "
-    "pattern that can start with `-`, outside quotes, so the shell can turn "
-    "it into `-exec` and a program; quote the word, as in `find \"$DIR\"`"
+    "hidden program: the `find` word `{}` holds a glob or brace pattern "
+    "outside quotes and can start with `-`, so the shell can turn it into "
+    "`-exec` and a program; quote the pattern, as in `find . -name '*.py'`"
 )
 HIDDEN_CODE_REASON = (
     "hidden code: a shell, `source`, `eval`, `trap`, `watch`, or `parallel` "
@@ -91,13 +91,14 @@ def _hides_program(segment, replaced):
 
 def _find_action_word(segment):
     """Return the first word after the `find` of `segment` that can become
-    `-exec` and a program, or None: it holds `$` outside quotes, or a glob
-    or brace pattern that can start with `-`."""
+    `-exec` and a program, or None: it holds a glob or brace pattern
+    outside quotes and can start with `-`. A `$` alone does not count: a
+    variable that holds an action word only hides a command (#1008)."""
     index = command_index(segment)
     if index >= len(segment) or program_name(segment[index]) not in FIND_PROGRAMS:
         return None
     for word in segment[index + 1:]:
-        if expands(word) and ("$" in word or word[:1] in "-*?[{"):
+        if matches(word) and word[:1] in "-*?[{":
             return word
     return None
 

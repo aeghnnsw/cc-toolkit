@@ -169,14 +169,16 @@ def _protect_quoted_punctuation(command):
 
 class ShellWord(str):
     """A word of a segment; `expands` is true when it holds `$`, or a glob
-    or brace pattern, outside quotes, so the shell can split or match it."""
+    or brace pattern, outside quotes, so the shell can split or match it;
+    `matches` is true when it holds such a pattern."""
 
 
 def _restore_quoted_punctuation(token):
     word = ShellWord("".join(
         RESTORED_PUNCTUATION.get(character, character) for character in token
     ))
-    word.expands = "$" in token or PATTERN_WORD_RE.search(token) is not None
+    word.matches = PATTERN_WORD_RE.search(token) is not None
+    word.expands = "$" in token or word.matches
     return word
 
 
