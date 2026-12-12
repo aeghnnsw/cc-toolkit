@@ -113,6 +113,22 @@ class PhaseGateTests(unittest.TestCase):
         self.assertEqual(calls[0][:8], ["api", "graphql", "-F", "owner={owner}",
                                         "-F", "name={repo}", "-F", "number=12"])
 
+    def test_none_conflicts_with_an_issue_even_when_a_merged_pr_closes_it(self):
+        for number in (13, 11):
+            with self.subTest(number=number):
+                body = f"## Blocked by\n\nNone (can start immediately). Shares a file with #{number}.\n"
+
+                result = self.gate(issue(12, body, parent=10))
+
+                self.assert_gate(result, 1, [
+                    *READY[:2],
+                    f"FAIL blockers: ## Blocked by section: None conflicts with #{number}. "
+                    "List each blocker on its own line. If there are no blockers, keep None alone "
+                    "and move the note to another section of the ticket body.",
+                    *CLEAN,
+                    "FAIL: do not start coding ticket #12; 1 of 5 checks failed",
+                ])
+
     def test_fails_when_a_blocker_has_no_merged_pr(self):
         result = self.gate(issue(12, blocked_by=(self.merged, self.unmerged)))
 
