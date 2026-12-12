@@ -28,7 +28,8 @@ class BriefTests(HookCase):
     def test_skill_starts_and_report_variants(self):
         self.record()
         ordinary = READ_ONLY.replace("Audit this change. Edit nothing.", "Fix the example.")
-        for skill in ("Use $dev-skills:matt-automode", "/dev-skills:grill-with-research", "/matt-automode"):
+        for skill in ("Use $dev-skills:matt-automode", "/dev-skills:grill-with-research", "/matt-automode",
+                      "Use\n$dev-skills:matt-automode", 'Use "/matt-automode"', "Use **/matt-automode**"):
             with self.subTest(skill=skill):
                 task = "\n".join((skill, RETRO, ordinary))
                 self.assert_passes(self.delegate(task))
@@ -37,8 +38,12 @@ class BriefTests(HookCase):
         panel = "Use $dev-skills:panel-review to check the plan.\n" + READ_ONLY
         self.assert_passes(self.delegate(panel.replace(" ", "\n ")))
         self.assert_passes(self.delegate(panel.replace("the plan", "a $dev-skills:matt-automode plan")))
-        for replacement in ("in the form above", "in one line, with links. Keep scientific detail in this thread and the PR"):
-            self.assert_passes(self.delegate(READ_ONLY.replace("with evidence and links", replacement)))
+        scientific = "in one line, with links. Keep scientific detail in this thread and the PR"
+        self.assert_passes(self.delegate(READ_ONLY.replace("with evidence and links", scientific)))
+        discovery = steps.words(steps.step("discover")).split('Discovery brief: "')[1].rstrip('"')
+        task = READ_ONLY.replace("with evidence and links", "in the form above")
+        self.assert_passes(self.delegate(discovery + "\n" + task))
+        self.assertIn(discovery, self.block_lines("codex", self.delegate(task)))
 
     def test_required_lines_must_be_in_the_task(self):
         self.record()
@@ -51,9 +56,22 @@ class BriefTests(HookCase):
 
     def test_closeout_uses_its_own_rule(self):
         self.record()
-        task = COMMON + "\n" + steps.CLEANUP_RULE.split('"')[1] + "\n" + SUBAGENTS
+        automode = shlex.quote(str(HOOK.with_name("matt_automode.py")))
+        instructions = (
+            "Run only the Navigation retrospective of matt-automode, once, in place of the leader of these runs:",
+            "Put the Session coverage and Reviewed through lines directly below the heading. "
+            "Omit coverage for custom session folders. Publish the record before cleanup, even if proposals "
+            "still need approval.",
+            f"Do not load the matt-automode skill or run init. Read the rules with python3 {automode} rules retro.",
+            "Pass each worktree path to retro_sessions.py with --worktree.",
+            "List the lead thread's tool calls other than T3, GitHub, and GTD tools and t3_project_lead.py. "
+            "Its history with real times is in:",
+        )
+        task = "\n".join((COMMON, steps.CLEANUP_RULE.split('"')[1], *instructions, SUBAGENTS))
         self.assert_passes(self.delegate(task))
-        for line in (*COMMON.splitlines(), steps.OWN_DECISION, steps.RELAY_RULE):
+        wrong_path = task.replace(automode, "/wrong/matt_automode.py")
+        self.assertIn(instructions[2], self.block_lines("codex", self.delegate(wrong_path)))
+        for line in (*COMMON.splitlines(), steps.OWN_DECISION, steps.RELAY_RULE, *instructions):
             with self.subTest(line=line):
                 self.assertIn(line, self.block_lines("codex", self.delegate(task.replace(line, ""))))
 

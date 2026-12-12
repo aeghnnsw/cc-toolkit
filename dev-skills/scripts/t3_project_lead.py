@@ -62,8 +62,8 @@ from dev_skills_lib.lead.view import (
     RULE_STEPS, closeout_due_lines, closeout_lines, compact_lines, failed_start_lines, holds_waiting_list,
     report_items, report_lines, view_lines, waiting_lines, worktree_warning)
 
-# The step text is in this file of the plugin, one part for each step name and each name of BRIEF_PARTS. Only
-# step commands and the delegation check read it.
+# Defer the read to step commands and the delegation check. The hook must
+# still import this script for other calls when the step file is missing.
 HERE = os.path.dirname(os.path.abspath(__file__))
 STEPS_FILE = os.path.join(os.path.dirname(HERE), "references", "t3-project-lead-steps.md")
 STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")

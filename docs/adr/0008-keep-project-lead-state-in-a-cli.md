@@ -1636,8 +1636,9 @@ all missing instructions in one refusal. If it cannot read the task or the
 steps, it blocks the call. State commands and other hook checks still work.
 
 The lead records the worker after delegation. The call gives the hook
-no task kind. The first skill in line 1 identifies an ordinary brief or
-a panel check. A verification check can omit both opening lines. The hook
+no task kind. The first skill in the opening instruction identifies an
+ordinary brief or a panel check. A verification check can omit both
+opening lines. The hook
 accepts that form for a brief without a skill. A close-out uses its own
 questions and approval rule. The hook checks the fixed lines and leaves
 decisions that need project knowledge, such as access to a live system,
