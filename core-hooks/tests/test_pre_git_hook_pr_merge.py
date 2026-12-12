@@ -52,6 +52,15 @@ class MergeReminderTests(PreGitHookTestCase):
         ):
             self.assertMergeReminder(command, expected=False)
 
+    def test_dynamic_gh_command_passes_without_a_merge_reminder(self):
+        for command in (
+            "gh $CMD",
+            "gh $SUB view 12",
+            'gh "$1" list',
+            "gh `echo pr` view 12",
+        ):
+            self.assertMergeReminder(command, expected=False)
+
     def test_merge_without_squash_gets_a_reminder(self):
         for command in (
             f"gh pr merge 5 --merge --match-head-commit {SHA}",
@@ -104,6 +113,7 @@ class PullRequestMergeTests(PreGitHookTestCase):
             "gh pr merge 1 --squash",
             "gh pr merge 1 --squash --match-head-commit abc1234",
             "gh -R owner/repo pr merge 1 --squash",
+            "gh --repo=$REPO pr merge 1 --squash",
             "cd repo && gh pr merge 1 --squash",
             # A value that the hook cannot read pins nothing that it can
             # check (#710).

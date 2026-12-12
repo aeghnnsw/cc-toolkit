@@ -292,10 +292,6 @@ def contribution_kind(segment):
     words = list(shell_words(segment[match.end():]))
     if words[:1] == ['help']:  # `gh help <command>` prints help and runs nothing.
         return None
-    if words and hides_word(words[0]):
-        # The hook cannot read the gh command, as in `gh $CMD`, so it reads
-        # it as a merge, the command with the strictest rule (#710).
-        return 'pr merge'
     for index, word in enumerate(words[:-1]):
         if word in GH_CONTRIBUTIONS:
             subcommand = words[index + 1]
