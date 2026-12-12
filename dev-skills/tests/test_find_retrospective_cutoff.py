@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,14 +34,12 @@ def record(cutoff: str) -> str:
     return f"## Navigation retrospective\n\n**Reviewed through:** {cutoff}\n\nFindings: none.\n"
 
 
-def comment(number: int, body: str) -> dict:
-    return {"issue_url": f"https://api.github.com/repos/o/r/issues/{number}", "body": body}
-
-
 class FindRetrospectiveCutoffTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = self.tmp / "private-checkout"
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         gh = bin_dir / "gh"
@@ -48,11 +47,24 @@ class FindRetrospectiveCutoffTests(unittest.TestCase):
         gh.chmod(0o755)
         self.env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
                         FAKE_GH_DATA=str(self.tmp / "gh.json"),
-                        FAKE_GH_LOG=str(self.tmp / "gh.log"))
+                        FAKE_GH_LOG=str(self.tmp / "initial.log"))
+        self.env["HOME"] = str(self.tmp)
+        self.env.pop("CODEX_HOME", None)
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
 
-    def find(self, data: dict) -> subprocess.CompletedProcess[str]:
+        self.marker = self.coverage()
+        self.env["FAKE_GH_LOG"] = str(self.tmp / "gh.log")
+
+    def comment(self, number, body, coverage=None):
+        if coverage is None:
+            coverage = self.marker
+        if coverage:
+            body = re.sub(r"(?m)^(?=(?:\*\*)?Reviewed through:)", coverage + "\n", body)
+        return {"issue_url": f"https://api.github.com/repos/o/r/issues/{number}", "body": body}
+
+    def find(self, data: dict, cwd=None, *options) -> subprocess.CompletedProcess[str]:
         (self.tmp / "gh.json").write_text(json.dumps(data))
-        return subprocess.run([sys.executable, str(SCRIPT)], env=self.env,
+        return subprocess.run([sys.executable, str(SCRIPT), *options], env=self.env, cwd=cwd or self.repo,
                               capture_output=True, text=True, timeout=60)
 
     def gh_calls(self) -> list[list[str]]:
@@ -63,17 +75,79 @@ class FindRetrospectiveCutoffTests(unittest.TestCase):
         result = self.find(data)
         self.assertEqual((result.returncode, result.stdout), (0, expected + "\n"), result.stderr)
 
+    def coverage(self, cwd=None):
+        result = self.find({"comments": [[]]}, cwd)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No Navigation retrospective record", result.stderr)
+        return result.stderr.splitlines()[0]
+
+    def test_only_linked_worktrees_share_the_cutoff(self):
+        other = self.tmp / "second"
+        linked = self.tmp / "linked"
+        git = ["git", "-C", str(self.repo)]
+        subprocess.run([*git, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "commit", "-qm", "base", "--allow-empty"], check=True)
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(other)], check=True)
+        subprocess.run([*git, "worktree", "add", "-q", "--detach", str(linked)], check=True)
+        foreign = self.coverage(other)
+        comments = [self.comment(393, PR_393), self.comment(444, PR_444, foreign)]
+        data = {"comments": [comments], "merged": [393, 444]}
+        for cwd in (self.repo, linked):
+            with self.subTest(cwd=cwd):
+                result = self.find(data, cwd, "--worktree", linked)
+                self.assertEqual(result.stdout, "2026-11-09T00:22:55.226Z PR #393\n", result.stderr)
+                self.assertEqual(result.stderr.strip(), self.marker)
+        self.assertEqual(self.find(data, other).stdout, "2026-11-21T05:16:55Z PR #444\n")
+
+    def test_an_extra_removed_worktree_needs_its_own_coverage(self):
+        extra = self.tmp / "private-removed"
+        data = {"comments": [[self.comment(444, PR_444)]], "merged": [393, 444]}
+        first = self.find(data, self.repo, "--worktree", extra)
+        self.assertEqual((first.returncode, first.stdout), (1, ""))
+        self.assertIn("No Navigation retrospective record", first.stderr)
+        self.assertNotIn(extra.name, first.stderr)
+        data["comments"][0].append(self.comment(393, PR_393, first.stderr.splitlines()[0]))
+        result = self.find(data, self.repo, "--worktree", extra)
+        self.assertEqual(result.stdout, "2026-11-09T00:22:55.226Z PR #393\n", result.stderr)
+
+    def test_a_new_session_folder_cannot_inherit_a_cutoff(self):
+        past = self.comment(444, PR_444)
+        self.env["CODEX_HOME"] = str(self.tmp / "profile")
+        (self.tmp / "profile" / "sessions").mkdir(parents=True)
+        result = self.find({"comments": [[past]], "merged": [444]})
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("No Navigation retrospective record", result.stderr)
+
+    def test_legacy_record_cannot_advance_the_first_scan(self):
+        result = self.find({"comments": [[self.comment(444, PR_444, coverage="")]], "merged": [444]})
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("No Navigation retrospective record", result.stderr)
+        self.assertRegex(result.stderr, r"(?m)^\*\*Session coverage:\*\* [0-9a-f]{64}$")
+        self.assertNotIn(self.repo.name, result.stderr)
+
+    def test_only_the_cutoff_paired_with_coverage_counts(self):
+        mixed = self.comment(393, PR_393)
+        mixed["body"] += PR_444
+        self.assert_cutoff({"comments": [[mixed]], "merged": [393]},
+                           "2026-11-09T00:22:55.226Z PR #393")
+
+    def test_missing_checkout_blocks_the_scan(self):
+        result = self.find({"comments": [[]]}, self.tmp)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("FAIL: cannot identify session coverage", result.stderr)
+        self.assertEqual(self.gh_calls(), [])
+
     def test_reads_each_record_form(self):
         for number, body, expected in (
                 (355, PR_355, "2026-10-27T15:02:52.722Z PR #355"),
                 (393, PR_393, "2026-11-09T00:22:55.226Z PR #393"),
                 (444, PR_444, "2026-11-21T05:16:55Z PR #444")):
             with self.subTest(pr=number):
-                self.assert_cutoff({"comments": [[comment(number, body)]], "merged": [number]},
+                self.assert_cutoff({"comments": [[self.comment(number, body)]], "merged": [number]},
                                    expected)
 
     def test_the_greatest_cutoff_wins_across_record_forms(self):
-        comments = [comment(n, body) for n, body in ((355, PR_355), (444, PR_444), (424, PR_424))]
+        comments = [self.comment(n, body) for n, body in ((355, PR_355), (444, PR_444), (424, PR_424))]
         self.assert_cutoff({"comments": [comments], "merged": [355, 424, 444]},
                            "2026-11-21T05:16:55Z PR #444")
         calls = self.gh_calls()
@@ -83,42 +157,42 @@ class FindRetrospectiveCutoffTests(unittest.TestCase):
 
     def test_compares_cutoffs_as_times_not_as_text(self):
         # As text, "...:08Z" sorts after "...:08.234+00:00"; as a time, it is earlier.
-        comments = [comment(500, record("2026-11-18T16:26:08Z")), comment(424, PR_424)]
+        comments = [self.comment(500, record("2026-11-18T16:26:08Z")), self.comment(424, PR_424)]
         self.assert_cutoff({"comments": [comments], "merged": [424, 500]},
                            "2026-11-18T16:26:08.234Z PR #424")
 
     def test_a_time_that_does_not_exist_does_not_count(self):
-        comments = [comment(501, record("2026-11-31T00:00:00Z")), comment(444, PR_444)]
+        comments = [self.comment(501, record("2026-11-31T00:00:00Z")), self.comment(444, PR_444)]
         self.assert_cutoff({"comments": [comments], "merged": [444, 501]},
                            "2026-11-21T05:16:55Z PR #444")
 
     def test_only_records_on_merged_prs_count(self):
-        issue = comment(294, "Navigation retrospective of the #314 run.\n\n"
-                             "**Reviewed through:** 2026-11-22T00:00:00Z\n")
-        unmerged = comment(600, record("2026-11-22T01:00:00Z"))
-        self.assert_cutoff({"comments": [[issue, unmerged, comment(444, PR_444)]], "merged": [444]},
+        issue = self.comment(294, "Navigation retrospective of the #314 run.\n\n"
+                                  "**Reviewed through:** 2026-11-22T00:00:00Z\n")
+        unmerged = self.comment(600, record("2026-11-22T01:00:00Z"))
+        self.assert_cutoff({"comments": [[issue, unmerged, self.comment(444, PR_444)]], "merged": [444]},
                            "2026-11-21T05:16:55Z PR #444")
 
     def test_a_cutoff_outside_a_record_field_does_not_count(self):
         comments = [
-            comment(498, "Reviewed through 2026-11-18T06:30:00Z, outside a record.\n"),
-            comment(499, "Quoted from a draft:\n\n**Reviewed through:** 2026-11-19T00:00:00Z\n"),
-            comment(497, "## Navigation retrospective\n\nReviewed through 2026-11-20T00:00:00Z.\n"),
-            comment(446, "Write `**Reviewed through:** YYYY-MM-DDTHH:MM:SSZ` in the "
-                         "Navigation retrospective record.\n"),
-            comment(512, record("2026-11-18T06:04:17Z, before PR #600's 2026-11-23T00:00:00Z")),
+            self.comment(498, "Reviewed through 2026-11-18T06:30:00Z, outside a record.\n"),
+            self.comment(499, "Quoted from a draft:\n\n**Reviewed through:** 2026-11-19T00:00:00Z\n"),
+            self.comment(497, "## Navigation retrospective\n\nReviewed through 2026-11-20T00:00:00Z.\n"),
+            self.comment(446, "Write `**Reviewed through:** YYYY-MM-DDTHH:MM:SSZ` in the "
+                              "Navigation retrospective record.\n"),
+            self.comment(512, record("2026-11-18T06:04:17Z, before PR #600's 2026-11-23T00:00:00Z")),
         ]
         self.assert_cutoff({"comments": [comments], "merged": [446, 497, 498, 499, 512]},
                            "2026-11-18T06:04:17Z PR #512")
 
     def test_reads_every_comment_page(self):
-        pages = [[comment(393, PR_393)], [comment(444, PR_444)]]
+        pages = [[self.comment(393, PR_393)], [self.comment(444, PR_444)]]
         self.assert_cutoff({"comments": pages, "merged": [393, 444]},
                            "2026-11-21T05:16:55Z PR #444")
 
     def test_no_record_on_a_merged_pr_exits_1(self):
-        issue = comment(294, record("2026-11-22T00:00:00Z"))
-        result = self.find({"comments": [[comment(444, "Looks good."), issue]], "merged": [444]})
+        issue = self.comment(294, record("2026-11-22T00:00:00Z"))
+        result = self.find({"comments": [[self.comment(444, "Looks good."), issue]], "merged": [444]})
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("No Navigation retrospective record", result.stderr)
 

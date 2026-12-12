@@ -20,6 +20,10 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "retro_sessions.py"
 
 class RetroSessionsTests(unittest.TestCase):
     def setUp(self):
+        # runpy does not add the script folder to the import path.
+        scripts = patch.object(sys, "path", [str(SCRIPT.parent), *sys.path])
+        scripts.start()
+        self.addCleanup(scripts.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name).resolve()

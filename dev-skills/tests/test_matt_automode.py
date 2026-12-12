@@ -412,7 +412,9 @@ class RetrospectiveRunsTheShippedCutoffScriptTest(unittest.TestCase):
     def test_steps_one_and_four_run_the_shipped_script(self) -> None:
         steps = between("### Navigation retrospective", "A leader is a session")
         self.assertIn(f'Run `python3 "{ROOT}/scripts/find_retrospective_cutoff.py"` from the checkout root', steps)
-        self.assertIn("4. When step 1 found a record, run the script again.", steps)
+        self.assertIn("4. Run the cutoff script again.", steps)
+        self.assertIn("Copy the Session coverage line directly above", steps)
+        self.assertIn("If coverage changed, restart at step 1.", steps)
         self.assertNotIn("scripts/find-retrospective-cutoff.py", steps)
         self.assertNotIn("When the repository has", steps)
 
