@@ -26,6 +26,10 @@ START_GH_TIMEOUT = 20
 # worker in place of the lead, so the lead missed a merge.
 PR_FIELDS = "number,state,mergedAt,mergeCommit"
 PR_LIMIT = 100
+PLUGIN_MANIFEST = re.compile(r"([^/]+)/\.(?:claude|codex|antigravity)-plugin/plugin\.json")
+# In host manifests, a top-level field has two spaces of indentation.
+VERSION_CHANGE = re.compile(r'^([-+])  "version"[ \t]*:[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"[ \t]*,?[ \t]*\r?$',
+                            re.MULTILINE)
 # An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
 # names an issue only when it is the URL that gh gives.
 ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")
@@ -53,6 +57,38 @@ def run_gh(*args: str, timeout: int = GH_TIMEOUT):
         return json.loads(result.stdout.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
+
+
+def raised_package(number: int) -> str | None:
+    """Return the one plugin whose host manifests show a version increase."""
+    endpoint = f"repos/{{owner}}/{{repo}}/pulls/{number}/files?per_page=100"
+    try:
+        pages = run_gh("api", "--paginate", "--slurp", endpoint, timeout=START_GH_TIMEOUT)
+    except GhFailed:
+        return None
+    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+        return None
+    packages = set()
+    for page in pages:
+        for file in page:
+            if not isinstance(file, dict) or not isinstance(file.get("filename"), str):
+                return None
+            match = PLUGIN_MANIFEST.fullmatch(file["filename"])
+            if not match or file.get("status") != "modified":
+                continue
+            patch = file.get("patch")
+            if not isinstance(patch, str):
+                return None
+            changes = VERSION_CHANGE.findall(patch)
+            if len(changes) != 2 or changes[0][0] != "-" or changes[1][0] != "+":
+                continue
+            try:
+                old, new = (tuple(map(int, value.split("."))) for _, value in changes)
+            except ValueError:
+                return None
+            if new > old:
+                packages.add(match[1])
+    return packages.pop() if len(packages) == 1 else None
 
 
 def retro_heading(batch: int) -> str:
