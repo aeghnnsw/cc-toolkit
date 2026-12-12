@@ -82,8 +82,13 @@ jobs:
       - name: Install the Linux test tools
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q zsh jq
+          # An outage at a third-party feed must not block the Ubuntu packages.
+          ubuntu_sources=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=/dev/null
+          )
+          sudo apt-get "${ubuntu_sources[@]}" update -q --no-list-cleanup
+          sudo apt-get "${ubuntu_sources[@]}" install -y -q zsh jq
           ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1 >> "$GITHUB_PATH"
 
       # On macOS, use the PostgreSQL that Homebrew has installed, or install one.
@@ -100,7 +105,10 @@ jobs:
           echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
 
       - name: Check the test tools
-        run: command -v git jq lsof python3 uv zsh initdb pg_ctl psql
+        run: |
+          for tool in git jq lsof python3 uv zsh initdb pg_ctl psql; do
+            command -v "$tool" || { echo "Missing test tool: $tool" >&2; exit 1; }
+          done
 
       - name: ${{ matrix.suite.name }}
         run: ${{ matrix.suite.run }}
