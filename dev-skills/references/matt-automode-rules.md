@@ -230,25 +230,22 @@ git diff HEAD --binary | git hash-object --stdin
    checkout root to find it. On exit status 1, its message tells whether no
    record exists or `gh` failed; when `gh` failed, post no record and report
    the retro as blocked. Set this run's cutoff before reading sessions.
-2. Read the sessions of this repository and its worktrees after the previous
-   cutoff, or this run's sessions when no record exists. Use the repository's
-   session-discovery guidance when it has some. Otherwise run this command
-   from the checkout root, with the cutoff of step 1, or without `--after`
-   when no record exists. `<new-dir>` must not exist yet:
-   `python3 "<plugin-root>/scripts/retro_sessions.py" --repo . --removed-worktrees --after <cutoff> --output <new-dir>`.
-   It copies the Claude Code, Codex, and Antigravity sessions of the
-   repository and its worktrees, and leaves the original logs unchanged.
-   `--removed-worktrees` also reads the Claude Code and Codex sessions of
-   each removed worktree: a missing folder in the same parent folder as a
-   linked worktree that Git lists. The manifest lists each such folder that
-   holds a selected session in `repository.added_worktrees`. When the path
-   or the sessions of a listed folder show another project, leave out its
-   sessions.
-   `--help` names the session folders that it reads. Read the timeline that
-   `<new-dir>/manifest.json` lists for each source: one line for each event.
-   It flags gaps, and the error results and hook blocks of Claude Code. Do
-   not write a parser for the copies. Check each finding against its copied
-   source lines. Keep the copies out of Git and PR content, and remove
+2. Read repository and worktree sessions after the previous cutoff. Without
+   a record, read this run's sessions and omit `--after`. Follow repository
+   session-discovery guidance if available. Otherwise run this command from
+   the checkout root with a new output directory.
+   `python3 "<plugin-root>/scripts/retro_sessions.py" --repo . --removed-worktrees --reader-events 3000 --after <cutoff> --output <new-dir>`.
+   It copies Claude Code, Codex, and Antigravity sessions without changing
+   originals. See `--help` for session folders. `--removed-worktrees` includes
+   Claude Code and Codex sessions from missing folders beside linked
+   worktrees that Git lists. Check `repository.added_worktrees` and exclude
+   other projects.
+   As leader, start one reader for each group in `<new-dir>/manifest.json`
+   under `reader_groups`. Each reader matches group paths to `sources[].path`
+   and reads those timelines. An `over_cap` group holds one oversized source.
+   Each timeline lists one event per line and flags gaps, Claude Code errors
+   and hook blocks. Do not write a parser for copies. Check findings against
+   copied source lines. Keep copies out of Git and PR content. Remove
    `<new-dir>` after step 6.
 3. Keep findings that cost the run significant time or work, such as a long
    search, stale guidance, or a missing tool. Ignore a command error that the
