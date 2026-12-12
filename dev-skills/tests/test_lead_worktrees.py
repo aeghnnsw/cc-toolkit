@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 from fake_t3 import fake_t3
 from t3_project_lead_support import LeadStateTestCase, LONG_WORKER, WORKER
@@ -24,7 +25,40 @@ class WorkerWorktreeTests(LeadStateTestCase):
         self.assertIn("t3_thread_read", message)
         self.assertIn("worktreePath", message)
         self.ok("task", "start", "a", WORKER.format(1), "--worktree", "/wt/one")
-        self.refused("task", "worker", "a", WORKER.format(2), reason="--worktree")
+        retry = self.refused("task", "worker", "a", WORKER.format(2), reason="--worktree")
+        self.assertIn(WORKER.format(2), retry)
+        self.assertIn("t3_thread_read", retry)
+        self.assertIn("worktreePath", retry)
+
+    def test_reuse_cannot_fall_back_to_an_older_tasks_path_after_an_event_is_lost(self) -> None:
+        self.ok("init", "demo")
+        worker = WORKER.format("a")
+        for name in ("a", "b"):
+            self.ok("task", "add", name, name)
+            self.ok("task", "start", name, worker, "--worktree", f"/wt/{name}")
+            self.ok("task", "verified", name, "--decisions", "0", "--no-pr")
+        self.ok("task", "add", "c", "Task c")
+        self.ok("task", "start", "c", WORKER.format("c"), "--worktree", "/wt/c")
+        # A failed append can leave the saved task without its assignment event.
+        events = [event for event in self.events() if (event["command"], event.get("task")) != ("task start", "b")]
+        (self.folder() / "events.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+        self.refused("task", "worker", "c", worker, reason="--worktree")
+
+    def test_repair_refuses_a_checkout_that_another_repository_now_owns(self) -> None:
+        self.ok("init", "demo")
+        tree = self.worktree("worker")
+        worker = WORKER.format("a")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", worker, "--worktree", str(tree))
+        state = json.loads(self.state_text())
+        state["tasks"][0]["worktrees"] = []
+        (self.folder() / "state.json").write_text(json.dumps(state))
+        self.thread_reply("thread-a", {"threadId": "thread-a", "worktreePath": str(tree)})
+        tree.rename(self.tmp / "moved")
+        other = self.tmp / "other.git"
+        subprocess.run(["git", "clone", "-q", "--bare", self.repo, other], env=self.env, check=True)
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", tree], cwd=other, env=self.env, check=True)
+        self.refused("task", "worktree", "a", worker, "--worktree", str(tree), reason="this repository")
 
     def test_repair_keeps_a_verified_workers_checkout_until_settlement(self) -> None:
         self.ok("init", "demo")

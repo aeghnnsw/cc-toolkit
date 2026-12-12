@@ -11,6 +11,7 @@ import re
 import subprocess
 
 import planning_folder
+from dev_skills_lib import gitx
 from dev_skills_lib.lead import provider_usage
 from dev_skills_lib.lead.github import COMMIT, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
@@ -128,17 +129,27 @@ def change_task_add(state, args, time):
 
 def thread_worktree(folder: str, state: dict, worker: str, task: dict) -> str | None:
     """Find the latest path recorded for this worker on another task."""
-    others = {other["name"]: other for other in worker_tasks(state, worker, task)}
+    others = [other for other in worker_tasks(state, worker, task) if other["state"] != SETTLED]
     if not others:
         return None
-    # Older replacements could leave the previous worker's path last in the task.
+    # A state save can outlive a failed event append. Never fall back to an earlier task's path.
+    latest = max(other["started"] or "" for other in others)
+    pending = {other["name"]: other for other in others if (other["started"] or "") == latest}
+    path = None
     for event in reversed(read_history(folder)):
         if event.get("command") not in ("task start", "task worker", "task worktree"):
             continue
-        other = others.get(event.get("task"))
-        if other and event.get("worker") == worker:
-            path = event.get("worktree")
-            return path if path in (other.get("worktrees") or []) else None
+        other = pending.pop(event.get("task"), None)
+        if not other:
+            continue
+        # Several tasks can start in one second. The last event gives their order.
+        if path is None:
+            paths = other.get("worktrees")
+            if event.get("worker") != worker or not paths or event.get("worktree") != paths[-1]:
+                return None
+            path = paths[-1]
+        if not pending:
+            return path
     return None
 
 
@@ -228,6 +239,19 @@ def repair_target(state, args) -> dict:
     return task
 
 
+def linked_checkout(path: str) -> bool:
+    # Git lists the main checkout first. A stale entry can point to another repository's checkout.
+    if path not in map(os.path.realpath, worktree_tops(".")[1:]):
+        return False
+    common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+    lead = gitx.run(".", *common)
+    worker = gitx.run(path, *common, "--show-toplevel")
+    if lead.returncode or worker.returncode:
+        return False
+    expected = [os.path.realpath(lead.stdout.rstrip("\n")), path]
+    return [os.path.realpath(line) for line in worker.stdout.splitlines()] == expected
+
+
 def check_worker_checkout(folder: str, args) -> str:
     """Return the checked path before taking the state lock. Recheck the worker under the lock."""
     state = load(folder)
@@ -245,12 +269,12 @@ def check_worker_checkout(folder: str, args) -> str:
         if (thread["threadId"] != thread_id or not isinstance(actual, str) or not os.path.isabs(actual)
                 or not os.path.isdir(actual) or os.path.realpath(actual) != os.path.realpath(path)):
             raise Refused(f"check the worker and its worktreePath with t3_thread_read: {worker}")
-        linked = worktree_tops(".")[1:]
+        checked = worktree_path(os.path.realpath(path))
+        if not os.path.isfile(os.path.join(path, ".git")) or not linked_checkout(checked):
+            raise Refused(f"{path} must be a linked worktree of this repository")
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
         raise Refused(f"cannot check the checkout of {worker}: {error}") from None
-    if not os.path.isfile(os.path.join(path, ".git")) or os.path.realpath(path) not in map(os.path.realpath, linked):
-        raise Refused(f"{path} must be a linked worktree of this repository")
-    return worktree_path(os.path.realpath(path))
+    return checked
 
 
 def change_task_worktree(state, args, time):
