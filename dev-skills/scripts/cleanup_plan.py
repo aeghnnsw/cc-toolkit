@@ -53,10 +53,10 @@ never escaped. The rules:
   `thread list` hides delegate_task workers, so only a lead state keeps the
   worktree of such a worker.
 - Keep each worktree whose folder contains another worktree that Git lists.
-- Keep each worktree that live_worktrees.py lists, with its evidence. When
-  that script fails, keep every worktree. When only session logs and
-  Antigravity conversations list a worktree, the reason gives the time when
-  their 60-minute window ends, or says that the end is unknown.
+- Keep each worktree that live_worktrees.py lists, with its evidence.
+  When only session logs and Antigravity conversations list a worktree,
+  the reason gives the time when their 60-minute window ends, or says
+  that the end is unknown.
 - With --ended <path>, the caller states that each session in the worktree at
   that path has ended (#819). Session logs and Antigravity conversations then
   do not keep it: the plan applies the rules below. The REMOVE reason names
@@ -116,9 +116,9 @@ never escaped. The rules:
   stays (#643). With --config-sections, print only these lines, and run none
   of the other checks.
 
-The exit status is 0 when the plan is printed, 1 when no plan can be made,
-for example outside a repository or without a known Default Branch, and 2
-for a usage error, such as an empty --ended value.
+Exit 0 after printing the plan, 1 when no plan can be made, and 2 for a usage
+error. If live_worktrees.py fails, print no plan and exit 1. One line on stderr
+names the failure and says to run the plan again outside the sandbox.
 """
 
 from __future__ import annotations
@@ -626,19 +626,20 @@ def default_branch(repo: str, remote: str, given: str | None) -> tuple[str, str]
     fail(f"cannot find the Default Branch: no branch {name}")
 
 
-def live_worktrees(repo: str) -> tuple[dict[str, tuple[str, str]], str | None]:
-    """Return {worktree path: (evidence, window end)} from live_worktrees.py, or ({}, the error)."""
-    result = subprocess.run([sys.executable, LIVE_SCRIPT, "--repo", repo],
-                            capture_output=True, text=True)
+def live_worktrees(repo: str) -> dict[str, tuple[str, str]]:
+    """Return {worktree path: (evidence, window end)} or stop the plan."""
+    result = subprocess.run([sys.executable, LIVE_SCRIPT, "--repo", repo], capture_output=True)
     if result.returncode != 0:
-        return {}, (f"live_worktrees.py exited with status {result.returncode}: "
-                    f"{one_line(result.stderr)}")
+        error = one_line(result.stderr.decode(errors="backslashreplace"))
+        error = error.removesuffix(". Run the check again outside the sandbox")
+        fail(f"live_worktrees.py exited with status {result.returncode}: {error}. "
+             "Run the plan again outside the sandbox")
     found = {}
-    for line in result.stdout.splitlines():
+    for line in result.stdout.decode().splitlines():
         path, _, rest = line.partition("\t")
         evidence, _, end = rest.rpartition("\t")
         found[path] = (evidence, end)
-    return found, None
+    return found
 
 
 def live_reason(evidence: str, end: str) -> str:
@@ -678,7 +679,8 @@ def config_sections(repo: str,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     epilog=__doc__.rsplit("\n\n", 1)[-1])
     parser.add_argument("--repo", default=".",
                         help="the checkout that the current session runs in (default: .)")
     parser.add_argument("--remote", default="origin", help="the upstream remote (default: origin)")
@@ -710,7 +712,7 @@ def main() -> None:
         return
     default, default_ref = default_branch(args.repo, args.remote, args.default_branch)
     worktrees = worktree_list(args.repo)
-    live, live_error = live_worktrees(args.repo)
+    live = live_worktrees(args.repo)
     planner = Planner(args.repo, default_ref, GitHub(current))
     lines: list[tuple[str, str, str, str]] = []
     remote_prefix = f"refs/remotes/{args.remote}/"
@@ -766,8 +768,6 @@ def main() -> None:
             plan[path] = (KEEP, thread_worktrees[real[path]])
         elif inside[path]:
             plan[path] = (KEEP, f"contains the worktree {', '.join(inside[path])}")
-        elif live_error is not None:
-            plan[path] = (KEEP, f"live session check failed: {live_error}")
         elif path in live and path not in ignored:
             plan[path] = (KEEP, live_reason(*live[path]))
         else:
