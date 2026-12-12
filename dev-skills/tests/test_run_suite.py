@@ -220,15 +220,63 @@ class RunSuiteTests(GitRepoTestCase):
             out = (self.tmp / f"w{index}.out").read_text().splitlines()
             self.assertRegex(out[-2], rf"^Suite lock wait: \d+ s, held by {re.escape(holders)}$")
 
-    def test_dirty_tree_runs_every_time_and_records_nothing(self):
+    def test_dirty_tree_runs_every_time_then_a_matching_commit_reuses_the_pass(self):
+        folder = self.repo / "sub"
+        tracked = folder / "file.txt"
+        tracked.write_text("staged\n")
+        self.git("add", ".")
+        tracked.write_text("tested\n")
         (self.repo / "untracked.txt").write_text("new\n")
+        index = self.repo / ".git" / "index"
+        before = index.read_bytes()
         self.release.touch()
         for _ in range(2):
-            result = self.run_suite("--", *self.hold())
+            result = self.run_suite("--", *self.hold(), cwd=folder)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("did not record the pass", result.stdout)
+            self.assertIn("recorded the pass", result.stdout)
+            self.assertEqual(index.read_bytes(), before)
+        self.git("add", ".")
+        self.git("commit", "-qm", "tested files")
+        reused = self.run_suite("--", *self.hold(), cwd=folder)
+        self.assertEqual(reused.returncode, 0, reused.stderr)
+        self.assertIn("the command did not run", reused.stdout)
         self.assertEqual(self.log_lines(), ["start a", "end a"] * 2)
+
+    def test_changed_untracked_content_during_the_run_leaves_no_pass(self):
+        untracked = self.repo / "input"
+        untracked.write_text("before")
+        process = self.start("--", *self.hold(), name="changing")
+        self.wait_for(self.log, "start a")
+        untracked.write_text("after!")
+        self.release.touch()
+        self.assertEqual(process.wait(timeout=20), 0)
+        self.assertIn("did not record the pass", (self.tmp / "changing.out").read_text())
         self.assertFalse((self.repo / ".git" / "run-suite-passes.json").exists())
+
+    def test_commit_with_different_untracked_content_runs_again(self):
+        self.release.touch()
+        untracked = self.repo / "input"
+        untracked.write_text("tested")
+        self.assertIn("recorded the pass", self.run_suite("--", *self.hold()).stdout)
+        untracked.write_text("edited")
+        self.git("add", "input")
+        self.git("commit", "-qm", "different input")
+        self.assertEqual(self.run_suite("--", *self.hold()).returncode, 0)
+        self.assertEqual(self.log_lines(), ["start a", "end a"] * 2)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a protected folder")
+    def test_incomplete_untracked_listing_runs_without_recording_or_reusing(self):
+        self.release.touch()
+        self.assertIn("recorded the pass", self.run_suite("--", *self.hold()).stdout)
+        hidden = self.repo / "hidden"
+        hidden.mkdir()
+        (hidden / "input").write_text("unreadable\n")
+        hidden.chmod(0)
+        self.addCleanup(hidden.chmod, 0o755)
+        result = self.run_suite("--", *self.hold())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("did not record the pass", result.stdout)
+        self.assertEqual(self.log_lines(), ["start a", "end a"] * 2)
 
     def test_reuse_matches_tree_command_and_folder_and_rerun_runs_again(self):
         self.release.touch()
