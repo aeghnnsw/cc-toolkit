@@ -430,9 +430,9 @@ class RetrospectiveRunsTheShippedCutoffScriptTest(unittest.TestCase):
 
 class RetrospectiveRunsTheSessionScriptTest(unittest.TestCase):
     def test_the_retrospective_runs_the_session_script(self) -> None:
-        retro = rules().partition(RETRO_HEADING)[2].partition("\n## ")[0]
-        self.assertIn(SESSION_COMMAND, flat(retro))
-        self.assertIn("start one reader for each group", flat(retro.lower()))
+        retro = flat(rules().partition(RETRO_HEADING)[2].partition("\n## ")[0])
+        self.assertIn(SESSION_COMMAND, retro)
+        self.assertIn("start one reader for each group", retro.lower())
         self.assertNotIn("conversation_summaries.db", retro)
 
 
