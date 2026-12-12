@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args, words
+from t3_project_lead_support import BATCH_ONE_RECORD, LeadStateTestCase, WORKER, worker_args, words
 
 # The cleanup line of the close-out brief (#820). The cleanup plan sees only top-level T3 threads, so the close-out
 # worker keeps each worktree of an unsettled T3 thread, also of a delegate_task thread. repo-cleanup --ended drops
@@ -47,7 +47,7 @@ class CloseoutTests(LeadStateTestCase):
 
     def test_a_draft_and_a_newer_record_on_another_pr_cannot_close_the_batch(self) -> None:
         self.plan_second_close_out()
-        body = "## Navigation retrospective for batch 1\n\n**Reviewed through:** 2026-12-11T11:59:50Z"
+        body = BATCH_ONE_RECORD
         (self.folder() / "draft.md").write_text(body, encoding="utf-8")
         newer = body.replace("batch 1", "batch 2").replace("11:59", "12:59")
         self.fake_gh({"comments": {6: [[{"body": newer}]]}})
@@ -64,7 +64,7 @@ class CloseoutTests(LeadStateTestCase):
         body = f"{heading}\r\n\r\n{coverage}\r\n{cutoff}\r\n\r\nNo findings."
         verify = ("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         for comments in ([body.replace("batch 1", "batch 10")], [heading, cutoff],
-                         [body.replace("12-11", "11-31")], ["Draft:\n" + body],
+                         [body.replace("2026", "２０２６")], [body.replace("12-11", "11-31")], ["Draft:\n" + body],
                          [heading + "\n## Navigation retrospective for batch 2\n" + cutoff]):
             with self.subTest(comments=comments):
                 self.fake_gh({"comments": {5: [[{"body": text} for text in comments]]}})

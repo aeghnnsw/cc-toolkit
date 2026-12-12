@@ -30,7 +30,7 @@ from dev_skills_lib.lead.tasks import (
 from dev_skills_lib.lead.tiers import (
     choices, git_targets, instance_drivers, instance_kind, limited, load_tiers, model_name, own_tier_first, tier_entry,
     without_flagged_models, worker_target)
-from dev_skills_lib.lead.view import failed_start_lines, item_text, read_history, task_times, time_text
+from dev_skills_lib.lead.view import closeout_prs, failed_start_lines, item_text, read_history, task_times, time_text
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
@@ -596,7 +596,7 @@ def change_task_verified(state, args, time):
     recommend_lines = worker_recommendations(task, args.recommend, args.decisions)
     notes = check_runs(task)
     if task["kind"] == "closeout":
-        prs = merged_prs(state, task["batch"])
+        prs = closeout_prs(state, args.folder, task["batch"])
         if prs:
             check_retrospective(task["batch"], prs[-1]["number"])
     event = move(task, VERIFIED, time, decisions=args.decisions)

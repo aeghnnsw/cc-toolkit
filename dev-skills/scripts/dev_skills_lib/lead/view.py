@@ -540,11 +540,21 @@ def cleanup_lines(state: dict, folder: str, batches: list[int]) -> list[str]:
     return [CLEANUP_CHECK + (CLEANUP_ENDED.format(paths) if ended else CLEANUP_PLAIN)]
 
 
+def closeout_prs(state: dict, folder: str, batch: int) -> list[dict]:
+    """Use event order for merges in the same second, with PR number as the fallback for missing history."""
+    prs = merged_prs(state, batch)
+    if len({pr["merged"] for pr in prs}) < len(prs):
+        order = {event["pr"]: index for index, event in enumerate(read_history(folder))
+                 if event.get("command") == "task merged" and type(event.get("pr")) is int}
+        prs.sort(key=lambda pr: (pr["merged"], order.get(pr["number"], -1)))
+    return prs
+
+
 def closeout_lines(state: dict, folder: str) -> list[str]:
     lines, batches = [], []
     for batch in sorted({task["batch"] for task in state["tasks"]}):
         closeout = closeout_task(state, batch)
-        merged = merged_prs(state, batch)
+        merged = closeout_prs(state, folder, batch)
         if not merged or not batch_done(state, batch) or batch_closed(state, batch):
             continue
         batches.append(batch)

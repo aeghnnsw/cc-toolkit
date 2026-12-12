@@ -72,7 +72,7 @@ def check_retrospective(batch: int, number: int) -> None:
     # Custom session folders omit coverage. The batch heading stays the same after worktree cleanup.
     record = re.compile(re.escape(heading) + r"[ \t]*\r?\n(?:[ \t]*\r?\n)*"
                         r"(?:\*\*Session coverage:\*\* [0-9a-f]{64}\r?\n)?"
-                        r"\*\*Reviewed through:\*\* (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)[ \t]*(?:\r?\n|$)")
+                        r"\*\*Reviewed through:\*\* (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)[ \t]*(?:\r?\n|$)", re.ASCII)
     for page in pages:
         for comment in page:
             body = comment.get("body") if isinstance(comment, dict) else None
