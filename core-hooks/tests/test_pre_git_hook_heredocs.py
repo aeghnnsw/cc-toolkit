@@ -74,7 +74,7 @@ class HeredocTests(PreGitHookTestCase):
         result = run_hook_process({"tool_name": "Bash", "tool_input": {"command": command}})
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_blocks_more_texts_after_such_lines_than_the_guard_reads(self):
+    def test_over_limit_heredocs_block_only_with_a_git_or_gh_word(self):
         limit = shell_lexer.MAX_UNREAD_LINES
         lines = UNREAD_LINE + "hi\n" * (limit - 1) + "A"
         self.assertSilent({"tool_name": "Bash", "tool_input": {"command": lines + "\necho done"}})
