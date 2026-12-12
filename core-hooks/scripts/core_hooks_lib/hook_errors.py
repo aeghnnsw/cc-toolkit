@@ -1,8 +1,7 @@
 """Blocking responses for Core Hooks.
 
-An error that a hook catches blocks the tool call on each host, with the error
-and the host's way to turn off the plugin. The zsh trap hook names the same
-ways in its own error message.
+The safety guard and Git policy hook report the error and the host's way
+to turn off the plugin when a hook failure blocks a tool call.
 """
 import json
 import sys

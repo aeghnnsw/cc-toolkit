@@ -80,13 +80,6 @@ class Findings:
         # (test, pager) of each test command whose output goes through a
         # pipe to `tail` or `head` while `pipefail` is off.
         self.hidden_statuses = []
-        # True when substitutions nest deeper than the analysis reads, and
-        # the unread text holds an `=`.
-        self.too_deep = False
-        # True when the analysis cannot tell where a command substitution
-        # ends or which lines after a heredoc operator line are code, and the
-        # unread text holds an `=` (#872).
-        self.unread = False
         # True when a command of the text that `analyze` reads, or of a
         # command substitution in it, makes zsh read its input as code.
         self.reads_input = False
@@ -98,8 +91,6 @@ class Findings:
             word if start is None else word._replace(start=start)
             for word in other.equals_words
         )
-        self.too_deep = self.too_deep or other.too_deep
-        self.unread = self.unread or other.unread
 
 
 def variable_name(word):
@@ -199,7 +190,7 @@ def _record_array(text, start, base, findings, depth, equals_words):
             token.text, base + body_start + token_start,
             key.end() if key else 0, colon=True,
         ))
-    _analyze_bodies(body, bodies, findings, depth, base + body_start)
+    _analyze_bodies(bodies, findings, depth, base + body_start)
 
 
 def _record_condition(words, findings):
@@ -312,9 +303,6 @@ def analyze(text, findings, depth, offset=0):
     """Add the traps of `text` and its command substitutions to `findings`;
     `offset` is the index of `text` in the whole command."""
     if depth > MAX_NESTED_SHELL_DEPTH:
-        # The analysis reads no deeper. An `=` in the unread text can start
-        # an `=word`, so the check fails closed.
-        findings.too_deep = findings.too_deep or "=" in text
         return
     bodies = []
     command_start = True
@@ -353,12 +341,11 @@ def analyze(text, findings, depth, offset=0):
     findings.reads_input = False
     code, heredocs, unread = split_heredoc_bodies(text, zsh_body_end)
     if unread is not None:  # see `heredoc_readings.code_readings`
-        starts, split_unread = [], unread
-        unread = placed_heredoc_bodies(text, heredoc_operators, zsh_body_end, starts)[2]
-        later = restart_text(text, split_unread, starts)
+        starts = []
+        placed_heredoc_bodies(text, heredoc_operators, zsh_body_end, starts)
+        later = restart_text(text, unread, starts)
         if later is not None:  # a restart counts as a depth, so restarts stay bounded
             analyze(later, findings, depth + 1, offset + len(text) - len(later))
-    findings.unread = findings.unread or "=" in (unread or "")
     for kind, token, start, _ in spanned_tokens(code, bodies):
         if kind == "word":
             _record_expansions(token.text, offset + start, findings)
@@ -491,7 +478,7 @@ def analyze(text, findings, depth, offset=0):
         if variable_name(word) and command_word != "eval":
             findings.variable_words.append(word)
     _end_command(words, None, piped_test, findings, depth, offset)
-    _analyze_bodies(code, bodies, findings, depth, offset)
+    _analyze_bodies(bodies, findings, depth, offset)
     for body, operator in heredocs:
         if not operator.quoted:
             _record_heredoc_body(body, findings, depth)
@@ -500,19 +487,10 @@ def analyze(text, findings, depth, offset=0):
     findings.reads_input = findings.reads_input or outer_reads_input
 
 
-def _analyze_bodies(text, bodies, findings, depth, offset=0):
-    """Read each command that `substitution_end` added to `bodies` from
-    `text`, whose index in the whole command is `offset`.
-
-    A None command marks text from its start that the analysis cannot
-    read. An `=` in that text can start an `=word`, so the check fails
-    closed.
-    """
+def _analyze_bodies(bodies, findings, depth, offset=0):
+    """Read each command substitution relative to `offset` in the whole command."""
     for start, body in bodies:
-        if body is None:
-            findings.unread = findings.unread or "=" in text[start:]
-        else:
-            analyze(body, findings, depth + 1, offset + start)
+        analyze(body, findings, depth + 1, offset + start)
 
 
 def _record_heredoc_body(body, findings, depth):
@@ -531,5 +509,5 @@ def _record_heredoc_body(body, findings, depth):
     commands = []
     nested_bodies(body, 0, len(body), commands, quotes=False)
     body_findings = Findings()
-    _analyze_bodies(body, commands, body_findings, depth)
+    _analyze_bodies(commands, body_findings, depth)
     findings.add_equals_findings(body_findings)

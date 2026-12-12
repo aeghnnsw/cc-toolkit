@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest import mock
 
-from zsh_traps_support import EQUALS_SAFE, ZSH, run_zsh, zsh_traps
+from zsh_traps_support import EQUALS_SAFE, ZSH, run_hook, run_zsh, zsh_traps
 
 
 # Each command has an unquoted word `=name` that names no command, so zsh
@@ -160,44 +160,43 @@ UNCORRECTED_COMMANDS = [
     "echo =sh ====",
 ]
 
-# After `x='==q9'`, the `~` flag of each expansion turns on GLOB_SUBST, so
-# zsh replaces the value `==q9` and stops there. The value is the expansion
-# that the denial names.
-GLOB_SUBST_TRAPS = {
-    "echo ${~x}": "${~x}",
-    "echo $~x": "$~x",
-    "echo ${(L)~x} ${^~x} ${=~x}": "${(L)~x}",
-    "echo ${~~~x}": "${~~~x}",
-    "echo $~x[1,4]": "$~x[1,4]",
-    'set -- "$x"; echo $~1': "$~1",
-    "echo ${${~x}:-a}": "${${~x}:-a}",
-    "echo ${~${x}}": "${~${x}}",
-    "echo ${u:-${~x}}": "${~x}",
-    "echo ${u:-$~x}": "$~x",
-    "y=; echo $y${~x}": "${~x}",
-    'echo ""${~x}': "${~x}",
-    "echo ${~x}a": "${~x}",
-    "y=${~x}": "${~x}",
-    "y=a:${~x}": "${~x}",
-    "a=(${~x})": "${~x}",
-    "echo hi >${~x}": "${~x}",
-    "cat <<< ${~x}": "${~x}",
-    "[[ ${~x} == a ]]": "${~x}",
-    "case a in ${~x}) ;; esac": "${~x}",
-    "for i in ${~x}; do :; done": "${~x}",
-    "echo {${~x},b}": "${~x}",
-    "echo $(echo ${~x})": "${~x}",
-    "eval 'echo ${~x}'": "${~x}",
-    "echo $=~x $^~x $~^x $~=x": "$=~x",
-    "echo ${(s:):)~x}": "${(s:):)~x}",
-    "echo ${(s(:))~x}": "${(s(:))~x}",
-    "echo ${(@)~x}": "${(@)~x}",
-    "echo ${:-${~x}}": "${~x}",
+# With x='==q9', zsh tries to expand the value of each expression and
+# stops. The hook cannot know that value.
+GLOB_SUBST_TRAPS = [
+    "echo ${~x}",
+    "echo $~x",
+    "echo ${(L)~x} ${^~x} ${=~x}",
+    "echo ${~~~x}",
+    "echo $~x[1,4]",
+    'set -- "$x"; echo $~1',
+    "echo ${${~x}:-a}",
+    "echo ${~${x}}",
+    "echo ${u:-${~x}}",
+    "echo ${u:-$~x}",
+    "y=; echo $y${~x}",
+    'echo ""${~x}',
+    "echo ${~x}a",
+    "y=${~x}",
+    "y=a:${~x}",
+    "a=(${~x})",
+    "echo hi >${~x}",
+    "cat <<< ${~x}",
+    "[[ ${~x} == a ]]",
+    "case a in ${~x}) ;; esac",
+    "for i in ${~x}; do :; done",
+    "echo {${~x},b}",
+    "echo $(echo ${~x})",
+    "eval 'echo ${~x}'",
+    "echo $=~x $^~x $~^x $~=x",
+    "echo ${(s:):)~x}",
+    "echo ${(s(:))~x}",
+    "echo ${(@)~x}",
+    "echo ${:-${~x}}",
     # zsh removes a backslash-newline first.
-    "echo $\\\n~x": "$\\\n~x",
-    'echo ""\\\n${~x}': "${~x}",
-    "eval 'echo $\\\n~x'": "$\\\n~x",
-}
+    "echo $\\\n~x",
+    'echo ""\\\n${~x}',
+    "eval 'echo $\\\n~x'",
+]
 # Expansions that zsh does not replace after `x='==q9'`.
 GLOB_SUBST_SAFE = [
     'echo "${~x}" a${~x} ${x} $x',
@@ -261,17 +260,17 @@ class EqualsWordTests(unittest.TestCase):
 
 
 class GlobSubstTests(unittest.TestCase):
-    def test_denies_an_expansion_that_turns_on_glob_subst(self):
-        for command, word in GLOB_SUBST_TRAPS.items():
-            with self.subTest(command=command):
-                traps = zsh_traps.zsh_traps(command)
-                self.assertEqual([trap.blocks for trap in traps], [True], traps)
-                self.assertIn(f"`{word}`", traps[0].message)
-                self.assertIn("a value that starts with `=`", traps[0].message)
-                self.assertIsNone(zsh_traps.corrected_command(command))
-        for command in GLOB_SUBST_SAFE:
+    def test_hook_allows_glob_subst_without_a_rewrite(self):
+        for host in (None, "claude", "codex", "antigravity"):
+            with self.subTest(host=host):
+                result = run_hook("x='==q9'; echo ${~x}", host=host)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_allows_glob_subst_without_assuming_a_value(self):
+        for command in GLOB_SUBST_TRAPS + GLOB_SUBST_SAFE:
             with self.subTest(command=command):
                 self.assertEqual(zsh_traps.zsh_traps(command), [])
+                self.assertIsNone(zsh_traps.corrected_command(command))
         if ZSH:
             with tempfile.TemporaryDirectory() as temp_dir:
                 for command in [*GLOB_SUBST_TRAPS, *GLOB_SUBST_SAFE]:

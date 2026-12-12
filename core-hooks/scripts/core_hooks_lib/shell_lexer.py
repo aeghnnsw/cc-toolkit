@@ -5,7 +5,7 @@ It protects quoted punctuation, splits joined operators, removes redirections,
 line continuations, and comments, finds the end of a `${...}` expansion, takes
 the end of a command or process substitution from `substitution_ends`, and
 puts one word in place of each substitution. A text that it cannot read
-raises UnreadableCommand, which the hooks block with UNREADABLE_REASON.
+raises UnreadableCommand. Each hook decides when to block it.
 """
 import re
 import shlex
@@ -263,7 +263,7 @@ def without_quote_characters(command):
 
 
 class UnreadableCommand(Exception):
-    """A text, at any depth, that `main` blocks with UNREADABLE_REASON."""
+    """A command that the lexer cannot read at some depth."""
 
 
 def too_many_comment_continuations(command):

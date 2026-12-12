@@ -28,21 +28,6 @@ ANSI_LETTERS = {
 }
 # The characters after which a backslash in a "..." string is a quote.
 DOUBLE_QUOTE_ESCAPES = {"$", "`", '"', "\\", "\n"}
-# The `^`, `=`, `~`, and `#` signs after `${` and its flags.
-BRACED_SIGNS_RE = re.compile(r"[\^=~#]*")
-# The `^`, `=`, and `~` signs after an unbraced `$`, and the name or special
-# parameter after them, with subscripts, as in `$~x[1]`.
-UNBRACED_SIGNS_RE = re.compile(
-    r"([\^=~]+)(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(?:\[[^\]]*\])*"
-)
-# Parameter flags that take an argument between delimiters, as in
-# `${(s:,:)x}`; `l` and `r` take up to three. The delimiter `(`, `[`, `{`,
-# or `<` closes with its pair.
-DELIMITED_FLAGS = set("gjlrsIZ_")
-CLOSING_DELIMITERS = {"(": ")", "[": "]", "{": "}", "<": ">"}
-# The expansion head that glob_subst_end reads has at most this many
-# characters; a longer flag list counts as one that turns on GLOB_SUBST.
-MAX_HEAD_LENGTH = 256
 # A `{NAME}` word before a redirection, as in `{fd}>f`, names the file
 # descriptor that zsh opens; it is no argument of the command.
 NAMED_FD_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
@@ -260,64 +245,3 @@ def _zsh_reads_input(arguments):
         and (option.startswith("--") or "o" in option[1:])
         for option in arguments[:arguments.index(call.operand)]
     )
-
-
-def _head_positions(text, index):
-    """Return the indices of the characters of `text` from `index` on, at
-    most MAX_HEAD_LENGTH of them, without each backslash-newline, which zsh
-    removes first."""
-    positions = []
-    while index < len(text) and len(positions) < MAX_HEAD_LENGTH:
-        if text.startswith("\\\n", index):
-            index += 2
-            continue
-        step = 2 if text[index] == "\\" else 1
-        positions.extend(range(index, min(index + step, len(text))))
-        index += step
-    return positions
-
-
-def _flags_end(head, index):
-    """Return the index after the `(...)` flags at `index` of `head`, or
-    None when they do not end there."""
-    index += 1
-    while index < len(head):
-        flag = head[index]
-        index += 1
-        if flag == ")":
-            return index
-        count = 3 if flag in "lr" else int(flag in DELIMITED_FLAGS)
-        opening = head[index:index + 1]
-        while count and opening and head.startswith(opening, index):
-            closing = head.find(CLOSING_DELIMITERS.get(opening, opening), index + 1)
-            if closing < 0:
-                return None
-            index, count = closing + 1, count - 1
-    return None
-
-
-def glob_subst_end(text, index):
-    """Return the index after the expansion at `index` when its `~` flag
-    turns on GLOB_SUBST, as in `${~x}` or `$~x`, or None.
-
-    zsh then replaces a value that starts with `=` with the path of a
-    command. An odd number of `~` turns the flag on. `^` and `=` signs and
-    flags in parentheses can come with it, as in `$=~x` or `${(s:,:)~x}`,
-    and a `${...}` whose name is such an expansion counts too, as in
-    `${${~x}:-a}`. Flags that do not end in the head count as such a flag.
-    """
-    if not text.startswith("$", index):
-        return None
-    positions = _head_positions(text, index)
-    head = "".join(text[position] for position in positions)
-    if head.startswith("${"):
-        start = _flags_end(head, 2) if head.startswith("(", 2) else 2
-        if start is not None:
-            signs = BRACED_SIGNS_RE.match(head, start)
-            if signs.group().count("~") % 2 == 0 and glob_subst_end(head, signs.end()) is None:
-                return None
-        return brace_end(text, positions[1] + 1) + 1
-    signs = UNBRACED_SIGNS_RE.match(head, 1)
-    if signs is None or signs.group(1).count("~") % 2 == 0:
-        return None
-    return positions[signs.end() - 1] + 1

@@ -12,7 +12,7 @@ from core_hooks_lib.command_wrappers import CONTROL_PREFIXES
 from core_hooks_lib.heredoc_lexer import body_end_line, split_heredoc_bodies
 from core_hooks_lib.shell_lexer import find_backtick_end, find_substitution_end
 from core_hooks_lib.substitution_ends import WORD_BREAKS
-from core_hooks_lib.zsh_words import brace_end, glob_subst_end, single_quote_end
+from core_hooks_lib.zsh_words import brace_end, single_quote_end
 
 
 # Words after which the next word is a command, e.g. `if`, `do`, or `!`.
@@ -34,9 +34,8 @@ NEVER_EMPTY_RE = re.compile(r"\$(?:[#?$]|\[|\{#[A-Za-z_][A-Za-z0-9_]*\})")
 # quoted or escaped part of the word holds whitespace, as in
 # `"uv run python"`; text inside `$(...)` does not count.
 Word = namedtuple('Word', 'text quoted_space')
-# One unquoted word that starts with `=`, or an expansion that turns on
-# GLOB_SUBST, such as `${~x}`, and the index of its start in the whole
-# command. The index is correct only for a command with no heredoc, because
+# One unquoted word that starts with `=` and its index in the whole command.
+# The index is correct only for a command with no heredoc, because
 # the analysis reads the command without its heredoc bodies, and reads the
 # substitutions of a body apart from the command.
 EqualsWord = namedtuple('EqualsWord', 'start text')
@@ -66,12 +65,10 @@ def _double_quote_end(text, index, bodies):
 def substitution_end(text, index, bodies, command=True):
     """Skip a backtick, `$(`, `$((`, `=(`, `<(`, or `>(` part of a word.
 
-    Adds (start, text) of each command to `bodies`, so that it can be read
-    as a command; `start` is the index of the text in `text`. When
-    `_command_end` finds no end, it adds (start, None) instead: the text
-    from `start` is unread. `$((` arithmetic is not a command, but
-    a command substitution in it is. With `command` false, the part is the
-    elements of an array assignment, which `zsh_analysis` reads.
+    Adds (start, text) to `bodies` for each command whose end it finds.
+    `start` is the index of the command in `text`. For `$((` arithmetic,
+    only nested command substitutions count. With `command` false, the
+    part holds the array elements that `zsh_analysis` reads.
     """
     if text[index] == "`":
         end = find_backtick_end(text, index + 1)
@@ -89,7 +86,6 @@ def substitution_end(text, index, bodies, command=True):
             return end
     end = _command_end(text, index + 2)
     if end is None:
-        bodies.append((index + 2, None))
         return len(text)
     bodies.append((index + 2, text[index + 2:end]))
     return end + 1
@@ -370,8 +366,7 @@ def _brace_alternatives(text, index, end):
 
 def _leading_equals(text, spans, braces=True, memo=None):
     """Return (index, end) of the `=` that zsh reads as the start of
-    `=name` in one word, or None; the `=` belongs to text[index:end]. An
-    expansion that turns on GLOB_SUBST, such as `${~x}`, is text[index:end] then.
+    `=name` in one word, or None. The `=` belongs to text[index:end].
 
     `spans` are the (start, end) parts of `text` that zsh joins into the
     word. The `=` counts when only parts that can expand to nothing come
@@ -410,8 +405,6 @@ def _first_equals(text, spans, braces, memo):
                 if result is not None:
                     return result
             return None
-        if (expansion_end := glob_subst_end(text, index)) is not None:
-            return index, expansion_end
         index = _empty_part_end(text, index)
         if index is None:
             return None
@@ -460,7 +453,7 @@ def equals_words_in(text, base, start=0, end=None, colon=False, braces=True):
         if found is not None:
             index, stop = found
             word = text[index:stop]
-            word = word.split(":")[0] if colon and word[0] == "=" else word
+            word = word.split(":")[0] if colon else word
             words.append(EqualsWord(base + index, word))
     return words
 

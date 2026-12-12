@@ -1,9 +1,8 @@
 """Tests of how the git policy hook reads heredocs.
 
 The hook reads the commands after a heredoc line that its split cannot read.
-It blocks a command with more such texts than the safety guard reads. It
-skips the body of a quoted data heredoc, as the safety guard does. It reads
-a body that a shell reads as its script as code.
+It blocks unreadable text with a git or gh word. It skips quoted data
+heredocs and checks a body that a shell reads as its script.
 """
 import json
 import sys
@@ -78,9 +77,10 @@ class HeredocTests(PreGitHookTestCase):
     def test_blocks_more_texts_after_such_lines_than_the_guard_reads(self):
         limit = shell_lexer.MAX_UNREAD_LINES
         lines = UNREAD_LINE + "hi\n" * (limit - 1) + "A"
+        self.assertSilent({"tool_name": "Bash", "tool_input": {"command": lines + "\necho done"}})
         restart = UNREAD_FIRST.replace("'EOF'", "EOF") + "echo ok\n"
         for allowed, blocked in (
-            (lines, lines + "\necho done"),
+            (lines, lines + "\ngit status"),
             (restart * limit, restart * (limit + 1)),
         ):
             with self.subTest(command=blocked):
@@ -98,6 +98,8 @@ class HeredocTests(PreGitHookTestCase):
         lines = " a#b \\\n" * 65
         trailer = "Co-Authored-By: Claude <noreply@anthropic.com>\n"
         allowed = (
+            "bash <<'EOF'\n" + lines + "EOF",
+            "cat <<EOF\n" + lines + "EOF\necho hi",
             "cat <<'EOF'\n" + lines + "EOF\necho hi",
             "git commit -F - <<'EOF'\n" + lines + "EOF",
             "cat > fetch.sh <<'EOF'\n" + "# Fetch one part of the archive.\n" * 400 + "".join(
@@ -112,8 +114,8 @@ class HeredocTests(PreGitHookTestCase):
              "AI tool attribution detected"),
             ("git add . && git commit -F - <<'EOF'\n" + lines + "EOF",
              "Bulk git add operations are prohibited"),
-            ("bash <<'EOF'\n" + lines + "EOF", f"Reason: {reason}"),
-            ("cat <<EOF\n" + lines + "EOF\necho hi", f"Reason: {reason}"),
+            ("bash <<'EOF'\n" + lines + "git status\nEOF", f"Reason: {reason}"),
+            ("cat <<EOF\n" + lines + "EOF\ngh auth status", f"Reason: {reason}"),
         )
         for host in ("claude", "codex", "antigravity"):
             for command, message in [(command, None) for command in allowed] + list(blocked):
