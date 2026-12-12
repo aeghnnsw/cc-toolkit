@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 import re
 import runpy
-import shlex
+import sys
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,15 +47,23 @@ def shell_checks(host):
     yield "dev-skills", scripts
 
 
+# The Dev Skills wrappers also name the script in a file existence check.
+INVOCATION = re.compile(r'\b(?:python3|uv run --no-project)\s+"?(?:[^"\s]+/)?scripts/(\w+\.py)(?=["\s]|$)')
+
+
 def matched_scripts(groups, tool):
     for group in groups:
         if not re.fullmatch(group["matcher"], tool):
             continue
         for hook in group["hooks"]:
             if hook["type"] == "command":
-                for word in shlex.split(hook["command"]):
-                    if word.endswith(".py"):
-                        yield Path(word).name
+                yield from INVOCATION.findall(hook["command"])
+
+
+def shell_payloads():
+    for host, payloads in SHELL_TOOLS.items():
+        for payload in payloads:
+            yield host, payload
 
 
 class ShellHookTests(unittest.TestCase):
@@ -72,18 +81,19 @@ class ShellHookTests(unittest.TestCase):
 
     def test_core_hooks_reads_the_command(self):
         get_shell_command = runpy.run_path(ROOT / "core-hooks/scripts/hook_payload.py")["get_shell_command"]
-        for host, payloads in SHELL_TOOLS.items():
-            for payload in payloads:
-                with self.subTest(host=host, payload=payload):
-                    self.assertEqual(get_shell_command(payload), COMMAND)
+        for host, payload in shell_payloads():
+            with self.subTest(host=host, payload=payload):
+                self.assertEqual(get_shell_command(payload), COMMAND)
 
     def test_project_lead_reads_the_command(self):
         lead = runpy.run_path(ROOT / "dev-skills/scripts/t3_project_lead_hook.py")
-        for host, payloads in SHELL_TOOLS.items():
-            for payload in payloads:
-                with self.subTest(host=host, payload=payload):
-                    name, arguments = lead["tool_call"](payload, host)
-                    self.assertEqual(arguments[lead["SHELL_TOOLS"][name]], COMMAND)
+        # start_commands adds the plugin's scripts folder to the import path.
+        self.enterContext(patch.object(sys, "path", sys.path.copy()))
+        for host, payload in shell_payloads():
+            with self.subTest(host=host, payload=payload):
+                name, arguments = lead["tool_call"](payload, host)
+                commands = lead["start_commands"](arguments, lead["SHELL_TOOLS"][name], None)
+                self.assertEqual(commands, [(["git", "status"], None)])
 
     def test_automode_reads_the_command_on_claude(self):
         automode = runpy.run_path(ROOT / "dev-skills/scripts/matt_automode_hook.py")
