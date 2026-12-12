@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from t3_project_lead_support import (
-    FINISH_LINE, LONG_WORKER, LeadStateTestCase, NO_TIME, OTHER, WORKER, before_list, words)
+    FINISH_LINE, LONG_WORKER, LeadStateTestCase, NO_TIME, OTHER, WORKER, before_list, worker_args, words)
 
 # What task verified tells the lead to send a worker whose matt-automode run can finish and has no finish time.
 FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
@@ -33,7 +33,7 @@ class TaskVerifiedTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name in ("a", "check"):
             self.ok("task", "add", name, f"Task {name}")
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
         reason = self.refused("task", "verified", "a", "--decisions", "0", reason="a is running with no recorded PR.")
         self.assertIn("Record each PR with task pr a <n>, and its merge with task merged a <n> <commit>, then verify "
                       "it. For a task that makes no PR, such as a read-only check, add --no-pr.", reason)
@@ -130,7 +130,7 @@ class TaskVerifiedTests(LeadStateTestCase):
         self.ok("outcome", "Report the status.")
         for name in ("survey", "audit"):
             self.ok("task", "add", name, f"Title of {name}")
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
         self.refused("task", "verified", "survey", reason="task verified needs --decisions N: the number of "
                      "decisions that its report numbers for the user, or 0")
         self.refused("task", "verified", "survey", "--decisions", "-1", reason="the number of decisions is "
@@ -172,8 +172,8 @@ class TaskVerifiedTests(LeadStateTestCase):
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "add", "b", "Task b")
         self.ok("task", "add", "c", "Task c", "--after", "a", "--after", "b")
-        self.ok("task", "start", "a", WORKER.format("a"))
-        self.ok("task", "start", "b", WORKER.format("b"))
+        self.ok("task", "start", "a", *worker_args("a"))
+        self.ok("task", "start", "b", *worker_args("b"))
         self.assertEqual(self.ok("task", "verified", "a", "b", "--decisions", "0", "--no-pr").strip(),
                          f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. "
                          f"b is verified. {NO_TIME} Unpin its worker {WORKER.format('b')} with t3_thread_organize. "

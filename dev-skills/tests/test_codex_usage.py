@@ -373,8 +373,9 @@ class CodexUsageTests(unittest.TestCase):
 
     def started(self) -> None:
         """Start task a with worker 1 in a new lead state."""
-        for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("task", "start", "a", worker_link(1))):
-            self.ok_in_repo(*args)
+        self.ok_in_repo("init", "demo")
+        self.ok_in_repo("task", "add", "a", "Task a")
+        self.ok_in_repo("task", "start", "a", worker_link(1), "--worktree", "/wt/a1")
 
     def flag_route(self, instance: str = "claudeAgent_3", worker: int = 1, model: str = "w") -> list[str]:
         """Start task a, or give it worker `worker`, flag that worker on `instance` and `model`, and return the route
@@ -382,7 +383,7 @@ class CodexUsageTests(unittest.TestCase):
         if worker == 1:
             self.started()
         else:
-            self.ok_in_repo("task", "worker", "a", worker_link(worker))
+            self.ok_in_repo("task", "worker", "a", worker_link(worker), "--worktree", f"/wt/a{worker}")
         return self.ok_in_repo("task", "flag", "a", instance, model)[1:]
 
     def during(self, instance: str, *commands: list[str]) -> None:
@@ -481,7 +482,7 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_a", limits(window(20, 3.5)))
         self.set_tiers(["codex_a"])
         self.started()
-        self.during("codex_a", ["task", "worker", "a", worker_link(2)])
+        self.during("codex_a", ["task", "worker", "a", worker_link(2), "--worktree", "/wt/a2"])
         result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "w")
         self.assertEqual(self.ended("codex_a"), [0])
         self.assertNotEqual(result.returncode, 0, result.stdout)

@@ -1,4 +1,4 @@
-"""A fake t3 CLI of T3 Code for the repo-cleanup tests.
+"""A fake t3 CLI of T3 Code for cleanup and lead tests.
 
 The tests put a `t3` wrapper that runs this file first on PATH, or name the
 wrapper with T3CODE_CLI_PATH. It answers `t3 thread list --json --project P`
@@ -23,6 +23,16 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
+
+
+def fake_t3(folder: Path) -> Path:
+    """Write a t3 in the folder that runs fake_t3.py, and return its path."""
+    folder.mkdir(exist_ok=True)
+    t3 = folder / "t3"
+    t3.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" "$@"\n')
+    t3.chmod(0o755)
+    return t3
 
 
 def option(args: list[str], name: str) -> str | None:

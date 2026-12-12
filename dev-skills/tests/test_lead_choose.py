@@ -3,7 +3,7 @@
 import json
 from unittest import mock
 
-from t3_project_lead_support import LeadStateTestCase, WORKER
+from t3_project_lead_support import LeadStateTestCase, worker_args
 
 OPUS = {"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "high"}}
 SONNET = {"providerInstanceId": "claudeAgent_3", "model": "claude-sonnet-5-5", "options": {"effort": "xhigh"}}
@@ -18,7 +18,7 @@ class ChooseTests(LeadStateTestCase):
     def start_task(self):
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.ok("task", "start", "a", *worker_args(1))
 
     def test_move_after_a_flag_excludes_the_flagged_model_on_every_instance(self):
         later = {"providerInstanceId": "claudeAgent", "model": "claude-haiku-5-5"}
@@ -26,7 +26,7 @@ class ChooseTests(LeadStateTestCase):
         self.start_task()
         route = self.ok("task", "flag", "a", "claudeAgent_3", "Claude-Opus-5-5[1m]")
         self.assertIn("1. " + json.dumps(SONNET), route)
-        self.ok("task", "worker", "a", WORKER.format(2))
+        self.ok("task", "worker", "a", *worker_args(2))
         moved = self.ok("tiers", "choose", "--move", "a", "claudeAgent_3", "claude-sonnet-5-5")
         self.assertEqual(json.loads(moved), later)
 
@@ -105,7 +105,7 @@ class ChooseTests(LeadStateTestCase):
         self.ok("tiers", "set", json.dumps([[SONNET], [OPUS, alias, dict(allowed, canWriteSharedGit=True)]]))
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Commit", "--writes-git")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.ok("task", "start", "a", *worker_args(1))
         move = self.run_lead("tiers", "choose", "--move", "a", "claudeAgent_3", OPUS["model"])
         self.assertEqual(json.loads(move.stdout), allowed)
         self.assertIn("Skip personal one", move.stderr)
@@ -125,7 +125,7 @@ class ChooseTests(LeadStateTestCase):
         self.ok("task", "settled", "a")
         self.ok("task", "add", "close", "Remove worktrees", "--kind", "closeout")
         self.assertEqual(json.loads(self.ok("tiers", "choose", "--task", "close")), OPUS)
-        self.ok("task", "start", "close", WORKER.format(2))
+        self.ok("task", "start", "close", *worker_args(2))
         route = self.ok("task", "flag", "close", "claudeAgent_3", OPUS["model"])
         self.assertIn("Skip codex gpt", route)
         self.assertIn("Name an eligible target", route)
@@ -139,7 +139,7 @@ class ChooseTests(LeadStateTestCase):
     def test_invalid_access_mark_stops_a_git_retry_but_keeps_the_flag(self):
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Push", "--writes-git")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.ok("task", "start", "a", *worker_args(1))
         path = self.tmp / "home" / ".config" / "cc-toolkit" / "t3-project-lead" / "tiers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         bad = {"providerInstanceId": "codex", "model": "gpt", "canWriteSharedGit": "false"}

@@ -1208,7 +1208,7 @@ class CloseoutPathTests(unittest.TestCase):
     def test_a_state_without_worktree_paths_still_prints_its_close_out(self) -> None:
         self.lead("init", "demo")
         self.lead("task", "add", "a", "Task a")
-        self.lead("task", "start", "a", "t3-thread://v2/env/a")
+        self.lead("task", "start", "a", "t3-thread://v2/env/a", "--worktree", "/wt/t3-a")
         self.lead("task", "pr", "a", "5")
         self.lead("task", "merged", "a", "5", "abcdef1")
         self.lead("task", "verified", "a", "--decisions", "0")

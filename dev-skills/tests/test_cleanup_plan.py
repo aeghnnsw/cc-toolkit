@@ -50,6 +50,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fake_t3 import fake_t3  # noqa: E402
 from sandbox_check import require_ps  # noqa: E402
 
 
@@ -77,15 +78,6 @@ def fake_gh(folder: Path) -> None:
     gh = folder / "gh"
     gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_gh.py"}" "$@"\n')
     gh.chmod(0o755)
-
-
-def fake_t3(folder: Path) -> Path:
-    """Write a t3 in the folder that runs fake_t3.py, and return its path."""
-    folder.mkdir(exist_ok=True)
-    t3 = folder / "t3"
-    t3.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_t3.py"}" "$@"\n')
-    t3.chmod(0o755)
-    return t3
 
 
 class Repo:

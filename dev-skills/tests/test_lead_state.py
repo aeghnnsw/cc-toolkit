@@ -13,7 +13,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from t3_project_lead_support import CONTINUE, LeadStateTestCase, OTHER, OWNER, WORKER, words
+from t3_project_lead_support import CONTINUE, LeadStateTestCase, OTHER, OWNER, worker_args, words
 
 TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with includeSubagents, and "
                  "pull_request_list. Record each worker with task add and task start, or add a waiting "
@@ -31,8 +31,8 @@ CHANGE_COMMANDS = (
     ("outcome", "Ship it."), ("criteria", "Tests pass."), ("wait", "Approve it?"), ("done", "1"),
     ("decision", "add", "Squash."), ("decision", "drop", "D1"), ("rule", "add", "Install.", "--when", "start"),
     ("rule", "drop", "R1"), ("task", "add", "b", "Task b"),
-    ("task", "start", "a", WORKER.format(1)), ("task", "worker", "a", WORKER.format(2)),
-    ("task", "start-failed", "a"),
+    ("task", "start", "a", *worker_args(1)), ("task", "worker", "a", *worker_args(2)),
+    ("task", "worktree", "a", *worker_args(1)), ("task", "start-failed", "a"),
     ("task", "pr", "a", "5"), ("task", "later", "a", "5"), ("task", "merged", "a", "5", "abcdef1"),
     ("task", "verified", "a", "--decisions", "0"),
     ("task", "settled", "a"), ("task", "cancel", "a"), ("task", "pause", "a"), ("task", "resume", "a"),

@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, words
+from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args, words
 
 # The cleanup line of the close-out brief (#820). The cleanup plan sees only top-level T3 threads, so the close-out
 # worker keeps each worktree of an unsettled T3 thread, also of a delegate_task thread. repo-cleanup --ended drops
@@ -40,7 +40,7 @@ class CloseoutTests(LeadStateTestCase):
         self.merged_task("a", "5")
         self.ok("task", "settled", "a")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
-        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        self.ok("task", "start", "close-1", *worker_args("close-1"))
         self.merged_task("b", "6", batch="2")
         self.ok("task", "settled", "b")
         self.ok("task", "add", "close-2", "Close out batch 2", "--kind", "closeout")
@@ -52,7 +52,7 @@ class CloseoutTests(LeadStateTestCase):
         self.assertNotIn("close-2 is ready to start", self.ok("start"))
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.assertIn("close-2 is ready to start", self.ok("start"))
-        self.ok("task", "start", "close-2", WORKER.format("close-2"))
+        self.ok("task", "start", "close-2", *worker_args("close-2"))
 
     def test_a_close_out_with_an_open_pr_blocks_the_next_until_cancelled(self) -> None:
         self.plan_second_close_out()
@@ -60,7 +60,7 @@ class CloseoutTests(LeadStateTestCase):
         self.refused("task", "start", "close-2", WORKER.format("close-2"),
                      reason="close-2 waits for close-1 to finish its retrospective")
         self.ok("task", "cancel", "close-1")
-        self.ok("task", "start", "close-2", WORKER.format("close-2"))
+        self.ok("task", "start", "close-2", *worker_args("close-2"))
 
     def test_the_lead_settles_a_batch_before_its_close_out_and_names_the_ended_worktrees(self) -> None:
         # R2-1 of #820: the lead settles the workers of a done batch before its close-out. A close-out that ran while
@@ -145,7 +145,7 @@ class CloseoutTests(LeadStateTestCase):
         self.assertNotIn("settle the worker of a", view)
         self.assertIn(idle, view)
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1")
-        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        self.ok("task", "start", "close-1", *worker_args("close-1"))
         self.assertEqual(self.cleanup_line(), NO_ENDED)
         # R2-9: a started close-out removes no worktree of an unsettled worker, so the worker stays idle and
         # takes the next task.
@@ -160,7 +160,7 @@ class CloseoutTests(LeadStateTestCase):
         gone = self.merged_task_in_worktree("g", "6")
         self.ok("task", "settled", "a", "g")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
-        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        self.ok("task", "start", "close-1", *worker_args("close-1"))
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "close-1")
         subprocess.run(["git", "worktree", "remove", str(gone)], cwd=self.repo, env=self.env, check=True)
@@ -176,7 +176,7 @@ class CloseoutTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         path = self.merged_task_in_worktree("a", "5")
-        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        self.ok("task", "start", "close-1", *worker_args("close-1"))
         closeout = words(self.ok("closeout"))
         self.assertIn(SETTLE_FIRST.format("a"), closeout)
         self.assertNotIn("Cleanup line: \"", closeout)

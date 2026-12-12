@@ -9,7 +9,7 @@ import datetime
 import json
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, words
+from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args, words
 
 
 class FailedStartTests(LeadStateTestCase):
@@ -60,7 +60,7 @@ class FailedStartTests(LeadStateTestCase):
         # A second new thread in the window keeps the first one's end.
         self.ok("task", "add", "c", "Task c")
         self.assertIn(f"stays open until {end}: if the new thread of a fails", words(
-            self.ok("task", "start", "c", WORKER.format("c1"))))
+            self.ok("task", "start", "c", *worker_args("c1"))))
         self.age_start_trial(minutes=11)
         for step in ("start", "dispatch"):
             with self.subTest(step=step):
@@ -77,7 +77,7 @@ class FailedStartTests(LeadStateTestCase):
         for name in ("a", "b"):
             self.ok("task", "add", name, f"Task {name}")
         self.ok("task", "start-failed", "a")
-        self.ok("task", "start", "b", WORKER.format("b1"))
+        self.ok("task", "start", "b", *worker_args("b1"))
         self.ok("task", "start-failed", "b")
         self.assertNotIn("start_trial", json.loads(self.state_text()))
         self.assertIn("A thread start failed for a, b, first at ", words(self.ok("start")))
@@ -86,7 +86,7 @@ class FailedStartTests(LeadStateTestCase):
         # The lead gives the next task to an idle worker, so no due line settles one (#602).
         self.ok("init", "demo")
         self.ok("task", "add", "d", "Task d")
-        self.ok("task", "start", "d", WORKER.format("d"))
+        self.ok("task", "start", "d", *worker_args("d"))
         self.ok("task", "verified", "d", "--decisions", "0", "--no-pr")
         settle = f"- Unpin and settle the worker of d, then run task settled d: [d thread]({WORKER.format('d')})"
         self.assertIn(settle, self.ok("start"))
@@ -100,17 +100,17 @@ class FailedStartTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name in ("a", "b", "c"):
             self.ok("task", "add", name, f"Task {name}")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.ok("task", "start", "a", *worker_args(1))
         self.ok("task", "pr", "a", "5")
         self.refused("task", "start-failed", "a", reason="a is pr-open; task start-failed needs planned or running")
-        self.ok("task", "start", "b", WORKER.format(2))
+        self.ok("task", "start", "b", *worker_args(2))
         self.refused("task", "start-failed", "b", WORKER.format(3),
                      reason=f"b runs on {WORKER.format(2)}, not on {WORKER.format(3)}")
         self.ok("task", "merged", "a", "5", "abcdef1")
         self.refused("task", "start", "c", WORKER.format(1),
                      reason=f"{WORKER.format(1)} is the worker of a, which is merged")
         self.ok("task", "add", "e", "Task e", "--batch", "2")
-        self.ok("task", "start", "e", WORKER.format(4))
+        self.ok("task", "start", "e", *worker_args(4))
         self.ok("task", "verified", "e", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "e")
         self.refused("task", "start", "c", WORKER.format(4),
@@ -118,7 +118,7 @@ class FailedStartTests(LeadStateTestCase):
         # A replacement worker from the flag step is a new thread too.
         self.ok("task", "start-failed", "c")
         self.assertIn("The failed thread start stays open until ",
-                      self.ok("task", "worker", "b", WORKER.format(5)))
+                      self.ok("task", "worker", "b", *worker_args(5)))
         self.assertEqual(json.loads(self.state_text())["start_trial"]["thread"], WORKER.format(5))
 
 

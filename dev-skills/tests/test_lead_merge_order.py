@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, WORKER
+from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args
 
 # What the next PR of a merge order runs after a rebase that changes only versions and changelog entries (#660).
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
@@ -19,7 +19,7 @@ class MergeOrderTests(LeadStateTestCase):
     def test_merge_order_follows_the_merge_times(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.ok("task", "start", "a", *worker_args(1))
         self.ok("task", "pr", "a", "9")
         self.ok("task", "pr", "a", "3")
         self.ok("task", "merged", "a", "9", "abcdef1")
@@ -43,7 +43,7 @@ class MergeOrderTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name in ("a", "b", "c", "d"):
             self.ok("task", "add", name, f"Task {name}")
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
         self.assertEqual(self.ok("task", "pr", "a", "5", "--package", "dev-skills").strip(),
                          "a: PR #5 is open. Merge order of dev-skills: #5 (a).")
         self.assertEqual(self.events()[-1]["package"], "dev-skills")
@@ -77,7 +77,7 @@ class MergeOrderTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name in ("a", "b", "c", "d"):
             self.ok("task", "add", name, f"Task {name}")
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
         for name, number in (("a", "5"), ("b", "7"), ("c", "9")):
             self.ok("task", "pr", name, number, "--package", "dev-skills")
         self.ok("task", "pr", "d", "11")
@@ -103,7 +103,7 @@ class MergeOrderTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name, number in (("a", "5"), ("b", "7"), ("c", "9")):
             self.ok("task", "add", name, f"Task {name}")
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
             self.ok("task", "pr", name, number, "--package", "dev-skills")
         self.ok("task", "cancel", "a")
         self.assertIn(f"\n{self.package_line('#7 (b), #9 (c)', '#7', 'b')}\n", self.ok("show"))

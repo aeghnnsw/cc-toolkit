@@ -1,29 +1,32 @@
-"""The task commands of t3_project_lead.py: task add, start, start-failed, worker, flag with its flag route, pr,
+"""The task commands of t3_project_lead.py: task add, start, start-failed, worker, worktree, flag, pr,
 later, merged, verified, settled, cancel, pause, and resume, and the commands outcome and criteria.
 
 t3_project_lead.py imports this module. The script puts its siblings planning_folder.py and matt_automode.py on sys.path.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
+import subprocess
 
 import planning_folder
+from dev_skills_lib import gitx
 from dev_skills_lib.lead import provider_usage
 from dev_skills_lib.lead.github import COMMIT, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
 from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
-    load, parse_time)
+    load, parse_time, worktree_tops)
 from dev_skills_lib.lead.tasks import (
     OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task, due_rules,
     find_task, link, merge_order, merged_prs, move, next_place, note_new_thread, open_failed_starts, order_text,
-    require, reuse_refusal, same_thread, settle_refusal, settles_due, start_refusal, text, thread_worktree,
+    require, reuse_refusal, same_thread, settle_refusal, settles_due, start_refusal, text,
     waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
 from dev_skills_lib.lead.tiers import (
     choices, git_targets, instance_drivers, instance_kind, limited, load_tiers, model_name, own_tier_first, tier_entry,
     without_flagged_models, worker_target)
-from dev_skills_lib.lead.view import failed_start_lines, item_text, task_times, time_text
+from dev_skills_lib.lead.view import failed_start_lines, item_text, read_history, task_times, time_text
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
@@ -124,18 +127,50 @@ def change_task_add(state, args, time):
     return message, event
 
 
+def thread_worktree(folder: str, state: dict, worker: str, task: dict) -> str | None:
+    """Find the latest path recorded for this worker on another task."""
+    others = [other for other in worker_tasks(state, worker, task) if other["state"] != SETTLED]
+    if not others:
+        return None
+    # A state save can outlive a failed event append. Never fall back to an earlier task's path.
+    latest = max(other["started"] or "" for other in others)
+    pending = {other["name"]: other for other in others if (other["started"] or "") == latest}
+    path = None
+    for event in reversed(read_history(folder)):
+        if event.get("command") not in ("task start", "task worker", "task worktree"):
+            continue
+        other = pending.pop(event.get("task"), None)
+        if not other:
+            continue
+        # Several tasks can start in one second. The last event gives their order.
+        if path is None:
+            paths = other.get("worktrees")
+            if event.get("worker") != worker or not paths or event.get("worktree") != paths[-1]:
+                return None
+            path = paths[-1]
+        if not pending:
+            return path
+    return None
+
+
+def assignment(state, task, args) -> tuple[str, str]:
+    worker = worker_link(args.worker)
+    reason = reuse_refusal(state, worker, task)
+    if reason:
+        raise Refused(reason)
+    path = args.worktree if args.worktree is not None else thread_worktree(args.folder, state, worker, task)
+    if not path:
+        raise Refused(f"Read {worker} with t3_thread_read and retry with --worktree set to its worktreePath")
+    return worker, worktree_path(path)
+
+
 def change_task_start(state, args, time):
     task = find_task(state, args.name)
     require(task, (PLANNED,), "task start")
     reason = start_refusal(state, task)
     if reason:
         raise Refused(reason)
-    worker = worker_link(args.worker)
-    reason = reuse_refusal(state, worker, task)
-    if reason:
-        raise Refused(reason)
-    # A reused idle worker keeps working in its worktree (#602).
-    worktree = worktree_path(args.worktree) if args.worktree else thread_worktree(state, worker, task)
+    worker, worktree = assignment(state, task, args)
     task["worker"] = worker
     task["branch"] = link(args.branch, "branch") if args.branch else None
     # A task that failed to start keeps the path of the failed thread.
@@ -175,12 +210,7 @@ def change_task_start_failed(state, args, time):
 def change_task_worker(state, args, time):
     task = find_task(state, args.name)
     require(task, ACTIVE, "task worker")
-    worker = worker_link(args.worker)
-    reason = reuse_refusal(state, worker, task)
-    if reason:
-        raise Refused(reason)
-    # A thread that other tasks record keeps its worktree, as in task start, so that cleanup keeps it.
-    worktree = worktree_path(args.worktree) if args.worktree else thread_worktree(state, worker, task)
+    worker, worktree = assignment(state, task, args)
     old, task["worker"] = task["worker"], worker
     # The replaced worker's path stays: the close-out reads its sessions too (#556).
     add_worktree(task, worktree)
@@ -199,6 +229,62 @@ def change_task_worker(state, args, time):
     trial = note_new_thread(state, task["worker"], task, time, event)
     return (f"{task['name']} has a new worker: pin it with t3_thread_organize. Unpin and settle the replaced "
             f"worker now: {old}{taken_text}{trial}"), event
+
+
+def repair_target(state, args) -> dict:
+    task = find_task(state, args.name)
+    require(task, ACTIVE + (MERGED, VERIFIED, CLOSED_OUT, CANCELLED), "task worktree")
+    if worker_link(args.worker) != task["worker"]:
+        raise Refused(f"give the current worker of {args.name}: {task['worker']}")
+    return task
+
+
+def linked_checkout(path: str) -> bool:
+    # Git lists the main checkout first. A stale entry can point to another repository's checkout.
+    if path not in map(os.path.realpath, worktree_tops(".")[1:]):
+        return False
+    common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+    lead = gitx.run(".", *common)
+    worker = gitx.run(path, *common, "--show-toplevel")
+    if lead.returncode or worker.returncode:
+        return False
+    expected = [os.path.realpath(lead.stdout.rstrip("\n")), path]
+    return [os.path.realpath(line) for line in worker.stdout.splitlines()] == expected
+
+
+def check_worker_checkout(folder: str, args) -> str:
+    """Return the checked path before taking the state lock. Recheck the worker under the lock."""
+    state = load(folder)
+    check_owner(state)
+    worker = repair_target(state, args)["worker"]
+    path = worktree_path(args.worktree)
+    # A delegated thread ID can itself contain percent escapes. T3 needs the literal ID.
+    thread_id = worker.rsplit("/", 1)[1]
+    cli = os.environ.get("T3CODE_CLI_PATH") or "t3"
+    try:
+        result = subprocess.run([cli, "thread", "show", "--json", "--messages", "1", thread_id],
+                                capture_output=True, text=True, timeout=10, check=True)
+        thread = json.loads(result.stdout)["thread"]
+        actual = thread["worktreePath"]
+        if (thread["threadId"] != thread_id or not isinstance(actual, str) or not os.path.isabs(actual)
+                or not os.path.isdir(actual) or os.path.realpath(actual) != os.path.realpath(path)):
+            raise Refused(f"check the worker and its worktreePath with t3_thread_read: {worker}")
+        checked = worktree_path(os.path.realpath(path))
+        if not os.path.isfile(os.path.join(path, ".git")) or not linked_checkout(checked):
+            raise Refused(f"{path} must be a linked worktree of this repository")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"cannot check the checkout of {worker}: {error}") from None
+    return checked
+
+
+def change_task_worktree(state, args, time):
+    task = repair_target(state, args)
+    path = args.checked_path
+    if path in map(os.path.realpath, task.get("worktrees") or []):
+        raise Refused(f"{args.name} already records {path}")
+    add_worktree(task, path)
+    event = {"task": args.name, "worker": task["worker"], "worktree": path}
+    return f"{args.name} now records {path}.", event
 
 
 def one_word(value: str, what: str) -> str:

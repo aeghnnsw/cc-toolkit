@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, OTHER, WORKER, before_list, words
+from t3_project_lead_support import LeadStateTestCase, OTHER, WORKER, before_list, worker_args, words
 
 
 class WaitingItemTests(LeadStateTestCase):
@@ -26,7 +26,7 @@ class WaitingItemTests(LeadStateTestCase):
     def test_waiting_items_keep_their_numbers_and_point_to_the_worker(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "grill", "Design the cache")
-        self.ok("task", "start", "grill", WORKER.format(1))
+        self.ok("task", "start", "grill", *worker_args(1))
         self.assertIn(f"Item 1 added: [grill] 5 decisions. [grill thread]({WORKER.format(1)})",
                       self.ok("wait", "--task", "grill", "--decisions", "5"))
         self.ok("wait", "Triage #503", "--recommend", "ready-for-agent")
@@ -51,7 +51,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("task", "add", "grill", "Design the cache")
         self.refused("wait", "--task", "grill", "--decisions", "2",
                      reason="grill has no worker; add the item without --task")
-        self.ok("task", "start", "grill", WORKER.format(1))
+        self.ok("task", "start", "grill", *worker_args(1))
         for extra in (["Choose JSON or SQLite"], ["--link", "https://x"]):
             with self.subTest(extra=extra):
                 self.refused("wait", "--task", "grill", "--decisions", "2", *extra,
@@ -62,7 +62,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name in ("survey", "grill"):
             self.ok("task", "add", name, f"Title of {name}")
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
         line = "Recommended: triage #796 as `ready-for-agent` for proposals 1 and 2."
         self.refused("task", "verified", "survey", "--decisions", "1", "--no-pr", "--recommend", line,
                      "--recommend", "recommended: merge PR #5", reason="a worker item takes at most one --recommend "
@@ -95,7 +95,7 @@ class WaitingItemTests(LeadStateTestCase):
                       "- 3: Approve the release.\n  Recommended: Ship it.\n", self.ok("waiting"))
         # The worker of a scientific task keeps the scientific detail; the lead keeps only its link.
         self.ok("task", "add", "dock", "Dock the ligands", "--scientific")
-        self.ok("task", "start", "dock", WORKER.format("dock"))
+        self.ok("task", "start", "dock", *worker_args("dock"))
         for args in (("wait", "--task", "dock"), ("task", "verified", "dock", "--no-pr")):
             with self.subTest(args=args):
                 self.refused(*args, "--decisions", "1", "--recommend", "run the docking",
@@ -111,10 +111,10 @@ class WaitingItemTests(LeadStateTestCase):
         # its findings to the user (#718).
         self.ok("init", "demo")
         self.ok("task", "add", "w", "Task w")
-        self.ok("task", "start", "w", WORKER.format("w"))
+        self.ok("task", "start", "w", *worker_args("w"))
         self.ok("wait", "--task", "w", "--decisions", "1")
         self.ok("task", "add", "panel-w", "Panel check of the plan of w")
-        self.ok("task", "start", "panel-w", WORKER.format("panel-w"))
+        self.ok("task", "start", "panel-w", *worker_args("panel-w"))
         output = words(self.ok("task", "verified", "panel-w", "--no-pr", "--decisions", "1"))
         self.assertIn("Item 2 added", output)
         self.assertIn("Keep its worker pinned while item 2 waits on the user", output)
@@ -129,8 +129,8 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "add", "b", "Task b")
-        self.ok("task", "start", "a", WORKER.format("a"))
-        self.ok("task", "start", "b", WORKER.format("b"))
+        self.ok("task", "start", "a", *worker_args("a"))
+        self.ok("task", "start", "b", *worker_args("b"))
         self.ok("task", "verified", "a", "b", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "a")
         self.assertIn(f"Item 1 added: [a] 2 decisions. [a thread]({WORKER.format('a')})",
@@ -186,7 +186,7 @@ class WaitingItemTests(LeadStateTestCase):
             f"Item 1 added: Approve the release. [thread]({link})", "",
             "Waiting on you (1):", f"- 1: Approve the release. [thread]({link})"])
         self.ok("task", "add", "a", "Fix a")
-        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("task", "start", "a", *worker_args("a"))
         self.assertEqual(self.ok("wait", "--task", "a").splitlines()[1:], [
             "", "Waiting on you (2):", f"- 1: Approve the release. [thread]({link})",
             f"- 2: [a] waits on you. [a thread]({WORKER.format('a')})"])
@@ -212,7 +212,7 @@ class WaitingItemTests(LeadStateTestCase):
                          f"Item 1 added: Approve the release. {warning}")
         self.assertEqual(self.ok("waiting").splitlines(), ["Waiting on you (1):", "- 1: Approve the release."])
         self.ok("task", "add", "a", "Fix a")
-        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("task", "start", "a", *worker_args("a"))
         for args in (("Read the log", "--link", WORKER.format("x")), ("--task", "a"),
                      ("Type yes", "--answer-in", WORKER.format("a"))):
             with self.subTest(args=args):
@@ -267,7 +267,7 @@ class DecisionAndRuleTests(LeadStateTestCase):
         self.assertNotIn(install, output)
         self.assertNotIn(branch, output)
         self.ok("task", "add", "a", "Task a")
-        output = self.ok("task", "start", "a", WORKER.format("a"))
+        output = self.ok("task", "start", "a", *worker_args("a"))
         self.assertIn(f"\nRule R3: {branch}", output)
         self.assertNotIn(install, output)
         self.assertNotIn(restart, output)
