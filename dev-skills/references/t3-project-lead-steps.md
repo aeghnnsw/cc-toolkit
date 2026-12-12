@@ -379,9 +379,10 @@ Then add one close-out task for the batch with task add <name> <title> --batch
 N --kind closeout, unless a due line names a planned one. The script refuses it
 until each task of the batch is verified or cancelled, and while a settle of
 the batch is due. Start its worker as t3_project_lead.py dispatch says.
-From t3_project_lead.py brief, use only line 1 for matt-automode and the
-project line. Write: "Add no GTD capture; report what waits on the user." and
-the close-out rule below, copied exactly. Then write:
+From t3_project_lead.py brief, use only line 1 for matt-automode, the line
+about hook blocks, and the project line. Write: "Add no GTD capture; report
+what waits on the user." and the close-out rule below, copied exactly. Then
+write:
 "Run only the Navigation retrospective of matt-automode, once, in place of the
 leader of these runs:", with this thread's link and the worker links, worktree
 paths, and merged PRs below. Then write: "Its rules print with: python3

@@ -575,7 +575,8 @@ REQUIRED = {
                  # The close-out brief has the project line, and the lead triages no issue of another
                  # project (#666).
                  # The close-out brief has no budget (#719).
-                 "From t3_project_lead.py brief, use only line 1 for matt-automode and the project line.",
+                 "From t3_project_lead.py brief, use only line 1 for matt-automode, the line about hook blocks, "
+                 "and the project line.",
                  "An issue that the retrospective files in another project's tracker belongs to that project: "
                  "name its link, and do not triage it or count it as a decision.",
                  f"Write: {NO_GTD_CAPTURE} and the close-out rule below, copied exactly.",
