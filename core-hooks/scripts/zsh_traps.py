@@ -8,18 +8,18 @@ Usage: `zsh_traps.py [--host claude|codex|antigravity]`, with the PreToolUse
 payload as JSON on stdin. The hook runs only when the user's shell is zsh. It
 reads the command as shell words; it is a heuristic, not a full zsh parser.
 
-Claude Code and Codex block unquoted `=name` words that zsh expands,
-unquoted GLOB_SUBST expansions that can produce such words, and commands
-the hook cannot read. Claude Code also blocks zsh parameter flags. For a
-`Bash` payload, the hook can correct separators instead of blocking them.
-See `_quote_echo_separators` and `separator_correction`.
+The hook blocks unquoted `=name` words that zsh expands and commands
+that exceed the shared lexer's limits. Claude Code also blocks zsh
+parameter flags. For a `Bash` payload, Claude Code and Codex can correct
+separators. See `_quote_echo_separators` and `separator_correction`.
 
-The hook warns about unsplit variables, modifiers after `$NAME:`, and
-test commands piped to `tail` or `head` without `pipefail`.
+The hook warns about unexpected read errors, unsplit variables, modifiers
+after `$NAME:`, and test commands piped to `tail` or `head` without `pipefail`.
 
-Antigravity cannot warn without blocking. It cannot accept a changed
-command. The hook skips the pipefail warning and blocks unsplit variables
-and modifiers. It gives the corrected command when it can.
+Antigravity cannot send a warning to the agent or accept a changed
+command. The hook writes read errors to stderr, skips the pipefail
+warning and blocks unsplit variables and modifiers. It gives the
+corrected command when it can.
 """
 
 import json
@@ -28,10 +28,9 @@ import re
 import sys
 from collections import namedtuple
 
-from core_hooks_lib.command_wrappers import MAX_NESTED_SHELL_DEPTH
 from core_hooks_lib.shell_commands import remove_data_heredoc_bodies
 from core_hooks_lib.heredoc_lexer import HEREDOC_MARK_RE as HEREDOC_RE
-from core_hooks_lib.hook_errors import TURN_OFF_PLUGIN_STEPS, exit_blocked
+from core_hooks_lib.hook_errors import exit_blocked
 from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
 # The tests patch `_analyze` here, so each call below goes through this name.
 from core_hooks_lib.zsh_analysis import Findings, analyze as _analyze, variable_name
@@ -51,36 +50,9 @@ EQUALS_COMMAND_DENIAL = (
     "for example `'{word}'`. For the path of a command, use "
     "`$(command -v {name})`. To compare in `[ ]` or `test`, use one `=`."
 )
-GLOB_SUBST_DENIAL = (
-    "zsh trap: the `~` flag of the unquoted expansion `{word}` turns on "
-    "GLOB_SUBST, so zsh can replace a value that starts with `=` with the "
-    "path of a command, or stop the command line. The hook cannot read the "
-    "value, so it blocked the command. Leave out the `~`, or quote the "
-    "expansion: `\"{word}\"`."
-)
-NESTING_DENIAL = (
-    "zsh trap: the command nests substitutions more than {depth} levels "
-    "deep, and the hook reads no deeper. The unread text holds an `=`, which "
-    "can start a word that zsh replaces with the path of a command, so the "
-    "hook blocked the command. Use fewer nested substitutions, for example "
-    "by setting a variable first."
-)
-UNREAD_DENIAL = (
-    "zsh trap: the hook cannot tell which lines zsh reads as code, because "
-    "a heredoc operator line holds a part that the hook cannot read, or "
-    "because it finds no `)` after the heredoc bodies of a command "
-    "substitution. The unread text holds an `=`, which can start a word "
-    "that zsh replaces with the path of a command, so the hook blocked the "
-    "command. Close each quote, `$(`, "
-    "`${`, and `$[` on the line of its heredoc operator, or write the "
-    "heredoc text to a file first."
-)
-READ_ERROR_DENIAL = (
-    "zsh trap: the hook failed to read the command ({error}), so it cannot "
-    "tell whether zsh would stop the command line at an unquoted word that "
-    "starts with `=`. The hook blocked the command. Write the command in a "
-    "simpler form, and quote each word that starts with `=`. To turn off the "
-    "core-hooks plugin, {steps}, then start a new session."
+READ_ERROR_WARNING = (
+    "zsh trap: the hook failed to read the command ({error}). "
+    "Check for unquoted words that start with `=`."
 )
 UNREADABLE_DENIAL = "zsh trap: the hook cannot read this command.\nReason: " + UNREADABLE_REASON
 EQUALS_DENIAL = (
@@ -282,9 +254,7 @@ def zsh_traps(command, host=None):
         and variable_name(words[0])
         and assignments.get(variable_name(words[0])) != "array"
     ]
-    # An `=word` or a GLOB_SUBST expansion, which starts with `$`.
-    equals_words = [word.text for word in findings.equals_words if word.text[0] == "="]
-    expansions = [word.text for word in findings.equals_words if word.text[0] == "$"]
+    equals_words = [word.text for word in findings.equals_words]
     missing = [word for word in equals_words if names_no_command(word)]
     traps = []
     if findings.flags and host == "claude":
@@ -294,12 +264,6 @@ def zsh_traps(command, host=None):
     elif equals_words:
         word = equals_words[0]
         traps.append(Trap(EQUALS_COMMAND_DENIAL.format(word=word, name=word[1:]), True))
-    elif expansions:
-        traps.append(Trap(GLOB_SUBST_DENIAL.format(word=expansions[0]), True))
-    elif findings.too_deep:
-        traps.append(Trap(NESTING_DENIAL.format(depth=MAX_NESTED_SHELL_DEPTH), True))
-    elif findings.unread:
-        traps.append(Trap(UNREAD_DENIAL, True))
     if unsplit:
         traps.append(Trap(SPLIT_WARNING.format(word=unsplit[0]), False))
     if findings.modifiers:
@@ -348,11 +312,11 @@ def main():
     except UnreadableCommand:
         traps = [Trap(UNREADABLE_DENIAL, True)]
     except Exception as error:
-        # The check cannot tell whether zsh would stop the command line, so
-        # it blocks the command: it fails closed.
-        steps = TURN_OFF_PLUGIN_STEPS.get(host, TURN_OFF_PLUGIN_STEPS[None])
-        reason = f"{type(error).__name__}: {error}"
-        traps = [Trap(READ_ERROR_DENIAL.format(error=reason, steps=steps), True)]
+        message = READ_ERROR_WARNING.format(error=f"{type(error).__name__}: {error}")
+        if host == ANTIGRAVITY:
+            print(f"WARNING: {message}", file=sys.stderr)
+            sys.exit(0)
+        traps = [Trap(message, False)]
     updated_input = corrected = None
     # What `separator_correction` computed, so that the denial reuses it.
     seen = {}

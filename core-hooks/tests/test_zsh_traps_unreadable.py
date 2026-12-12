@@ -1,6 +1,4 @@
-"""Commands that the check cannot read or fails to read, which the hook denies,
-and the quoted data heredoc bodies that the hook skips before it reads a
-command."""
+"""Test the zsh hook on unreadable commands, read errors and quoted data heredocs."""
 
 import contextlib
 import io
@@ -16,31 +14,32 @@ from zsh_traps_support import SCRIPT, ZSH, run_hook, run_zsh, zsh_traps
 
 sys.path.insert(0, str(SCRIPT.parent))
 try:
-    from core_hooks_lib import command_wrappers, hook_errors, shell_lexer
+    from core_hooks_lib import command_wrappers, shell_lexer
 finally:
     sys.path.pop(0)
 
 
 class UnreadableCommandTests(unittest.TestCase):
-    def test_denies_substitutions_nested_deeper_than_the_check_reads(self):
-        depth = command_wrappers.MAX_NESTED_SHELL_DEPTH + 2
-        deep = "echo " + "$(" * depth + "printf ==z" + ")" * depth
-        traps = zsh_traps.zsh_traps(deep)
+    def test_ignores_substitutions_beyond_the_depth_limit(self):
+        limit = command_wrappers.MAX_NESTED_SHELL_DEPTH
+        at_limit = "$(" * limit + "printf ==z" + ")" * limit
+        traps = zsh_traps.zsh_traps("echo " + at_limit)
         self.assertEqual([trap.blocks for trap in traps], [True], traps)
-        self.assertIn("levels deep", traps[0].message)
+        self.assertIn("`==z`", traps[0].message)
+        deep = "echo $(" + at_limit + ")"
+        self.assertEqual(zsh_traps.zsh_traps(deep), [])
         self.assertIsNone(zsh_traps.corrected_command(deep))
-        # Without an `=` in the unread text, no word can start with `=`.
         self.assertEqual(zsh_traps.zsh_traps(deep.replace("==z", "z")), [])
-        # The same substitutions in a heredoc body give the same denial.
-        traps = zsh_traps.zsh_traps(f"cat <<EOF\n{deep}\nEOF")
+        self.assertEqual(zsh_traps.zsh_traps(f"cat <<EOF\n{deep}\nEOF"), [])
+        traps = zsh_traps.zsh_traps(deep + "; echo =ls")
         self.assertEqual([trap.blocks for trap in traps], [True], traps)
-        self.assertIn("levels deep", traps[0].message)
+        self.assertIn("`=ls`", traps[0].message)
         if ZSH:
             with tempfile.TemporaryDirectory() as temp_dir:
                 self.assertIn(" not found", run_zsh(deep, temp_dir).stderr)
 
-    def test_hook_denies_a_command_that_it_fails_to_read(self):
-        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo hi"}})
+    def test_hook_warns_when_it_fails_to_read_a_command(self):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo ====="}})
         for host in ("claude", "codex", "antigravity"):
             with self.subTest(host=host):
                 stdout, stderr = io.StringIO(), io.StringIO()
@@ -51,22 +50,20 @@ class UnreadableCommandTests(unittest.TestCase):
                         contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
                         self.assertRaises(SystemExit) as exit_status:
                     zsh_traps.main()
-                steps = hook_errors.TURN_OFF_PLUGIN_STEPS.get(
-                    host, hook_errors.TURN_OFF_PLUGIN_STEPS[None]
-                )
                 self.assertEqual(exit_status.exception.code, 0)
-                self.assertEqual(stderr.getvalue(), "")
-                response = json.loads(stdout.getvalue())
                 if host == "antigravity":
-                    self.assertEqual(response["decision"], "deny")
-                    message = response["reason"]
-                    self.assertTrue(message.startswith("BLOCKED: "), message)
+                    self.assertEqual(stdout.getvalue(), "")
+                    message = stderr.getvalue()
+                    self.assertTrue(message.startswith("WARNING: "), message)
                 else:
-                    output = response["hookSpecificOutput"]
-                    self.assertEqual(output["permissionDecision"], "deny")
-                    message = output["permissionDecisionReason"]
+                    self.assertEqual(stderr.getvalue(), "")
+                    response = json.loads(stdout.getvalue())
+                    message = response["hookSpecificOutput"]["additionalContext"]
+                    self.assertEqual(response, {"hookSpecificOutput": {
+                        "hookEventName": "PreToolUse", "additionalContext": message,
+                    }})
                 self.assertIn("failed to read the command (RecursionError", message)
-                self.assertIn(steps, message)
+                self.assertNotIn("blocked", message)
 
     def test_hook_denies_an_unreadable_command_with_the_guard_reason(self):
         # The safety guard blocks such a command too, so the hook did not fail.

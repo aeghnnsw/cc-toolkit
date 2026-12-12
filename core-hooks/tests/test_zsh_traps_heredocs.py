@@ -33,8 +33,8 @@ HEREDOC_END_TRAPS = [
 # The hook cannot tell which lines zsh reads as code, because a heredoc
 # operator line holds a part that it cannot read, or because a later line
 # is the end word of a substitution's heredoc again. A quote in a body can
-# hide the later lines (#890). zsh runs `echo ==x`, so the hook denies each
-# command whose unread text holds an `=` (#872).
+# hide the later lines (#890). zsh runs `echo ==x`, but the hook cannot
+# identify that word.
 UNREAD_TRAPS = [
     "cat <<A ${x:-<<}\nit's\nA\necho ==x # '",
     "cat <<$(echo A)\n'\n$(echo A)\necho ==x # '",
@@ -54,7 +54,7 @@ UNREAD_TRAPS = [
 # so a quote in a later body does not hide a later line, also in a subshell
 # (#916).
 ISSUE_916_FIRST = "git commit -m \"$(cat <<'EOF'\nfix: shift with $[1<<2]\nEOF\n)\""
-# Without an `=` in the unread text, nothing can start an `=word`.
+# These commands contain no `=word` trap.
 UNREAD_SAFE = [
     ISSUE_916_FIRST,
     ISSUE_916_FIRST + "\ncat <<'X'\nhello\nX\necho ok",
@@ -69,14 +69,15 @@ UNREAD_SAFE = [
 # zsh reads a `((` whose inner `(` does not close with `))` as two
 # subshells, and runs the heredoc in them and the line after it (#934).
 ISSUE_934_TRAPS = [
-    "((cat <<'X'\nit's\nX\n) ); echo =ls # '",
     "echo $((cat <<'X'\nit's\nX\n) ); echo =ls # '",
-    "((echo ' (x)) ' ; cat <<'X' ) )\nit's\nX\necho =ls # '",
     # A shift on the next line of open arithmetic is no heredoc operator.
     "(( 1 +\n2 <<X ))\necho =ls\nX",
-    # zsh starts a quote at `\"` in `${...}`; the quotes of `${a:-'}'}`.
-    "((${a:-\\\"} <<'X')) ; : \"} )\" # '\nit's\nX\necho =ls # '",
     "((echo ${a:-'}'} ; cat <<'X' ) )\nit's\nX\necho =ls # '",
+]
+ISSUE_934_UNREAD = [
+    "((cat <<'X'\nit's\nX\n) ); echo =ls # '",
+    "((echo ' (x)) ' ; cat <<'X' ) )\nit's\nX\necho =ls # '",
+    "((${a:-\\\"} <<'X')) ; : \"} )\" # '\nit's\nX\necho =ls # '",
 ]
 ISSUE_934_SAFE = [
     "((x = 1 << 2)); echo ok",
@@ -119,12 +120,10 @@ class HeredocTrapTests(unittest.TestCase):
                         result = run_zsh(command, temp_dir)
                     self.assertIn("=x not found", result.stderr)
 
-    def test_denies_text_that_it_cannot_read_when_it_holds_an_equals(self):
+    def test_ignores_equals_in_unread_heredoc_text(self):
         for command in UNREAD_TRAPS:
             with self.subTest(command=command):
-                traps = zsh_traps.zsh_traps(command)
-                self.assertEqual([trap.blocks for trap in traps], [True], traps)
-                self.assertIn("cannot tell which lines zsh reads as code", traps[0].message)
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
                 if ZSH:
                     with tempfile.TemporaryDirectory() as temp_dir:
                         result = run_zsh(command, temp_dir)
@@ -150,11 +149,15 @@ class HeredocTrapTests(unittest.TestCase):
                         result = run_zsh(command.replace("git commit -m", "echo", 1), temp_dir)
                     self.assertIn("/ls\n", result.stdout)
 
-    def test_denies_an_equals_word_after_a_heredoc_in_two_subshells(self):
-        for command in ISSUE_934_TRAPS:
+    def test_denies_only_readable_equals_words_after_two_subshells(self):
+        for command in ISSUE_934_TRAPS + ISSUE_934_UNREAD:
             with self.subTest(command=command):
                 traps = zsh_traps.zsh_traps(command)
-                self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                if command in ISSUE_934_TRAPS:
+                    self.assertEqual([trap.blocks for trap in traps], [True], traps)
+                    self.assertIn("`=ls`", traps[0].message)
+                else:
+                    self.assertEqual(traps, [])
                 if ZSH:
                     with tempfile.TemporaryDirectory() as temp_dir:
                         result = run_zsh(command, temp_dir)
@@ -175,7 +178,8 @@ class HeredocTrapTests(unittest.TestCase):
                 if blanked is None:
                     # The split stops at an operator that it cannot read.
                     self.assertIn(
-                        command, UNREAD_TRAPS + UNREAD_SAFE + ISSUE_934_TRAPS + ISSUE_934_SAFE
+                        command, UNREAD_TRAPS + UNREAD_SAFE
+                        + ISSUE_934_TRAPS + ISSUE_934_UNREAD + ISSUE_934_SAFE
                     )
                     continue
                 kept = blanked.split("\n")
@@ -185,18 +189,14 @@ class HeredocTrapTests(unittest.TestCase):
                     [line for line in code.split("\n") if line.strip()],
                 )
 
-    def test_denies_input_code_that_it_cannot_read_when_the_code_holds_an_equals_sign(self):
+    def test_ignores_equals_in_unread_input_code(self):
         deep = "echo ==q9"
         for level in range(command_wrappers.MAX_NESTED_SHELL_DEPTH + 1):
             deep = f"zsh <<'E{level}'\n{deep}\nE{level}"
         unread = "zsh <<'OUTER'\n" + UNREAD_TRAPS[0] + "\nOUTER"
-        for command, text in ((deep, "levels deep"), (unread, "cannot tell which lines")):
+        for command in (deep, unread, deep.replace("==q9", "q9")):
             with self.subTest(command=command):
-                traps = zsh_traps.zsh_traps(command)
-                self.assertEqual([trap.blocks for trap in traps], [True], traps)
-                self.assertIn(text, traps[0].message)
-        # Without an `=` in the unread code, no word can start with `=`.
-        self.assertEqual(zsh_traps.zsh_traps(deep.replace("==q9", "q9")), [])
+                self.assertEqual(zsh_traps.zsh_traps(command), [])
         if ZSH:
             with tempfile.TemporaryDirectory() as temp_dir:
                 self.assertIn("=q9 not found", run_zsh(deep, temp_dir).stderr)

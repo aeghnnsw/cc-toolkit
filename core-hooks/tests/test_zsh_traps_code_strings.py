@@ -148,16 +148,17 @@ class CodeStringTests(unittest.TestCase):
                             command in CODE_STRING_TRAPS, result.stderr,
                         )
 
-    def test_hook_denies_a_code_string_or_glob_subst_trap_with_no_rewrite(self):
+    def test_hook_denies_a_code_string_trap_with_no_rewrite(self):
         # `=====` is a separator word, but a backslash in the command does
         # not reach the code that `trap` runs, or that zsh reads from its
         # input, so no host rewrites it.
-        cases = {"trap 'echo =====' EXIT": "`=====` starts with `=`",
-                 "x='==q9'; echo ${~x}": "`~` flag of the unquoted expansion `${~x}`",
-                 "zsh <<< 'echo ====='": "`=====` starts with `=`",
-                 "echo =====; zsh <<< 'echo ====='": "`=====` starts with `=`",
-                 "zsh <<'EOF'\necho =====\nEOF": "`=====` starts with `=`"}
-        for command, text in cases.items():
+        text = "`=====` starts with `=`"
+        for command in (
+            "trap 'echo =====' EXIT",
+            "zsh <<< 'echo ====='",
+            "echo =====; zsh <<< 'echo ====='",
+            "zsh <<'EOF'\necho =====\nEOF",
+        ):
             with self.subTest(command=command, host="antigravity"):
                 result = run_hook(command, host="antigravity")
                 reason = antigravity_reason(self, result)

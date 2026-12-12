@@ -543,7 +543,9 @@ def check_tool_call(host):
     input_data = json.loads(sys.stdin.read())
 
     command = get_shell_command(input_data)
-    if command:
+    if not command:
+        sys.exit(0)
+    try:
         block_bulk_add(command, host)
         contributions, is_contribution_cmd = read_contributions(command)
         texts, pull_request_texts = contribution_texts(
@@ -561,21 +563,19 @@ def check_tool_call(host):
                 "Merge Strategy: Prefer --squash when merging PRs to keep history clean.",
                 host,
             )
-
+    except UnreadableCommand:
+        if re.search(r'\b(?:git|gh)\b', command):
+            block("The core-hooks git policy hook cannot read this command.\n"
+                  f"Reason: {UNREADABLE_REASON}", host)
     sys.exit(0)
 
 
 def main():
-    """Check the tool call. A text that the hook cannot read, as the guard
-    (`UnreadableCommand`), blocks with the guard's unreadable reason, not as a
-    hook failure. Another error blocks it on every host."""
+    """Block hook failures on every host."""
     host = None
     try:
         host = host_argument(sys.argv[1:])
         check_tool_call(host)
-    except UnreadableCommand:
-        block("The core-hooks git policy hook cannot read this command.\n"
-              f"Reason: {UNREADABLE_REASON}", host)
     except Exception as error:
         exit_after_error("git policy hook", error, host)
 

@@ -2,7 +2,7 @@
 
 An error of the hook, input that is not JSON, or a missing helper module
 blocks the tool call on every host. A command that the hook cannot read
-blocks with the reason of the safety guard, not as a hook failure.
+blocks with the guard reason only if it holds a git or gh word.
 """
 import io
 import json
@@ -25,8 +25,6 @@ finally:
 
 
 class ScriptErrorTests(PreGitHookTestCase):
-    """A hook that cannot decide must deny the tool call on every host."""
-
     def test_input_that_is_not_json_blocks_on_each_host(self):
         for host in ("claude", "codex", "antigravity"):
             with self.subTest(host=host):
@@ -50,15 +48,23 @@ class ScriptErrorTests(PreGitHookTestCase):
         self.assertIn("RuntimeError: boom", stderr.getvalue())
         self.assertIn("git policy hook failed", stderr.getvalue())
 
+    def test_unreadable_commands_without_a_git_or_gh_word_pass(self):
+        case = 'kind=$(case "$f" in *.py) echo py;; *) echo other;; esac); echo $kind'
+        for command in (case, case + "; echo github digit high gh_repo"):
+            with self.subTest(command=command):
+                self.assertSilent({"tool_name": "Bash", "tool_input": {"command": command}})
+
     def test_an_unreadable_command_blocks_with_the_guard_reason(self):
         # The safety guard blocks such a command too, so the hook did not fail.
         reason = shell_lexer.UNREADABLE_REASON
         lines = " a#b \\\n"
-        commands = (
-            "echo \\\n" + lines * 65 + " end",
-            "echo " + "x" * 2000 + " \\\n" + lines * 64 + " end\necho hi",
-        )
-        for command in commands:
+        for command, suffix in (
+            ("echo \\\n" + lines * 65 + " end", "; /usr/bin/git status"),
+            ("echo " + "x" * 2000 + " \\\n" + lines * 64 + " end\necho hi",
+             "; echo $(gh auth status)"),
+        ):
+            self.assertSilent({"tool_name": "Bash", "tool_input": {"command": command}})
+            command += suffix
             data = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
             for host in ("claude", "codex", "antigravity"):
                 with self.subTest(host=host, lines=command.count("\n")):
@@ -68,7 +74,7 @@ class ScriptErrorTests(PreGitHookTestCase):
                     self.assertNotIn("hook failed", message)
                     self.assertNotIn("To turn off", message)
         allowed = json.dumps({"tool_name": "Bash", "tool_input": {
-            "command": "echo \\\n" + lines * 64 + " end"}})
+            "command": "echo \\\n" + lines * 64 + " end; git status"}})
         for host in ("claude", "codex", "antigravity"):
             result = self.run_script(allowed, "--host", host)
             self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
