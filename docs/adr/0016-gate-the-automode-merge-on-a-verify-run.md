@@ -15,8 +15,9 @@
 > such as `cat > <file>`, and `git merge-base` names no merge. Read
 > [Here-documents and git merge-base](#here-documents-and-git-merge-base).
 >
-> **Superseded in part (2026-12-12, issue #1042).** The hook also accepts
-> a quoted body before a read or a GitHub body-file operation. Read
+> **Superseded in part (2026-12-12, issue #1042).** The hook recognizes
+> merge text in filters, known reads and quoted bodies before a read or
+> a GitHub body-file operation. Read
 > [Merge text in data](#merge-text-in-data).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
@@ -143,7 +144,8 @@ Decisions:
      names `gh`, and a word of another command that names `gh` in a form
      that may merge;
    - a command that the hook cannot read as plain words and that names `gh`
-     in a form that may merge;
+     in a form that may merge (superseded in part by
+     [Merge text in data](#merge-text-in-data)).
    - a `gh` word that the hook finds in no command, such as after `exec` or
      in a comment.
 
@@ -196,7 +198,9 @@ Decisions:
 - The accept rule also blocks some calls that do not merge in a recorded
   session: text that names `gh` and a merge in a command that the hook
   cannot read as plain words, and a `gh` word in a shell comment, such as
-  `ls # check gh later`. The block of a comment is intended: the hook does
+  `ls # check gh later`. (Superseded in part for known reads by
+  [Merge text in data](#merge-text-in-data).)
+  The block of a comment is intended: the hook does
   not tell a comment from a word that bash runs. The block says that the
   call may merge, and the agent then writes the text to a file and gives
   the file, as in `git commit -F <file>`. (Superseded in part on

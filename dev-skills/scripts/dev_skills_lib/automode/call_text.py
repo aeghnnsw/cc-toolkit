@@ -182,7 +182,8 @@ def call_commands(command: str) -> tuple[list[list[str]], list[str]]:
         if kind == "word":
             words.append(value)
             continue
-        if value is not None:
+        # A blank line or a newline just after a pipe separates no commands.
+        if value is not None and (value != "\n" or words):
             operators.append(value)
         if words:
             commands.append(words)
@@ -202,7 +203,7 @@ def literal_read(words: list[str]) -> bool:
         # printf -v can set a variable that affects the rest of the call.
         fmt = shellwords.word_value(words[1], {}) if len(words) > 1 else None
         return fmt is not None and not fmt.startswith("-v")
-    if len(words) == 1 and re.fullmatch(r'[a-z_]\w*=(?:_date_|"_date_")', words[0]):
+    if len(words) == 1 and re.fullmatch(r'[A-Za-z_]\w*=(?:_date_|"_date_")', words[0]):
         return True
     return words[:2] == ["command", "ls"] or words[0] in FILTERS or words[0] in {"date", "echo", "ls"}
 

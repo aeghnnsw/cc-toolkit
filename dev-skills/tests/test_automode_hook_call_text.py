@@ -166,11 +166,13 @@ class CallTextTests(AutomodeHookCase):
         self.start()
         permit = 'python3 "$P/matt_automode.py" ticket permit 4 --pr 5'
         pattern = "grep -F 'gh pr merge'"
-        for command in (f"{permit} | {pattern}", f"{permit} |& {pattern} | head -1", f"{permit} 2>&1 | {pattern}"):
+        for command in (f"{permit} | {pattern}", f"{permit} |& {pattern} | head -1", f"{permit} 2>&1 | {pattern}",
+                        f"\n{permit} |\n  {pattern}"):
             with self.subTest(command=command):
                 self.shell(command)
         for command in (f"gh pr merge 5 | {pattern}", f"{permit} | {pattern} | sh",
                         f"{permit} | {pattern} | unknown", f"{permit} | {pattern} > m.sh; sh m.sh",
+                        f"{permit} |\n  {pattern} |\n  unknown", f"{permit} | {pattern} > m.sh\nsh m.sh",
                         f"{pattern} | gh codespace ssh -c X", f"echo 'gh pr merge 5' | {pattern} | python3 run.py"):
             with self.subTest(command=command):
                 self.shell(command, code=2)
@@ -180,11 +182,12 @@ class CallTextTests(AutomodeHookCase):
         view = """gh pr view 5 --json mergeCommit --jq '(.mergeCommit.oid // "none")'"""
         show = r"printf '%s\n' 'gh pr merge 5'"
         for command in (show, f"{show} | grep 'gh pr merge'", f"command ls; {view}",
-                        f'echo "$(date)"; {view}', f"now=$(date); {view}", f"{view} && printf '%s' 'Do not merge.'"):
+                        f'echo "$(date)"; {view}', f"now=$(date); {view}", f"NOW=$(date)\n{view}",
+                        f"{view} && printf '%s' 'Do not merge.'"):
             with self.subTest(command=command):
                 self.shell(command)
         for command in (f"{show} | sh", f"{show} | unknown", f"{show}; gh pr merge 5",
-                        f"{view}; echo $(gh pr merge 5)", f"command ls; {view} | sh",
+                        f"{view}; echo $(gh pr merge 5)", f"command ls; {view} | sh", f"NOW=$(gh pr merge 5); {view}",
                         "printf -v cmd 'gh pr merge 5'; eval \"$cmd\""):
             with self.subTest(command=command):
                 self.shell(command, code=2)
