@@ -319,9 +319,9 @@ user; the route leaves out each step that a flag of the task ran on.
 When the flagged worker still runs, stop it with task_cancel and the taskId
 of its delegate_task run. Start a new worker on the target that the route
 names, with delegate_task, isolation "worktree", and no role. Give it the
-same brief, line 1 in the form that the route names, the branch, PR, and
-issue from start and pull_request_list, and "Continue from this state." Do
-not read the flagged thread or give its link.
+same brief, the branch, PR, and issue from start and pull_request_list, and
+"Continue from this state." If the brief has line 1, use the form that the
+route names. Do not read the flagged thread or give its link.
 Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names. When the route is used up, task flag adds the item for the
@@ -335,8 +335,8 @@ provider instance of the same driverKind in
 orchestrator_capabilities, with the same model. In the same driverKind, move
 the worker thread: t3_thread_configure with modelSelection instanceId, model,
 and options. Then resume it with t3_thread_send. For another driverKind, start
-a new worker as for a flag, with that target and line 1 in the form of its
-host. When no other target is free, wait for the reset that the message
+a new worker on that target as for a flag. If the brief has line 1, use the
+form of the new host. When no other target is free, wait for the reset that the message
 names, then resume the worker. When your own thread hits the limit, wait for
 its reset too: nothing can move it.
 Next: t3_project_lead.py report.
@@ -409,8 +409,9 @@ the batch is due. Run t3_project_lead.py start before each close-out.
 While another close-out is running or pr-open, leave the new task planned.
 Start its worker as t3_project_lead.py dispatch says only when a due line
 names the task as ready.
-From t3_project_lead.py brief, use only line 1 for matt-automode, the line
-about hook blocks, and the project line. Write: "Add no GTD capture; report
+Omit line 1 even when you replace the close-out worker.
+From t3_project_lead.py brief, use only the line about hook blocks and the
+project line. Write: "Add no GTD capture; report
 what waits on the user." and the close-out rule below, copied exactly. Then
 write:
 "Run only the Navigation retrospective of matt-automode, once, in place of the
@@ -419,8 +420,8 @@ paths, and merged PRs below. Copy the "Post on PR" line for this batch.
 Add "Put the Session coverage and Reviewed through lines directly below
 the heading. Omit coverage for custom session folders. Publish the record
 before cleanup, even if proposals still need approval."
-Then write: "Its rules print with: python3
-{automode} rules retro." and "Pass each worktree path to
+Then write: "Do not load the matt-automode skill or run init. Read the rules
+with python3 {automode} rules retro." and "Pass each worktree path to
 retro_sessions.py with --worktree." and the cleanup line below, copied
 exactly, and "List the lead thread's tool calls other than T3, GitHub,
 and GTD tools and t3_project_lead.py. Its history with real times is in:"

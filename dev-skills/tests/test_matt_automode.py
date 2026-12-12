@@ -178,8 +178,7 @@ ENTRY_COMMANDS = (
     'Run `python3 "{root}/scripts/matt_automode.py" status` first, after each context summary, and when the next '
     "action is unclear.",
     "Follow the phase rules and do the steps that `status` prints, and do what its `Next:` line says.",
-    "To read the phase rules without a run, as when a leader runs only the retrospective, run "
-    '`python3 "{root}/scripts/matt_automode.py" rules <part>`, such as `rules retro`.',
+    '`python3 "{root}/scripts/matt_automode.py" rules <part>`',
 )
 STEP_SCRIPT_RULES = (
     'The step script `python3 "<plugin-root>/scripts/matt_automode.py"` keeps the run state in the planning folder.',
@@ -303,6 +302,13 @@ class TheSkillIsShortTest(unittest.TestCase):
                 for command in ENTRY_COMMANDS:
                     self.assertIn(command.format(root=PLUGIN_ROOT_PATHS[host]), text)
                 self.assertIn(GITHUB_ONLY, text)
+
+    def test_retrospective_only_instructions_precede_run_startup(self) -> None:
+        for host in HOSTS:
+            with self.subTest(host=host):
+                before_init = flat(body(host)).split("init <slug>")[0]
+                self.assertIn("For a navigation retrospective alone, skip `init`.", before_init)
+                self.assertIn(f'`python3 "{PLUGIN_ROOT_PATHS[host]}/scripts/matt_automode.py" rules retro`', before_init)
 
     def test_each_part_of_the_rules_stays_within_its_word_limit(self) -> None:
         for heading, text in parts().items():

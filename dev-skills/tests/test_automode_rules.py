@@ -87,6 +87,8 @@ class AutomodeRulesTests(StepScriptCase):
         outside.mkdir()
         retro = self.run_script("rules", "retro", cwd=outside).stdout.splitlines()[1:]
         self.assertEqual(retro, expected_rules("Phase 8: Retro"))
+        self.assertEqual(self.run_script("rules", "retro").stdout.splitlines()[1:], retro)
+        self.assertFalse((self.repo / ".scratch").exists())
         self.assertEqual(self.run_script("rules", "8", cwd=outside).stdout.splitlines()[1:], retro)
         self.assertEqual(self.run_script("rules", "5", "finish", cwd=outside).stdout.splitlines()[1:],
                          expected_rules("Phase 5: Review", "Finish"))

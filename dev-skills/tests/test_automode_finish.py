@@ -11,7 +11,11 @@ class AutomodeFinishTests(StepScriptCase):
     def test_finish_closes_the_run_after_phase_three(self):
         self.run_script("init", "demo")
         self.assertIn("finish needs the record of phase 1 grilling", self.refused("finish"))
-        self.through_tickets_after_init()
+        self.run_script("pass", "grilling", "--evidence", str(self.research()))
+        self.assertIn("finish needs the record of phase 2 spec", self.refused("finish"))
+        self.run_script("pass", "spec", "--issue", "10")
+        self.assertIn("finish needs the record of phase 3 tickets", self.refused("finish"))
+        self.run_script("pass", "tickets")
         self.issues[10] = issue(10, state="CLOSED", prs=((20, "MERGED"),))
         self.github()
 
@@ -23,11 +27,6 @@ class AutomodeFinishTests(StepScriptCase):
         self.assertIn("No open automode run", self.run_script("status").stdout)
         self.assertIn("already holds a finished run", self.refused("init", "demo"))
         self.run_script("init", "second")
-
-    def through_tickets_after_init(self) -> None:
-        self.run_script("pass", "grilling", "--evidence", str(self.research()))
-        self.run_script("pass", "spec", "--issue", "10")
-        self.run_script("pass", "tickets")
 
     def test_finish_needs_each_ticket_done_or_stopped(self):
         self.through_tickets(subs=(issue(11, TICKET_BODY), issue(12, TICKET_BODY)))
