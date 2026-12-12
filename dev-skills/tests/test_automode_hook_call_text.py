@@ -162,6 +162,64 @@ class CallTextTests(AutomodeHookCase):
             with self.subTest(command=command):
                 self.shell(command)
 
+    def test_merge_text_in_a_pipeline(self):
+        self.start()
+        permit = 'python3 "$P/matt_automode.py" ticket permit 4 --pr 5'
+        pattern = "grep -F 'gh pr merge'"
+        for command in (f"{permit} | {pattern}", f"{permit} |& {pattern} | head -1", f"{permit} 2>&1 | {pattern}"):
+            with self.subTest(command=command):
+                self.shell(command)
+        for command in (f"gh pr merge 5 | {pattern}", f"{permit} | {pattern} | sh",
+                        f"{permit} | {pattern} | unknown", f"{permit} | {pattern} > m.sh; sh m.sh",
+                        f"{pattern} | gh codespace ssh -c X", f"echo 'gh pr merge 5' | {pattern} | python3 run.py"):
+            with self.subTest(command=command):
+                self.shell(command, code=2)
+
+    def test_quoted_data_in_read_commands(self):
+        self.start()
+        view = """gh pr view 5 --json mergeCommit --jq '(.mergeCommit.oid // "none")'"""
+        show = r"printf '%s\n' 'gh pr merge 5'"
+        for command in (show, f"{show} | grep 'gh pr merge'", f"command ls; {view}",
+                        f'echo "$(date)"; {view}', f"now=$(date); {view}", f"{view} && printf '%s' 'Do not merge.'"):
+            with self.subTest(command=command):
+                self.shell(command)
+        for command in (f"{show} | sh", f"{show} | unknown", f"{show}; gh pr merge 5",
+                        f"{view}; echo $(gh pr merge 5)", f"command ls; {view} | sh",
+                        "printf -v cmd 'gh pr merge 5'; eval \"$cmd\""):
+            with self.subTest(command=command):
+                self.shell(command, code=2)
+
+    def test_quoted_body_before_a_read_or_body_file(self):
+        self.start()
+        write = "cat > note.md <<'EOF'\nDo not merge. Check the PR (gh pr merge 5).\nEOF\n"
+        for command in ("gh pr view 5 --json state", "command ls; gh issue view 5", "gh pr comment 5 --body-file note.md",
+                        "gh issue create --title T --body-file=note.md", "grep 'gh pr merge' note.md"):
+            with self.subTest(command=command):
+                self.shell(write + command)
+        for command in ("gh pr merge 5 --body-file note.md", "gh api graphql --input note.md",
+                        "gh pr comment 5 --body-file note.md; sh note.md", "gh pr view 5 | xargs gh pr"):
+            with self.subTest(command=command):
+                self.shell(write + command, code=2)
+
+    def test_graphql_reads_of_merged_prs(self):
+        self.start()
+        field = 'repository(owner:"o", name:"r") { pullRequests(states:[MERGED]) { totalCount } }'
+        query = f"gh api graphql -f query='query Counts {{ {field} }}'"
+        for command in (query, f"{query} --jq '.data.merged'", f"{query} | jq .data",
+                        f"gh api graphql -f query='{{ {field} }}'",
+                        "gh api graphql -F n=1 -f 'query=query($n:Int!) { viewer { pullRequests(first:$n,"
+                        " states:MERGED) { totalCount } } }'"):
+            with self.subTest(command=command):
+                self.shell(command)
+        mutation = "mutation { mergePullRequest(input:{}) { clientMutationId } }"
+        for command in (f"{query} -f query='{mutation}'", f"{query} --input payload", f"{query} -F query=@file",
+                        f"""{query} --jq '"gh pr merge 5"' | python3 run.py""",
+                        f"gh api graphql -f query='query {{ viewer {{ login }} }} {mutation}'",
+                        "gh api graphql -f query=\"$request\" -f state=MERGED",
+                        "gh api -X PUT repos/o/r/pulls/5/merge -f query='{ viewer { login } }'"):
+            with self.subTest(command=command):
+                self.shell(command, code=2)
+
     def test_gh_event_and_its_name_in_a_note_pass(self):
         self.start()
         listen = f"{LISTEN} --event com.github.pull_request.review.submitted.v1"

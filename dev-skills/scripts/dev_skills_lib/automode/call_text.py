@@ -33,16 +33,15 @@ HEREDOC_OPERATOR = re.compile(r"<<[ \t]*(?P<quote>['\"])(?P<tag>[A-Za-z_]\w*)(?P
 PLAIN_EXPANSION = re.compile(r"\$\{[^'\"`\\${}()<>\n]*\}")
 # The word that stands for a here-document in a call without its bodies, while the hook reads the call.
 HEREDOC_WORD = "_heredoc_"
-# The exact forms of a call whose here-document bodies are data (#824). Each command is a command of
-# HEREDOC_DATA by its name alone, with no assignment before it, or an assignment of a variable with a one-letter
-# name, which no shell or tool reads; or the call is one command of HEREDOC_TEXT, which reads a body as text.
-HEREDOC_DATA = frozenset({":", "cat", "echo", "head", "ls", "mkdir", "tail", "tee", "touch", "true", "wc"})
+# Only literal commands that cannot run a file written by another command in the call.
+HEREDOC_DATA = frozenset({":", "cat", "echo", "grep", "head", "ls", "mkdir", "tail", "tee", "touch", "true", "wc"})
 HEREDOC_TEXT = {"issue": frozenset({"comment", "create", "edit"}),
                 "pr": frozenset({"comment", "create", "edit", "review"})}
 LETTER_ASSIGNMENT = re.compile(r"[A-Za-z]=")
 # gh calls that only read, and loop words: beside them, `git merge-base` in a text names no merge (#824).
 GH_READS = {"issue": frozenset({"list", "status", "view"}),
             "pr": frozenset({"checks", "diff", "list", "status", "view"})}
+FILTERS = frozenset({"cat", "cut", "grep", "head", "jq", "tail", "uniq", "wc"})
 LOOP_WORDS = frozenset({"done", "fi", "for"})
 QUOTED = re.compile(r"'[^']*'|\"[^\"$`\\]*\"")
 PLAIN = re.compile(r"[^;&|()<>`$#\\{}'\"\n]*")
@@ -132,7 +131,10 @@ def safe_command(words: list[str | None]) -> bool:
     """Return whether a command uses its input and its words as data: a data command or a safe gh call."""
     if not words:
         return False
-    return os.path.basename(words[0]) == "gh" and safe_gh(words) or data_command(words)
+    if os.path.basename(words[0]) == "gh":
+        # gh codespace ssh can run its input on the remote host.
+        return safe_gh(words) and words[1] != "codespace"
+    return data_command(words)
 
 
 def code_option(name: str, word: str | None) -> bool:
@@ -173,18 +175,61 @@ def data_reaches_code(commands: list, piped: bool) -> bool:
             or piped and not all(map(safe_command, commands)))
 
 
-def call_commands(command: str) -> tuple[list[list[str]], bool]:
-    """Return the words of each command of a shell call, also after exec, without quotes, and whether it has a pipe."""
-    commands, words, piped = [], [], False
+def call_commands(command: str) -> tuple[list[list[str]], list[str]]:
+    """Return raw command words and operators, including commands after exec."""
+    commands, words, operators = [], [], []
     for kind, value in (shellwords.command_tokens(command) or []) + [("op", None)]:
         if kind == "word":
-            words.append(value.translate(QUOTES))
+            words.append(value)
             continue
-        piped = piped or value in ("|", "|&")
+        if value is not None:
+            operators.append(value)
         if words:
-            commands.append(command_words(" ".join(words)) or words)
+            commands.append(words)
         words = []
-    return commands, piped
+    return commands, operators
+
+
+def gh_read(words: list[str]) -> bool:
+    return len(words) > 2 and words[2] in GH_READS.get(words[1], ())
+
+
+def literal_read(words: list[str]) -> bool:
+    """Recognize reads by their literal command words, before removing quotes from their arguments."""
+    if words[0] == "gh":
+        return gh_read(words)
+    if words[0] == "printf":
+        # printf -v can set a variable that affects the rest of the call.
+        fmt = shellwords.word_value(words[1], {}) if len(words) > 1 else None
+        return fmt is not None and not fmt.startswith("-v")
+    if len(words) == 1 and re.fullmatch(r'[a-z_]\w*=(?:_date_|"_date_")', words[0]):
+        return True
+    return words[:2] == ["command", "ls"] or words[0] in FILTERS or words[0] in {"date", "echo", "ls"}
+
+
+def read_call(command: str) -> bool:
+    """Recognize literal reads when a builtin or date substitution prevents ordinary command parsing."""
+    text = command.translate(QUOTES)
+    if "_date_" in command or EXPANSION_CODE.search(command) or GH_EVENT.search(text):
+        return False
+    calls, _ = call_commands(command.replace("$(date)", "_date_"))
+    # The lexer drops comments and redirects. A gh word there still needs the full check.
+    seen = sum(len(GH_NAME.findall(word.translate(QUOTES))) for words in calls for word in words)
+    return bool(calls) and seen == len(GH_NAME.findall(text)) and all(map(literal_read, calls))
+
+
+def risky_prefix(commands: list, operators: list[str], command: str) -> int:
+    """Count commands that may feed code. Only downstream commands receive a pipeline's output."""
+    count = len(commands)
+    # A redirect can give a producer the output as a file. Keep the whole-call check in that case.
+    if (not operators or ">" in command.replace("2>&1", "") or len(operators) != count - 1
+            or any(op not in ("|", "|&") for op in operators)):
+        return count
+    for index in reversed(range(1, count)):
+        words, _ = commands[index]
+        if words[0] not in FILTERS:
+            return index
+    return 0
 
 
 def event_check(text: str, risky: bool) -> None:
@@ -311,8 +356,11 @@ def heredoc_scan(command: str) -> str | None:
 
 
 def heredoc_data(words: list[str]) -> bool:
-    """Return whether a command of a call with here-documents is a HEREDOC_DATA command or a one-letter assignment."""
-    return words[0] in HEREDOC_DATA or all(LETTER_ASSIGNMENT.match(word) for word in words)
+    """Return whether a command can accompany a quoted here-document without running its contents."""
+    if words[0] == "gh":
+        return gh_read(words) or heredoc_text(words) and any(
+            word.partition("=")[0] == "--body-file" for word in words[3:])
+    return words[0] in HEREDOC_DATA or words[:2] == ["command", "ls"] or all(LETTER_ASSIGNMENT.match(w) for w in words)
 
 
 def heredoc_text(words: list[str]) -> bool:
@@ -325,33 +373,18 @@ def heredoc_text(words: list[str]) -> bool:
 def strip_data_heredocs(command: str) -> str:
     """Return command without the bodies of its here-documents when they are data, else command (#824).
 
-    The body of a here-document with a quoted delimiter is data in a call of
-    one of two exact forms. Each command is a HEREDOC_DATA command, by its
-    name and with no assignment before it, or an assignment of a one-letter
-    variable, as in `P=...; cat > $P/notes.md <<'EOF'`; these commands run
-    nothing that a body or a file can hold. Or the call is one `git commit`
-    or gh call of HEREDOC_TEXT, which reads the body as the text of a commit,
-    an issue, a PR, or a comment. A here-document of a command with no
-    command word blocks, as zsh then runs NULLCMD or READNULLCMD. The call
-    without its bodies must also parse as plain words and hold no expansion
-    that runs a command. In each other case, the hook reads the call with
-    its bodies, as text.
+    A git commit can run a hook that a previous command wrote. Accept it
+    only on its own. A bare here-document can run zsh's NULLCMD or READNULLCMD.
     """
     if HEREDOC_WORD in command:
         return command
     marked = heredoc_scan(command)
     if marked is None or marked == command or EXPANSION_CODE.search(marked):
         return command
-    tokens = shellwords.command_tokens(marked)
-    if tokens is None:
+    calls, _ = call_commands(marked)
+    if not calls:
         return command
-    calls, words = [], []
-    for kind, value in tokens + [("op", None)]:
-        if kind == "word":
-            words.append(value.translate(QUOTES))
-        elif words:
-            calls.append(words)
-            words = []
+    calls = [[word.translate(QUOTES) for word in words] for words in calls]
     if not (len(calls) == 1 and heredoc_text(calls[0]) or all(map(heredoc_data, calls))):
         return command
     return marked.replace(f" {HEREDOC_WORD} ", "</dev/null")
@@ -404,7 +437,7 @@ def reads_only(words: list[str]) -> bool:
     loop word.
     """
     if words[0] == "gh":
-        return len(words) > 2 and words[2] in GH_READS.get(words[1], ())
+        return gh_read(words)
     return words[0] in LOOP_WORDS or "/" not in words[0] and data_command(words)
 
 

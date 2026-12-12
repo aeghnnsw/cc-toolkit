@@ -14,6 +14,10 @@
 > here-document with a quoted delimiter is data in a call of exact forms,
 > such as `cat > <file>`, and `git merge-base` names no merge. Read
 > [Here-documents and git merge-base](#here-documents-and-git-merge-base).
+>
+> **Superseded in part (2026-12-12, issue #1042).** The hook also accepts
+> a quoted body before a read or a GitHub body-file operation. Read
+> [Merge text in data](#merge-text-in-data).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
 state, show the next step, and gate phase 4
@@ -298,7 +302,9 @@ and a saved brief, ADR, or note in a here-document that names `gh` and a
 merge.
 
 - The body of each here-document with a quoted delimiter is data in a call
-  of one of two exact forms. In the first, each command is one of a short
+  of one of two exact forms. (Superseded in part by
+  [Merge text in data](#merge-text-in-data).)
+  In the first, each command is one of a short
   list of commands that run nothing, such as `cat`, `tee`, `mkdir`, and
   `wc`, named without a path and with no assignment before it, or an
   assignment of a variable with a one-letter name, as in
@@ -326,6 +332,26 @@ merge.
   call that reads, such as `gh issue view`, or a loop word. So no command
   of the call can send a merge word that the shell builds from
   `merge-base`, as `curl` can with the token of `gh auth token`.
+
+## Merge text in data
+
+A worker can write a quoted here-document to a file and then read the
+file or pass it to a GitHub command. The hook accepts the data commands
+above, `grep`, `command ls`, known issue and PR reads, and issue or PR
+commands that take the text with `--body-file`. Each command must qualify.
+A later `git commit` can run a hook from the file, so it still needs the
+full check.
+
+In a single pipeline, a producer cannot run the arguments of a filter
+through the pipe. A worker can search the output of a merge permit with
+`grep`. The hook checks the producer and each consumer. It keeps the
+whole-call check when a redirect can write a file for another command.
+
+The hook keeps quoted arguments together for a list of known reads, even
+when a builtin such as `printf` or a date substitution prevents the usual
+parse. This keeps punctuation in a PR filter inside its argument. A
+GraphQL request with one inline query can read the `MERGED` state. A file
+input or a document with a mutation cannot use this exception.
 
 ## The merge-permit gate
 
