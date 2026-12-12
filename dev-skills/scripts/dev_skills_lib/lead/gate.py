@@ -576,9 +576,8 @@ def check_shell(hook, arguments, key, cwd, folder, session, saved_outputs, host)
         if paths is None:
             raise hook.Blocked("shell")
         literal = shellwords.literal_words(arguments, key)
-        # Read commands take paths last. Show the original words to keep expanded variables private.
-        shell_paths = literal[-len(paths):] if literal and len(literal) == len(words) else None
-        check_reads(hook, paths, cwd, saved_outputs, relay=literal == words, shell_paths=shell_paths)
+        check_reads(hook, paths, cwd, saved_outputs, relay=literal == words,
+                    shell_paths=literal_read_paths(words, literal, paths))
         return
     if words[2:] == ["--help"] and shellwords.literal_words(arguments, key) == words and relay_copy(hook, words[1]):
         return  # The lead reads the relay form that a worker's check accepts (#743).
@@ -653,6 +652,20 @@ def renderer_arguments(hook, words, cwd):
     if os.path.basename(os.path.dirname(path)) != "scripts" or productivity_root(hook, path) != root:
         return None
     return words[index + 2:]
+
+
+def literal_read_paths(words, literal, paths):
+    """Keep expanded variables private when reporting a refused shell path."""
+    if not literal or len(literal) != len(words):
+        return None
+    # Match from the end to skip a grep pattern equal to a path and a -- between files.
+    names = []
+    for word, name in zip(reversed(words), reversed(literal)):
+        if word == paths[-1 - len(names)]:
+            names.append(name)
+            if len(names) == len(paths):
+                return names[::-1]
+    return None
 
 
 def read_paths(program, args):
