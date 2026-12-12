@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 
+from lead_brief_support import READ_ONLY
 from t3_project_lead_hook_support import (BLOCK_LINE, DAY, LEAD_NAME, PENDING, PLUGIN_ROOT, PR_READ, QUESTION_INPUT,
                                           QUESTION_TOOLS, READ_ISSUE, RESPOND, SESSION, STEP_SCRIPT, THREAD_READ,
                                           HookCase, prompt_payload, shell_payload, tool_payload)
@@ -322,7 +323,8 @@ class GateTests(HookCase):
                  ("antigravity", "ask_question"), ("claude", "mcp__t3-code__list_issues"),
                  ("claude", "mcp__t3-code__pull_request_list"), ("codex", "mcp__t3_code__list_issues"),
                  ("codex", "mcp__t3_code__pull_request_list"))
-        self.check([(host, tool_payload(host, name, {"x": 1}, self.main)) for host, name in cases], allowed=True)
+        self.check([(host, tool_payload(host, name, {"task": READ_ONLY} if name.endswith("delegate_task")
+                                        else {"x": 1}, self.main)) for host, name in cases], allowed=True)
 
     def check_text_reads(self, cases, *, allowed):
         """Check (host, name, tool input) calls; a blocked call names the reading rule (#545)."""

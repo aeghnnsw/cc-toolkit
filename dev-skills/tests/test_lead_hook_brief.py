@@ -1,0 +1,87 @@
+"""The lead hook checks the brief that will reach the worker."""
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+
+from lead_brief_support import COMMON, READ_ONLY, REPORT, RETRO, SUBAGENTS, steps
+from t3_project_lead_hook_support import HOOK, HookCase, tool_payload
+
+
+class BriefTests(HookCase):
+    def delegate(self, task, host="codex"):
+        name = "mcp__t3_code_direct__delegate_task"
+        return self.run_hook(host, tool_payload(host, name, {"task": task}, self.main))
+
+    def test_one_refusal_names_both_missing_instructions(self):
+        self.record()
+        self.assert_passes(self.delegate(READ_ONLY))
+        task = READ_ONLY.replace(steps.RELAY_RULE, "").replace(steps.TEST_RERUN_RULE, "")
+        lines = self.block_lines("codex", self.delegate(task))
+        self.assertIn(steps.RELAY_RULE, lines)
+        self.assertIn(steps.TEST_RERUN_RULE, lines)
+        self.assertNotIn(steps.OWN_DECISION, lines)
+
+    def test_skill_starts_and_report_variants(self):
+        self.record()
+        ordinary = READ_ONLY.replace("Audit this change. Edit nothing.", "Fix the example.")
+        for skill in ("Use $dev-skills:matt-automode", "/dev-skills:grill-with-research", "/matt-automode"):
+            with self.subTest(skill=skill):
+                task = "\n".join((skill, RETRO, ordinary))
+                self.assert_passes(self.delegate(task))
+                self.assertIn(RETRO, self.block_lines("codex", self.delegate(task.replace(RETRO, ""))))
+        self.assert_passes(self.delegate(RETRO + "\n" + READ_ONLY))
+        panel = "Use $dev-skills:panel-review to check the plan.\n" + READ_ONLY
+        self.assert_passes(self.delegate(panel.replace(" ", "\n ")))
+        self.assert_passes(self.delegate(panel.replace("the plan", "a $dev-skills:matt-automode plan")))
+        for replacement in ("in the form above", "in one line, with links. Keep scientific detail in this thread and the PR"):
+            self.assert_passes(self.delegate(READ_ONLY.replace("with evidence and links", replacement)))
+
+    def test_required_lines_must_be_in_the_task(self):
+        self.record()
+        for line in (*COMMON.splitlines(), steps.NOT_FOUND_LINE.strip('"'), SUBAGENTS, REPORT,
+                     steps.OWN_DECISION, steps.RELAY_RULE, steps.TEST_RERUN_RULE):
+            with self.subTest(line=line):
+                payload = tool_payload("claude", "mcp__t3-code__delegate_task",
+                                       {"title": line, "task": READ_ONLY.replace(line, "")}, self.main)
+                self.assertIn(line, self.block_lines("claude", self.run_hook("claude", payload)))
+
+    def test_closeout_uses_its_own_rule(self):
+        self.record()
+        task = COMMON + "\n" + steps.CLEANUP_RULE.split('"')[1] + "\n" + SUBAGENTS
+        self.assert_passes(self.delegate(task))
+        for line in (*COMMON.splitlines(), steps.OWN_DECISION, steps.RELAY_RULE):
+            with self.subTest(line=line):
+                self.assertIn(line, self.block_lines("codex", self.delegate(task.replace(line, ""))))
+
+    def test_only_a_recorded_lead_needs_a_brief(self):
+        self.assert_passes(self.delegate(None))
+        self.record()
+        for task in (None, 7, "  ", "Fix it."):
+            with self.subTest(task=task):
+                lines = self.block_lines("codex", self.delegate(task))
+                self.assertIn("brief", lines[0])
+
+    def test_hook_uses_the_installed_step_text_and_relay_path(self):
+        self.record()
+        plugin = self.state.parent / "plugin copy"
+        scripts = plugin / "scripts"
+        shutil.copytree(HOOK.parent, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        step_file = plugin / "references" / steps.STEP_FILE.name
+        step_file.parent.mkdir()
+        task = READ_ONLY.replace(shlex.quote(str(steps.RELAY_SCRIPT)), shlex.quote(str(scripts / "approval_relay.py")))
+
+        def delegate(brief):
+            payload = tool_payload("codex", "mcp__t3_code__delegate_task", {"task": brief}, self.main)
+            return subprocess.run([sys.executable, str(scripts / HOOK.name), "--host", "codex"],
+                                  env=dict(os.environ, T3_PROJECT_LEAD_STATE_DIR=str(self.state)),
+                                  input=json.dumps(payload), text=True, capture_output=True)
+
+        self.assertIn(str(step_file), "\n".join(self.block_lines("codex", delegate(task))))
+        text = steps.STEP_FILE.read_text(encoding="utf-8").replace("Add no GTD capture", "Skip GTD capture")
+        step_file.write_text(text, encoding="utf-8")
+        self.assertIn("Skip GTD capture", delegate(task).stderr)
+        self.assert_passes(delegate(task.replace("Add no GTD capture", "Skip GTD capture")))

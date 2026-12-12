@@ -1228,7 +1228,7 @@ class CloseoutPathTests(unittest.TestCase):
 
 
 class StepFileTests(unittest.TestCase):
-    """The step text is in the step file of the plugin, and only the step commands read it."""
+    """State commands and hook imports work without the step file."""
 
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -1263,7 +1263,7 @@ class StepFileTests(unittest.TestCase):
         headings = [line[3:] for line in STEP_FILE.read_text(encoding="utf-8").splitlines() if line.startswith("## ")]
         self.assertEqual(headings, list(STEPS + BRIEF_PARTS))
 
-    def test_only_the_step_commands_read_the_step_file(self) -> None:
+    def test_step_commands_need_the_file_but_state_commands_and_imports_do_not(self) -> None:
         self.assert_each_step_fails("cannot read the lead steps", "No such file or directory")
         for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("show",), ("waiting",)):
             with self.subTest(command=args):

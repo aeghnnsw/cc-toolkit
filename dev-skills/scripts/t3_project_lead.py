@@ -63,7 +63,7 @@ from dev_skills_lib.lead.view import (
     report_items, report_lines, view_lines, waiting_lines, worktree_warning)
 
 # The step text is in this file of the plugin, one part for each step name and each name of BRIEF_PARTS. Only
-# print_step reads it, so that the hook can import this script when the file is missing.
+# step commands and the delegation check read it.
 HERE = os.path.dirname(os.path.abspath(__file__))
 STEPS_FILE = os.path.join(os.path.dirname(HERE), "references", "t3-project-lead-steps.md")
 STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
@@ -214,17 +214,16 @@ def take_hook_stamp(folder: str) -> bool:
 
 
 def read_steps() -> dict[str, str]:
-    """Return the text of each part of the step file by its name, with the paths for the marks filled in."""
+    """Return the text of each part of the step file by its name, before path substitution."""
     names = STEPS + tuple(BRIEF_PARTS.values())
     try:
-        parts = mdparts.read_parts(STEPS_FILE, {name: name for name in names}, "the lead steps")
+        return mdparts.read_parts(STEPS_FILE, {name: name for name in names}, "the lead steps")
     except ValueError as error:
         raise Refused(str(error)) from None
-    return {name: with_relay_path(text) for name, text in parts.items()}
 
 
 def print_step(name: str, steps: bool = False, record: bool = False) -> None:
-    texts = read_steps()
+    texts = {key: with_relay_path(text) for key, text in read_steps().items()}
     print(f'Steps: "{__file__}"')
     if name == "start":
         print(REPORT_FORM)
