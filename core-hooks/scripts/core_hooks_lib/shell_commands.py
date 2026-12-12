@@ -3,8 +3,7 @@
 They find the command word after wrappers (`command_analysis`), the commands
 that `find` runs (`invocation_segments`), the code that a shell, `eval`,
 `trap`, `parallel`, or `watch` runs from its words, the words of an `env -S`
-string, the command starts of a segment, and the code that a text runs beside
-its own words (`nested_commands`).
+string, and the code that runs beside the words (`nested_commands`).
 """
 import os
 import shlex
@@ -12,18 +11,16 @@ from collections import namedtuple
 
 from core_hooks_lib.command_wrappers import (
     ASSIGNMENT_RE, ATTACHED_VALUE_LETTERS, CODE_READERS, CONTROL_PREFIXES,
-    ENV_VALUE_OPTIONS, FIND_PROGRAMS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
-    NO_COMMAND_PROGRAMS, PARALLEL_FLAGS,
-    PARALLEL_INPUT_SEPARATORS, PARALLEL_VALUE_OPTIONS, PROCESS_WRAPPERS,
-    READ_PROGRAMS, SHELL_PROGRAMS, SIMPLE_WRAPPERS, SUDO_VALUE_OPTIONS,
+    ENV_VALUE_OPTIONS, FIND_PROGRAMS, GUARD_WRAPPERS, MAX_NESTED_SHELL_DEPTH,
+    PARALLEL_FLAGS, PARALLEL_INPUT_SEPARATORS, PARALLEL_VALUE_OPTIONS, PROCESS_WRAPPERS,
+    SHELL_PROGRAMS, SIMPLE_WRAPPERS, SUDO_VALUE_OPTIONS,
 )
 from core_hooks_lib.data_forms import items_in_data_pipelines
 from core_hooks_lib.heredoc_lexer import (
     HERE_STRING_RE, heredoc_operator, heredoc_operators, heredoc_ranges, placed_heredoc_bodies,
 )
 from core_hooks_lib.shell_lexer import (
-    PATTERN_WORD_RE, PIPE_OPERATORS, SUBSTITUTION_WORD, UNREADABLE_REASON,
-    UnreadableCommand, body_substitutions,
+    PATTERN_WORD_RE, PIPE_OPERATORS, SUBSTITUTION_WORD, body_substitutions,
     bounded_segments, command_segments, command_substitutions, redirection_readings,
     remove_line_continuations, shell_tokens, strip_shell_comments,
 )
@@ -253,23 +250,34 @@ def next_wrapped_command_index(segment, index):
         return skip_wrapper_options(segment, index + 1, ENV_VALUE_OPTIONS)
     if program == "sudo":
         return skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
-    if program in PROCESS_WRAPPERS:
-        value_options, positional_arguments = PROCESS_WRAPPERS[program]
-        # A watch command can start with an assignment, as in 'n=$1; echo "$n"'.
-        options_end = skip_wrapper_options(
-            segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, ""),
-            skip_assignments=program != "watch",
-        )
-        # A literal watch string is shell code. Keep watch as the program
-        # so that the checks read the string only in shell_code_strings.
-        if (
-            program == "watch" and options_end == len(segment) - 1
-            and getattr(segment[-1], "single_quoted", False)
-            and not _watch_exec(segment[index + 1:options_end])
-        ):
+    if program == "fd":
+        for marker in range(index + 1, len(segment)):
+            if segment[marker] in {"-x", "-X", "--exec", "--exec-batch"}:
+                return marker + 1
+        return None
+    if program in GUARD_WRAPPERS:
+        prefix, value_options, positional_arguments = GUARD_WRAPPERS[program]
+        if segment[index + 1:index + 1 + len(prefix)] != prefix:
             return None
-        return min(len(segment), options_end + positional_arguments)
-    return None
+        index += len(prefix)
+    elif program in PROCESS_WRAPPERS:
+        value_options, positional_arguments = PROCESS_WRAPPERS[program]
+    else:
+        return None
+    # A watch command can start with an assignment, as in 'n=$1; echo "$n"'.
+    options_end = skip_wrapper_options(
+        segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, ""),
+        skip_assignments=program != "watch",
+    )
+    # A literal watch string is shell code. Keep watch as the program
+    # so that the checks read the string only in shell_code_strings.
+    if (
+        program == "watch" and options_end == len(segment) - 1
+        and getattr(segment[-1], "single_quoted", False)
+        and not _watch_exec(segment[index + 1:options_end])
+    ):
+        return None
+    return min(len(segment), options_end + positional_arguments)
 
 
 def command_analysis(segment):
@@ -459,20 +467,6 @@ def env_split_invocations(segment):
             yield shlex.split(text, posix=True) + segment[remaining_index:]
 
 
-def command_starts(segment):
-    """Yield 0, the start of the command of `segment`, and, unless its
-    program is in `NO_COMMAND_PROGRAMS`, each later word that names a program
-    of `READ_PROGRAMS`: the guard cannot tell whether the program runs it,
-    as `doas rm -rf /` does."""
-    yield 0
-    index = command_index(segment)
-    if index < len(segment) and program_name(segment[index]) in NO_COMMAND_PROGRAMS | {"watch"}:
-        return
-    for start in range(index + 1, len(segment)):
-        if program_name(segment[start]) in READ_PROGRAMS:
-            yield start
-
-
 def _reads_code(code):
     """Report whether a command of `code` reads its input or an argument as
     shell code: a shell, `eval`, `source`, `.`, or a program named by a
@@ -497,11 +491,8 @@ def _reads_code(code):
 
 
 def _heredoc_programs(words):
-    """Yield possible program words and arguments, including those after launchers."""
-    for number, start in enumerate(command_starts(words)):
-        if number >= MAX_COMMAND_STARTS:
-            raise UnreadableCommand(UNREADABLE_REASON)
-        command = words[start:]
+    """Yield the program and arguments of each invocation."""
+    for command in invocation_segments(words):
         position = command_index(command)
         if position < len(command):
             yield command[position], command[position + 1:]

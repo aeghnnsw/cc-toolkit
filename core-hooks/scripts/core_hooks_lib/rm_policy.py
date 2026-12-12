@@ -8,12 +8,12 @@ import re
 from pathlib import Path
 
 from core_hooks_lib.command_wrappers import (
-    FIND_PROGRAMS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
+    FIND_PROGRAMS, MAX_NESTED_SHELL_DEPTH,
 )
 from core_hooks_lib.heredoc_lexer import executable_text
 from core_hooks_lib.hidden_policy import DEFAULT_PLACEHOLDER_RE, replacement_patterns
 from core_hooks_lib.shell_commands import (
-    command_index, command_starts, env_split_invocations,
+    command_index, env_split_invocations,
     holds_expansion, invocation_segments, matches, nested_commands,
     nested_launcher_commands, program_name,
 )
@@ -196,19 +196,6 @@ def _dangerous_segment_reason(segment, depth):
     """Return the rm block reason of one command segment, or None."""
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
-    starts = list(command_starts(segment))
-    if len(starts) > MAX_COMMAND_STARTS:
-        return "unparseable rm command"
-    for start in starts:
-        reason = _command_rm_reason(segment[start:], depth)
-        if reason:
-            return reason
-    return None
-
-
-def _command_rm_reason(segment, depth):
-    """Return the rm block reason of the command that starts `segment`, and
-    of the commands that it runs, or None."""
     for target in _find_substituted_rm_targets(segment):
         reason = _dangerous_target_reason(target, from_find=True)
         if reason:

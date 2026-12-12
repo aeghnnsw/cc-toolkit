@@ -1,7 +1,7 @@
 """Find the heredoc bodies and here strings that data pipelines read."""
 import re
 
-from core_hooks_lib.command_wrappers import SHELL_PROGRAMS
+from core_hooks_lib.command_wrappers import SHELL_PROGRAMS, UV_RUN_VALUE_OPTIONS
 from core_hooks_lib.heredoc_lexer import HEREDOC_NAME
 from core_hooks_lib.shell_lexer import (
     LIST_OPERATORS, PIPE_OPERATORS, SHELL_PUNCTUATION, shell_tokens,
@@ -40,7 +40,6 @@ UV_RUN_FLAGS = {
     "--no-project", "--isolated", "--no-sync", "--frozen", "--locked",
     "--offline", "-q", "--quiet",
 }
-UV_RUN_VALUE_OPTIONS = {"--python", "-p", "--with"}
 
 
 def _python_reads_body(words):

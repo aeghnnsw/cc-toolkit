@@ -1,10 +1,7 @@
 """The program and wrapper tables of the safety guard.
 
-They name the shells, the programs that read code, the wrappers that run a
-command after their options and the options that take a value, the programs
-that the guard reads after a program that it does not know, and the limits of
-nesting and command starts. The git policy hook and the zsh trap hook read some
-of them too.
+The guard follows known wrappers to their command word. The git policy
+hook and the zsh trap hook use some of these tables too.
 """
 import re
 
@@ -117,31 +114,26 @@ PROCESS_WRAPPERS = {
         0,
     ),
 }
+# The safety guard also follows these subcommands, options with values,
+# and positional arguments before the program word.
+UV_RUN_VALUE_OPTIONS = {"--python", "-p", "--with"}
+GUARD_WRAPPERS = {
+    "busybox": ([], set(), 0),
+    "doas": ([], {"-C", "-u"}, 0),
+    "docker": (
+        ["exec"],
+        {"-e", "--env", "--env-file", "-u", "--user", "-w", "--workdir", "--detach-keys"},
+        1,
+    ),
+    "git": (["bisect", "run"], set(), 0),
+    "ssh": ([], {f"-{letter}" for letter in "BbcDEeFIiJLlmOoPpQRSWw"}, 1),
+    "uv": (["run"], UV_RUN_VALUE_OPTIONS | {"--project", "--directory", "--group", "--extra"}, 0),
+}
 # Short options whose value can only follow them in the same word, such as
 # GNU `xargs -i{}`, `-e<eof>`, and `-l<lines>`.
 ATTACHED_VALUE_LETTERS = {"parallel": "i", "xargs": "eil"}
 MAX_NESTED_SHELL_DEPTH = 8
 # Programs that read a heredoc body or a substitution as shell code (#479).
 CODE_READERS = SHELL_PROGRAMS | {"eval", "source", "."}
-# Programs that the guard reads. After a program that is not a known wrapper
-# and not in `NO_COMMAND_PROGRAMS`, a word that names one of them starts a
-# command that the guard reads too, because the guard cannot tell whether the
-# program before it runs it, as `doas rm -rf /` does (#710).
-READ_PROGRAMS = (
-    {"rm", "eval", "env", "printenv", "sudo", "source"}
-    | FIND_PROGRAMS
-    | SHELL_PROGRAMS
-    | set(SIMPLE_WRAPPERS)
-    | set(PROCESS_WRAPPERS)
-)
-# Programs that run no command from their words, so that `echo rm /var/x`
-# stays allowed (#182). `git` is not one: `git bisect run` runs a command.
-NO_COMMAND_PROGRAMS = {
-    "[", "cat", "cp", "echo", "false", "gh", "grep", "head", "ls", "mv",
-    "printf", "rm", "tail", "test", "true", "type", "wc", "which",
-}
-# A segment with more command starts than this blocks, so that a long
-# command cannot run the guard out of time.
-MAX_COMMAND_STARTS = 64
 # Words that start a `parallel` input group.
 PARALLEL_INPUT_SEPARATORS = {":::", ":::+", "::::", "::::+"}

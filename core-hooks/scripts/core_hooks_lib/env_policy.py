@@ -7,11 +7,11 @@ import re
 import shlex
 
 from core_hooks_lib.command_wrappers import (
-    ENV_VALUE_OPTIONS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
+    ENV_VALUE_OPTIONS, MAX_NESTED_SHELL_DEPTH,
 )
 from core_hooks_lib.heredoc_lexer import executable_text
 from core_hooks_lib.shell_commands import (
-    command_analysis, command_index, command_starts,
+    command_analysis, command_index,
     env_split_invocations, invocation_segments, nested_commands,
     nested_launcher_commands, program_name, skip_wrapper_options,
 )
@@ -175,11 +175,9 @@ def prints_environment(command, depth=0, names_only=False):
             output_names_only = names_only
         output_names_only = output_names_only and not _moves_output(segment)
         for words in redirection_readings(segment):
-            starts = list(command_starts(words))
-            if len(starts) > MAX_COMMAND_STARTS or any(
+            if any(
                 _invocation_prints_environment(invocation, depth, output_names_only)
-                for start in starts
-                for invocation in invocation_segments(words[start:])
+                for invocation in invocation_segments(words)
             ):
                 return True
     return False
