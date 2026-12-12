@@ -9,7 +9,7 @@ import re
 from collections import namedtuple
 
 from core_hooks_lib.command_wrappers import (
-    CODE_READERS, FIND_PROGRAMS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
+    CODE_READERS, FIND_PROGRAMS, MAX_NESTED_SHELL_DEPTH,
     PARALLEL_INPUT_SEPARATORS, PARALLEL_VALUE_OPTIONS, SHELL_PROGRAMS,
     XARGS_VALUE_OPTIONS,
 )
@@ -20,7 +20,7 @@ from core_hooks_lib.heredoc_lexer import (
 )
 from core_hooks_lib.shell_commands import (
     before_parallel_inputs, command_analysis, command_index,
-    command_starts, env_split_invocations, expands,
+    env_split_invocations, expands,
     has_unknown_parallel_option, holds_expansion, invocation_segments,
     launcher_templates, matches, nested_commands, nested_launcher_commands,
     next_wrapped_command_index, program_name, reads_input_path,
@@ -359,19 +359,6 @@ def _hidden_reason(command, depth, context):
 
 
 def _hidden_segment_reason(segment, depth, context):
-    """Return the hidden reason of the first command start of `segment`
-    that has one, or None; see `_hidden_reason`."""
-    starts = list(command_starts(segment))
-    if len(starts) > MAX_COMMAND_STARTS:
-        return UNREADABLE_REASON
-    for start in starts:
-        reason = _hidden_command_reason(segment[start:], depth, context)
-        if reason:
-            return reason
-    return None
-
-
-def _hidden_command_reason(segment, depth, context):
     """Return the hidden reason of the command that starts `segment`, and
     of the commands that it runs, or None.
 
@@ -467,11 +454,7 @@ def _runs_code_reader(command, depth):
     except ValueError:
         return True
     for segment in command_segments(tokens):
-        starts = list(command_starts(segment))
-        if len(starts) > MAX_COMMAND_STARTS:
-            return True
-        for start in starts:
-            words = segment[start:]
+        for words in invocation_segments(segment):
             positions, index = command_analysis(words)
             names = {program_name(words[position]) for position in positions}
             if index < len(words):

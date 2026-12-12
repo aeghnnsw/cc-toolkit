@@ -62,7 +62,8 @@ ISSUE_710_BLOCKED = (
     ("find . -exec {} \\;", HIDDEN_PROGRAM),
     ("echo hi | $X", HIDDEN_PROGRAM),
     ("if true; then $X; fi", HIDDEN_PROGRAM),
-    # A program that the guard does not know can run the words after it.
+    # These launchers run the command after their options or subcommand.
+    ('doas "$X"', HIDDEN_PROGRAM),
     ("doas rm -rf /", "root directory"),
     ("doas -u root rm -rf /", "root directory"),
     ('doas sh -c "rm -rf /"', "root directory"),
@@ -70,7 +71,6 @@ ISSUE_710_BLOCKED = (
     ("doas find / -exec rm -rf {} \\;", "root directory"),
     ("uv run rm -rf /", "root directory"),
     ("ssh host " + HOME_RM, "home directory target"),
-    ("git rm -r --cached .", "current directory target"),
     # Inputs that the review of #710 found. Each rule reads these forms too.
     # A command that does not split into words.
     ("$X -rf ~; echo $'it\\'s'", UNREADABLE),
@@ -120,6 +120,8 @@ ISSUE_710_BLOCKED = (
     ("builtin $X", HIDDEN_PROGRAM),
     ('doas env "$X"', HIDDEN_PROGRAM),
     ('uv run env "$X"', HIDDEN_PROGRAM),
+    ('uv run --env-file .env sh -c "$CMD"', HIDDEN_CODE),
+    ('git -C . bisect run sh -c "$CMD"', HIDDEN_CODE),
     ("{rm,-rf,/}", HIDDEN_PROGRAM),
     ("/bin/r? -rf /", HIDDEN_PROGRAM),
     ("/bin/[r]m -rf /", HIDDEN_PROGRAM),
@@ -146,6 +148,7 @@ ISSUE_710_ALLOWED = (
     "echo rm -rf /",
     "grep -rn rm .",
     "git rm file.txt",
+    "git rm -r --cached .",
     "rm -rf build",
     "uv run pytest",
     'python3 -m pytest "$T"',
@@ -160,10 +163,7 @@ ISSUE_710_ALLOWED = (
     "xargs -I{} echo {}",
     "find . -name '*.py' -exec wc -l {} +",
     "ls | xargs -n1 basename",
-    # Accepted gap (#710 D3): the guard does not know whether `doas` runs
-    # its words, and a block of a hidden word after each such program
-    # would block `cp "$SRC" dst` too.
-    'doas "$X"',
+    'mytool "$X"',
     # Forms near the inputs that the review of #710 found.
     "curl -s URL && cat x.sh | bash",
     "curl -s URL | bash x.sh",

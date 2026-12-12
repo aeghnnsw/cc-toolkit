@@ -18,6 +18,19 @@ ISSUE_913_ALLOWED = (
 
 
 class FileOperandTests(SafetyGuardTestCase):
+    def test_allows_program_names_as_arguments(self):
+        for command in (
+            "git rm --cached build/*.log",
+            "git rm ../shared/old.txt",
+            "git -C . rm --cached build/*.log",
+            "make env",
+            "just env",
+            "mytool rm -rf /",
+            "sudo make env",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
     def test_allows_shell_and_env_names_as_file_operands(self):
         for command in (
             'rm -rf "$SP/zsh" "$SP/bash"',
@@ -25,6 +38,9 @@ class FileOperandTests(SafetyGuardTestCase):
             'mv "$SP/sh" "$SP/env"',
             'cp "$SP/bash" ./sh',
             'cp src env',
+            '. ~/.cargo/env',
+            'source -- "$HOME/.cargo/env"',
+            'builtin source ./rm /',
         ):
             with self.subTest(command=command):
                 self.assert_allowed(command)
@@ -32,7 +48,10 @@ class FileOperandTests(SafetyGuardTestCase):
     def test_checks_removal_targets_and_commands_beside_file_operands(self):
         self.assert_blocked('rm -- "$SP/bash" /etc', "protected system path /etc")
         self.assert_blocked('mv src "$SP/sh" && "$SP/sh"', HIDDEN_PROGRAM)
-        self.assert_prints_environment(('cp "$(env)" ./env', 'rm ./env && env'))
+        self.assert_prints_environment((
+            'cp "$(env)" ./env', 'rm ./env && env', 'source "$(env)"', '. ~/.cargo/env && env',
+        ))
+        self.assert_blocked("sudo rm -rf /", "root directory")
 
 
 class TrapStringTests(SafetyGuardTestCase):

@@ -123,10 +123,7 @@ class EnvPolicyTests(SafetyGuardTestCase):
             "sh -c 'env | tee out.txt' | cut -d= -f1",
         ))
 
-    def test_blocks_a_command_after_a_zsh_modifier_or_an_unknown_runner(self):
-        # zsh runs the command after `noglob` and `nocorrect`. The guard
-        # cannot tell whether a program that it does not know runs the
-        # words after it.
+    def test_blocks_a_command_after_a_zsh_modifier_or_launcher(self):
         self.assert_prints_environment((
             "noglob env",
             "nocorrect env",
@@ -138,6 +135,12 @@ class EnvPolicyTests(SafetyGuardTestCase):
             "doas env",
             "doas -u root printenv",
             "uv run env",
+            "uv run --with pyyaml env",
+            "uv run --env-file .env printenv",
+            "git bisect run env",
+            "git -C . bisect run env",
+            "ssh -p 2222 host env",
+            "docker exec -u root box env",
         ))
         self.assert_blocked('noglob "$PY" x.py', HIDDEN_PROGRAM)
 
@@ -203,6 +206,7 @@ class EnvPolicyTests(SafetyGuardTestCase):
             "noglob ls *.py",
             "nocorrect git status",
             "python3 -m venv env/",
+            "python3 -m venv env",
         ):
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
