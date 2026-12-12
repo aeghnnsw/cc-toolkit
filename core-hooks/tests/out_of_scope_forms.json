@@ -1,4 +1,5 @@
 [
+  {"issue": 1083, "command": "X=pr; gh \"$X\" merge 5", "result": "out of scope", "reason": "a variable that hides the pr command of gh"},
   {"issue": 917, "command": "HOME=-exec; find . -maxdepth 0 ~ env \\;", "result": "out of scope", "reason": "a tilde word that expands to a find action word"},
   {"issue": 917, "command": "OLDPWD=-exec; find . -maxdepth 0 ~- env \\;", "result": "out of scope", "reason": "a tilde word that expands to a find action word"},
   {"issue": 917, "command": "touch ./-exec; find . -maxdepth 0 (-exec|x) env \\;", "result": "out of scope", "reason": "a zsh glob alternative that matches a file with the name of a find action word"},
