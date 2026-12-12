@@ -115,10 +115,10 @@ ALLOWED = {
 # and each host's matcher must select the host's names in it (#692).
 SHELL_TOOLS = {"Bash": "command", "Monitor": "command", "exec_command": "cmd", "shell": "command",
                "run_command": "CommandLine"}
-READ_TOOLS = frozenset({"Read", "Grep", "Glob", "read_file", "view_file", "view_file_outline",
+READ_TOOLS = frozenset({"Read", "Grep", "Glob", "read_file", "view_file_outline",
                         "view_code_item", "list_dir", "grep_search", "find_by_name", "codebase_search"})
 EDIT_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "write_file", "edit_file",
-                        "write_to_file", "replace_file_content", "multi_replace_file_content"})
+                        "multi_replace_file_content"})
 AGENT_TOOLS = frozenset({"Agent", "Task", "spawn_agent", "invoke_subagent"})
 # The T3 Code tools that can aim a lead at another project (#666).
 PROJECT_TOOLS = frozenset({"delegate_task", "create_threads", "t3_thread_launch", "t3_thread_list",
@@ -134,8 +134,7 @@ T3_TOOLS = frozenset({"read_issue", "pull_request_read", "t3_pending_request", "
 # every mode (codex-rs/core/src/tools/registry.rs).
 QUESTION_TOOLS = frozenset({"AskUserQuestion", "request_user_input", "request_user_input_async"})
 # The whole-file write tools of a gtd-inbox file, with their path and content arguments (#531).
-WRITE_TOOLS = {"Write": ("file_path", "content"), "write_file": ("Path", "Content"),
-               "write_to_file": ("TargetFile", "CodeContent")}
+WRITE_TOOLS = {"Write": ("file_path", "content"), "write_file": ("Path", "Content")}
 
 
 class Blocked(Exception):

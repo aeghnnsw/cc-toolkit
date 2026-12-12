@@ -33,10 +33,9 @@ class HookFileTests(HookCase):
                              "NotebookEdit", "Agent", "Task", "AskUserQuestion"},
                   "codex": {"Bash", "exec_command", "shell", "apply_patch", "spawn_agent", "request_user_input",
                             "request_user_input_async"},
-                  "antigravity": {"run_command", "read_file", "view_file", "view_file_outline", "view_code_item",
+                  "antigravity": {"run_command", "read_file", "view_file_outline", "view_code_item",
                                   "list_dir", "grep_search", "find_by_name", "codebase_search", "write_file",
-                                  "edit_file", "write_to_file", "replace_file_content",
-                                  "multi_replace_file_content", "invoke_subagent"}}
+                                  "edit_file", "multi_replace_file_content", "invoke_subagent"}}
 
     def expected(self, host):
         """Return the tool names that the matcher of `host` must select: its native tools of the hook's

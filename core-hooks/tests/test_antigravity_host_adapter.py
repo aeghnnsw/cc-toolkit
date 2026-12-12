@@ -18,10 +18,7 @@ SCRIPTS = ROOT / "scripts"
 ZSH = shutil.which("zsh") or "/bin/zsh"
 CONVERSATION_ID = "0e1e1830-ad54-4a2e-b756-99d69967d686"
 BRAIN = "/home/user/.gemini/antigravity-cli/brain/" + CONVERSATION_ID
-FILE_TOOLS = (
-    "read_file", "write_file", "edit_file", "view_file", "write_to_file",
-    "replace_file_content", "multi_replace_file_content",
-)
+FILE_TOOLS = ("read_file", "write_file", "edit_file", "multi_replace_file_content")
 # Each script, whether a failure blocks, and the failure message.
 POLICY_CASES = (
     ("safety_guard.py", True, "BLOCKED: core-hooks safety hook failed"),
