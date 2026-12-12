@@ -19,8 +19,8 @@ import subprocess
 from dev_skills_lib import shellwords
 from dev_skills_lib.automode.call_text import (
     APPENDER_VALUES, APPENDERS, EXPANSION_CODE, GH_NAME, NO_MERGE_TOPS, PR_SAFE, QUOTES, RUN_TOPS, Unreadable,
-    call_commands, data_command, data_reaches_code, event_check, may_name_gh, names_merge, safe_gh, stdin_runner,
-    strip_data_heredocs, strip_heredoc, text_check, word_check)
+    call_commands, command_words, data_command, data_reaches_code, event_check, may_name_gh, names_merge, read_call,
+    risky_prefix, safe_gh, stdin_runner, strip_data_heredocs, strip_heredoc, text_check, word_check)
 
 SHA = re.compile(r"[0-9a-f]{40}")
 # The checks of the head commit of a merge (#793): GitHub's rollup state decides, as on the merge box of a PR.
@@ -203,10 +203,29 @@ def api_options(words: list[str | None]) -> list[tuple[str, str]]:
     return found
 
 
-def api_call(words: list[str | None]) -> None:
+def graphql_read(options: list[tuple[str, str]]) -> bool:
+    """Recognize one inline GraphQL query. A document can also contain a separate mutation."""
+    if [value for name, value in options if not name] != ["graphql"]:
+        return False
+    queries = []
+    for name, value in options:
+        if name in ("--field", "--raw-field"):
+            key, _, field = value.partition("=")
+            if not re.fullmatch(r"[A-Za-z_]\w*", key):
+                return False
+            if key == "query":
+                queries.append(field.strip())
+        elif name != "--jq" and names_merge(value):
+            return False
+    return (len(queries) == 1 and queries[0].endswith("}")
+            and bool(re.match(r"(?:query\b|\{)", queries[0])) and not re.search(r"\bmutation\b", queries[0]))
+
+
+def api_call(words: list[str | None], risky: bool) -> None:
     """Raise Unreadable for a `gh api` write that names a merge or reads its request from a file."""
     method, write, files, values = None, False, False, []
-    for name, value in api_options(words):
+    options = api_options(words)
+    for name, value in options:
         values.append(value)
         if name == "--method":
             method = value.upper()
@@ -219,11 +238,13 @@ def api_call(words: list[str | None]) -> None:
         return
     if files:
         raise Unreadable("the `gh api` write reads its request from a file, which the hook cannot read")
+    if not risky and method in (None, "POST") and graphql_read(options):
+        return
     if any(names_merge(value) for value in values):
         raise Unreadable("the `gh api` write names a merge; merge with gh pr merge")
 
 
-def gh_call(words: list[str | None], cwd: str | None, command: str, wrapper: str | None = None):
+def gh_call(words: list[str | None], cwd: str | None, command: str, wrapper: str | None, risky: bool):
     """Check the words of one gh call; return its merge or None; raise Unreadable.
 
     Through a wrapper, such as env or timeout, only a complete call that
@@ -249,7 +270,7 @@ def gh_call(words: list[str | None], cwd: str | None, command: str, wrapper: str
         if wrapper is not None:
             raise Unreadable(f"`gh {top}` runs through `{wrapper}`, which the hook cannot check")
         if top == "api":
-            api_call(words)
+            api_call(words, risky)
             return None
         if top == "extension" and len(words) > 2 and words[2] == "exec":
             raise Unreadable("`gh extension exec` runs an extension, which can merge")
@@ -292,7 +313,7 @@ def command_merge(words: list[str | None], cwd: str | None, command: str, text: 
         return None
     name = os.path.basename(words[0])
     if name == "gh":
-        return gh_call(words, cwd, command, wrapper)
+        return gh_call(words, cwd, command, wrapper, risky)
     if data_command(words):
         for word in words[1:] if risky else []:
             if word is not None:
@@ -316,7 +337,7 @@ def command_merge(words: list[str | None], cwd: str | None, command: str, text: 
         return None
     for index, word in enumerate(words[1:], 1):
         if os.path.basename(word) == "gh":
-            gh_call(words[index:], cwd, command, wrapper=name)
+            gh_call(words[index:], cwd, command, wrapper=name, risky=risky)
             return None
         word_check(word)
     return None
@@ -329,15 +350,19 @@ def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> l
     command = strip_data_heredocs(PLACEHOLDER.sub(r"\1", command))
     commands = None if EXPANSION_CODE.search(command) else shellwords.command_list(command, cwd)
     if commands is None:
-        text_check(strip_heredoc(command).translate(QUOTES))
+        if not read_call(command):
+            text_check(strip_heredoc(command).translate(QUOTES))
         return []
     text = command.translate(QUOTES)
-    risky = data_reaches_code(*call_commands(command))
+    raw, operators = call_commands(command.rstrip("\n"))
+    unquoted = [command_words(" ".join(words).translate(QUOTES)) or words for words in raw]
+    risky = data_reaches_code(unquoted, any(op in ("|", "|&") for op in operators))
+    prefix = risky_prefix(commands, operators, command) if risky else 0
     event_check(strip_heredoc(command).translate(QUOTES), risky)
     merges, seen = [], 0
-    for words, word_cwd in commands:
+    for index, (words, word_cwd) in enumerate(commands):
         seen += sum(len(GH_NAME.findall(word)) for word in words if word is not None)
-        merge = command_merge(words, word_cwd, command, text, wrapper, risky)
+        merge = command_merge(words, word_cwd, command, text, wrapper, index < prefix)
         if merge is not None:
             merges.append(merge)
     if seen < len(GH_NAME.findall(text)):
