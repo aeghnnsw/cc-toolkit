@@ -88,7 +88,14 @@ STEP_WORD_LIMIT = 540
 # phases on the wait line took it to 686. The rule for a run outside the sandbox or a restart that needs a yes took
 # it to 708. The sentence that a test run outside the sandbox needs no yes took it to 726. The clause that skips
 # the snapshot of a file whose changed keys the command reports, and the use of that report, took it to 744.
-BRIEF_WORD_LIMIT = 744
+HOOK_BLOCK_LINE = (
+    'Copy this line word for word into every brief: "A block of a cc-toolkit hook (the core-hooks safety guard, '
+    "the core-hooks git hook, or the matt-automode hook) is not a host gate, so do not wait for the user. "
+    "Do what the block message says, such as its `Next:` line. When the hook cannot read the command, do the "
+    "same work with the Edit or Write tool or with a script file. When the hook blocks an action that it names, "
+    'such as a removal of the home folder, do not do that action in another form: ask the user."'
+)
+BRIEF_WORD_LIMIT = 744 + len(HOOK_BLOCK_LINE.split())
 ALLOWED_MODELS = json.loads((PLUGIN_ROOT.parent / "allowed-models.json").read_text(encoding="utf-8"))
 MODEL_ID = re.compile(r"\b(?:claude-[a-z]+|gpt)-\d(?:[\w.-]*\w)?")
 HOSTS = ("skills", "codex-skills", "antigravity-skills")
@@ -391,6 +398,7 @@ REQUIRED = {
                  "task's worktree."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
+              HOOK_BLOCK_LINE,
               "When grilling must lead to implementation, end line 1 with:",
               'Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."',
               "For a read-only task (audit, research, or check), write no line 1, keep line 2, and "
@@ -567,7 +575,8 @@ REQUIRED = {
                  # The close-out brief has the project line, and the lead triages no issue of another
                  # project (#666).
                  # The close-out brief has no budget (#719).
-                 "From t3_project_lead.py brief, use only line 1 for matt-automode and the project line.",
+                 "From t3_project_lead.py brief, use only line 1 for matt-automode, the line about hook blocks, "
+                 "and the project line.",
                  "An issue that the retrospective files in another project's tracker belongs to that project: "
                  "name its link, and do not triage it or count it as a decision.",
                  f"Write: {NO_GTD_CAPTURE} and the close-out rule below, copied exactly.",
