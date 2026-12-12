@@ -142,7 +142,9 @@ detail in this thread."
 Then run task start <name> <worker link> --worktree <path> [--branch NAME].
 Take the link and the path from the delegate_task result, or from link and
 worktreePath of t3_thread_read. --branch names the worker's branch, so that
-start finds its PRs. When a new thread does not start, run task
+start finds its PRs. Without --branch, start reads the current branch of
+the last recorded worktree and skips the Default Branch.
+When a new thread does not start, run task
 start-failed <name> [<thread link>], and follow the line that it prints.
 Pin each worker with t3_thread_organize: T3 settles a worker when its turn
 ends, also while it waits on the user, unless it is pinned. Its threadId is

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import unittest
 
 from t3_project_lead_support import LeadStateTestCase, WORKER, gh_issue, words
@@ -147,7 +148,7 @@ class LeadGitHubTests(LeadStateTestCase):
         self.ok("task", "start", "b", WORKER.format("b"), "--branch", "t3/b")
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", WORKER.format("c"))
-        # Without a PR, start prints no PR line, and a task without a branch has no lookup.
+        # Without a PR, start prints no PR line. Task c has neither a branch nor a worktree.
         calls = self.fake_gh({})
         self.assertNotIn("on GitHub", self.ok("start"))
         heads = [json.loads(line)[3] for line in calls.read_text(encoding="utf-8").splitlines()
@@ -173,6 +174,37 @@ class LeadGitHubTests(LeadStateTestCase):
         self.assertEqual(lines, [f"- PR #772 of b merged on GitHub, and the lead state records it as open: run task "
                                  f"merged b 772 {commit}."])
         self.assertNotIn("on GitHub", self.ok("show"))
+
+    def test_start_finds_the_renamed_branch_of_the_last_worktree(self) -> None:
+        old, current = self.worktree("old"), self.worktree("current")
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", WORKER.format("old"), "--worktree", str(old))
+        self.ok("task", "worker", "a", WORKER.format("current"), "--worktree", str(current))
+        subprocess.run(["git", "branch", "-m", "fix/cache"], cwd=current, env=self.env, check=True)
+        self.fake_gh({"prs": {"fix/cache": [{"number": 775, "state": "OPEN"}]}})
+        self.assertIn("- PR #775 of a is open on GitHub, and the lead state does not record it: run task pr a 775,",
+                      self.ok("start"))
+
+    def test_start_checks_an_open_pr_and_skips_unusable_worktree_branches(self) -> None:
+        self.ok("init", "demo")
+        for name in ("fix", "trunk", "detached", "gone", "other"):
+            path = self.worktree(name)
+            self.ok("task", "add", name, f"Task {name}")
+            branch = ["--branch", "recorded"] if name == "other" else []
+            self.ok("task", "start", name, WORKER.format(name), "--worktree", str(path), *branch)
+        self.ok("task", "pr", "fix", "776")
+        subprocess.run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+                       cwd=self.repo, env=self.env, check=True)
+        subprocess.run(["git", "checkout", "-q", "--detach"], cwd=self.tmp / "detached", env=self.env, check=True)
+        # Git still lists a worktree whose folder was deleted.
+        shutil.rmtree(self.tmp / "gone")
+        calls = self.fake_gh({"prs": {"fix": [{"number": 776, "state": "MERGED"}]}})
+        output = self.ok("start")
+        self.assertNotIn("GitHub lookup failed", output)
+        self.assertEqual([json.loads(line)[3] for line in calls.read_text(encoding="utf-8").splitlines()
+                          if json.loads(line)[:2] == ["pr", "list"]], ["fix", "recorded"])
+        self.assertIn("run task merged fix 776", output)
 
     def test_a_failed_pr_lookup_prints_one_line_and_keeps_the_other_due_lines(self) -> None:
         # A failed lookup of start does not stop the turn (#794), and the needs-triage lookup keeps its line (#800).
