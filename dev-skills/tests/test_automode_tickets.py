@@ -26,7 +26,7 @@ class AutomodeTicketsTests(StepScriptCase):
 
         result = self.run_script("ticket", "start", "10", code=1)
         self.assertIn("FAIL worktree: tracked files differ from HEAD: a.py", result.stdout)
-        self.assertIn("1 of 5 checks failed", result.stderr)
+        self.assertIn("1 of 4 checks failed", result.stderr)
 
         self.git("commit", "-q", "-am", "early work")
         result = self.run_script("ticket", "start", "10", code=1)
@@ -39,6 +39,15 @@ class AutomodeTicketsTests(StepScriptCase):
         self.assertTrue(following.endswith(f"Then run: {COMMAND} ticket start 10"), following)
         self.assertNotIn("of the skill says", result.stderr)
         self.assertEqual(self.state()["tickets"], [{"number": 10, "state": "planned"}])
+
+    def test_ticket_start_ignores_the_parent_section_of_the_spec(self):
+        self.through_tickets()
+        self.issues[10] = issue(10, "## Parent\n\nPR #1857 (spec #1851, issue #1817)\n")
+        self.github()
+
+        self.run_script("ticket", "start", "10")
+
+        self.assertEqual(self.state()["tickets"][0]["state"], "implementing")
 
     def test_ticket_start_fails_while_a_blocker_has_no_merged_pr(self):
         blocker = issue(13, prs=((21, "OPEN"),))

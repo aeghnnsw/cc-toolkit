@@ -5,8 +5,8 @@ repo-cleanup runs this script after it closes completed issues, with the
 merged PRs of the cleanup. For each PR, gh reads its closing issue references:
 the issues that a closing keyword in the PR, such as "Closes #N", names. For
 each closing issue, the script also reads its parent: its native GitHub parent
-issue, or else the issue that the "## Parent" section of its body references,
-as phase_gate.py reads it. Each output line has three tab-separated fields:
+issue, or else the issue that the "## Parent" section of its body references.
+Each output line has three tab-separated fields:
 
 - OPEN or CLOSED, the issue URL, and "merged PR <PR URL>";
 - OPEN or CLOSED, the parent URL, and "parent of <issue URL>", once for each
