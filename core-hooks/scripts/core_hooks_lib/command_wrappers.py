@@ -137,8 +137,8 @@ READ_PROGRAMS = (
 # Programs that run no command from their words, so that `echo rm /var/x`
 # stays allowed (#182). `git` is not one: `git bisect run` runs a command.
 NO_COMMAND_PROGRAMS = {
-    "[", "cat", "echo", "false", "gh", "grep", "head", "ls", "printf",
-    "tail", "test", "true", "type", "wc", "which",
+    "[", "cat", "cp", "echo", "false", "gh", "grep", "head", "ls", "mv",
+    "printf", "rm", "tail", "test", "true", "type", "wc", "which",
 }
 # A segment with more command starts than this blocks, so that a long
 # command cannot run the guard out of time.

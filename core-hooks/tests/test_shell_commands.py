@@ -1,9 +1,8 @@
-"""Safety guard tests of the code that a command runs from its words
-(`shell_commands`): the trap string."""
+"""Safety guard tests of command starts and trap strings."""
 
 import unittest
 
-from safety_guard_support import ISSUE_913_BLOCKED, SafetyGuardTestCase
+from safety_guard_support import HIDDEN_PROGRAM, ISSUE_913_BLOCKED, SafetyGuardTestCase
 
 
 ISSUE_913_ALLOWED = (
@@ -13,6 +12,24 @@ ISSUE_913_ALLOWED = (
     "trap -p",
     'cleanup() { rm -rf "$tmp"; }; trap cleanup EXIT',
 )
+
+
+class FileOperandTests(SafetyGuardTestCase):
+    def test_allows_shell_and_env_names_as_file_operands(self):
+        for command in (
+            'rm -rf "$SP/zsh" "$SP/bash"',
+            'rm -- ./env',
+            'mv "$SP/sh" "$SP/env"',
+            'cp "$SP/bash" ./sh',
+            'cp src env',
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_checks_removal_targets_and_commands_beside_file_operands(self):
+        self.assert_blocked('rm -- "$SP/bash" /etc/env', "protected system path /etc")
+        self.assert_blocked('mv src "$SP/sh" && "$SP/sh"', HIDDEN_PROGRAM)
+        self.assert_prints_environment(('cp "$(env)" ./env', 'rm ./env && env'))
 
 
 class TrapStringTests(SafetyGuardTestCase):
