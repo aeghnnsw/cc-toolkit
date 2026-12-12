@@ -68,11 +68,13 @@ class CloseoutTests(LeadStateTestCase):
         self.assertIn("Batch 2: every task is verified; merged PRs #7. Run t3_project_lead.py closeout.", final)
         self.assertNotIn("task settled", final)
 
-    def test_an_existing_close_out_gets_only_its_ready_line_after_the_other_finishes(self) -> None:
+    def test_a_blocked_close_out_still_lists_the_settle_until_the_other_finishes(self) -> None:
         self.plan_second_close_out()
-        self.ok("task", "add", "check", "Check batch 2", "--batch", "2")
+        self.ok("task", "add", "check", "Check b", "--kind", "check", "--of", "b", "--batch", "2")
         self.ok("task", "start", "check", *worker_args("check"))
-        self.assertNotIn("closeout", self.ok("task", "verified", "check", "--decisions", "0", "--no-pr"))
+        verified = self.ok("task", "verified", "check", "--decisions", "0", "--no-pr")
+        self.assertIn("then run task settled check:", verified)
+        self.assertNotIn("closeout", verified)
         self.assertNotIn("closeout", self.ok("task", "settled", "check"))
         output = self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.assertIn("close-2 is ready to start: run t3_project_lead.py closeout for it now.", output)

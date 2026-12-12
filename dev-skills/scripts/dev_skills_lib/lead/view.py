@@ -17,8 +17,8 @@ from dev_skills_lib import gitx, mdparts
 from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.github import github_lines
 from dev_skills_lib.lead.state import (
-    ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, RUNNING, SETTLED, current_thread,
-    parse_time, recommendations, with_period, worktree_tops)
+    ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED, RUNNING, SETTLED,
+    current_thread, parse_time, recommendations, with_period, worktree_tops)
 from dev_skills_lib.lead.tasks import (
     REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task,
     evidence_refusal, find_task,
@@ -330,17 +330,26 @@ def settle_line(state: dict, task: dict) -> str:
     return f"Unpin and settle the worker of {name}, then run task settled {name}: {worker_text(task)}"
 
 
+def blocked_closeout(state: dict, batch: int) -> bool:
+    """A planned close-out without a ready line can still have workers to settle."""
+    task = closeout_task(state, batch)
+    return (task is not None and task["state"] == PLANNED and batch_done(state, batch)
+            and bool(merged_prs(state, batch)) and not can_start(state, task))
+
+
 def closeout_due_lines(state: dict, batches: set[int], *, include_settles: bool = False) -> list[str]:
     """The full view lists settles separately, including those of batches without a close-out."""
     lines = []
     for batch in sorted(batches):
-        if not needs_closeout(state, batch):
+        needs = needs_closeout(state, batch)
+        if not needs and not (include_settles and blocked_closeout(state, batch)):
             continue
-        prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
         due = settles_due(state, batch)
-        next_step = "Settle its workers that the due lines below name, then run" if due else "Run"
-        lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
-                     "t3_project_lead.py closeout.")
+        if needs:
+            prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
+            next_step = "Settle its workers that the due lines below name, then run" if due else "Run"
+            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
+                         "t3_project_lead.py closeout.")
         if include_settles:
             lines.extend(settle_line(state, find_task(state, name)) for name in due)
     return lines
