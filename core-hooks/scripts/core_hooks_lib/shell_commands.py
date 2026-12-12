@@ -237,6 +237,14 @@ def _initial_command_index(segment):
     return index
 
 
+def _watch_exec(options):
+    return any(
+        word == "--exec"
+        or (word.startswith("-") and not word.startswith("--") and "x" in word[1:])
+        for word in options
+    )
+
+
 def next_wrapped_command_index(segment, index):
     program = program_name(segment[index])
     if program in SIMPLE_WRAPPERS:
@@ -252,6 +260,14 @@ def next_wrapped_command_index(segment, index):
             segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, ""),
             skip_assignments=program != "watch",
         )
+        # A literal watch string is shell code. Keep watch as the program
+        # so that the checks read the string only in shell_code_strings.
+        if (
+            program == "watch" and options_end == len(segment) - 1
+            and getattr(segment[-1], "single_quoted", False)
+            and not _watch_exec(segment[index + 1:options_end])
+        ):
+            return None
         return min(len(segment), options_end + positional_arguments)
     return None
 
@@ -331,13 +347,12 @@ def _fish_shell_commands(segment):
 def nested_launcher_commands(segment):
     """Yield the code that the command of `segment` runs from its words."""
     yield from shell_code_strings(segment)
-    for _, command in launcher_templates(segment):
-        yield command
+    yield from launcher_templates(segment)
 
 
 def shell_code_strings(segment):
     """Yield the code strings that the command of `segment` runs: the `-c`
-    strings of a shell, and the words of `eval` and `trap`."""
+    strings of a shell, literal watch code, and the words of `eval` and `trap`."""
     index = command_index(segment)
     if index >= len(segment):
         return
@@ -350,6 +365,8 @@ def shell_code_strings(segment):
             yield call.command
         if call.hides_code:
             yield SUBSTITUTION_WORD
+    elif program == "watch":
+        yield segment[-1]
     elif program == "eval":
         yield " ".join(segment[index + 1:])
         # A `$`, glob, or brace pattern can turn the words into other code.
@@ -368,7 +385,7 @@ def shell_code_strings(segment):
 
 
 def launcher_templates(segment):
-    """Yield the launcher name and the command it runs through a shell.
+    """Yield the command text that `parallel` or `watch` runs through a shell.
 
     With no command, `parallel` runs each input as a command. With an
     option that the guard does not know, the guard cannot tell where the
@@ -384,26 +401,18 @@ def launcher_templates(segment):
             continue
         arguments = segment[nested_index:]
         if program == "watch":
-            if not any(
-                argument == "--exec"
-                or (
-                    argument.startswith("-")
-                    and not argument.startswith("--")
-                    and "x" in argument[1:]
-                )
-                for argument in segment[position + 1:nested_index]
-            ):
-                yield program, arguments[0] if len(arguments) == 1 else " ".join(arguments)
+            if not _watch_exec(segment[position + 1:nested_index]):
+                yield " ".join(arguments)
             continue
         command_length = len(before_parallel_inputs(arguments))
         if command_length:
-            yield program, " ".join(arguments[:command_length])
+            yield " ".join(arguments[:command_length])
         if not command_length or has_unknown_parallel_option(
             segment[position + 1:nested_index]
         ):
             for argument in arguments[command_length:]:
                 if argument not in PARALLEL_INPUT_SEPARATORS:
-                    yield program, argument
+                    yield argument
 
 
 def env_split_invocations(segment):
@@ -457,7 +466,7 @@ def command_starts(segment):
     as `doas rm -rf /` does."""
     yield 0
     index = command_index(segment)
-    if index < len(segment) and program_name(segment[index]) in NO_COMMAND_PROGRAMS:
+    if index < len(segment) and program_name(segment[index]) in NO_COMMAND_PROGRAMS | {"watch"}:
         return
     for start in range(index + 1, len(segment)):
         if program_name(segment[start]) in READ_PROGRAMS:

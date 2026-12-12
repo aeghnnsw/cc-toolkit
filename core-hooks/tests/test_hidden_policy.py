@@ -31,6 +31,8 @@ ISSUE_710_BLOCKED = (
     ("watch 'echo '\"$X\"", HIDDEN_CODE),
     ("eval 'echo $X'", HIDDEN_CODE),
     ("parallel ::: 'echo $X'", HIDDEN_CODE),
+    ("parallel sh -c 'echo ${1}' ::: file", HIDDEN_CODE),
+    ("xargs -I{1} sh -c 'echo ${1}'", HIDDEN_CODE),
     ('fish -c "$X"', HIDDEN_CODE),
     ('watch "echo $X"', HIDDEN_CODE),
     ('parallel ::: "$X"', HIDDEN_CODE),
@@ -196,13 +198,18 @@ class HiddenPolicyTests(SafetyGuardTestCase):
     def test_reads_single_quoted_watch_code(self):
         self.assert_allowed("watch -n 5 'squeue -u $USER'")
         self.assert_allowed("watch 'ls *.py'")
+        self.assert_allowed("watch 'ls -l $HOME/bin/set'")
+        self.assert_allowed("watch 'ls -l $HOME/bin/env'")
         self.assert_blocked("watch -x '$CMD'", HIDDEN_PROGRAM)
         self.assert_blocked("watch 'echo $USER; $CMD'", HIDDEN_PROGRAM)
         self.assert_blocked("xargs -I% watch 'echo $USER %'", HIDDEN_CODE)
 
     def test_checks_commands_inside_single_quoted_code(self):
-        for template in ("bash -c '{}'", "trap '{}' EXIT", "watch -n 5 '{}'"):
+        for template in (
+            "sh -c '{}'", "bash -c '{}'", "zsh -c '{}'", "trap '{}' EXIT", "watch -n 5 '{}'",
+        ):
             with self.subTest(template=template):
+                self.assert_allowed(template.format('echo "${1}" "${#}"'))
                 self.assert_blocked(template.format("D=$1; $CMD"), HIDDEN_PROGRAM)
                 self.assert_blocked(template.format('echo "$D"; rm -rf /'), "root directory")
                 self.assert_prints_environment([template.format('echo "$(env)"')])
