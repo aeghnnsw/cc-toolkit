@@ -332,10 +332,11 @@ def _later_line_delimiter(line, after_code, unlisted):
     """Return the delimiter of the quoted heredoc that a later line starts,
     "" when it starts none, or None when the line can read a body as code.
 
-    The line fits the grammar of `DATA_FORM_TOKEN_RE`, and each of its
-    programs is in `LATER_LINE_PROGRAMS` or is Python. A `sed` or Python
-    program passes only when `after_code` is true, because it can run a file
-    that a form wrote as shell code. One segment of another program can hold
+    The line fits the grammar of `DATA_FORM_TOKEN_RE`. The policy accepts
+    programs in `LATER_LINE_PROGRAMS` and Python. The diagnostic scan can
+    record one other program without its own heredoc in `unlisted`.
+    A `sed` or Python program passes only when `after_code` is true because
+    it can run a file that a form wrote as shell code. One other segment can hold
     a heredoc operator, so that its body is data too. A `sed`, Python, `git`,
     or `gh` heredoc after a form fails: `sed` and Python can run their input,
     and a form can write a file, such as `.git/config`, that makes `git` run
