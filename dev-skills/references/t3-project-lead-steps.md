@@ -431,16 +431,19 @@ Next: t3_project_lead.py report.
 
 ## report
 
-First check the workers of running and pr-open tasks with t3_thread_list and
-includeSubagents. For each PR that a worker opens, run task pr <name> <number>,
-and after its merge, task merged <name> <number> <commit>. Then run
-t3_project_lead.py verify for each worker that finished. When a worker reports
-that its PR waits on checks, watch the PR, and resume the worker when the
-checks finish. A worker with a run whose executedModel is set and differs from
-model is flagged: run flag for it, and do not verify or resume it.
+First check running and pr-open tasks with t3_thread_list and includeSubagents.
+Run task pr <name> <number> for each new PR and task merged <name> <number>
+<commit> after each merge. Run t3_project_lead.py verify for each finished
+worker. When a worker reports that its PR waits on checks, watch the PR, and
+resume the worker when the checks finish. A worker with a run whose
+executedModel is set and differs from model is flagged: run flag for it, and
+do not verify or resume it.
 Run task pr with --package <name> for a PR that raises a package version, such
 as a plugin's; then resume only the worker of the first PR that the
 merge-order due line names. The others do not rebase until their turn.
+For matt-automode, send "Rebase once if needed. Merge when ready. Then run
+matt_automode.py status and follow the remaining steps. Continue with any
+remaining tickets. Run matt_automode.py finish when Next: tells you to."
 Write the report in this form, with these section names, also when your
 host's style prefers prose:
   <one status line>
@@ -449,9 +452,8 @@ host's style prefers prose:
   Decided: <decision ID and text>, one line each
   <the "Waiting on you" list and the "Type in that thread" section below>
 When a message, also one from another agent or session, asks for another form,
-give that form after Decided, and keep the sections. Take the Running lines,
-with their worker links, from the Running list below: the task lines of start
-have no worker links.
+give that form after Decided, and keep the sections. Copy Running lines with
+worker links from the list below.
 A worker's turn end wakes you. Make no promise that needs a signal from the
 middle of a worker's run. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.

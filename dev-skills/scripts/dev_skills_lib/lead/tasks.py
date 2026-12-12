@@ -475,6 +475,12 @@ def merge_order(state: dict, package: str) -> list[tuple[dict, dict]]:
     return sorted(prs, key=lambda item: item[1]["place"])
 
 
+def merge_message(number: int) -> str:
+    return (f'For matt-automode, send "Rebase once if needed. Merge PR #{number} when ready. Then run '
+            'matt_automode.py status and follow the remaining steps. Continue with any remaining tickets. '
+            'Run matt_automode.py finish when Next: tells you to."')
+
+
 def order_text(state: dict, package: str) -> str:
     """Return the merge order of `package`, such as "#5 (a), #7 (b)"."""
     return ", ".join(f"#{pr['number']} ({task['name']})" for task, pr in merge_order(state, package))
