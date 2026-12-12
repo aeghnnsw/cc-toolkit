@@ -1,6 +1,6 @@
 ---
 name: repo-cleanup
-version: 1.18.3
+version: 1.18.4
 description: This skill should be used when the user asks to "clean up merged branches", "remove merged worktrees", "run repo-cleanup", or "clean up after the merge", or when a workflow or repository instructions say to run repo-cleanup after work merges. It cleans merged worktrees and branches, reconciles completed issues, deletes their planning folders, and updates the Default Branch.
 ---
 
@@ -53,6 +53,10 @@ limit this scope.
   worktree that Git lists, the main checkout, and the current worktree change
   nothing; the plan prints a `KEEP` line of the kind `ended` for each.
 - If the command fails, remove nothing and report the error.
+  If the live session check fails, the command exits 1 and prints no plan.
+  It prints one line on stderr that names the failure and tells you to run
+  the plan again outside the sandbox. The `--config-sections` option skips
+  the live session check.
 
 The plan keeps the current worktree and each worktree that another live
 session may use, with the evidence: a Git lock, a running process in the
@@ -78,8 +82,8 @@ merged when a merged PR of the branch has the branch tip as its head commit
 (`headRefOid`). The plan also treats a branch as merged when its tip is in
 the Default Branch or is the head commit of any merged PR: such a branch has
 no commit of its own. The plan keeps such a branch when its reflog shows that
-it was created less than 60 minutes ago. When a check cannot run, the plan
-keeps the item and gives the error as the reason.
+it was created less than 60 minutes ago. When a check for one item cannot
+run, the plan keeps that item and gives the error as the reason.
 The plan removes each `branch.<name>` section of the Git config whose local
 branch does not exist. `git branch -D` deletes a branch and exits 0 also when
 it cannot lock the Git config, for example in a sandbox. It then prints
