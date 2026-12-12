@@ -149,8 +149,8 @@ In Claude Code, `safety_guard.py`, `pre_git_hook.py`, and `zsh_traps.py` check t
 In Antigravity, a root `hooks.json` runs the same scripts, and a block
 shows its reason. An Antigravity hook cannot warn without blocking the
 command. So each zsh trap blocks the command, and the `echo` quoting
-becomes a block that names the corrected command. The hooks drop the Git
-policy reminders and the branch-prefix message. The unmatched-glob check
+becomes a block that names the corrected command. The Git policy hook
+skips the `--squash` reminder in Antigravity. The unmatched-glob check
 does not run, because a command can create the files before its glob. The
 pipefail warning and the `head`, `cat`, and `timeout` warnings do not run,
 because they must not block a command. A

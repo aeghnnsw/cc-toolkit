@@ -18,6 +18,9 @@
 >
 > **Superseded in part (2026-12-11, issue #746).** Antigravity ignores
 > nonzero hook exits. Read [Antigravity denials](#antigravity-denials).
+>
+> **Superseded in part (2026-12-12, issue #1077).** Only the squash
+> reminder remains. Read [Git policy messages](#git-policy-messages).
 
 Core Hooks ships host-specific manifests and hook configurations alongside
 shared scripts so each host can load its own installed copy independently.
@@ -79,6 +82,7 @@ variable. (The PreToolUse exit and wrapper rules are superseded. Read
 Antigravity has no Notification, SessionEnd, or SubagentStop event, and a
 PreToolUse hook cannot warn without blocking. So the adapter drops the git
 policy reminders and the branch-prefix message, and each zsh trap blocks.
+(Superseded in part. Read [Git policy messages](#git-policy-messages).)
 The adapter skips the unmatched-glob check. That check reads the files
 before the command runs, so it can block a command that creates them
 first. The adapter also skips the pipefail warning, which must not block a
@@ -191,3 +195,11 @@ the safety and git policy wrappers use the shell's `printf` to return a JSON
 denial with the exit status and exit 0. This works even when `uv` cannot
 start. A zsh trap script failure still gives a warning on stderr and exits
 0. A successful check that permits a call leaves stdout empty.
+
+## Git policy messages
+
+The Git policy hook allows clean contributions and valid branch creations
+silently. Its blocks already explain violations. Claude Code and Codex
+still recommend squash for a merge without it, because a project can
+allow other merge methods. Antigravity skips this reminder because a
+warning would block the merge.

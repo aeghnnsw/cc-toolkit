@@ -11,7 +11,6 @@ from pre_git_hook_support import (
     SCRIPT,
     PreGitHookTestCase,
     run_blocked_hook,
-    run_hook,
     run_hook_raw,
 )
 
@@ -45,18 +44,14 @@ class CompoundCommandTests(PreGitHookTestCase):
         self.assertIn("badname", result.stderr)
 
     def test_worktree_add_in_compound_uses_path_not_next_token(self):
-        # Before the fix, the separator before the branch group matched the
-        # newline and captured "git" from the next command. Now the worktree's
-        # own path basename is used, so a valid prefix is allowed. The basename
-        # is valid, so the hook emits the advisory (non-empty JSON) — run_hook
-        # is safe here.
-        response = run_hook(
+        # The worktree path supplies the branch name. The next line starts
+        # a separate command.
+        self.assertSilent(
             {
                 "tool_name": "Bash",
                 "tool_input": {"command": "git worktree add ../trees/feat-99-x\ngit status"},
             }
         )
-        self.assertNotIn("hookSpecificOutput", response)
 
     def test_split_commands_is_quote_aware(self):
         split = command_texts.split_commands
@@ -93,13 +88,12 @@ class CompoundCommandTests(PreGitHookTestCase):
         self.assertIn("badname", result.stderr)
 
     def test_two_valid_creations_in_compound_are_allowed(self):
-        response = run_hook(
+        self.assertSilent(
             {
                 "tool_name": "Bash",
                 "tool_input": {"command": "git checkout -b feat-1-a && git checkout -b feat-2-b"},
             }
         )
-        self.assertNotIn("hookSpecificOutput", response)
 
     def test_escaped_quote_does_not_mask_invalid_branch(self):
         # An escaped quote in a commit message must not desync the splitter and

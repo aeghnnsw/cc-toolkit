@@ -15,18 +15,15 @@ from pre_git_hook_support import (
     run_hook_process,
 )
 
-MERGE_REMINDER = "Merge Strategy"
-CONTRIBUTION_REMINDER = "Contribution Guidelines"
+MERGE_REMINDER = "Merge Strategy: Prefer --squash when merging PRs to keep history clean."
 
 
 class MergeReminderTests(PreGitHookTestCase):
     """The squash reminder shows for each `gh pr merge` that the hook reads as
     a merge without a squash, and for no other text (#947)."""
 
-    def assertShowsReminders(self, command, *titles):
-        """Check that the hook allows `command` and that its one output shows
-        each reminder of `titles` and no other, with no host argument and with
-        `--host codex`. With `--host antigravity`, it prints nothing."""
+    def assertMergeReminder(self, command, *, expected):
+        """Only Claude Code and Codex can show the squash reminder."""
         for arguments, payload in (
             ((), {"tool_name": "Bash", "tool_input": {"command": command}}),
             (("--host", "codex"), codex_payload(command)),
@@ -35,27 +32,25 @@ class MergeReminderTests(PreGitHookTestCase):
             with self.subTest(command=command, host=arguments[1:]):
                 result = self.run_script(json.dumps(payload), *arguments)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                if not titles or "antigravity" in arguments:
+                self.assertEqual(result.stderr, "")
+                if not expected or "antigravity" in arguments:
                     self.assertEqual(result.stdout, "")
                     continue
                 response = json.loads(result.stdout)
-                for title in (MERGE_REMINDER, CONTRIBUTION_REMINDER):
-                    if title in titles:
-                        self.assertReminds(response, title)
-                    else:
-                        self.assertNotIn(title, response["systemMessage"])
+                self.assertEqual(response["systemMessage"], MERGE_REMINDER)
+                output = response["hookSpecificOutput"]
+                self.assertEqual(output["hookEventName"], "PreToolUse")
+                self.assertNotIn("permissionDecision", output)
+                self.assertEqual(output["additionalContext"], MERGE_REMINDER)
 
     def test_text_that_only_names_a_merge_gets_no_squash_reminder(self):
         for command in (
             "echo 'gh pr merge 5'",
             "grep -n 'gh pr merge' scripts/pre_git_hook.py",
-        ):
-            self.assertShowsReminders(command)
-        for command in (
             'gh issue edit 5 --title "gh pr merge docs"',
             "git commit -m 'docs: explain gh pr merge'",
         ):
-            self.assertShowsReminders(command, CONTRIBUTION_REMINDER)
+            self.assertMergeReminder(command, expected=False)
 
     def test_merge_without_squash_gets_a_reminder(self):
         for command in (
@@ -67,7 +62,7 @@ class MergeReminderTests(PreGitHookTestCase):
             # The value of an option is not a flag.
             f"gh pr merge 5 --rebase --body --squash --match-head-commit {SHA}",
         ):
-            self.assertShowsReminders(command, MERGE_REMINDER)
+            self.assertMergeReminder(command, expected=True)
 
     def test_squash_merge_gets_no_reminder(self):
         for command in (
@@ -78,13 +73,12 @@ class MergeReminderTests(PreGitHookTestCase):
             f"gh pr merge 5 -sd --match-head-commit {SHA}",
             f"gh pr merge 5 -ds --match-head-commit {SHA}",
         ):
-            self.assertShowsReminders(command)
+            self.assertMergeReminder(command, expected=False)
 
-    def test_a_merge_and_a_comment_get_both_reminders(self):
-        self.assertShowsReminders(
+    def test_a_merge_and_a_comment_get_only_the_squash_reminder(self):
+        self.assertMergeReminder(
             f"gh pr merge 5 --rebase --match-head-commit {SHA} && gh pr comment 5 --body x",
-            MERGE_REMINDER,
-            CONTRIBUTION_REMINDER,
+            expected=True,
         )
 
     def test_help_request_passes_with_no_reminder(self):
@@ -100,7 +94,7 @@ class MergeReminderTests(PreGitHookTestCase):
             # The help command of gh runs no command.
             "gh help pr merge",
         ):
-            self.assertShowsReminders(command)
+            self.assertMergeReminder(command, expected=False)
 
 
 class PullRequestMergeTests(PreGitHookTestCase):

@@ -2,7 +2,7 @@
 
 Commit messages, issue and pull request text, and body files must have no
 AI tool attribution. A pull request description must have no test plan
-section. A clean contribution command gets the contribution reminder.
+section. Clean contributions pass silently.
 """
 import tempfile
 import unittest
@@ -13,7 +13,6 @@ from pre_git_hook_support import (
     PreGitHookTestCase,
     codex_payload,
     run_blocked_hook,
-    run_hook,
     run_hook_raw,
 )
 
@@ -38,14 +37,12 @@ class ContributionMessageTests(PreGitHookTestCase):
         self.assertIn("AI tool attribution detected", result.stderr)
 
     def test_clean_gh_pr_edit_is_allowed(self):
-        response = run_hook(
+        self.assertSilent(
             {
                 "tool_name": "Bash",
                 "tool_input": {"command": 'gh pr edit 1 --body "Fix typo in README"'},
             }
         )
-        # Advisory message fires, but the operation is not denied.
-        self.assertReminds(response, "Contribution Guidelines")
 
     def test_blocks_attribution_despite_spaces_and_global_flags(self):
         # The guard must survive extra whitespace and gh global flags placed
@@ -60,16 +57,11 @@ class ContributionMessageTests(PreGitHookTestCase):
                 )
                 self.assertIn("AI tool attribution detected", result.stderr)
 
-    def test_clean_git_commit_gets_advisory(self):
-        # The other half of is_contribution_cmd: a clean commit is allowed with
-        # the advisory, not denied or silently passed.
-        response = run_hook(
-            {
-                "tool_name": "Bash",
-                "tool_input": {"command": 'git commit -m "Fix typo in README"'},
-            }
-        )
-        self.assertReminds(response, "Contribution Guidelines")
+    def test_clean_git_commit_is_silent(self):
+        self.assertSilent({
+            "tool_name": "Bash",
+            "tool_input": {"command": 'git commit -m "Fix typo in README"'},
+        })
 
     def test_blocks_attribution_in_gh_pr_review(self):
         result = run_blocked_hook(
@@ -100,13 +92,12 @@ class ContributionMessageTests(PreGitHookTestCase):
             'git commit -m "Support Claude Code and Codex marketplace registries"',
         ]:
             with self.subTest(command=command):
-                response = run_hook(
+                self.assertSilent(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
-                self.assertReminds(response, "Contribution Guidelines")
 
     def test_allows_descriptive_ai_tool_mention_in_pull_request_body(self):
-        response = run_hook(
+        self.assertSilent(
             {
                 "tool_name": "Bash",
                 "tool_input": {
@@ -114,16 +105,14 @@ class ContributionMessageTests(PreGitHookTestCase):
                 },
             }
         )
-        self.assertReminds(response, "Contribution Guidelines")
 
-    def test_reminder_reaches_the_agent_after_a_valid_branch(self):
-        response = run_hook(
+    def test_valid_branch_and_clean_commit_are_silent(self):
+        self.assertSilent(
             {
                 "tool_name": "Bash",
                 "tool_input": {"command": 'git checkout -b feat-1-x && git commit -m "Fix typo"'},
             }
         )
-        self.assertReminds(response, "Contribution Guidelines")
 
     def test_blocks_attribution_forms(self):
         # The message names the matched text, so that the agent need not read
@@ -186,13 +175,12 @@ class ContributionMessageTests(PreGitHookTestCase):
                 f'echo {url} && git commit -m "Fix the hook"',
             ]:
                 with self.subTest(command=command):
-                    response = run_hook(
+                    self.assertSilent(
                         {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
                     )
-                    self.assertReminds(response, "Contribution Guidelines")
 
     def test_allows_human_co_author_trailer(self):
-        response = run_hook(
+        self.assertSilent(
             {
                 "tool_name": "Bash",
                 "tool_input": {
@@ -200,7 +188,6 @@ class ContributionMessageTests(PreGitHookTestCase):
                 },
             }
         )
-        self.assertReminds(response, "Contribution Guidelines")
 
     def test_blocks_attribution_after_an_earlier_trailer_or_gh_word(self):
         # The patterns search on from the first trailer on a line and the first
@@ -222,8 +209,7 @@ class ContributionMessageTests(PreGitHookTestCase):
         # each command, past the process timeout.
         with self.subTest("trailers"):
             command = 'git commit -m "' + "Co-Authored-By: x " * 25000 + '"'
-            response = run_hook({"tool_name": "Bash", "tool_input": {"command": command}})
-            self.assertIn("Contribution Guidelines", response.get("systemMessage", ""))
+            self.assertSilent({"tool_name": "Bash", "tool_input": {"command": command}})
         with self.subTest("gh words"):
             command = "gh pr " * 50000
             result = run_hook_raw({"tool_name": "Bash", "tool_input": {"command": command}})
@@ -307,13 +293,12 @@ class ContributionMessageTests(PreGitHookTestCase):
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
                 self.assertIn("Test plan", result.stderr)
-        response = run_hook(
+        self.assertSilent(
             {
                 "tool_name": "Bash",
                 "tool_input": {"command": 'gh pr create --title x --body "No test plan is needed for a typo."'},
             }
         )
-        self.assertReminds(response, "Contribution Guidelines")
 
 
 if __name__ == "__main__":
