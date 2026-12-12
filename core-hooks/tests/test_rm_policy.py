@@ -5,7 +5,9 @@ launchers, and shells run."""
 
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from safety_guard_support import SCRIPT, SafetyGuardTestCase
@@ -21,6 +23,7 @@ class RmPolicyTests(SafetyGuardTestCase):
     def test_allows_exact_home_descendants(self):
         for command in (
             "rm -f ~/Library/Preferences/local.example.plist",
+            r'rm "$HOME/price-\$5.pdf"',
             'rm -f "$HOME/Downloads/old-report.pdf"',
             'rm -rf "${HOME}/old project/"',
         ):
@@ -34,6 +37,7 @@ class RmPolicyTests(SafetyGuardTestCase):
             "rm -- /var/folders/8n/example/T/tool.X/file",
             "rm -rf /private/var/work/",
             "rm /etc/example",
+            "rm '/opt/price$5'",
         ):
             with self.subTest(command=command):
                 self.assert_allowed(command, env={"TMPDIR": "/tmp/sandbox"})
@@ -51,6 +55,39 @@ class RmPolicyTests(SafetyGuardTestCase):
             f"rm -rf {temp_root}",
             "temporary directory root",
             env={"TMPDIR": temp_root},
+        )
+
+    def test_blocks_macos_temp_root_when_sandbox_sets_tmpdir(self):
+        for target in ("/var/folders/8n/example/T/", "/private/var/folders/8n/example/t"):
+            with self.subTest(target=target):
+                self.assert_blocked(
+                    f"rm -rf {target}",
+                    "temporary directory root",
+                    env={"TMPDIR": "/tmp/sandbox"},
+                )
+
+    def test_blocks_aliases_of_home_and_temp_roots(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            for variable, reason in (
+                ("HOME", "home directory target"),
+                ("TMPDIR", "temporary directory root"),
+            ):
+                root = base / variable
+                root.mkdir()
+                alias = base / variable.lower()
+                if not alias.exists():
+                    alias.symlink_to(root, target_is_directory=True)
+                with self.subTest(variable=variable):
+                    self.assert_blocked(
+                        f'rm -rf "{alias}"', reason, env={variable: str(root)}
+                    )
+
+    def test_protected_root_inside_home_stays_blocked(self):
+        self.assert_blocked(
+            "rm -rf $HOME/var",
+            "protected system path /private/var",
+            env={"HOME": "/private"},
         )
 
     def test_blocks_parent_traversal_from_macos_tmpdir(self):

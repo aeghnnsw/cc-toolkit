@@ -124,7 +124,7 @@ def _takes_program_from_input(segment):
     )
 
 
-def replace_patterns(segment):
+def replacement_patterns(segment):
     """Return patterns of the words that `xargs` or `parallel` in `segment`
     replace with input text, including parallel's numbered markers and the word
     of `-I`, `-J`, `-i<word>`, or a REPLACE_OPTIONS option, also in a bundle
@@ -383,7 +383,7 @@ def _hidden_command_reason(segment, depth, context):
         return HIDDEN_CODE_REASON
     if _takes_program_from_input(segment):
         return HIDDEN_PROGRAM_REASON
-    replaced = context.replaced + replace_patterns(segment)
+    replaced = context.replaced + replacement_patterns(segment)
     nested_context = context._replace(replaced=replaced)
     for invocation in invocation_segments(segment):
         word = _find_action_word(invocation)

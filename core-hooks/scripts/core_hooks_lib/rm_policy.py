@@ -11,7 +11,7 @@ from core_hooks_lib.command_wrappers import (
     FIND_PROGRAMS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
 )
 from core_hooks_lib.heredoc_lexer import executable_text
-from core_hooks_lib.hidden_policy import DEFAULT_PLACEHOLDER_RE, replace_patterns
+from core_hooks_lib.hidden_policy import DEFAULT_PLACEHOLDER_RE, replacement_patterns
 from core_hooks_lib.shell_commands import (
     command_index, command_starts, env_split_invocations,
     holds_expansion, invocation_segments, matches, nested_commands,
@@ -118,15 +118,28 @@ def _matching_protected_system_path(lowered):
     return None
 
 
-def _is_temp_root(target):
-    if target.lower() in SYSTEM_TEMP_DIRS:
+def _same_folder(candidate, root):
+    if candidate == root:
         return True
-    candidate = _resolved_absolute_path(target)
+    try:
+        # Case-insensitive file systems can preserve both spellings.
+        return candidate.samefile(root)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _is_temp_root(candidate):
     if candidate is None:
         return False
+    # A sandbox can change TMPDIR while the macOS user temp folder stays shared.
+    if re.fullmatch(r"/(?:private/)?var/folders/[^/]+/[^/]+/t", str(candidate).lower()):
+        return True
     import tempfile  # Here, because most hook calls do not need it.
-    roots = (*SYSTEM_TEMP_DIRS, os.environ.get("TMPDIR"), tempfile.gettempdir())
-    return any(candidate == _resolved_absolute_path(root) for root in roots if root)
+    for value in (*SYSTEM_TEMP_DIRS, os.environ.get("TMPDIR"), tempfile.gettempdir()):
+        root = _resolved_absolute_path(value) if value else None
+        if root is not None and _same_folder(candidate, root):
+            return True
+    return False
 
 
 def _dangerous_target_reason(target, replaced=(), *, from_find=False):
@@ -152,26 +165,30 @@ def _dangerous_target_reason(target, replaced=(), *, from_find=False):
     ):
         return "home directory target"
 
-    protected = _matching_protected_system_path(normalized.lower())
-    if normalized == home or normalized.startswith(home + "/"):
-        reason = "home directory target"
-        suffix = normalized[len(home):]
-    elif protected:
-        reason = f"protected system path {protected}"
-        suffix = normalized[len(protected):]
-    else:
-        reason = None
+    lowered = normalized.lower()
+    protected = _matching_protected_system_path(lowered)
+    if lowered == protected:
+        return f"protected system path {protected}"
+    if lowered in SYSTEM_TEMP_DIRS:
+        return "temporary directory root"
+    candidate = _resolved_absolute_path(normalized)
+    if normalized == home or (
+        candidate is not None and _same_folder(candidate, Path(home))
+    ):
+        return "home directory target"
+    if _is_temp_root(candidate):
+        return "temporary directory root"
 
     # A find root stands for every match when rm receives the placeholder.
-    if reason and (
-        not suffix or from_find or matches(target)
-        or holds_expansion(suffix, replaced)
-        or PROCESS_SUBSTITUTION_WORD in normalized
-    ):
-        return reason
-
-    if _is_temp_root(normalized):
-        return "temporary directory root"
+    if protected or normalized.startswith(home + "/"):
+        last_variable = getattr(target, "last_variable", target.rfind("$"))
+        home_variable = prefix in {"$HOME", "${HOME}"}
+        if (
+            from_find or matches(target) or last_variable > (0 if home_variable else -1)
+            or holds_expansion(target, replaced, literal=True)
+            or PROCESS_SUBSTITUTION_WORD in normalized
+        ):
+            return f"protected system path {protected}" if protected else "home directory target"
     return None
 
 
@@ -199,7 +216,7 @@ def _command_rm_reason(segment, depth):
     for invocation in invocation_segments(segment):
         arguments = _rm_arguments(invocation)
         if arguments is not None:
-            replaced = (DEFAULT_PLACEHOLDER_RE,) + replace_patterns(invocation)
+            replaced = (DEFAULT_PLACEHOLDER_RE,) + replacement_patterns(invocation)
             for target in _rm_targets(arguments):
                 reason = _dangerous_target_reason(target, replaced)
                 if reason:

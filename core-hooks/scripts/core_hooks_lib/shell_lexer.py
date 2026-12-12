@@ -37,9 +37,12 @@ QUOTED_PUNCTUATION = {
 # but not `<>`, as part of the operator, as in `2>! FILE`; bash 3.2 reads it
 # as a word (#926). The tokens hold this mark in place of such a `!`.
 ZSH_CLOBBER_MARK = "\ue101"
+# A double-quoted variable still expands. An escaped or single-quoted
+# dollar is part of the file name even when it precedes a variable name.
+LITERAL_DOLLAR = "\ue102"
 ZSH_CLOBBER_START_RE = re.compile(r"(?:^|[^<])>&?$")
 RESTORED_PUNCTUATION = {protected: character for character, protected in [
-    *QUOTED_PUNCTUATION.items(), ("!", ZSH_CLOBBER_MARK)]}
+    *QUOTED_PUNCTUATION.items(), ("!", ZSH_CLOBBER_MARK), ("$", LITERAL_DOLLAR)]}
 # The forms of a `$` in double quotes that stay one word. Other forms, such
 # as `"$@"`, `"${a[@]}"`, and the zsh `"${(f)a}"`, can make several words.
 ONE_WORD_EXPANSION_RE = re.compile(
@@ -150,7 +153,9 @@ def _protect_quoted_punctuation(command):
                 result.append(character)
                 break
             escaped = command[index + 1]
-            if quote is None and escaped in QUOTED_PUNCTUATION:
+            if escaped == "$":
+                result.append(LITERAL_DOLLAR)
+            elif quote is None and escaped in QUOTED_PUNCTUATION:
                 result.append(QUOTED_PUNCTUATION[escaped])
             elif escaped in "$*?[{":
                 result.extend((character, QUOTED_PUNCTUATION[escaped]))
@@ -170,7 +175,9 @@ def _protect_quoted_punctuation(command):
             result.append(character)
             index += 1
             continue
-        if quote is not None and character in QUOTED_PUNCTUATION and not (
+        if quote == "'" and character == "$":
+            result.append(LITERAL_DOLLAR)
+        elif quote is not None and character in QUOTED_PUNCTUATION and not (
             character == "$" and quote == '"'
             and not ONE_WORD_EXPANSION_RE.match(command, index)
         ):
@@ -196,6 +203,7 @@ def _restore_quoted_punctuation(token):
         RESTORED_PUNCTUATION.get(character, character) for character in token
     ))
     word.single_quoted = getattr(token, "single_quoted", False)
+    word.last_variable = max(token.rfind("$"), token.rfind(QUOTED_PUNCTUATION["$"]))
     word.matches = PATTERN_WORD_RE.search(token) is not None
     word.expands = "$" in token or word.matches
     return word
