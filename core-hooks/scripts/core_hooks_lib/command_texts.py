@@ -9,7 +9,7 @@ import functools
 import re
 
 from core_hooks_lib.command_wrappers import MAX_NESTED_SHELL_DEPTH
-from core_hooks_lib.data_forms import remove_data_heredoc_bodies
+from core_hooks_lib.shell_commands import remove_data_heredoc_bodies
 from core_hooks_lib.heredoc_lexer import (
     code_readings, heredoc_operator, heredoc_operators, placed_heredoc_bodies, split_heredoc_bodies,
     strip_heredoc_bodies,

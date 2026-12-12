@@ -78,7 +78,7 @@ class HeredocTests(PreGitHookTestCase):
     def test_blocks_more_texts_after_such_lines_than_the_guard_reads(self):
         limit = shell_lexer.MAX_UNREAD_LINES
         lines = UNREAD_LINE + "hi\n" * (limit - 1) + "A"
-        restart = UNREAD_FIRST + "echo ok\n"
+        restart = UNREAD_FIRST.replace("'EOF'", "EOF") + "echo ok\n"
         for allowed, blocked in (
             (lines, lines + "\necho done"),
             (restart * limit, restart * (limit + 1)),

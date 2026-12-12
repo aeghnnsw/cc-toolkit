@@ -129,6 +129,9 @@ ISSUE_844_SHELL_RUNS_BODY = (
     ("bash x.sh\ncat <<'A'\n A\ncat <<'B'\nA\nenv\nB", ENV_REASON),
     ("bash x.sh\ncat <<'A'\nA\r\ncat <<'B'\nA\nenv\nB", ENV_REASON),
     ("bash x.sh\ncat <<'A'\nA\u00a0\ncat <<'B'\nA\nenv\nB", ENV_REASON),
+)
+# The harness also measures hidden forms outside ADR 0019's threat model.
+ISSUE_844_HIDDEN_FORMS = (
     # The tokenizer reads `$'\''` in another way than the shell does.
     ("bash x.sh\ncat <<'EOF' - $'\\'' | bash -s '\\'\nenv\nEOF", ENV_REASON),
     # A builtin, an expansion, or a brace expansion changes the program

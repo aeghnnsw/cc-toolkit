@@ -13,7 +13,7 @@ import json
 import sys
 
 try:
-    from core_hooks_lib.data_forms import remove_data_heredoc_bodies
+    from core_hooks_lib.shell_commands import remove_data_heredoc_bodies
     from core_hooks_lib.env_policy import prints_environment
     from core_hooks_lib.heredoc_lexer import code_readings
     from core_hooks_lib.hidden_policy import hidden_command_reason

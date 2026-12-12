@@ -7,28 +7,18 @@ from safety_guard_support import SafetyGuardTestCase
 
 
 class HiddenCommandMessageTests(SafetyGuardTestCase):
-    def test_later_program_explains_why_the_guard_reads_markdown_as_code(self):
+    def test_only_the_later_command_can_cause_a_block(self):
         write = "cat > notes.md <<'EOF'\nUse `$HOME` here.\nEOF\n"
-        result = self.run_command(write + "git status", tool_name="Bash")
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("Reason: hidden program", result.stderr)
-        self.assertIn("`git`", result.stderr)
-        self.assertIn("reads the quoted heredoc body as code", result.stderr)
-        self.assertIn("separate call", result.stderr)
-        self.assert_allowed(write + "ls -l", tool_name="Bash")
-
-    def test_heredoc_advice_requires_one_later_program_as_the_cause(self):
-        write = "cat > notes.md <<'EOF'\nUse `$HOME` here.\nEOF\n"
-        for command in (
-            write + "git status\ngh pr list",
-            write + 'bash -c "$SCRIPT"',
-            write + "git status\necho $(pwd)",
-            "cat <<'EOF'\ntext\nEOF\nbash <<'SH'\n$CMD\nSH",
+        for later in ("git status", "git status\ngh pr list", "git status\necho $(pwd)"):
+            self.assert_allowed(write + later, tool_name="Bash")
+        for later, reason in (
+            ('bash -c "$SCRIPT"', "hidden code"),
+            ("bash <<'SH'\n$CMD\nSH", "hidden program"),
         ):
-            with self.subTest(command=command):
-                result = self.run_command(command, tool_name="Bash")
+            with self.subTest(later=later):
+                result = self.run_command(write + later, tool_name="Bash")
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn("Reason: hidden program", result.stderr)
+                self.assertIn("Reason: " + reason, result.stderr)
                 self.assertNotIn("separate call", result.stderr)
 
     def test_hidden_command_message_says_how_to_write_the_command(self):

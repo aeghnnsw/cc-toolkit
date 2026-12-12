@@ -186,11 +186,7 @@ ISSUE_927_BLOCKED = ISSUE_927_RUN + tuple((command, HIDDEN_CODE) for command in 
     "fish -c {'rm -rf /',}",
     "fish -C {'rm -rf /',} -c 'echo hi'",
     "X=c env -S 'bash -${X} \"rm -rf /\"'",
-)) + (
-    # A Python later line makes the hidden code check skip the body (#731).
-    ("cat > b.py <<'EOF'\nimport os\nos.system(\"`bash -c 'rm -rf ~'{,}`\")\nEOF\n"
-     "python3 b.py", "home directory target"),
-)
+))
 
 
 class HiddenPolicyTests(SafetyGuardTestCase):

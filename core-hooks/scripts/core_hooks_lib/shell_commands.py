@@ -12,17 +12,17 @@ from collections import namedtuple
 
 from core_hooks_lib.command_wrappers import (
     ASSIGNMENT_RE, ATTACHED_VALUE_LETTERS, CODE_READERS, CONTROL_PREFIXES,
-    ENV_VALUE_OPTIONS, FIND_PROGRAMS, NO_COMMAND_PROGRAMS, PARALLEL_FLAGS,
+    ENV_VALUE_OPTIONS, FIND_PROGRAMS, MAX_NESTED_SHELL_DEPTH, NO_COMMAND_PROGRAMS, PARALLEL_FLAGS,
     PARALLEL_INPUT_SEPARATORS, PARALLEL_VALUE_OPTIONS, PROCESS_WRAPPERS,
     READ_PROGRAMS, SHELL_PROGRAMS, SIMPLE_WRAPPERS, SUDO_VALUE_OPTIONS,
 )
 from core_hooks_lib.data_forms import items_in_data_pipelines
 from core_hooks_lib.heredoc_lexer import (
-    HERE_STRING_RE, heredoc_operators, placed_heredoc_bodies,
+    HERE_STRING_RE, heredoc_operators, heredoc_ranges, placed_heredoc_bodies,
 )
 from core_hooks_lib.shell_lexer import (
-    PATTERN_WORD_RE, SUBSTITUTION_WORD, body_substitutions,
-    command_segments, command_substitutions,
+    PATTERN_WORD_RE, PIPE_OPERATORS, SUBSTITUTION_WORD, body_substitutions,
+    bounded_segments, command_segments, command_substitutions, redirection_readings,
     remove_line_continuations, shell_tokens, strip_shell_comments,
 )
 from core_hooks_lib.substitution_ends import find_substitution_end
@@ -481,6 +481,88 @@ def _reads_code(code):
         ):
             return True
     return False
+
+
+def _script_heredocs(code, count):
+    """Return the indexes of bodies that can reach a shell, source or eval."""
+    try:
+        code = strip_shell_comments(remove_line_continuations(code))
+        tokens = shell_tokens(code)
+    except ValueError:
+        return set(range(count))
+    scripts = set()
+    files = set()
+    outputs = []
+    first = index = depth = 0
+    reader = compound = False
+    for segment, boundary in bounded_segments(tokens):
+        index += segment.count("<<")
+        flowing = range(first, index)
+        if flowing:
+            outputs.append((flowing, segment))
+            compound |= bool(depth)
+        compound |= segment[0] in ("}", "done", "fi", "esac", "exec")
+        for words in redirection_readings(segment):
+            position = command_index(words)
+            if position >= len(words):
+                continue
+            name = program_name(words[position])
+            if name in CODE_READERS:
+                reader = True
+                scripts.update(flowing)
+                args = words[position + 1:]
+                if name in SHELL_PROGRAMS:
+                    operand = shell_call(name, args).operand
+                    if operand:
+                        files.add(os.path.normpath(operand))
+                elif args:
+                    files.add(os.path.normpath(args[-1]))
+                files.update(os.path.normpath(word) for op, word in zip(segment, segment[1:]) if op == "<")
+            elif "/" in words[position]:
+                files.add(os.path.normpath(words[position]))
+            # An editor can run a commit message as a shell script.
+            if name == "git" and "commit" in words and ("-e" in words or "--edit" in words):
+                scripts.update(flowing)
+        boundary = (boundary or "").strip("\n")
+        compound |= bool(flowing) and ")" in boundary
+        depth += boundary.count("(") - boundary.count(")")
+        if boundary not in PIPE_OPERATORS:
+            first = index
+    # A compound command or substitution can pass a body beyond its segment.
+    if reader and (compound or index != count):
+        return set(range(count))
+    if index != count and any(_reads_code(part) for part in command_substitutions(code)):
+        return set(range(count))
+    # A shell may read a file that an earlier pipeline wrote.
+    for indexes, segment in outputs:
+        if any(os.path.normpath(word) in files for word in segment[1:] if word):
+            scripts.update(indexes)
+    return scripts
+
+
+def remove_data_heredoc_bodies(command, depth=0):
+    """Remove quoted data before the checks, keeping each delimiter in place."""
+    if "<<" not in command or depth > MAX_NESTED_SHELL_DEPTH:
+        return command
+    code, ranges = heredoc_ranges(command)
+    if not any(body.quoted for body in ranges):
+        return command
+    scripts = _script_heredocs(code, len(ranges))
+    lines = command.split("\n")
+    kept = []
+    previous = 0
+    for index, body in enumerate(ranges):
+        if not body.quoted:
+            continue
+        text = "\n".join(lines[body.start:body.end])
+        # Bash 3.2 runs the text after an unbalanced closing parenthesis.
+        if body.nested and find_substitution_end(text, 0, case_patterns=False) is not None:
+            continue
+        kept.extend(lines[previous:body.start])
+        if index in scripts:
+            kept.extend(remove_data_heredoc_bodies(text, depth + 1).split("\n"))
+        previous = body.end
+    return "\n".join(kept + lines[previous:])
 
 
 def nested_commands(command):

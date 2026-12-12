@@ -40,7 +40,7 @@ import sys
 from collections import namedtuple
 
 from core_hooks_lib.command_wrappers import MAX_NESTED_SHELL_DEPTH
-from core_hooks_lib.data_forms import remove_data_heredoc_bodies
+from core_hooks_lib.shell_commands import remove_data_heredoc_bodies
 from core_hooks_lib.heredoc_lexer import HEREDOC_MARK_RE as HEREDOC_RE
 from core_hooks_lib.hook_errors import TURN_OFF_PLUGIN_STEPS, exit_blocked
 from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
