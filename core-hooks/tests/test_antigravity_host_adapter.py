@@ -221,6 +221,8 @@ class AntigravityHostAdapterTests(unittest.TestCase):
             ("pre_git_hook.py", "git checkout -b wip", "Branch name 'wip' is invalid"),
             ("pre_git_hook.py", "git add -- .", "Use specific file names"),
             ("pre_git_hook.py", "gh pr merge 1 --squash", "--match-head-commit"),
+            ("pre_git_hook.py", "gh pr $SUB 1 --squash", "--match-head-commit"),
+            ("pre_git_hook.py", "gh --repo=$REPO pr merge 1 --squash", "--match-head-commit"),
             (
                 "pre_git_hook.py",
                 'gh issue create --title x --body "Generated with Claude Code"',
