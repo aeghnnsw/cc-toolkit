@@ -387,7 +387,7 @@ def tool_paths(arguments, default):
     return paths
 
 
-def check_reads(hook, paths, cwd, saved_outputs, relay=True):
+def check_reads(hook, paths, cwd, saved_outputs, relay=True, shell_paths=None):
     """Raise Blocked unless `paths` is not empty and each path is in T3
     attachments, is the GTD binding, is in an installed Productivity Skills plugin,
     is in `saved_outputs`, the folder of this session's saved tool outputs or None,
@@ -395,12 +395,14 @@ def check_reads(hook, paths, cwd, saved_outputs, relay=True):
     (#743)."""
     if not paths:
         raise hook.Blocked("read")
-    for path in paths:
+    for index, path in enumerate(paths):
         resolved = hook.resolve(path, cwd)
         if resolved is None or not (in_attachments(resolved) or resolved == gtd_binding()
                                     or (saved_outputs is not None and inside(resolved, saved_outputs))
                                     or productivity_root(hook, resolved) is not None or gtd_file(hook, resolved)
                                     or (relay and relay_copy(hook, path))):
+            if shell_paths:
+                raise hook.Blocked("read", f"A lead may not read {shell_paths[index]!r}. ")
             raise hook.Blocked("read")
 
 
@@ -573,10 +575,9 @@ def check_shell(hook, arguments, key, cwd, folder, session, saved_outputs, host)
         paths = read_paths(words[0], words[1:])
         if paths is None:
             raise hook.Blocked("shell")
-        try:
-            check_reads(hook, paths, cwd, saved_outputs, relay=shellwords.literal_words(arguments, key) == words)
-        except hook.Blocked:
-            raise hook.Blocked("shell") from None
+        literal = shellwords.literal_words(arguments, key)
+        check_reads(hook, paths, cwd, saved_outputs, relay=literal == words,
+                    shell_paths=literal_read_paths(words, literal, paths))
         return
     if words[2:] == ["--help"] and shellwords.literal_words(arguments, key) == words and relay_copy(hook, words[1]):
         return  # The lead reads the relay form that a worker's check accepts (#743).
@@ -651,6 +652,20 @@ def renderer_arguments(hook, words, cwd):
     if os.path.basename(os.path.dirname(path)) != "scripts" or productivity_root(hook, path) != root:
         return None
     return words[index + 2:]
+
+
+def literal_read_paths(words, literal, paths):
+    """Keep expanded variables private when reporting a refused shell path."""
+    if not literal or len(literal) != len(words):
+        return None
+    # Match from the end to skip a grep pattern equal to a path and a -- between files.
+    names = []
+    for word, name in zip(reversed(words), reversed(literal)):
+        if word == paths[-1 - len(names)]:
+            names.append(name)
+            if len(names) == len(paths):
+                return names[::-1]
+    return None
 
 
 def read_paths(program, args):

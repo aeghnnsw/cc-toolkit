@@ -80,7 +80,7 @@ ALLOWED = {
               "wc, ls, grep, or sed -n of the files that the read tools may read. Each is one simple command: no "
               "pipe, redirect, list, or substitution. Write a gtd-inbox file with the file edit tool. "
               "Quote text with single quotes."),
-    "read": ("Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git "
+    "read": ("{reason}Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git "
              "work tree, the installed Productivity Skills plugin, an installed approval_relay.py, and the tool "
              "outputs that Claude Code saved for this session. Print the lead state with t3_project_lead.py "
              "show."),

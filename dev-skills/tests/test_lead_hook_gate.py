@@ -507,6 +507,29 @@ class ToolResultReadTests(HookCase):
                           ("claude", "Grep", {"pattern": "Decisions", "path": str(self.results)}),
                           ("codex", "Bash", {"command": f"cat {self.saved}"})), allowed=True)
 
+    def shell_block(self, command, env=None):
+        payload = shell_payload("claude", command, self.main)
+        payload["transcript_path"] = str(self.transcript)
+        return self.block_lines("claude", self.run_hook("claude", payload, env=env))
+
+    def test_grep_of_the_transcript_names_the_refused_path(self):
+        for command in (r"grep -o -m 40 -e '.\{0,300\}remote branch deletion.\{0,200\}'",
+                        "grep -o -m 20 -e '[^.]*remote branch deletion[^.]*'"):
+            with self.subTest(command=command):
+                lines = self.shell_block(f"{command} {self.transcript}")
+                self.assertEqual(lines, [BLOCK_LINE, f"A lead may not read '{self.transcript}'. {READ_LINE}"])
+
+    def test_refused_grep_flag_gets_command_guidance(self):
+        first, guidance = self.shell_block(f"grep -f patterns {self.transcript}")
+        self.assertEqual(first, BLOCK_LINE)
+        self.assertTrue(guidance.startswith("Allowed commands:"), guidance)
+
+    def test_shell_read_names_only_the_refused_operand_without_expanding_it(self):
+        for command in (f'cat {self.saved} "$TRANSCRIPT"', 'grep pattern "$TRANSCRIPT" -- other.txt'):
+            with self.subTest(command=command):
+                lines = self.shell_block(command, env={"TRANSCRIPT": str(self.transcript)})
+                self.assertEqual(lines, [BLOCK_LINE, f"A lead may not read '$TRANSCRIPT'. {READ_LINE}"])
+
     def test_other_saved_outputs_are_blocked(self):
         blocked = (("claude", "Read", {"file_path": str(self.other)}),
                    ("claude", "Read", {"file_path": str(self.transcript)}),
