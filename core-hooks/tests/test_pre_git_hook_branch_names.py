@@ -153,6 +153,9 @@ class BranchNameTests(PreGitHookTestCase):
 
     def test_allows_valid_name_in_checkout_and_switch_creation_forms(self):
         for command in [
+            "git checkout -b t3/x",
+            "git switch -c t3/x",
+            "git checkout -B t3/x origin/master",
             "git checkout -B feat-1-x",
             "git checkout -q -b bugfix-2-y",
             "git checkout --orphan=doc-3-z",
