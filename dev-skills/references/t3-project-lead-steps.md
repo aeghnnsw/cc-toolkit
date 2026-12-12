@@ -187,6 +187,13 @@ limit in the first question. Number only the options that you expect to work.
 Name an option that you expect to fail, with the reason, outside the numbered
 options." and "When you report that something does not exist, name each place
 that you searched, and show that each place exists."
+Copy this line word for word into every brief: "A block of a cc-toolkit hook
+(the core-hooks safety guard, the core-hooks git hook, or the matt-automode
+hook) is not a host gate, so do not wait for the user. Do what the block
+message says, such as its `Next:` line. When the hook cannot read the command,
+do the same work with the Edit or Write tool or with a script file. When the
+hook blocks an action that it names, such as a removal of the home folder,
+do not do that action in another form: ask the user."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
