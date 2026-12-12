@@ -44,30 +44,10 @@ BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a
 DAY = 24 * 60 * 60
 QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "codex": ("request_user_input", "request_user_input_async")}
 QUESTION_INPUT = {"questions": [{"question": "Which outcome?", "options": [{"label": "A"}, {"label": "B"}]}]}
-PENDING = {"claude": ("mcp__t3-code__t3_pending_request",),
-           "codex": ("mcp__t3_code__t3_pending_request", "mcp__t3_code_direct__t3_pending_request",
-                     "mcp__0123456789ab__t3_code__t3_pending_request")}
 RESPOND = {"action": "respond", "threadId": "worker-1", "requestId": "r1", "answers": {"q1": "Remove it"}}
-THREAD_READ = {"claude": ("mcp__t3-code__t3_thread_read",),
-               "codex": ("mcp__t3_code__t3_thread_read", "mcp__t3_code_direct__t3_thread_read",
-                         "mcp__0123456789ab__t3_code__t3_thread_read")}
-# Only the user settles a lead thread (#645). t3_thread_organize settles the calling thread when the call
-# names no threadId.
-ORGANIZE = {"claude": ("mcp__t3-code__t3_thread_organize",),
-            "codex": ("mcp__t3_code__t3_thread_organize", "mcp__t3_code_direct__t3_thread_organize",
-                      "mcp__0123456789ab__t3_code__t3_thread_organize")}
 LEAD_THREAD = "thread:lead-1"
 OWNER_THREAD = "thread:owner-1"
 WORKER_THREAD = "thread:worker-1"
-# The T3 Code MCP tools that can return issue or PR text, in each host's names (#545). Claude Code
-# keeps the server key t3-code. Codex changes "-" to "_", puts a 12-character environment hash after
-# mcp__ for a server of one environment, and its sessions also use the server key t3-code-direct.
-READ_ISSUE = {"claude": ("mcp__t3-code__read_issue",),
-              "codex": ("mcp__t3_code__read_issue", "mcp__t3_code_direct__read_issue",
-                        "mcp__0123456789ab__t3_code__read_issue")}
-PR_READ = {"claude": ("mcp__t3-code__pull_request_read",),
-           "codex": ("mcp__t3_code__pull_request_read", "mcp__t3_code_direct__pull_request_read",
-                     "mcp__0123456789ab__t3_code__pull_request_read")}
 OTHER_PROJECT = "project-other"
 ENVIRONMENT_ID = "0b7e5c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c"
 # The thread ID of a delegated task holds two UUIDs, with each ":" written as %3A.
@@ -77,9 +57,20 @@ TASK_LINK = (f"t3-thread://v2/{ENVIRONMENT_ID}/thread:delegated-task:command%3Am
 
 def t3_names(tool):
     """Return the Claude Code and Codex names of the T3 Code MCP tool `tool`."""
-    return {"claude": (f"mcp__t3-code__{tool}",),
+    # Claude Code exposes the local server and the claude.ai connector. Codex replaces "-" with "_"
+    # and can prefix the server with a 12-character environment hash.
+    return {"claude": (f"mcp__t3-code__{tool}", f"mcp__claude_ai_T3_Code__{tool}"),
             "codex": (f"mcp__t3_code__{tool}", f"mcp__t3_code_direct__{tool}",
                       f"mcp__0123456789ab__t3_code__{tool}")}
+
+
+PENDING = t3_names("t3_pending_request")
+THREAD_READ = t3_names("t3_thread_read")
+# Only the user settles a lead thread (#645). t3_thread_organize settles the calling thread when the call
+# names no threadId.
+ORGANIZE = t3_names("t3_thread_organize")
+READ_ISSUE = t3_names("read_issue")
+PR_READ = t3_names("pull_request_read")
 
 
 # For each tool, the calls that aim at another project.

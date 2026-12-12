@@ -28,7 +28,8 @@ class AutomodeHookConfigTests(unittest.TestCase):
 
     def test_only_claude_code_runs_the_automode_hook(self):
         self.assertEqual(self.entries(PLUGIN / "hooks" / "hooks.json"),
-                         {"PreToolUse": ["Bash|Monitor|mcp__t3-code__pull_request_merge"],
+                         {"PreToolUse": ["Bash|Monitor|mcp__t3-code__pull_request_merge|"
+                                         "mcp__claude_ai_T3_Code__pull_request_merge"],
                           "PostToolUse": ["Skill"],
                           "UserPromptExpansion": ["^(verify|matt-automode|dev-skills:matt-automode)$"],
                           "SessionStart": ["compact|resume"]})

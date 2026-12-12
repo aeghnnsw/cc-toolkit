@@ -31,7 +31,7 @@ PENDING_READS = frozenset({"list", "read"})
 # mcp__<server>__<tool>, and Codex can put an environment segment after mcp__. The check
 # parameters of pull_request_read in T3 Code builds, sections (#604) and include (#638), and the one
 # value with which the tool returns no PR text. A list, because JSON gives one.
-T3_SERVERS = frozenset({"t3_code", "t3_code_direct"})
+T3_SERVERS = frozenset({"t3_code", "t3_code_direct", "claude_ai_T3_Code"})
 PR_CHECK_PARAMETERS = ("sections", "include")
 PR_CHECKS_ONLY = ["checks"]
 # The t3_thread_organize actions that take a thread off the user's active list: only the user does them to a

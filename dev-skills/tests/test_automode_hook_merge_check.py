@@ -11,6 +11,8 @@ import unittest
 
 from matt_automode_hook_support import SESSION, SETTINGS, AutomodeHookCase, check_run, passed, rollup
 
+T3_MERGE_TOOLS = ("mcp__t3-code__pull_request_merge", "mcp__claude_ai_T3_Code__pull_request_merge")
+
 
 class MergeCheckTests(AutomodeHookCase):
     def test_a_default_branch_behind_origin_blocks_the_merge(self):
@@ -43,6 +45,11 @@ class MergeCheckTests(AutomodeHookCase):
 
         self.assertIn("a remote other than origin", blocked.stderr)
 
+    def blocked_t3_merge(self, tool, arguments):
+        before = len(self.checks())
+        result = self.hook({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": arguments}, code=2)
+        return result.stderr, self.checks()[before:]
+
     def test_t3_merges_that_the_hook_cannot_check_are_blocked(self):
         self.start()
         self.write("a.py", "a = 2\n")
@@ -55,10 +62,11 @@ class MergeCheckTests(AutomodeHookCase):
                  "other repository URL": {"expectedHeadSha": head, "repository": "https://github.com/x/y"},
                  "unknown key": {"expectedHeadSha": head, "cwd": "/"},
                  "text number": {"expectedHeadSha": head, "number": "5"}}
-        for name, arguments in calls.items():
-            with self.subTest(name=name):
-                self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
-                           "tool_input": arguments}, code=2)
+        for tool in T3_MERGE_TOOLS:
+            for name, arguments in calls.items():
+                with self.subTest(tool=tool, name=name):
+                    _, checks = self.blocked_t3_merge(tool, arguments)
+                    self.assertEqual([check["gate"] for check in checks], ["read"])
 
     def test_the_t3_merge_tool_gets_the_verify_gate(self):
         self.start()
@@ -67,11 +75,14 @@ class MergeCheckTests(AutomodeHookCase):
         self.write("a.py", "a = 2\n")
         head = self.commit("change", "a.py")
 
-        result = self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
-                            "tool_input": {"number": 7, "expectedHeadSha": head, "method": "squash"}}, code=2)
+        for tool in T3_MERGE_TOOLS:
+            with self.subTest(tool=tool):
+                error, checks = self.blocked_t3_merge(tool, {"number": 7, "expectedHeadSha": head, "method": "squash"})
 
-        self.assertIn("no verify run", result.stderr)
-        self.assertEqual(self.checks()[-1]["pr"], "7")
+                self.assertIn("no verify run", error)
+                self.assertEqual([(check["gate"], check["decision"]) for check in checks],
+                                 [("permit", "observed"), ("verify", "blocked")])
+                self.assertEqual(checks[-1]["pr"], "7")
 
     # The checks of the PR head (#793).
 
@@ -156,11 +167,12 @@ class MergeCheckTests(AutomodeHookCase):
         head = self.commit("change", "a.py")
         self.github({"*": rollup("EXPECTED")})
 
-        result = self.hook({"hook_event_name": "PreToolUse", "tool_name": "mcp__t3-code__pull_request_merge",
-                            "tool_input": {"expectedHeadSha": head}}, code=2)
+        for tool in T3_MERGE_TOOLS:
+            with self.subTest(tool=tool):
+                error, checks = self.blocked_t3_merge(tool, {"expectedHeadSha": head})
 
-        self.assertIn(f"a check of the head {head} is pending (EXPECTED): GitHub names no check", result.stderr)
-        self.assertEqual((self.checks()[-1]["pr"], self.checks()[-1]["gate"]), (None, "checks"))
+                self.assertIn(f"a check of the head {head} is pending (EXPECTED): GitHub names no check", error)
+                self.assertEqual([(check["pr"], check["gate"]) for check in checks], [(None, "checks")])
 
     # Inputs that the hook cannot read: it blocks the merge.
 
