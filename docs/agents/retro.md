@@ -10,8 +10,8 @@ git rev-parse HEAD
 git diff HEAD --binary | git hash-object --stdin
 ```
 
-1. Find the greatest **Reviewed through** timestamp in "Navigation
-   retrospective" records on merged PRs. Run the
+1. Find the latest **Reviewed through** timestamp in "Navigation
+   retrospective" records on merged PRs with matching session coverage. Run the
    [cutoff script](../../dev-skills/scripts/find_retrospective_cutoff.py)
    from the checkout root:
 
@@ -20,14 +20,19 @@ git diff HEAD --binary | git hash-object --stdin
    ```
 
    It prints the cutoff and its PR, such as `2026-11-21T05:16:55Z PR #444`.
-   Use that cutoff. On exit status 1, its message tells whether no record
-   exists or `gh` failed. When `gh` failed, post no record and report the
-   retrospective as blocked.
+   Keep the **Session coverage** line from stderr. Its digest identifies
+   the local checkout and default session folders. Linked worktrees share
+   the Git common folder and the same coverage. The script ignores records
+   without this line or with a different identifier. Exit 1 means either
+   no match or a failure. On `FAIL` at either check, post no record and
+   report the retrospective as blocked.
 2. Run the [session script](../../dev-skills/scripts/retro_sessions.py)
    that dev-skills ships, from the checkout root. matt-automode runs the same
    script. Replace the example cutoff with the one from step 1, or omit
-   `--after` when no earlier record exists. The output subdirectory must be
-   new.
+   `--after` and scan all available sessions when no record matches.
+   The output subdirectory must be new. If you replace the default session
+   folders, omit `--after`, the recheck in step 3 and the coverage line in
+   step 5. Only a scan of the default folders can advance their cutoff.
 
    ```sh
    retro_tmp=$(mktemp -d "${TMPDIR:-/tmp}/retro.XXXXXX")
@@ -102,6 +107,10 @@ git diff HEAD --binary | git hash-object --stdin
 3. Keep findings that cost the run significant time or work, such as a long
    search, stale guidance, or a missing tool. Ignore a command error that the
    agent corrected in seconds.
+
+   Run the cutoff script again. If coverage changed, restart at step 1.
+   If a matching cutoff appeared or advanced, drop findings at or before it.
+   Name that cutoff in the record. Keep this scan's `window.through`.
 4. Open or reuse a proposal issue only when a finding's fix is clean, worth
    its cost, and general. Propose a check, a script, or a test first.
    Propose new text in a steering file only when no check, script, or test
@@ -113,9 +122,9 @@ git diff HEAD --binary | git hash-object --stdin
    the **Reviewed through** cutoff (`window.through`), the sessions read and
    history limits, and each finding with its session and time and its issue
    link or "no fix". A run that merges no PR skips the retrospective; the
-   next one reads its sessions. Write the cutoff as
-   `**Reviewed through:** YYYY-MM-DDTHH:MM:SSZ`, in UTC and truncated to
-   whole seconds.
+   next one reads its sessions. Copy the Session coverage line directly
+   above `**Reviewed through:** YYYY-MM-DDTHH:MM:SSZ` in UTC, truncated to
+   whole seconds. Keep checkout and session paths private.
 6. Remove the temporary directory by its exact path.
 7. Run the two commands from before step 1 again. They must print the same
    two lines. A difference means that the retrospective made a commit or

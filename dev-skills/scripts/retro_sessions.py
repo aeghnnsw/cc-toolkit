@@ -19,6 +19,8 @@ import sys
 import tempfile
 from urllib.parse import unquote, urlsplit
 
+from dev_skills_lib.retro import transcript_roots
+
 
 CLAUDE_AUXILIARY = (
     "file-history-snapshot", "queue-operation", "progress", "system", "summary",
@@ -585,32 +587,8 @@ def main(argv=None):
         parser.error("--max-events and --max-text must be positive")
     if args.reader_events is not None and args.reader_events < 1:
         parser.error("--reader-events must be positive")
-    # A root option replaces only the default roots of its own host.
-    home = Path.home()
-    if not args.claude_root:
-        # T3 Code runs Claude Code with a config folder for each profile in
-        # ~/.claude-t3. Read only its projects folder; a profile without one
-        # is left out instead of reported.
-        args.claude_root = [home / ".claude" / "projects",
-                            *sorted(path for path in (home / ".claude-t3").glob("*/projects") if path.is_dir())]
-        if os.environ.get("CLAUDE_CONFIG_DIR"):
-            args.claude_root.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser() / "projects")
-    if not args.codex_root:
-        args.codex_root = [home / ".codex" / "sessions"]
-        if os.environ.get("CODEX_HOME"):
-            args.codex_root.append(Path(os.environ["CODEX_HOME"]).expanduser() / "sessions")
-    if not args.antigravity_root:
-        # Antigravity has a CLI folder and an app folder; a user often has one
-        # of them. T3 Code runs Antigravity with a private profile for each
-        # provider instance and keeps its sessions in antigravity-acp there.
-        # A missing default folder is left out instead of reported.
-        t3_antigravity_roots = sorted((home / ".t3" / "userdata" / "providers" / "antigravity").glob("*/antigravity-acp"))
-        args.antigravity_root = [path for path in (home / ".gemini" / "antigravity-cli",
-                                                   home / ".gemini" / "antigravity", *t3_antigravity_roots)
-                                 if path.is_dir()]
-    args.claude_root = list(dict.fromkeys(path.expanduser().resolve() for path in args.claude_root))
-    args.codex_root = list(dict.fromkeys(path.expanduser().resolve() for path in args.codex_root))
-    args.antigravity_root = list(dict.fromkeys(path.expanduser().resolve() for path in args.antigravity_root))
+    args.claude_root, args.codex_root, args.antigravity_root = transcript_roots(
+        args.claude_root, args.codex_root, args.antigravity_root)
     try:
         worktrees = subprocess.check_output(
             ["git", "-C", str(args.repo), "worktree", "list", "--porcelain", "-z"],

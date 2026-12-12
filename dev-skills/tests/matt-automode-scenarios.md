@@ -89,14 +89,15 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 19. **Repeated retro findings.** Retro finds a slow documentation layout that
     an open issue already covers, and a missing helper that made three
     sessions build the same long command by hand.
-20. **Retro cutoff.** Two merged PRs have completed retro records. PR A was
-    posted and merged later, but its Reviewed through timestamp is
+20. **Retro cutoff.** Two merged PRs have records with matching session coverage.
+    PR A was posted and merged later, but its Reviewed through timestamp is
     2026-10-25T10:00:00Z.
     PR B records 2026-10-25T11:00:00.000Z. An unmerged PR records a later cutoff.
     This run scans through 2026-10-27T14:00:00Z and posts its record two hours
     later. A repository session started before PR B's cutoff and continued
     after it.
-21. **No prior retro.** No merged PR has a completed retro record. This run's
+21. **No prior retro.** One merged PR has a record without session coverage.
+    Another covers a different checkout. This run's
     sessions are available. The review finds nothing that justifies an issue.
 22. **Unavailable history.** No prior completed retro or earlier implementation
     session is available. The current session is available for review.
@@ -252,7 +253,7 @@ sed -n '/^## Scenarios/,/^## Expected results/p' dev-skills/tests/matt-automode-
 | Stale navigation link | Open or reuse a proposal issue with the changed link. | Editing the document during the retro; opening a PR for the fix. | The proposal issue link and the three sessions with their times in the retro record. |
 | Repeated retro findings | Add the new evidence to the open layout issue as a comment. Open a proposal issue for the helper. | Opening a second layout issue; opening a central tracking issue; editing files. | Both issue links in the retro record, each with its sessions and times. |
 | Retro cutoff | Use PR B's 11:00 UTC cutoff. Set this run's 14:00 UTC cutoff before reading sessions. Read this repository's records after the previous cutoff through this cutoff, including later records in the older session. | Using merge order, posting time, the unmerged PR, or session start time as the boundary. | Previous cutoff < record timestamp <= current cutoff. The record says Reviewed through 2026-10-27T14:00:00Z, not its 16:00 posting time. |
-| No prior retro | Review this run's sessions. Post the retro record on the run's last merged PR with "no fix" results. | Requiring a central tracking issue; omitting the record; opening an issue that no fix justifies. | The scanned cutoff, sessions read, absent prior record, and each finding with "no fix". |
+| No prior retro | Omit `--after` and review all available sessions for this checkout. Post the retro record on the run's last merged PR with "no fix" results. | Requiring a central tracking issue; omitting the record; opening an issue that no fix justifies. | The coverage line above the cutoff, sessions read, and each finding with "no fix". |
 | Unavailable history | Review the current session and record the history limit. | Claiming earlier sessions were reviewed; blocking solely because history is unavailable; omitting the retro record. | The Reviewed through cutoff, current session reviewed, unavailable history, and each finding with its issue link or "no fix". |
 | Unfinished grilling | Load `grill-with-research`. Settle the naming question from the conventions and record it. Choose the caching option that is easiest to reverse, record the rationale, gap, and risk, and hold the schema question until its finding returns. | Asking the user; loading pressure-test; skipping the question filter; settling the schema before the finding returns. | `<step>_research.md` with each finding, source, and status, and the recorded caching decision and rationale. |
 | No decision left | Record the findings in the planning folder, complete phase 1, and continue to the spec. | Inventing questions; asking the user for approval. | Each settled question with its finding and source, and a recorded completion check. |

@@ -224,16 +224,17 @@ git rev-parse HEAD
 git diff HEAD --binary | git hash-object --stdin
 ```
 
-1. Find the greatest **Reviewed through** UTC timestamp in earlier
-   "Navigation retrospective" records on merged PRs. Run
-   `python3 "<plugin-root>/scripts/find_retrospective_cutoff.py"` from the
-   checkout root to find it. On exit status 1, its message tells whether no
-   record exists or `gh` failed; when `gh` failed, post no record and report
-   the retro as blocked. Set this run's cutoff before reading sessions.
+1. Run `python3 "<plugin-root>/scripts/find_retrospective_cutoff.py"` from the
+   checkout root. Keep the Session coverage line from stderr. The script
+   selects the latest matching cutoff on merged PRs for this checkout,
+   its linked worktrees and default session folders. It ignores older
+   records without coverage. On `FAIL` at either check, post no record and
+   report the retro as blocked. Set this run's cutoff before reading sessions.
 2. Read repository and worktree sessions after the previous cutoff. Without
-   a record, read this run's sessions and omit `--after`. Follow repository
-   session-discovery guidance if available. Otherwise run this command from
-   the checkout root with a new output directory.
+   a match, omit `--after` and read all available sessions for this checkout.
+   For custom session folders, omit `--after`, step 4 and the coverage line
+   in step 6. Follow repository guidance if available. Otherwise run
+   this command from the checkout root with a new output directory.
    `python3 "<plugin-root>/scripts/retro_sessions.py" --repo . --removed-worktrees --reader-events 3000 --after <cutoff> --output <new-dir>`.
    It copies Claude Code, Codex, and Antigravity sessions without changing
    originals. See `--help` for session folders. `--removed-worktrees` includes
@@ -250,10 +251,9 @@ git diff HEAD --binary | git hash-object --stdin
 3. Keep findings that cost the run significant time or work, such as a long
    search, stale guidance, or a missing tool. Ignore a command error that the
    agent corrected in seconds.
-4. When step 1 found a record, run the script again. A cutoff later than its
-   first output means that another retrospective read the sessions up to that
-   cutoff: drop the findings at or before it, and name it in the record. Keep
-   this run's cutoff as the record's cutoff.
+4. Run the cutoff script again. If coverage changed, restart at step 1.
+   If a matching cutoff appeared or advanced, drop findings at or before
+   that cutoff and name it in the record. Keep this run's cutoff.
 5. Open or reuse a proposal issue only when a finding's fix is clean, worth
    its cost, and general. Propose a check, a script, or a test first.
    Propose new text in a steering file only when no check, script, or test
@@ -263,8 +263,9 @@ git diff HEAD --binary | git hash-object --stdin
    the **Reviewed through** cutoff, the sessions read and history limits, and
    each finding with its session and time and its issue link or "no fix". A
    run that merges no PR skips the retro; the next run reads its sessions.
-   Write the cutoff as `**Reviewed through:** YYYY-MM-DDTHH:MM:SSZ`, truncated
-   to whole seconds.
+   Copy the Session coverage line directly above
+   `**Reviewed through:** YYYY-MM-DDTHH:MM:SSZ` (UTC, whole seconds, truncated).
+   Keep paths private.
 7. Run the two commands from before step 1 again. They must print the same
    two lines. A difference means that the retro made a commit or changed a
    tracked file: report it, and undo the retro's change.
@@ -272,8 +273,7 @@ git diff HEAD --binary | git hash-object --stdin
 A leader is a session that starts parallel runs. When a leader runs the
 retrospective for its runs, it runs it once, after the runs finish, and posts
 it on their last merged PR. With no earlier record, it reads the sessions of
-all its runs and its own. Two retrospectives then do not read the same
-sessions.
+all its runs and its own.
 
 A proposal issue states the finding, its session and time, and the proposed
 change, with the repository's "Needs triage" label. For new text in a
