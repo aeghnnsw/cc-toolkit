@@ -50,7 +50,7 @@ class RendererCase(unittest.TestCase):
         self.config = self.root / "config.json"
         self.config.write_text(json.dumps({"project_id": "synthetic-project", "owner_id": OWNER}))
 
-    def cli(self, *args, ok=True, config=None, script=SCRIPT, python=sys.executable, env=None):
+    def cli(self, *args, ok=True, config=None, script=SCRIPT, python=sys.executable, env=None, error_status=2):
         process = subprocess.run(
             [python, str(script), "--config", str(config or self.config), *args],
             text=True, capture_output=True, timeout=10, env=env,
@@ -61,7 +61,7 @@ class RendererCase(unittest.TestCase):
             self.assertEqual(set(result), {"project_id", "query"})
             self.assertEqual(result["project_id"], "synthetic-project")
             return result["query"]
-        self.assertNotEqual(process.returncode, 0)
+        self.assertEqual(process.returncode, error_status, process.stderr)
         self.assertEqual(process.stdout, "")
         self.assertNotIn("Traceback", process.stderr)
         return process.stderr
@@ -210,7 +210,7 @@ class RendererTests(RendererCase):
                 break
         else:
             self.skipTest("no Python 3.6 through 3.10 interpreter on PATH")
-        error = self.cli("read", "--limit", "1", ok=False, python=python)
+        error = self.cli("read", "--limit", "1", ok=False, python=python, error_status=1)
         self.assertTrue(error.startswith(f"gtd_sql: needs Python 3.11 or newer; Python {probe[1]} is running."),
                         error)
         self.assertIn("No SQL was sent.", error)
@@ -316,23 +316,51 @@ class RendererTests(RendererCase):
                 self.assertFalse(path.exists())
         self.prepare(home / "request.json", operations, env=env)
 
+    def test_prepare_names_unknown_and_missing_data_fields_without_values(self):
+        path = self.root / "request.json"
+        for data, reason in (
+            ({"kind": "inbox", "title": "Capture", "note": "PRIVATE"}, "unsupported data fields: note"),
+            ({"titel": "PRIVATE", "note": "PRIVATE"},
+             "unsupported data fields: note, titel; missing data fields: kind, title"),
+            ({"kind": "action", "title": "Capture", "PRIVATE\ntext": 1}, "unsupported data fields: <redacted>"),
+        ):
+            with self.subTest(data=data):
+                error = self.prepare(path, [{"op": "create", "id": "new:1", "data": data}], ok=False)
+                self.assertEqual(error, f"gtd_sql: invalid input (ValueError): {reason}; no SQL was sent.\n")
+                self.assertFalse(path.exists())
+
     def test_prepare_of_invalid_input_writes_no_file_and_prints_no_sql(self):
         create = {"op": "create", "id": "new:1", "data": {"kind": "inbox", "title": "Capture"}}
         path = self.root / "request.json"
         for operations, message in (
+            ([{**create, "data": {**create["data"], "priority": "PRIVATE"}}], "(ValueError): priority must be"),
+            ([{**create, "data": {**create["data"], "due": {"kind": "date_only", "day": "PRIVATE"}}}],
+             "unsupported due fields: day; missing due fields: date"),
+            ([{**create, "data": {**create["data"], "due": {"knd": "PRIVATE", "date": "2026-12-10"}}}],
+             "unsupported due fields: knd; missing due fields: kind"),
+            ([{"opp": "PRIVATE", "id": OWNER}], "unsupported operation fields: opp; missing operation fields: op"),
+            ([{"op": "delete", "id": "PRIVATE" * 4 + "1234", "expected_revision": 1}], "id must be a UUID"),
+            ([{"op": "PRIVATE"}], "unsupported operation"),
+            ([{"op": "delete", "id": "new:PRIVATE\ntext", "expected_revision": 1}], "invalid id placeholder"),
+            ([{"op": "delete_capture", "id": OWNER}], "(ValueError): missing operation fields: expected_revision"),
+            ([{"op": "create", "data": {}}], "missing operation fields: id"),
+            ([{"op": "link", "id": OWNER, "revision": 1}], "unsupported operation fields: revision; "
+             "missing operation fields: expected_revision, project_id"),
             ([{**create, "id": str(uuid.uuid4())}], "each create needs its own new:<label> id"),
             ([{**create, "id": "new:"}], "each create needs its own new:<label> id"),
             ([{**create, "id": "new:a b"}], "each create needs its own new:<label> id"),
             ([{**create, "id": "new:" + "a" * 41}], "each create needs its own new:<label> id"),
             ([create, create], "each create needs its own new:<label> id"),
-            ([{"op": "delete", "id": "new:1", "expected_revision": 1}], "id new:1 names no create"),
+            ([{"op": "delete", "id": "new:PRIVATE", "expected_revision": 1}], "id placeholder names no create"),
             ([create, {"op": "link", "id": "new:1", "expected_revision": 1, "project_id": "new:2"}],
-             "project_id new:2 names no create"),
+             "project_id placeholder names no create"),
             ([{**create, "data": {"kind": "inbox", "title": "Capture", "priority": 3}}], "(ValueError)"),
             ([], "(ValueError)"), ([None], "(ValueError)"), ({}, "(ValueError)"),
         ):
             with self.subTest(operations=operations):
-                self.assertIn(message, self.prepare(path, operations, ok=False))
+                error = self.prepare(path, operations, ok=False)
+                self.assertIn(message, error)
+                self.assertNotIn("PRIVATE", error)
                 self.assertFalse(path.exists())
         for text in ("{", "[NaN]", "null"):
             with self.subTest(text=text):

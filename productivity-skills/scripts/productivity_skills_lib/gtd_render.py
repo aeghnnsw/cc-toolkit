@@ -27,17 +27,61 @@ class PrepareError(ValueError):
     """An input error of prepare or read whose text holds no private data, so main prints it."""
 
 
+class ValidationError(PrepareError):
+    """A public validation reason with the original CLI error type."""
+
+    def __init__(self, reason):
+        super().__init__(f"invalid input (ValueError): {reason}")
+
+
+def validate_fields(value, label, required, optional=()):
+    if not isinstance(value, dict):
+        raise ValidationError(f"{label} must be an object")
+    unknown = value.keys() - required - set(optional)
+    missing = required - value.keys()
+    problems = []
+    if unknown:
+        # JSON keys can contain arbitrary text, including line breaks.
+        names = [key if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key) else "<redacted>"
+                 for key in sorted(unknown)]
+        problems.append(f"unsupported {label} fields: " + ", ".join(names))
+    if missing:
+        problems.append(f"missing {label} fields: " + ", ".join(sorted(missing)))
+    if problems:
+        raise ValidationError("; ".join(problems))
+
+
+def validate_operations(request, fields, optional=None):
+    optional = optional or {}
+    validate_fields(request, "request", {"request_id", "operations"})
+    request["request_id"] = identifier(request["request_id"], "request_id")
+    operations = request["operations"]
+    if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
+        raise ValidationError("request requires 1 through 20 operations")
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise ValidationError("operation must be an object")
+        if "op" not in operation:
+            possible = set().union(*fields.values(), *optional.values())
+            validate_fields(operation, "operation", {"op"}, possible)
+        name = operation["op"]
+        if not isinstance(name, str) or name not in fields:
+            raise ValidationError("unsupported operation in op")
+        validate_fields(operation, "operation", fields[name], optional.get(name, ()))
+    return operations
+
+
 def object_pairs(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("duplicate JSON key")
+            raise ValidationError("duplicate JSON key")
         result[key] = value
     return result
 
 
 def reject_constant(value):
-    raise ValueError("nonfinite JSON number")
+    raise ValidationError("nonfinite JSON number")
 
 
 def load_json(path):
@@ -45,21 +89,24 @@ def load_json(path):
                       object_pairs_hook=object_pairs, parse_constant=reject_constant)
 
 
-def identifier(value):
-    if not isinstance(value, str):
-        raise ValueError("UUID must be a string")
-    return str(uuid.UUID(value))
+def identifier(value, field="id"):
+    if isinstance(value, str):
+        try:
+            return str(uuid.UUID(value))
+        except ValueError:
+            pass
+    raise ValidationError(f"{field} must be a UUID")
 
 
 def load_binding(path):
     """Return the project reference and the owner UUID of the GTD binding at `path`."""
     config = load_json(path)
     if not isinstance(config, dict) or set(config) != {"project_id", "owner_id"}:
-        raise ValueError("config requires project_id and owner_id only")
+        raise ValidationError("config requires project_id and owner_id only")
     project = config["project_id"]
     if not isinstance(project, str) or not project or any(c.isspace() or ord(c) < 32 for c in project):
-        raise ValueError("invalid project reference")
-    return project, identifier(config["owner_id"])
+        raise ValidationError("invalid project_id")
+    return project, identifier(config["owner_id"], "owner_id")
 
 
 def fill_placeholders(operations, ids, keys):
@@ -98,9 +145,10 @@ def prepare(path, text, validate, creates, keys, reuses=()):
     of `keys`."""
     operations = json.loads(text, object_pairs_hook=object_pairs, parse_constant=reject_constant)
     if not isinstance(operations, list) or not all(isinstance(operation, dict) for operation in operations):
-        raise ValueError("operations must be a list of objects")
+        raise ValidationError("operations must be a list of objects")
     names = " or ".join(creates + reuses)
-    made_at = [number for number, operation in enumerate(operations) if operation.get("op") in creates
+    made_at = [number for number, operation in enumerate(operations)
+               if ("id" in operation and operation.get("op") in creates)
                or (operation.get("op") in reuses and str(operation.get("id")).startswith("new:"))]
     labels = [operations[number].get("id") for number in made_at]
     if (not all(isinstance(label, str) and PLACEHOLDER.fullmatch(label) for label in labels)
@@ -110,7 +158,9 @@ def prepare(path, text, validate, creates, keys, reuses=()):
         for key in keys:
             value = operation.get(key)
             if isinstance(value, str) and value.startswith("new:") and value not in labels:
-                raise PrepareError(f"{key} {value} names no {names} of this request")
+                if not PLACEHOLDER.fullmatch(value):
+                    raise ValidationError(f"invalid {key} placeholder")
+                raise ValidationError(f"{key} placeholder names no {names} of this request")
     check_request_path(path)
     ids = {label: str(uuid.uuid4()) for label in labels}
     request = validate({"request_id": str(uuid.uuid4()), "operations": fill_placeholders(operations, ids, keys)})
@@ -127,7 +177,7 @@ def prepare(path, text, validate, creates, keys, reuses=()):
         except (OSError, ValueError, LookupError, TypeError):
             same = False
         if not same:
-            raise PrepareError(f"{path} holds another request or other data; use a new request file") from None
+            raise PrepareError("the file holds another request or other data; use a new request file") from None
         return saved
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(request) + "\n")
