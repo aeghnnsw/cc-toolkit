@@ -146,13 +146,16 @@ def worktree_branches() -> dict[str, str]:
     """Return the non-default branches checked out in this repository, keyed by worktree path."""
     try:
         trees = gitx.run(".", "worktree", "list", "--porcelain", "-z")
-        default = gitx.run(".", "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+        remotes = gitx.run(".", "remote")
+        names = remotes.stdout.splitlines()
+        remote = names[0] if len(names) == 1 else "origin"
+        prefix = f"refs/remotes/{remote}/"
+        default = gitx.run(".", "symbolic-ref", "--quiet", prefix + "HEAD")
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return {}
-    if trees.returncode or default.returncode not in (0, 1):
+    if trees.returncode or remotes.returncode or default.returncode not in (0, 1):
         return {}
-    # When origin/HEAD is unset, avoid the two common default branch names.
-    skip = {"main", "master"} if default.returncode else {default.stdout.strip().removeprefix("refs/remotes/origin/")}
+    skip = {"main", "master"} if default.returncode else {default.stdout.strip().removeprefix(prefix)}
     branches = {}
     path = None
     for field in trees.stdout.split("\0"):
