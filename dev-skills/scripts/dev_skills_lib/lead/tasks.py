@@ -6,9 +6,12 @@ t3_project_lead.py and the modules view.py, items.py, and changes.py import this
 from __future__ import annotations
 
 import datetime
+import hashlib
 import os
 import re
+import stat
 import urllib.parse
+from pathlib import Path
 
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
 from dev_skills_lib.lead import state as lead_state
@@ -184,8 +187,51 @@ def waiting_numbers(items: list[dict]) -> str:
     return f"item {numbers}" if len(items) == 1 else f"items {numbers}"
 
 
+def evidence_digest(path: Path) -> str:
+    if path.resolve() != path or not stat.S_ISREG(path.stat().st_mode):
+        raise OSError(f"expected a regular file without symlinks: {path}")
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(65536), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def preserved(file: dict) -> bool:
+    """A removed original is safe only while the independent copy still matches the saved digest."""
+    if not file.get("saved"):
+        return False
+    try:
+        saved = Path(file["saved"])
+        root = Path(file["root"])
+        if root in saved.parents or evidence_digest(saved) != file["sha256"]:
+            return False
+        try:
+            return evidence_digest(root / file["path"]) == file["sha256"]
+        except FileNotFoundError:
+            return True
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def evidence_refusal(state: dict, worker: str | None) -> str | None:
+    """T3 can remove the worktree as soon as the lead unpins the worker."""
+    if worker:
+        for item in state.get("items", []):
+            for file in item.get("evidence", []):
+                if thread_key(file["worker"]) is None:
+                    return f"Keep workers pinned. Check the evidence worker for item {item['number']}."
+                if same_thread(worker, file["worker"]) and not preserved(file):
+                    return (f"Keep {file['worker']} pinned for item {item['number']}. "
+                            f"Run task preserve {file['task']} before release.")
+    return None
+
+
 def settle_refusal(state: dict, task: dict) -> str | None:
     """Return why the task's worker cannot be settled yet, or None when it can."""
+    reason = evidence_refusal(state, task["worker"])
+    if reason:
+        return reason
     waiting = waiting_items(state, task) if task["state"] in (VERIFIED, CLOSED_OUT) else []
     if waiting:
         # The worker waits on the user, so it keeps its pin (#679). The user's cancel ends a wait.
@@ -283,7 +329,7 @@ def idle_workers(state: dict) -> list[str]:
              if task["state"] == VERIFIED and task["worker"] and not waiting_items(state, task)]
     given = settle_items(state)
     return [worker for worker in dict.fromkeys(links)
-            if busy_task(state, worker) is None and worker not in given]
+            if busy_task(state, worker) is None and worker not in given and not evidence_refusal(state, worker)]
 
 
 def add_worktree(task: dict, worktree: str) -> None:
@@ -383,6 +429,9 @@ def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
     """Return why `task` cannot take `worker`, a thread that other tasks may record, or None. A flagged thread is
     never a worker again, and a thread in which an item waits on the user is no worker until done of that item
     (#868)."""
+    reason = evidence_refusal(state, worker)
+    if reason:
+        return reason
     flagged = worker_flag(state, worker)
     if flagged is not None:
         return f"{worker} is a flagged worker of {flagged[0]['name']}; never reuse a flagged thread"

@@ -39,8 +39,9 @@ from dev_skills_lib import mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
 from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.changes import (
-    change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_flag, change_task_later,
-    change_task_merged, change_task_pause, change_task_pr, change_task_resume, change_task_settled, change_task_start,
+    change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_evidence,
+    change_task_flag, change_task_later, change_task_merged, change_task_pause, change_task_pr, change_task_preserve,
+    change_task_resume, change_task_settled, change_task_start,
     change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree, check_decisions,
     check_worker_checkout, task_flag_usage)
 from dev_skills_lib.lead.items import (
@@ -114,7 +115,7 @@ def run_change(args) -> str:
     folder = require_lead()
     if args.label == "task verified":
         check_decisions(args)
-    if args.label in ("task start", "task worker", "task verified"):
+    if args.label in ("task start", "task worker", "task verified", "task preserve"):
         args.folder = folder
     if args.label == "task flag":
         args.usage = task_flag_usage(folder, args)
@@ -303,7 +304,7 @@ CHANGES = {
 }
 TASK_CHANGES = {
     "add": change_task_add, "start": change_task_start, "worker": change_task_worker,
-    "worktree": change_task_worktree,
+    "worktree": change_task_worktree, "evidence": change_task_evidence, "preserve": change_task_preserve,
     "start-failed": change_task_start_failed, "flag": change_task_flag, "pr": change_task_pr,
     "later": change_task_later,
     "merged": change_task_merged,
@@ -387,6 +388,11 @@ def parser() -> argparse.ArgumentParser:
     repair.add_argument("name")
     repair.add_argument("worker", help="recorded worker link")
     repair.add_argument("--worktree", required=True, help="absolute worktreePath from t3_thread_read")
+    evidence = task.add_parser("evidence", help="identify files a waiting item needs from this worker")
+    evidence.add_argument("name")
+    evidence.add_argument("number", type=int, help="waiting item number")
+    evidence.add_argument("paths", nargs="+", help="file paths relative to this worker's worktree")
+    task.add_parser("preserve", help="save a worker's decision evidence in the lead folder").add_argument("name")
     flag = task.add_parser("flag", help="record a flag of the worker of a running or pr-open task, and print the "
                                         "flag route of its next worker")
     flag.add_argument("name")

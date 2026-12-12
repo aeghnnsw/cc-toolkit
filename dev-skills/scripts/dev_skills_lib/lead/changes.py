@@ -8,7 +8,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 
 import planning_folder
 from dev_skills_lib import gitx
@@ -20,8 +23,9 @@ from dev_skills_lib.lead.state import (
     load, parse_time, worktree_tops)
 from dev_skills_lib.lead.tasks import (
     OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task, due_rules,
-    find_task, link, merge_order, merged_prs, move, next_place, note_new_thread, open_failed_starts, order_text,
-    require, reuse_refusal, same_thread, settle_refusal, settles_due, start_refusal, text,
+    evidence_digest, evidence_refusal, find_task, link, merge_order, merged_prs, move, next_place, note_new_thread,
+    open_failed_starts, order_text, preserved, require, reuse_refusal, same_thread, settle_refusal, settles_due,
+    start_refusal, text, thread_key,
     waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
 from dev_skills_lib.lead.tiers import (
     choices, git_targets, instance_drivers, instance_kind, limited, load_tiers, model_name, own_tier_first, tier_entry,
@@ -207,9 +211,60 @@ def change_task_start_failed(state, args, time):
         failed_start_lines(state)[0], event
 
 
+def change_task_evidence(state, args, time):
+    task = find_task(state, args.name)
+    if not task["worker"] or not task.get("worktrees"):
+        raise Refused(f"record the worktree of {args.name} first")
+    if thread_key(task["worker"]) is None:
+        raise Refused(f"cannot identify the worker of {args.name}")
+    item = next((i for i in state["items"] if i["number"] == args.number and not i.get("settles")), None)
+    if item is None:
+        raise Refused(f"no waiting decision for item {args.number}")
+    root = os.path.realpath(task["worktrees"][-1])
+    files = item.setdefault("evidence", [])
+    for path in args.paths:
+        if not Path(path).name or Path(path).is_absolute() or ".." in Path(path).parts or not path.isprintable():
+            raise Refused("give a relative file path inside the worktree")
+        if not any(f["root"] == root and f["path"] == path and f["worker"] == task["worker"] for f in files):
+            files.append({"task": args.name, "worker": task["worker"], "root": root, "path": path})
+    message = evidence_refusal(state, task["worker"]) or f"Evidence for item {args.number} is saved."
+    return message, {"task": args.name, "item": args.number, "paths": args.paths}
+
+
+def change_task_preserve(state, args, time):
+    find_task(state, args.name)
+    saved = []
+    for item in state["items"]:
+        for file in item.get("evidence", []):
+            if file["task"] != args.name:
+                continue
+            if not preserved(file):
+                root = Path(file["root"])
+                path = root / file["path"]
+                try:
+                    if root in Path(args.folder).resolve().parents or not linked_checkout(str(root)):
+                        raise Refused(f"{root} must be a separate linked worktree of this repository")
+                    digest = evidence_digest(path)
+                    with path.open("rb") as source, tempfile.NamedTemporaryFile(
+                            dir=args.folder, prefix=f"evidence-{item['number']}-", delete=False) as target:
+                        shutil.copyfileobj(source, target)
+                    file.update(saved=target.name, sha256=digest)
+                    if not preserved(file):
+                        raise Refused(f"cannot verify the copy of {path}. Keep the worker pinned.")
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                    raise Refused(f"cannot preserve {path}: {error}. Keep the worker pinned.") from None
+            saved.append(file["saved"])
+    if not saved:
+        raise Refused(f"no pending evidence for {args.name}")
+    return "Saved evidence: " + ", ".join(saved), {"task": args.name, "saved": saved}
+
+
 def change_task_worker(state, args, time):
     task = find_task(state, args.name)
     require(task, ACTIVE, "task worker")
+    reason = evidence_refusal(state, task["worker"])
+    if reason:
+        raise Refused(reason)
     worker, worktree = assignment(state, task, args)
     old, task["worker"] = task["worker"], worker
     # The replaced worker's path stays: the close-out reads its sessions too (#556).
@@ -552,8 +607,10 @@ def change_task_verified(state, args, time):
     talk = bool(task.get("talk") and task["worker"])
     # T3 settles an unpinned worker, also while an item of its task waits on the user (#679).
     waits = bool(args.decisions or talk or waiting_items(state, task))
-    if task["worker"] and not waits:
-        # The worker waits on the user no more, so T3 may settle it (#668).
+    reason = evidence_refusal(state, task["worker"])
+    if reason:
+        message += " " + reason
+    elif task["worker"] and not waits:
         message += f" Unpin its worker {task['worker']} with t3_thread_organize."
     if task["kind"] == "closeout":
         closed = [other for other in batch_tasks(state, task["batch"])
@@ -575,8 +632,8 @@ def change_task_verified(state, args, time):
     if task["worker"] and waits:
         waiting = waiting_items(state, task)
         verb = "waits" if len(waiting) == 1 else "wait"
-        message += (f" Keep its worker pinned while {waiting_numbers(waiting)} {verb} on the user: done of the "
-                    "last waiting item tells you to unpin it.")
+        message += f" Keep its worker pinned while {waiting_numbers(waiting)} {verb} on the user"
+        message += "." if reason else ": done of the last waiting item tells you to unpin it."
     return message, event
 
 
@@ -607,8 +664,8 @@ def change_task_cancel(state, args, time):
     if task["worker"] is None:
         return (f"{task['name']} is cancelled. It has no worker: run task settled {task['name']}.",
                 move(task, CANCELLED, time))
-    return (f"{task['name']} is cancelled. Unpin and settle its worker: {task['worker']}",
-            move(task, CANCELLED, time))
+    action = evidence_refusal(state, task["worker"]) or f"Unpin and settle its worker: {task['worker']}"
+    return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time)
 
 
 def change_task_pause(state, args, time):

@@ -1,5 +1,8 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-12, issue #1038).** Check decision evidence
+> before releasing a worker. Read [Decision evidence](#decision-evidence).
+
 > **Superseded in part (2026-12-11, issue #1014).** With tiers, a Codex target
 > needs confirmed access for tasks that write shared Git state.
 > Read [Shared Git write access](#shared-git-write-access).
@@ -879,7 +882,9 @@ In a recorded session, the hook blocks `t3_thread_organize` with `action`
   call's `cwd`. This case covers a session of another thread, such as the
   old lead after a `takeover`.
 
-A settle that names another thread, such as a worker's, passes. The check
+(Superseded in part by [Decision evidence](#decision-evidence) for worker
+release and the refusal message.) A settle that names another thread, such
+as a worker's, passes. The check
 fails closed. It blocks a settle that names a thread when the hook knows no
 lead thread, when the call has no absolute `cwd`, or when the lead state
 cannot be read. The lead then gives that settle to the user with
@@ -888,6 +893,7 @@ user settles a lead thread. It replaces the line that gives a blocked call
 to a worker. The Claude Code and Codex hook matchers select
 `t3_thread_organize`. In Antigravity, only the step text holds the rule.
 
+(Superseded by [Decision evidence](#decision-evidence).)
 The hook compares thread IDs as exact strings, after it removes white space
 at the ends. Another text form of the lead thread's ID would pass. No
 session measured whether T3 Code accepts such a form. The lead takes thread
@@ -1092,7 +1098,9 @@ in a recorded session, the hook blocks `t3_thread_organize` with `action`
 `archive` in the cases of
 [Only the user settles the lead thread](#only-the-user-settles-the-lead-thread),
 and fails closed in the same cases. Its first line says that only the user
-archives a lead thread. `pin`, `unpin`, `unsettle`, and the other actions
+archives a lead thread. (Superseded in part for unpin by
+[Decision evidence](#decision-evidence).)
+`pin`, `unpin`, `unsettle`, and the other actions
 pass. Lead action 3 of `start`, `finish`, the `report` step, and the skill
 copies say that only the user settles or archives the lead thread.
 
@@ -1127,7 +1135,9 @@ its open items other than a settle item: the items of each task that records
 it and is not cancelled, and each `--answer-in` item in it. While one is open,
 the thread keeps its pin: `task verified` tells the lead to keep the pin,
 `settle_refusal` refuses the settle of a verified or closed-out task, no
-settle due line names it, and it is no idle worker. `done` of the last
+settle due line names it, and it is no idle worker. (Superseded in part
+for release after a wait by [Decision evidence](#decision-evidence).)
+`done` of the last
 waiting item of a verified, closed-out, or settled task tells the lead to
 unpin the worker, or to unpin and settle it again, unless a running, pr-open,
 or merged task uses it. `wait --task` on such a task tells the lead to pin the
@@ -1862,3 +1872,19 @@ script to record a matching final message under the lead lock. Antigravity
 does not give its hook the message. There the owner runs `report --record`
 once, immediately before sending. If the turn ends before sending, the
 next report can show those items as unchanged.
+
+## Decision evidence
+
+T3 can remove a worker's worktree after an automatic settle. A waiting
+item can need a file from another worker. The thread that holds the
+question cannot identify that file. The lead records the source task and
+relative paths on the waiting item with `task evidence`. This excludes
+disposable scratch files. The lead uses `task preserve` to copy the named
+files into the lead folder. The lead state keeps the copies until `finish`.
+
+Before unpin, settle or archive, the hook compares decoded thread IDs
+without regard to case. It checks the saved file against its digest and
+the original if still present. If the check fails, keep the worker pinned.
+Do not give the settle to the user. The step script also checks before it
+directs or records release. The ordinary waiting item rules still apply
+after preservation. Closing the item ends its evidence check.

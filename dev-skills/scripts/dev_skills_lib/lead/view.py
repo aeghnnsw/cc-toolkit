@@ -20,7 +20,8 @@ from dev_skills_lib.lead.state import (
     ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, RUNNING, SETTLED, current_thread,
     parse_time, recommendations, with_period, worktree_tops)
 from dev_skills_lib.lead.tasks import (
-    REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task, find_task,
+    REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task,
+    evidence_refusal, find_task,
     idle_workers, merge_order, merged_prs, needs_closeout, open_failed_starts, order_text, ready_lines, rule_lines,
     settle_due, settles_due, thread_link, trial_end, worker_text, worker_waits)
 
@@ -350,7 +351,10 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     for task in state["tasks"]:
         if task["state"] == SETTLED:
             continue
-        if settle_due(state, task):
+        reason = evidence_refusal(state, task["worker"])
+        if reason:
+            lines.append(reason)
+        elif settle_due(state, task):
             runner = busy_task(state, task["worker"], task) if task["worker"] else None
             if runner is not None:
                 lines.append(f"Run task settled {task['name']}, and keep its worker's thread: "
@@ -443,6 +447,10 @@ def view_lines(state: dict, folder: str) -> list[str]:
     closed = sum(task["state"] == CLOSED_OUT for task in state["tasks"])
     if closed:
         lines.append(f"Closed out, worker not settled: {closed} task{'s' if closed > 1 else ''}.")
+    for item in state["items"]:
+        for file in item.get("evidence", []):
+            lines.append(f"Item {item['number']} evidence from {file['task']}: {file['path']} "
+                         f"({file.get('saved', 'copy pending')})")
     lines.append("Decisions:")
     lines += [f"- {decision['id']} {decision['text']}" for decision in state["decisions"]] or ["- (none)"]
     rules = state.get("rules", [])

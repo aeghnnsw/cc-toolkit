@@ -28,6 +28,7 @@ decision number, run decision start <N> once. Record each user rule, a rule
 that the user gives for all later work, such as an install after each merge,
 with rule add <text> --when <step>: the script shows it at that step.
 6. Judge reports: accept, start a follow-up, or ask the user.
+Before unpin/settle, protect decision evidence per plan.
 7. Set issue state. A worker sets triage labels: name the label in the brief
 of the worker that files the issue.
 8. Keep agent captures of what waits on the user when your instructions ask
@@ -108,6 +109,13 @@ scientific detail, and you keep only links.
 Mark with --talk each task whose worker the user talks with after its report,
 such as an explainer: task verified then keeps its worker pinned until the user
 ends the talk.
+Ask workers to name files needed for pending decisions. Before any unpin,
+replacement or settle, check all waiting items, including other tasks'.
+For each required file run task evidence <name> <item> <path>... with the
+source task, waiting item number and paths relative to its worktree.
+Exclude disposable scratch files. Run task preserve <name> to save copies
+in the lead folder. If unsure or a check fails, keep the worker pinned.
+T3 can remove its worktree automatically.
 Next: t3_project_lead.py dispatch.
 
 ## dispatch
@@ -384,6 +392,9 @@ task worktree <name> <worker link> --worktree <path>. Use the current
 worker's link and worktreePath from t3_thread_read. The script checks
 the thread with the t3 CLI and the linked worktree with Git. This keeps
 the worker, task state and earlier paths.
+Before release, check the evidence as plan says. Run task preserve <name>
+for pending copies. Run show to find the saved paths and check the due lines
+again. Never give a blocked evidence check to the user as a settle.
 First unpin and settle each worker that a due line lists with
 t3_thread_organize, and run task settled <name>...; never reuse one. When T3
 refuses a settle, give it to the user with wait --settles <name>. A settled

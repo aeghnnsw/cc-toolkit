@@ -9,7 +9,8 @@ import re
 
 from dev_skills_lib.lead.state import DONE, SETTLED, Refused, plural
 from dev_skills_lib.lead.tasks import (
-    accepted, busy_task, find_task, item_body, link, settle_items, settle_refusal, text, waiting_items, worker_link)
+    accepted, busy_task, evidence_refusal, find_task, item_body, link, settle_items, settle_refusal, text,
+    waiting_items, worker_link)
 from dev_skills_lib.lead.view import item_text
 
 # A decision label of the lead at the start of a decision's text, such as "D189: " (#614).
@@ -161,7 +162,9 @@ def change_done(state, args, time):
             message, event = f"Item {args.number} is done.", {"item": args.number, "to": "done"}
             task = find_task(state, item["task"]) if item.get("settles") else None
             if task is not None and task["state"] != SETTLED:
-                # The user settled the worker's thread (#633).
+                reason = evidence_refusal(state, task["worker"])
+                if reason:
+                    raise Refused(reason)
                 task["state"], task["changed"] = SETTLED, time
                 event["settled"] = task["name"]
                 message += f" {task['name']} is settled."
@@ -183,6 +186,9 @@ def unpin_after_wait(state: dict, item: dict) -> str:
     if (task is None or not task["worker"] or not accepted(task) or waiting_items(state, task)
             or busy_task(state, task["worker"], task)):
         return ""
+    reason = evidence_refusal(state, task["worker"])
+    if reason:
+        return " " + reason
     if task["state"] == SETTLED:
         # The lead unsettled and pinned the worker for a new item (wait --task).
         return f" Nothing of {task['name']} waits on the user: unpin and settle its worker {task['worker']} again."

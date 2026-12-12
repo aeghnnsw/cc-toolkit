@@ -19,10 +19,10 @@ each model call.
   file edit, and native subagents. It blocks the question tools and the T3
   Code calls that answer a worker's question, read issue or PR text, read a
   thread without a page size, take a lead thread off the user's active list,
-  aim at another project, file an issue without its source thread, or send
-  to a flagged worker. It blocks calls it cannot check. A block sends a JSON
-  deny decision to stdout and exits 0 on Antigravity. On Claude Code and
-  Codex it sends the reason to stderr and exits 2.
+  release a worker with unprotected decision evidence, aim at another project,
+  file an issue without its source thread, or send to a flagged worker.
+  It blocks calls it cannot check. A block sends JSON to stdout and exits
+  0 on Antigravity. On Claude Code and Codex it uses stderr and exits 2.
 - The first model call of a turn gets the lead reminder. A Stop without the
   waiting list continues the turn once. An allowed `start` writes the hook stamp.
 
@@ -54,6 +54,7 @@ BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a
 # thread takes no message from anyone (#756).
 FIRST_LINES = {"settle": "BLOCKED: t3-project-lead: Only the user settles a lead thread.",
                "archive": "BLOCKED: t3-project-lead: Only the user archives a lead thread.",
+               "evidence": "BLOCKED: t3-project-lead: The hook could not verify the decision evidence.",
                "unmark": "BLOCKED: t3-project-lead: The hook keeps the lead record of this session.",
                "project": "BLOCKED: t3-project-lead: A lead works only in its own project.",
                "issue": "BLOCKED: t3-project-lead: A lead's issue names its source thread.",
@@ -106,6 +107,7 @@ ALLOWED = {
                "user with t3_project_lead.py wait --settles <task>."),
     "archive": ("Leave the lead thread open: only the user archives it. To archive a worker's thread, name "
                 "its threadId."),
+    "evidence": "{reason}",
     "unmark": "It removes the record only when it can tell that this thread is not the lead: {reason}.",
     "error": "The hook could not check this call ({error}). Allowed: the lead actions that "
              "t3_project_lead.py start lists.",
@@ -429,8 +431,8 @@ def gate(payload, host, folder, session):
     lead_gate.gate(sys.modules[__name__], payload, host, folder, session)
 
 
-def lead_threads(cwd):
-    """Return the IDs of the lead threads (#645), and raise an error when the lead state cannot be read.
+def lead_threads(cwd, worker=None):
+    """Return the lead thread IDs and check any worker release against the same lead state.
 
     They are the calling thread, from `T3CODE_THREAD_ID`, and the owner of
     the lead state in the Git working tree of `cwd`, or in `cwd` outside a
@@ -441,10 +443,17 @@ def lead_threads(cwd):
         raise ValueError("the call has no absolute cwd")
     t3_project_lead = step_module()
     threads = {t3_project_lead.current_thread()}
-    folder = t3_project_lead.find_lead(git_top(cwd) or cwd)
+    folder = t3_project_lead.find_lead(tree_top(cwd))
     if folder is not None:
-        owner = t3_project_lead.load(folder).get("owner")
+        state = t3_project_lead.load(folder)
+        owner = state.get("owner")
         threads.add(owner.strip() if isinstance(owner, str) else "")
+        if worker is not None:
+            from dev_skills_lib.lead.tasks import evidence_refusal
+
+            refusal = evidence_refusal(state, worker)
+            if refusal:
+                raise Blocked("evidence", refusal)
     threads.discard("")
     return threads
 
