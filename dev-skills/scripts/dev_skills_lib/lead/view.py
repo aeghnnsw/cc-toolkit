@@ -10,8 +10,9 @@ import json
 import os
 import re
 import shlex
+import subprocess
 
-from dev_skills_lib import mdparts
+from dev_skills_lib import gitx, mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
 from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.github import github_lines
@@ -232,6 +233,25 @@ def minutes(delta: datetime.timedelta) -> int:
 
 def time_text(times: tuple[int, int]) -> str:
     return f"{times[0]} min, {times[1]} min of it waiting on the user"
+
+
+def worktree_warning(worktree: str | None) -> str:
+    """Report commits missing from the worker's checkout at the last fetch."""
+    if not worktree:
+        return ""
+    try:
+        head = gitx.run(worktree, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+        ref = head.stdout.strip()
+        if head.returncode or not ref.startswith("refs/remotes/origin/"):
+            return ""
+        count = gitx.run(worktree, "rev-list", "--count", f"HEAD..{ref}", "--")
+        if count.returncode or not (behind := int(count.stdout)):
+            return ""
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+    default = shlex.quote(ref.removeprefix("refs/remotes/"))
+    return (f"Worktree {worktree} is behind by {behind} commit{'s' if behind != 1 else ''}. "
+            f"Tell the worker to run git rebase {default} in that worktree.")
 
 
 def task_line(task: dict, times: dict[str, tuple[int, int]], compact: bool = False) -> str:

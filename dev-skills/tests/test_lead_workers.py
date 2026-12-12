@@ -6,12 +6,36 @@ of a worker, and the worker links.
 from __future__ import annotations
 
 import json
+import subprocess
 import unittest
 
 from t3_project_lead_support import LeadStateTestCase, NO_TIME, WORKER, before_list, words
 
 
 class WorkerTests(LeadStateTestCase):
+    def test_task_start_warns_only_for_the_worktree_behind_origin(self) -> None:
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                           cwd=self.repo, env=self.env, check=True)
+
+        self.ok("init", "demo")
+        old = self.worktree("old")
+        for message in ("first", "second"):
+            git("commit", "-q", "--allow-empty", "-m", message)
+        git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        current = self.worktree("current")
+
+        for tree in (old, current):
+            self.ok("task", "add", tree.name, tree.name)
+        stale = self.ok("task", "start", "old", WORKER.format("old"), "--worktree", str(old))
+        fresh = self.ok("task", "start", "current", WORKER.format("current"), "--worktree", str(current))
+
+        self.assertIn(f"{old} is behind by 2 commits", stale)
+        self.assertIn("git rebase origin/trunk", stale)
+        self.assertNotIn("behind by", fresh)
+        self.assertNotIn("git rebase", fresh)
+
     def test_a_reused_worker_keeps_its_thread_until_its_last_task(self) -> None:
         self.ok("init", "demo")
         worker = WORKER.format("w")
