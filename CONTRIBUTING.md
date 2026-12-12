@@ -191,6 +191,12 @@ Codex skill; add an entry for a new Codex skill.
   All copies of a skill set the same policy. The root test also pins the
   policy of each skill in its `PINNED_POLICY`, such as repo-cleanup, which
   workflows run.
+- **Codex skill mentions.** Use `$<plugin>:<skill>` in a skill's
+  `default_prompt` in `agents/openai.yaml` and in Codex worker briefs.
+  For example, use `$dev-skills:repo-cleanup`. Codex loaded both
+  user-invoked and model-invoked plugin skills with this form. It did
+  not load them with `$<skill>` in the CLI
+  [check](dev-skills/tests/t3-project-lead-scenarios.md#validation-limits).
 - **Shell blocks.** A skill's shell blocks run in the user's shell, which
   can be bash or zsh. Write each block to run in both shells, with the BSD
   tools of macOS and the GNU tools of Linux. Make a temporary folder with

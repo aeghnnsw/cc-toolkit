@@ -276,11 +276,18 @@ A simulated next-action review checks how an agent interprets these cases. It
 does not demonstrate a full lead session with real workers. Record static
 checks, simulated reviews, and live observations separately.
 
+**Codex skill mentions.** On 2026-12-11, a T3 Code worker on Codex 0.177.1
+received the skill instructions when its brief named `$dev-skills:matt-automode`.
+In a separate check, Codex CLI 0.177.1 sent two prompts to a local endpoint.
+With `$<plugin>:<skill>`, the request included the skill instructions for
+repo-cleanup, matt-automode, and the user-invoked skills gtd-setup and
+t3-project-lead. With `$<skill>`, it included none of the four. The endpoint
+stopped each request before the model ran.
+
 No live run has shown these behaviors yet:
 
 - The lead wakes when a worker finishes after the user answered in the
   worker's thread.
-- A Codex worker loads a skill from `$dev-skills:<skill>`.
 - A Codex lead runs the skill.
 - A lead keeps its state with the commands of `t3_project_lead.py`.
 - A lead starts a ready task while another task of its batch runs.

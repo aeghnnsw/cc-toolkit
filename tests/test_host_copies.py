@@ -201,6 +201,20 @@ class HostCopyTests(unittest.TestCase):
                         self.assertEqual(fields['disable-model-invocation'], 'true',
                                          'write disable-model-invocation only as true')
 
+    def test_codex_default_prompts_name_the_plugin_and_skill(self):
+        for package, _, skills in self.registrations:
+            if package.host != 'codex':
+                continue
+            for skill in skills:
+                policy = skill.parent / CODEX_POLICY
+                if not policy.is_file():
+                    continue
+                for line in read_lines(policy):
+                    if line.strip().startswith('default_prompt:'):
+                        with self.subTest(file=relative(policy)):
+                            mentions = re.findall(r'\$[\w:-]+', line)
+                            self.assertIn(f'${package.name}:{skill.parent.name}', mentions)
+
     def test_copies_agree_on_the_invocation_policy(self):
         for (plugin, skill), hosts in self.copies.items():
             policy = {relative(folder): user_invoked(host, folder) for host, folder in hosts.items()}
