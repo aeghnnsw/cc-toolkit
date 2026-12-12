@@ -30,7 +30,7 @@ class FileOperandTests(SafetyGuardTestCase):
                 self.assert_allowed(command)
 
     def test_checks_removal_targets_and_commands_beside_file_operands(self):
-        self.assert_blocked('rm -- "$SP/bash" /etc/env', "protected system path /etc")
+        self.assert_blocked('rm -- "$SP/bash" /etc', "protected system path /etc")
         self.assert_blocked('mv src "$SP/sh" && "$SP/sh"', HIDDEN_PROGRAM)
         self.assert_prints_environment(('cp "$(env)" ./env', 'rm ./env && env'))
 

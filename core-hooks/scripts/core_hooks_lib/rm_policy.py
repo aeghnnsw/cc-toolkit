@@ -1,8 +1,7 @@
 """The rm check of the safety guard: `dangerous_rm_reason`.
 
-It blocks an `rm` of a wildcard, `/`, `.`, a path with `..`, a home path, the
-temporary directory root, or a protected system path, also in the commands that
-`find`, a shell, or a launcher runs.
+It checks each target, including those in commands that a wrapper runs.
+Only exact paths below the home and protected system folders are allowed.
 """
 import os
 import re
@@ -12,13 +11,14 @@ from core_hooks_lib.command_wrappers import (
     FIND_PROGRAMS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
 )
 from core_hooks_lib.heredoc_lexer import executable_text
+from core_hooks_lib.hidden_policy import DEFAULT_PLACEHOLDER_RE, replace_patterns
 from core_hooks_lib.shell_commands import (
     command_index, command_starts, env_split_invocations,
-    invocation_segments, nested_commands, nested_launcher_commands,
-    program_name,
+    holds_expansion, invocation_segments, matches, nested_commands,
+    nested_launcher_commands, program_name,
 )
 from core_hooks_lib.shell_lexer import (
-    UnreadableCommand, command_segments, shell_tokens,
+    PROCESS_SUBSTITUTION_WORD, UnreadableCommand, command_segments, shell_tokens,
     without_quote_characters, without_substitutions,
 )
 
@@ -118,107 +118,61 @@ def _matching_protected_system_path(lowered):
     return None
 
 
-def _is_macos_user_temp_root(root):
-    for parent_value in ("/var/folders", "/private/var/folders"):
-        parent = _resolved_absolute_path(parent_value)
-        try:
-            relative = root.relative_to(parent)
-        except ValueError:
-            continue
-        if len(relative.parts) == 3 and relative.parts[-1] == "T":
-            return True
-    return False
-
-
-def _is_trusted_temp_root(root):
-    for protected_value in PROTECTED_SYSTEM_PATHS:
-        protected_path = _resolved_absolute_path(protected_value)
-        try:
-            protected_path.relative_to(root)
-        except ValueError:
-            continue
-        return False
-
-    protected = _matching_protected_system_path(
-        root.as_posix().rstrip("/").lower()
-    )
-    if protected is None:
+def _is_temp_root(target):
+    if target.lower() in SYSTEM_TEMP_DIRS:
         return True
-    if protected in {"/var", "/private/var"}:
-        return _is_macos_user_temp_root(root)
-    return False
-
-
-def _temp_roots():
-    import tempfile  # Here, because most hook calls do not need it.
-    roots = []
-    for value in (os.environ.get("TMPDIR"), tempfile.gettempdir()):
-        if not value:
-            continue
-        root = _resolved_absolute_path(value)
-        if (
-            root is not None
-            and _is_trusted_temp_root(root)
-            and root not in roots
-        ):
-            roots.append(root)
-    return roots
-
-
-def _is_system_temp_dir(normalized):
-    if normalized.lower() in SYSTEM_TEMP_DIRS:
-        return True
-    candidate = _resolved_absolute_path(normalized)
-    return candidate is not None and any(
-        candidate == _resolved_absolute_path(value) for value in SYSTEM_TEMP_DIRS
-    )
-
-
-def _temp_relationship(target):
     candidate = _resolved_absolute_path(target)
     if candidate is None:
-        return None
-    roots = _temp_roots()
-    if candidate in roots:
-        return "root"
-    for root in roots:
-        try:
-            candidate.relative_to(root)
-        except ValueError:
-            continue
-        return "descendant"
-    return None
+        return False
+    import tempfile  # Here, because most hook calls do not need it.
+    roots = (*SYSTEM_TEMP_DIRS, os.environ.get("TMPDIR"), tempfile.gettempdir())
+    return any(candidate == _resolved_absolute_path(root) for root in roots if root)
 
 
-def _dangerous_target_reason(target):
+def _dangerous_target_reason(target, replaced=(), *, from_find=False):
     if "*" in target:
         return "wildcard rm target"
 
-    normalized = target.rstrip("/") or "/"
-    if normalized.startswith("/"):
-        normalized = re.sub(r"/+", "/", normalized)
-    lowered = normalized.lower()
+    normalized = str(Path(re.sub(r"^/+", "/", target)))
     if normalized == "/":
         return "root directory"
     if normalized == ".":
         return "current directory target"
     if ".." in target.split("/"):
         return "parent directory reference"
-    if (
-        lowered.startswith("~")
-        or re.match(r"^\$home(?:$|[^a-z0-9_])", lowered)
-        or lowered.startswith("${home}")
+
+    home = str(Path.home())
+    prefix, _, suffix = normalized.partition("/")
+    if prefix in {"~", "$HOME", "${HOME}"}:
+        normalized = str(Path(home) / suffix)
+    elif (
+        prefix.startswith("~")
+        or re.match(r"^\$home(?:$|[^a-z0-9_])", prefix.lower())
+        or prefix.lower().startswith("${home}")
     ):
         return "home directory target"
 
-    temp_relationship = _temp_relationship(target)
-    if temp_relationship == "root" or _is_system_temp_dir(normalized):
-        return "temporary directory root"
-    if temp_relationship == "descendant":
-        return None
+    protected = _matching_protected_system_path(normalized.lower())
+    if normalized == home or normalized.startswith(home + "/"):
+        reason = "home directory target"
+        suffix = normalized[len(home):]
+    elif protected:
+        reason = f"protected system path {protected}"
+        suffix = normalized[len(protected):]
+    else:
+        reason = None
 
-    protected = _matching_protected_system_path(lowered)
-    return f"protected system path {protected}" if protected else None
+    # A find root stands for every match when rm receives the placeholder.
+    if reason and (
+        not suffix or from_find or matches(target)
+        or holds_expansion(suffix, replaced)
+        or PROCESS_SUBSTITUTION_WORD in normalized
+    ):
+        return reason
+
+    if _is_temp_root(normalized):
+        return "temporary directory root"
+    return None
 
 
 def _dangerous_segment_reason(segment, depth):
@@ -239,14 +193,15 @@ def _command_rm_reason(segment, depth):
     """Return the rm block reason of the command that starts `segment`, and
     of the commands that it runs, or None."""
     for target in _find_substituted_rm_targets(segment):
-        reason = _dangerous_target_reason(target)
+        reason = _dangerous_target_reason(target, from_find=True)
         if reason:
             return reason
     for invocation in invocation_segments(segment):
         arguments = _rm_arguments(invocation)
         if arguments is not None:
+            replaced = (DEFAULT_PLACEHOLDER_RE,) + replace_patterns(invocation)
             for target in _rm_targets(arguments):
-                reason = _dangerous_target_reason(target)
+                reason = _dangerous_target_reason(target, replaced)
                 if reason:
                     return reason
         for nested_invocation in env_split_invocations(invocation):

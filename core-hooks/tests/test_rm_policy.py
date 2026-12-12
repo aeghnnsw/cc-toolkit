@@ -18,6 +18,26 @@ finally:
 
 
 class RmPolicyTests(SafetyGuardTestCase):
+    def test_allows_exact_home_descendants(self):
+        for command in (
+            "rm -f ~/Library/Preferences/local.example.plist",
+            'rm -f "$HOME/Downloads/old-report.pdf"',
+            'rm -rf "${HOME}/old project/"',
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_allows_exact_system_descendants(self):
+        for command in (
+            "rm -f /usr/local/bin/mytool",
+            "rm -rf /opt/homebrew/var/run/x.pid",
+            "rm -- /var/folders/8n/example/T/tool.X/file",
+            "rm -rf /private/var/work/",
+            "rm /etc/example",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command, env={"TMPDIR": "/tmp/sandbox"})
+
     def test_allows_explicit_file_beneath_macos_tmpdir(self):
         temp_root = "/var/folders/8n/example/T"
         self.assert_allowed(
@@ -41,44 +61,28 @@ class RmPolicyTests(SafetyGuardTestCase):
             env={"TMPDIR": temp_root},
         )
 
-    def test_does_not_trust_broad_protected_tmpdir(self):
-        cases = (
-            ("/var", "/var/log/example", "protected system path /var"),
-            (
-                "/var/folders",
-                "/var/folders/example",
-                "protected system path /var",
-            ),
-            (
-                "/var/log/example/T",
-                "/var/log/example/T/candidate.json",
-                "protected system path /var",
-            ),
-            ("/", "/etc/example", "protected system path /etc"),
-            (
-                "/private",
-                "/private/var/log/example",
-                "protected system path /private/var",
-            ),
-            (
-                "/var/folders/8n/example/nested/T",
-                "/var/folders/8n/example/nested/T/candidate.json",
-                "protected system path /var",
-            ),
-        )
-        for temp_root, target, reason in cases:
+    def test_blocks_configured_temp_root_under_protected_folder(self):
+        for temp_root in (
+            "/var/folders",
+            "/var/log/example/T",
+            "/private",
+            "/var/folders/8n/example/nested/T",
+        ):
             with self.subTest(temp_root=temp_root):
                 self.assert_blocked(
-                    f"rm -rf {target}",
-                    reason,
+                    f"rm -rf {temp_root}/",
+                    "temporary directory root",
+                    env={"TMPDIR": temp_root},
+                )
+                self.assert_allowed(
+                    f"rm -rf {temp_root}/candidate.json",
                     env={"TMPDIR": temp_root},
                 )
 
-    def test_does_not_allow_macos_tmpdir_sibling_prefix(self):
+    def test_allows_exact_path_beside_macos_tmpdir(self):
         temp_root = "/var/folders/8n/example/T"
-        self.assert_blocked(
+        self.assert_allowed(
             f"rm -rf {temp_root}-other/candidate.json",
-            "protected system path /var",
             env={"TMPDIR": temp_root},
         )
 
@@ -92,18 +96,18 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_allows_rm_text_in_nonexecuting_arguments(self):
         commands = (
-            "xargs echo rm /var/log/example",
-            "timeout 5 echo rm /var/log/example",
-            "sudo echo rm /var/log/example",
-            'env echo -S "rm -rf /var/log/example"',
-            'env echo --split-string "rm -rf /var/log/example"',
-            'env -S "echo ; rm /var/log/example"',
-            'fish --command="echo rm /var/log/example"',
-            "gh issue create --title rm --body /var/log/example",
+            "xargs echo rm /var",
+            "timeout 5 echo rm /var",
+            "sudo echo rm /var",
+            'env echo -S "rm -rf /var"',
+            'env echo --split-string "rm -rf /var"',
+            'env -S "echo ; rm /var"',
+            'fish --command="echo rm /var"',
+            "gh issue create --title rm --body /var",
             "find /tmp -name rm -print",
-            "watch -x echo rm /var/log/example",
-            "watch -x echo ';' rm /var/log/example",
-            "parallel echo rm /var/log/example ::: input",
+            "watch -x echo rm /var",
+            "watch -x echo ';' rm /var",
+            "parallel echo rm /var ::: input",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -111,8 +115,8 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_allows_dangerous_rm_text_in_shell_comments(self):
         commands = (
-            "echo ready # rm -rf /var/log/example",
-            "echo ready # $(rm -rf /var/log/example)",
+            "echo ready # rm -rf /var",
+            "echo ready # $(rm -rf /var)",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -126,23 +130,23 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_protected_system_target_after_separator(self):
         self.assert_blocked(
-            "echo ready && rm -rf /var/log/example",
+            "echo ready && rm -rf /var",
             "protected system path /var",
         )
 
     def test_blocks_protected_system_target_through_sudo(self):
         self.assert_blocked(
-            "sudo rm -rf /var/log/example",
+            "sudo rm -rf /var",
             "protected system path /var",
         )
 
     def test_blocks_rm_after_sudo_options_with_values(self):
         commands = (
-            "sudo -D /tmp rm -rf /var/log/example",
-            "sudo -nD /tmp rm -rf /var/log/example",
-            "sudo -R /tmp/root rm -rf /var/log/example",
-            "sudo -T 5 rm -rf /var/log/example",
-            "sudo --command-timeout 5 rm -rf /var/log/example",
+            "sudo -D /tmp rm -rf /var",
+            "sudo -nD /tmp rm -rf /var",
+            "sudo -R /tmp/root rm -rf /var",
+            "sudo -T 5 rm -rf /var",
+            "sudo --command-timeout 5 rm -rf /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -150,9 +154,9 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_protected_system_target_through_env(self):
         commands = (
-            "env MODE=test rm -rf /var/log/example",
-            "env -P /bin rm -rf /var/log/example",
-            "env -ivP /bin rm -rf /var/log/example",
+            "env MODE=test rm -rf /var",
+            "env -P /bin rm -rf /var",
+            "env -ivP /bin rm -rf /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -160,13 +164,13 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_after_shell_boundaries(self):
         commands = (
-            "echo ready && rm /var/log/example",
-            "false || rm /var/log/example",
-            "echo ready; rm /var/log/example",
-            "echo ready | rm /var/log/example",
-            "echo ready\nrm /var/log/example",
-            "(rm /var/log/example)",
-            "echo `rm /var/log/example`",
+            "echo ready && rm /var",
+            "false || rm /var",
+            "echo ready; rm /var",
+            "echo ready | rm /var",
+            "echo ready\nrm /var",
+            "(rm /var)",
+            "echo `rm /var`",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -174,11 +178,11 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_supported_rm_program_forms(self):
         commands = (
-            "command rm /var/log/example",
-            "/bin/rm /var/log/example",
-            "MODE=test rm /var/log/example",
-            "RM /var/log/example",
-            "SUDO RM /var/log/example",
+            "command rm /var",
+            "/bin/rm /var",
+            "MODE=test rm /var",
+            "RM /var",
+            "SUDO RM /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -186,15 +190,15 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_inside_shell_command_string(self):
         commands = (
-            'bash -c "rm /var/log/example"',
-            'sudo sh -c "rm /var/log/example"',
-            'env MODE=test zsh -lc "rm /var/log/example"',
-            'fish --command="rm /var/log/example"',
-            'fish -C "rm /var/log/example"',
-            'fish --init-command="rm /var/log/example"',
-            'fish -ic "rm /var/log/example"',
-            'bash +O extglob -c "rm /var/log/example"',
-            'zsh +o aliases -c "rm /var/log/example"',
+            'bash -c "rm /var"',
+            'sudo sh -c "rm /var"',
+            'env MODE=test zsh -lc "rm /var"',
+            'fish --command="rm /var"',
+            'fish -C "rm /var"',
+            'fish --init-command="rm /var"',
+            'fish -ic "rm /var"',
+            'bash +O extglob -c "rm /var"',
+            'zsh +o aliases -c "rm /var"',
         )
         for command in commands:
             with self.subTest(command=command):
@@ -202,14 +206,14 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_inside_command_string_launchers(self):
         commands = (
-            'eval "rm -rf /var/log/example"',
-            'env -S "rm -rf /var/log/example"',
-            'env -S "rm -rf" /var/log/example',
-            'env -S"rm -rf" /var/log/example',
-            "env -S \"sh -c 'rm -rf /var/log/example'\"",
-            'watch "rm -rf /var/log/example"',
-            'xargs sh -c "rm -rf /var/log/example"',
-            r'find /tmp -exec sh -c "rm -rf /var/log/example" \;',
+            'eval "rm -rf /var"',
+            'env -S "rm -rf /var"',
+            'env -S "rm -rf" /var',
+            'env -S"rm -rf" /var',
+            "env -S \"sh -c 'rm -rf /var'\"",
+            'watch "rm -rf /var"',
+            'xargs sh -c "rm -rf /var"',
+            r'find /tmp -exec sh -c "rm -rf /var" \;',
         )
         for command in commands:
             with self.subTest(command=command):
@@ -217,9 +221,9 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_after_wrapper_options_with_values(self):
         commands = (
-            "exec -a cleanup rm -rf /var/log/example",
-            "time -o /tmp/timing rm -rf /var/log/example",
-            "time -f %E rm -rf /var/log/example",
+            "exec -a cleanup rm -rf /var",
+            "time -o /tmp/timing rm -rf /var",
+            "time -f %E rm -rf /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -227,14 +231,14 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_invoked_by_xargs(self):
         commands = (
-            "xargs -0 rm -rf /var/log/example",
-            "xargs -a /tmp/input rm -rf /var/log/example",
-            "xargs --arg-file /tmp/input rm -rf /var/log/example",
-            "xargs -I {} rm -rf /var/log/example/{}",
-            "xargs -0I {} rm -rf /var/log/example/{}",
-            "xargs -J % rm -rf /var/log/example/%",
-            "xargs --replace rm -rf /var/log/example",
-            "xargs --eof rm -rf /var/log/example",
+            "xargs -0 rm -rf /var",
+            "xargs -a /tmp/input rm -rf /var",
+            "xargs --arg-file /tmp/input rm -rf /var",
+            "xargs -I {} rm -rf /var/{}",
+            "xargs -0I {} rm -rf /var/{}",
+            "xargs -J % rm -rf /var/%",
+            "xargs --replace rm -rf /var",
+            "xargs --eof rm -rf /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -245,7 +249,7 @@ class RmPolicyTests(SafetyGuardTestCase):
         # is the temporary directory root on Linux, and is always blocked.
         commands = (
             (
-                r"find build -name example -exec rm -rf /var/log/example {} \;",
+                r"find build -name example -exec rm -rf /var {} \;",
                 "protected system path /var",
             ),
             (
@@ -279,18 +283,18 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_through_common_process_wrappers(self):
         commands = (
-            "timeout 5 rm -rf /var/log/example",
-            "timeout -vk 1 5 rm -rf /var/log/example",
-            "nice -n 10 rm -rf /var/log/example",
-            "ionice -c 2 -n 7 rm -rf /var/log/example",
-            "stdbuf -oL rm -rf /var/log/example",
-            "stdbuf -o L rm -rf /var/log/example",
-            "stdbuf --output L rm -rf /var/log/example",
-            "chroot /tmp/root rm -rf /var/log/example",
-            "watch -n 1 rm -rf /var/log/example",
-            "watch -q 5 rm -rf /var/log/example",
-            "watch --shotsdir /tmp rm -rf /var/log/example",
-            "parallel rm -rf /var/log/example ::: input",
+            "timeout 5 rm -rf /var",
+            "timeout -vk 1 5 rm -rf /var",
+            "nice -n 10 rm -rf /var",
+            "ionice -c 2 -n 7 rm -rf /var",
+            "stdbuf -oL rm -rf /var",
+            "stdbuf -o L rm -rf /var",
+            "stdbuf --output L rm -rf /var",
+            "chroot /tmp/root rm -rf /var",
+            "watch -n 1 rm -rf /var",
+            "watch -q 5 rm -rf /var",
+            "watch --shotsdir /tmp rm -rf /var",
+            "parallel rm -rf /var ::: input",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -298,9 +302,9 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_inside_shell_group_or_function(self):
         commands = (
-            "{ rm /var/log/example; }",
-            "cleanup() { rm /var/log/example; }; cleanup",
-            "function cleanup { rm /var/log/example; }; cleanup",
+            "{ rm /var; }",
+            "cleanup() { rm /var; }; cleanup",
+            "function cleanup { rm /var; }; cleanup",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -308,8 +312,8 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_inside_double_quoted_command_substitution(self):
         commands = (
-            'echo "$(rm /var/log/example)"',
-            'echo "`rm /var/log/example`"',
+            'echo "$(rm /var)"',
+            'echo "`rm /var`"',
         )
         for command in commands:
             with self.subTest(command=command):
@@ -317,8 +321,8 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_inside_process_substitution(self):
         commands = (
-            "cat <(rm -rf /var/log/example)",
-            "cat >(rm -rf /var/log/example)",
+            "cat <(rm -rf /var)",
+            "cat >(rm -rf /var)",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -326,9 +330,9 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_allows_literal_or_nondestructive_process_substitution(self):
         commands = (
-            'echo "<(rm -rf /var/log/example)"',
-            "echo '>(rm -rf /var/log/example)'",
-            "cat <(echo rm -rf /var/log/example)",
+            'echo "<(rm -rf /var)"',
+            "echo '>(rm -rf /var)'",
+            "cat <(echo rm -rf /var)",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -336,8 +340,8 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_allows_rm_text_inside_single_quotes(self):
         commands = (
-            "echo '$(rm /var/log/example)'",
-            "echo '`rm /var/log/example`'",
+            "echo '$(rm /var)'",
+            "echo '`rm /var`'",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -345,18 +349,18 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_protected_target_after_quoted_hash_argument(self):
         self.assert_blocked(
-            'rm "#placeholder" /var/log/example',
+            'rm "#placeholder" /var',
             "protected system path /var",
         )
 
     def test_blocks_protected_target_after_quoted_shell_punctuation(self):
         commands = (
-            'rm ";" /var/log/example',
-            'rm ">" /var/log/example',
-            r"rm \; /var/log/example",
-            'rm "\\`" /var/log/example',
-            'echo "#"; rm -rf /var/log/example',
-            "echo '# note' && rm -rf /var/log/example",
+            'rm ";" /var',
+            'rm ">" /var',
+            r"rm \; /var",
+            'rm "\\`" /var',
+            'echo "#"; rm -rf /var',
+            "echo '# note' && rm -rf /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -364,9 +368,9 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_protected_target_with_shell_redirections(self):
         commands = (
-            "> /tmp/guard.log rm -rf /var/log/example",
-            "rm -rf > /tmp/guard.log /var/log/example",
-            "rm -rf 2> /dev/null /var/log/example",
+            "> /tmp/guard.log rm -rf /var",
+            "rm -rf > /tmp/guard.log /var",
+            "rm -rf 2> /dev/null /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -374,8 +378,8 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_blocks_rm_split_across_line_continuation(self):
         commands = (
-            "r\\\nm -rf /var/log/example",
-            "rm -rf /va\\\nr/log/example",
+            "r\\\nm -rf /var",
+            "rm -rf /va\\\nr",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -383,7 +387,7 @@ class RmPolicyTests(SafetyGuardTestCase):
 
     def test_allows_protected_path_used_only_as_redirection(self):
         self.assert_allowed(
-            "rm /tmp/candidate.json > /var/log/safety-guard-output"
+            "rm /tmp/candidate.json > /var"
         )
 
     def test_blocks_malformed_rm_shell_text(self):
@@ -496,26 +500,56 @@ class RmPolicyTests(SafetyGuardTestCase):
             with self.subTest(command=command):
                 self.assert_blocked(command, "home directory target")
 
+    def test_blocks_non_exact_descendants(self):
+        for command, reason in (
+            ("rm ~/Downloads/*", "wildcard rm target"),
+            ("rm ~/../work", "parent directory reference"),
+            ('rm -rf "$HOME/$name"', "home directory target"),
+            ("rm -rf ~/$(name)", "home directory target"),
+            ("rm -rf /dev/<(echo name)", "protected system path /dev"),
+            ("rm -rf /opt/{a,b}", "protected system path /opt"),
+            ("rm -rf /var/log/?", "protected system path /var"),
+            ("rm -rf /usr/[ab]", "protected system path /usr"),
+            ('rm -rf /usr/local/tool "/etc/${name}"', "protected system path /etc"),
+            ("xargs -I ITEM rm ~/ITEM", "home directory target"),
+        ):
+            with self.subTest(command=command):
+                self.assert_blocked(command, reason)
+
+    def test_blocks_home_and_temporary_roots_by_path(self):
+        env = {"HOME": "/home/example", "TMPDIR": "/home/example/tmp"}
+        for target in ("/home/example", "/home/example/$name"):
+            with self.subTest(target=target):
+                self.assert_blocked(f"rm -rf {target}", "home directory target", env=env)
+        for target in ("~/tmp", "$HOME/tmp", "${HOME}/tmp/"):
+            with self.subTest(target=target):
+                self.assert_blocked(f"rm -rf {target}", "temporary directory root", env=env)
+
     def test_blocks_existing_protected_target_categories(self):
         cases = (
             ("rm -rf /", "root directory"),
             ("rm -rf .", "current directory target"),
             ("rm -rf ..", "parent directory reference"),
             ("rm -rf ~", "home directory target"),
-            ("rm -rf $HOME/work", "home directory target"),
-            ("rm -rf /usr/local/example", "protected system path /usr"),
-            ("rm -rf /var/log/example", "protected system path /var"),
-            ("rm -rf //var/log/example", "protected system path /var"),
-            ("rm -rf /etc/example", "protected system path /etc"),
-            ("rm -rf ///etc/example", "protected system path /etc"),
-            ("rm -rf /bin/example", "protected system path /bin"),
-            ("rm -rf /sbin/example", "protected system path /sbin"),
-            ("rm -rf /lib/example", "protected system path /lib"),
-            ("rm -rf /opt/example", "protected system path /opt"),
-            ("rm -rf /sys/example", "protected system path /sys"),
-            ("rm -rf /proc/example", "protected system path /proc"),
-            ("rm -rf /dev/example", "protected system path /dev"),
-            ("rm -rf /boot/example", "protected system path /boot"),
+            ("rm -rf ~/", "home directory target"),
+            ("rm -rf $HOME", "home directory target"),
+            ('rm -rf "${HOME}/"', "home directory target"),
+            ("rm -rf ~//./", "home directory target"),
+            ("rm -rf /private/var", "protected system path /private/var"),
+            ("rm -rf /usr/./", "protected system path /usr"),
+            ("rm -rf /usr", "protected system path /usr"),
+            ("rm -rf /var", "protected system path /var"),
+            ("rm -rf //var", "protected system path /var"),
+            ("rm -rf /etc", "protected system path /etc"),
+            ("rm -rf ///etc", "protected system path /etc"),
+            ("rm -rf /bin", "protected system path /bin"),
+            ("rm -rf /sbin", "protected system path /sbin"),
+            ("rm -rf /lib", "protected system path /lib"),
+            ("rm -rf /opt", "protected system path /opt"),
+            ("rm -rf /sys", "protected system path /sys"),
+            ("rm -rf /proc", "protected system path /proc"),
+            ("rm -rf /dev", "protected system path /dev"),
+            ("rm -rf /boot", "protected system path /boot"),
         )
         for command, reason in cases:
             with self.subTest(command=command):

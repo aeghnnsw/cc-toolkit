@@ -18,7 +18,8 @@ class SafetyGuardHostTests(SafetyGuardTestCase):
         # The Claude Code Monitor tool runs its `command` as a shell script
         # (#527). The guard only reads the text; no command runs.
         for command, status in (
-            ("rm -rf /var/log/example", 2),
+            ("rm -rf /var", 2),
+            ("rm -rf /var/log/example", 0),
             (HOME_RM, 2),
             ("env", 2),
             ("rm -rf build", 0),
