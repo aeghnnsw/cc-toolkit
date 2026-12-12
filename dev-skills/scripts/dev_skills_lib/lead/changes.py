@@ -21,7 +21,8 @@ from dev_skills_lib.lead.tasks import (
     require, reuse_refusal, same_thread, settle_refusal, settles_due, start_refusal, text, thread_worktree,
     waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
 from dev_skills_lib.lead.tiers import (
-    choices, limited, load_tiers, model_name, own_tier_first, tier_entry, without_flagged_models)
+    choices, git_targets, instance_drivers, instance_kind, limited, load_tiers, model_name, own_tier_first, tier_entry,
+    without_flagged_models, worker_target)
 from dev_skills_lib.lead.view import failed_start_lines, item_text, task_times, time_text
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
@@ -113,6 +114,8 @@ def change_task_add(state, args, time):
             "scientific": args.scientific, "state": PLANNED, "worker": None, "branch": None,
             "worktrees": [], "started": None, "prs": [], "changed": time}
     event = {"task": name, "to": PLANNED, "batch": batch, "kind": args.kind}
+    if args.writes_git or args.kind == "closeout":
+        task["writes_git"] = event["writes_git"] = True
     if args.talk:
         # The user talks with the worker after its report (#854); an older state has no mark.
         task["talk"] = event["talk"] = True
@@ -204,25 +207,6 @@ def one_word(value: str, what: str) -> str:
     return value
 
 
-def instance_drivers() -> dict | None:
-    """Return the driver of each provider instance in the T3 settings file, or None when the file cannot be read
-    (#828)."""
-    try:
-        records = provider_usage.settings_records(provider_usage.settings_file())
-    except provider_usage.NotRead:
-        return None
-    return {instance: record["driver"] for instance, record in records.items()
-            if isinstance(record, dict) and isinstance(record.get("driver"), str)}
-
-
-def instance_kind(instance: str, drivers: dict | None) -> str | None:
-    """Return the kind of a provider instance: its driver in `drivers`, or without one, the step kind that its ID
-    starts with (#828)."""
-    if drivers is not None and instance in drivers:
-        return drivers[instance]
-    return next((kind for kind in ROUTE_LABELS if instance.casefold().startswith(kind.casefold())), None)
-
-
 def route_left(flags: list, drivers: dict | None) -> list[str]:
     """Return the steps of the flag route without tiers that no flag of `flags` ran on: a flag on a Codex instance,
     by the driver in `drivers`, or on SONNET."""
@@ -257,24 +241,24 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
         return None
     if tiers is None:
         return None
-    route = flag_tiers(tiers, task.get("flags", []) + [{"instance": instance, "model": model}])
+    flags = task.get("flags", []) + [{"instance": instance, "model": model}]
+    route, _ = flag_tiers(tiers, flags, task, instance_drivers() if task.get("writes_git") else None)
     return (task["worker"], tiers, *provider_usage.read_tiers(route))
 
 
-def flag_tiers(tiers: list, flags: list) -> list:
-    """Return the tiers of the flag route: the first tier that lists the instance and model of the last flag, then
-    the other tiers in tier order, each without the targets whose model a flag of `flags` ran on."""
+def flag_tiers(tiers: list, flags: list, task: dict, drivers: dict | None) -> tuple[list, list[str]]:
+    """Locate the worker's tier before excluding flagged models and checking Git access."""
     last = flags[-1]["instance"], model_name(flags[-1]["model"])
-    return without_flagged_models(own_tier_first(tiers, last), flags)
+    route = without_flagged_models(own_tier_first(tiers, last), flags)
+    return git_targets(route, drivers) if task.get("writes_git") else (route, [])
 
 
-def tier_route(tiers: list, flags: list, usage: dict, drivers: dict | None) -> tuple[list[str], str | None]:
+def tier_route(tiers: list, usage: dict, drivers: dict | None) -> tuple[list[str], str | None]:
     """Keep limited targets visible for their reset times, after the eligible route."""
-    tiers = flag_tiers(tiers, flags)
     route = list(choices(tiers, usage, set()))
     next_target = f"{route[0]['providerInstanceId']} {route[0]['model']}" if route else None
     route.extend(target for tier in tiers for target in tier if limited(target, usage))
-    steps = [f"{tier_entry(target, usage)}, with line 1 in "
+    steps = [f"{tier_entry(worker_target(target), usage)}, with line 1 in "
              f"{LINE_ONE.get(instance_kind(target['providerInstanceId'], drivers), 'the form of its host')}."
              for target in route]
     return steps, next_target
@@ -311,12 +295,20 @@ def change_task_flag(state, args, time):
         try:
             tiers = load_tiers()[0]
         except Refused as error:
-            note = f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
+            note = f"Tiers: {error}."
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
     drivers = instance_drivers()
+    reasons = []
+    used_up = ROUTE_USED_UP
     if tiers is not None:
-        steps, next_target = tier_route(tiers, task["flags"], usage or {}, drivers)
+        tiers, reasons = flag_tiers(tiers, task["flags"], task, drivers)
+        steps, next_target = tier_route(tiers, usage or {}, drivers)
         end = TIER_ROUTE_END
+        if reasons:
+            used_up = "Name an eligible target that can write the shared .git folder, or cancel this task"
+    elif note and task.get("writes_git"):
+        steps, next_target, reasons = [], None, [note]
+        used_up = "Fix the tiers file before retrying this task that writes shared Git state"
     else:
         kinds = route_left(task["flags"], drivers)
         steps, next_target, end = [route_step(kind) for kind in kinds], next(iter(kinds), None), ROUTE_END
@@ -330,14 +322,14 @@ def change_task_flag(state, args, time):
         lines += [f"{number}. {step}" for number, step in enumerate(steps, 1)]
         lines += [f"{len(steps) + 1}. The user: run wait --task {name}.", end.format(name=name)]
         if note:
-            lines.append(note)
+            lines.append(f"{note} Until the user fixes it, the flag route works as without a tiers file.")
         lines += usage_lines
     else:
-        item = add_item(state, time, body=ROUTE_USED_UP, task=task)
+        item = add_item(state, time, body=used_up, task=task)
         event["item"] = item["number"]
         lines.append(f"Flag route of {name}: used up, so {name} waits on the user. Item {item['number']} added: "
                      f"{item_text(item)}")
-    return "\n".join(lines), event
+    return "\n".join(lines + reasons), event
 
 
 def change_task_pr(state, args, time):

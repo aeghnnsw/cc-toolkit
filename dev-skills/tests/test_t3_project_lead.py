@@ -334,6 +334,7 @@ REQUIRED = {
              "that task.",
              START_RULE,
              "A batch (--batch) only decides when its workers are settled and closed out.",
+             "Mark each task that commits, fetches, pushes, or otherwise writes shared Git state with --writes-git.",
              "Text is at most 200 characters",
              # init runs on the first start, before the discovery task; outcome waits for the user (#545).
              "init <slug>, once, on the first start;",
@@ -381,7 +382,7 @@ REQUIRED = {
                  # another provider.
                  'When the user names a provider instance for a task, such as "codex-1", start its worker on that '
                  "instance: give the providerInstanceId of the instance with that name in "
-                 "orchestrator_capabilities as the delegate_task target. With tiers, run tiers choose for each "
+                 "orchestrator_capabilities as the delegate_task target. With tiers, run tiers choose --task TASK for each "
                  "new task. Give --instance INSTANCE or --model MODEL for each choice the user made. Pass the "
                  "returned target to delegate_task with its options. "
                  "Read the name as a login inside the task only when the user says so.",
@@ -1381,7 +1382,7 @@ class TiersTests(unittest.TestCase):
         ]
         self.assertEqual(result.stdout.splitlines()[:3], expected)
         self.assertEqual(self.lead("tiers").stdout, result.stdout)
-        self.assertIn("Run tiers choose for each new task. At a usage limit, run tiers choose --move TASK INSTANCE "
+        self.assertIn("Run tiers choose --task TASK for each new task. At a usage limit, run tiers choose --move TASK INSTANCE "
                       "MODEL. This skips that target and tries its tier first, then the other tiers in order.",
                       words(result.stdout))
         self.assertIn("The script chooses a model at random only among eligible models on that instance in that tier.",
@@ -1390,7 +1391,7 @@ class TiersTests(unittest.TestCase):
         self.assertIn("Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
                       "modelSelection. When tier 1 lists it, warn the user", words(result.stdout))
         # A provider instance that the user names for a task comes before the tier order.
-        self.assertIn("When the user names a provider instance for a task, its worker starts on that instance, as "
+        self.assertIn("When the user names a provider instance for a task, use only that instance, as "
                       "dispatch says.", words(result.stdout))
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
@@ -1457,7 +1458,8 @@ class TiersTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(words(result.stdout).endswith(
                     f"Tiers: the tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of "
-                    "tiers. Until the user fixes it, work as without a tiers file: dispatch starts each worker on "
+                    "tiers. Until the user fixes it, pause tasks that write shared Git state. "
+                    "For other tasks, work as without a tiers file: dispatch starts each worker on "
                     "your own provider instance and model, or on the instance that the user names for its "
                     "task."), result.stdout)
 
@@ -1540,12 +1542,12 @@ class TiersTests(unittest.TestCase):
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
                 printed = self.ok(name, cwd=repo)
-                # One line names the error, and the step works as without tiers: the project file replaced the
-                # default, so the default tiers do not apply.
+                # The project file replaces the default even when the project file is invalid.
                 tail = printed.split("\n\n")[-1]
                 self.assertEqual(words(tail),
                                  f"Tiers: the tiers file {path} is not valid: the tiers must be a non-empty JSON "
-                                 "list of tiers. Until the user fixes it, work as without a tiers file: dispatch "
+                                 "list of tiers. Until the user fixes it, pause tasks that write shared Git state. "
+                                 "For other tasks, work as without a tiers file: dispatch "
                                  "starts each worker on your own provider instance and model, or on the instance "
                                  "that the user names for its task.")
                 self.assertNotIn("claudeAgent_2", printed)
@@ -1579,8 +1581,9 @@ class TiersTests(unittest.TestCase):
         self.file.write_text('{"tiers": []}', encoding="utf-8")
         line = (f"Tiers: Git cannot name the project: fatal: cannot list the worktrees; the default file applies: the "
                 f"tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of tiers. Until the "
-                "user fixes it, work as without a tiers file: dispatch starts each worker on your own provider "
-                "instance and model, or on the instance that the user names for its task.")
+                "user fixes it, pause tasks that write shared Git state. For other tasks, work as without a tiers "
+                "file: dispatch starts each worker on your own provider instance and model, or on the instance "
+                "that the user names for its task.")
         for name in ("dispatch", "flag"):
             with self.subTest(step=name, default="not valid"):
                 self.assertEqual(self.ok(name, cwd=repo).split("\n\n")[-1], line + "\n")
