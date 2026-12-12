@@ -31,7 +31,7 @@ class HiddenCommandMessageTests(SafetyGuardTestCase):
         self.assertIn("run the commands of an `eval` or `sh -c` string directly", result.stderr)
         self.assertIn("To run a downloaded script, save it to a file", result.stderr)
         self.assertIn("give `{}` to a program as an argument", result.stderr)
-        result = self.run_command("trap 'rm -rf \"$tmp\"' EXIT", tool_name="Bash")
+        result = self.run_command('trap "$cleanup" EXIT', tool_name="Bash")
         self.assertIn("a shell, `source`, `eval`, `trap`, `watch`", result.stderr)
         self.assertIn('as in `cleanup() { rm -rf "$tmp"; }; trap cleanup EXIT`', result.stderr)
 

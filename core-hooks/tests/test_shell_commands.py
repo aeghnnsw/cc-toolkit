@@ -6,6 +6,9 @@ from safety_guard_support import HIDDEN_PROGRAM, ISSUE_913_BLOCKED, SafetyGuardT
 
 
 ISSUE_913_ALLOWED = (
+    "trap 'echo \"exit $?\"' EXIT; make test",
+    "trap 'rm -rf \"$tmp\"' EXIT",
+    "trap '~/bin/cleanup \"$tmp\"' EXIT",
     "trap 'echo done' EXIT",
     "trap - EXIT",
     "trap '' INT",

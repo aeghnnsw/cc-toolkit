@@ -36,14 +36,12 @@ ShellCall = namedtuple(
 )
 
 
-def holds_expansion(text, replaced=()):
-    """Report whether `text` holds a `$`, a backtick, or a match of a
-    pattern of `replaced`, which become text that the guard cannot read.
+def holds_expansion(text, replaced=(), *, literal=False):
+    """Check outer shell expansions and launcher replacements.
 
-    Tokens lose their quotes, so a `$` in single quotes counts too: the
-    check fails closed.
+    Launchers can replace input markers even in literal shell code.
     """
-    return "$" in text or "`" in text or any(
+    return (not literal and ("$" in text or "`" in text)) or any(
         pattern.search(text) for pattern in replaced
     )
 
@@ -182,7 +180,8 @@ def program_name(token):
     return token.rsplit("/", 1)[-1].lower()
 
 
-def skip_wrapper_options(tokens, index, value_options, attached_letters=""):
+def skip_wrapper_options(tokens, index, value_options, attached_letters="",
+                         *, skip_assignments=True):
     """Return the index of the first word after the options of a wrapper.
 
     A short option of `attached_letters` takes the rest of its word as its
@@ -192,7 +191,7 @@ def skip_wrapper_options(tokens, index, value_options, attached_letters=""):
         token = tokens[index]
         if token == "--":
             return index + 1
-        if ASSIGNMENT_RE.match(token):
+        if skip_assignments and ASSIGNMENT_RE.match(token):
             index += 1
             continue
         if not token.startswith("-") or token == "-":
@@ -248,8 +247,10 @@ def next_wrapped_command_index(segment, index):
         return skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
     if program in PROCESS_WRAPPERS:
         value_options, positional_arguments = PROCESS_WRAPPERS[program]
+        # A watch command can start with an assignment, as in 'n=$1; echo "$n"'.
         options_end = skip_wrapper_options(
-            segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, "")
+            segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, ""),
+            skip_assignments=program != "watch",
         )
         return min(len(segment), options_end + positional_arguments)
     return None
@@ -330,7 +331,8 @@ def _fish_shell_commands(segment):
 def nested_launcher_commands(segment):
     """Yield the code that the command of `segment` runs from its words."""
     yield from shell_code_strings(segment)
-    yield from launcher_templates(segment)
+    for _, command in launcher_templates(segment):
+        yield command
 
 
 def shell_code_strings(segment):
@@ -357,16 +359,16 @@ def shell_code_strings(segment):
         # The shells run the first word after one `--`, but a word that the
         # guard reads in another way, such as `{fd}` of zsh's `{fd}>f`, moves
         # it, so each word is code. A word with an unquoted `$`, glob, or brace
-        # pattern, or a leading `~`, becomes code that the guard cannot read
-        # (#913).
+        # pattern, or an expanded leading `~`, can hide code (#913).
         for word in segment[index + 1:]:
-            hidden = getattr(word, "expands", True) or word.startswith("~")
+            hidden = getattr(word, "expands", True) or (
+                word.startswith("~") and not word.single_quoted
+            )
             yield SUBSTITUTION_WORD if hidden else word
 
 
 def launcher_templates(segment):
-    """Yield the command text that `parallel` or `watch` in `segment` runs
-    through a shell.
+    """Yield the launcher name and the command it runs through a shell.
 
     With no command, `parallel` runs each input as a command. With an
     option that the guard does not know, the guard cannot tell where the
@@ -391,17 +393,17 @@ def launcher_templates(segment):
                 )
                 for argument in segment[position + 1:nested_index]
             ):
-                yield " ".join(arguments)
+                yield program, arguments[0] if len(arguments) == 1 else " ".join(arguments)
             continue
         command_length = len(before_parallel_inputs(arguments))
         if command_length:
-            yield " ".join(arguments[:command_length])
+            yield program, " ".join(arguments[:command_length])
         if not command_length or has_unknown_parallel_option(
             segment[position + 1:nested_index]
         ):
             for argument in arguments[command_length:]:
                 if argument not in PARALLEL_INPUT_SEPARATORS:
-                    yield argument
+                    yield program, argument
 
 
 def env_split_invocations(segment):

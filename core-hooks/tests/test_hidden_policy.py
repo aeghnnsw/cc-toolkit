@@ -26,8 +26,11 @@ ISSUE_710_BLOCKED = (
     ('eval "$(brew shellenv)"', HIDDEN_CODE),
     ('bash -c "$C"', HIDDEN_CODE),
     ('sh -c "$(cat f)"', HIDDEN_CODE),
-    # Tokens lose their quotes, so a single-quoted `$` blocks too.
-    ("sh -c 'echo \"$1\"' _ x", HIDDEN_CODE),
+    ("sh -c 'echo '\"$X\"' done'", HIDDEN_CODE),
+    ("trap 'echo '\"$X\" EXIT", HIDDEN_CODE),
+    ("watch 'echo '\"$X\"", HIDDEN_CODE),
+    ("eval 'echo $X'", HIDDEN_CODE),
+    ("parallel ::: 'echo $X'", HIDDEN_CODE),
     ('fish -c "$X"', HIDDEN_CODE),
     ('watch "echo $X"', HIDDEN_CODE),
     ('parallel ::: "$X"', HIDDEN_CODE),
@@ -190,6 +193,32 @@ ISSUE_927_BLOCKED = ISSUE_927_RUN + tuple((command, HIDDEN_CODE) for command in 
 
 
 class HiddenPolicyTests(SafetyGuardTestCase):
+    def test_reads_single_quoted_watch_code(self):
+        self.assert_allowed("watch -n 5 'squeue -u $USER'")
+        self.assert_allowed("watch 'ls *.py'")
+        self.assert_blocked("watch -x '$CMD'", HIDDEN_PROGRAM)
+        self.assert_blocked("watch 'echo $USER; $CMD'", HIDDEN_PROGRAM)
+        self.assert_blocked("xargs -I% watch 'echo $USER %'", HIDDEN_CODE)
+
+    def test_checks_commands_inside_single_quoted_code(self):
+        for template in ("bash -c '{}'", "trap '{}' EXIT", "watch -n 5 '{}'"):
+            with self.subTest(template=template):
+                self.assert_blocked(template.format("D=$1; $CMD"), HIDDEN_PROGRAM)
+                self.assert_blocked(template.format('echo "$D"; rm -rf /'), "root directory")
+                self.assert_prints_environment([template.format('echo "$(env)"')])
+                self.assert_blocked(template.format('echo "$D'), UNREADABLE)
+
+    def test_reads_single_quoted_shell_code(self):
+        for command in (
+            "sh -c 'echo \"$1\"' _ x",
+            "bash -c 'cd \"$1\" && ls' _ build",
+            "zsh -c '{ echo inside; exit 1; } 2>&1 | cat; echo \"status=$?\"'",
+            "bash -c 'now=$(date); echo \"$now\"'",
+            "sh -c 'echo `date`'",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
     def test_blocks_a_command_that_the_guard_cannot_read(self):
         for command, reason in ISSUE_710_BLOCKED:
             with self.subTest(command=command):
