@@ -77,6 +77,7 @@ Next: t3_project_lead.py plan after the user names the work; else report.
 
 Use this step when the lead state has an outcome; without one, run
 t3_project_lead.py discover first.
+Run show --tasks to list every task by name and state without the decision history.
 Break the outcome the user named into worker tasks with success criteria
 that a check can pass or fail. A task is one brief for one worker; it can cover
 several issues. Give a task that needs another task's result, or edits the

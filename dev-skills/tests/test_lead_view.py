@@ -140,6 +140,27 @@ class LeadViewTests(LeadStateTestCase):
         self.assertNotIn("No outcome yet", view)
         self.assertIn(FINISH_LINE, view)
 
+    def test_show_tasks_lists_only_task_names_and_states_with_300_decisions(self) -> None:
+        self.ok("init", "demo")
+        self.assertEqual(self.ok("show", "--tasks"), "Tasks:\n- (none)\n")
+        self.merged_task("past", "5")
+        self.ok("task", "settled", "past")
+        self.merged_task("done", "6")
+        self.ok("task", "add", "next", "Planned task")
+        self.ok("task", "add", "run", "Running task")
+        self.ok("task", "start", "run", *worker_args("run"))
+        folder = str(self.folder())
+        state = LEAD.load(folder)
+        state["decisions"] = [{"id": f"D{i}", "text": f"Decision {i}.", "added": "2026-12-02T10:00:00Z"}
+                              for i in range(1, 301)]
+        state["next_decision"] = 301
+        LEAD.save(folder, state)
+
+        self.assertEqual(self.ok("show", "--tasks").splitlines(),
+                         ["Tasks:", "- past settled", "- done verified", "- next planned", "- run running"])
+        self.assertIn("- D300 Decision 300.", self.ok("show"))
+        self.assertIn("Decisions: 300.", self.ok("start"))
+
     def test_start_prints_a_compact_view_that_does_not_grow(self) -> None:
         # The start view keeps the running and pr-open tasks, the due lines, and the waiting list, and
         # counts the other tasks and the decisions on one line (#555).
