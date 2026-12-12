@@ -534,7 +534,8 @@ def main(argv=None):
         "other hosts keep theirs. Default roots: Claude Code reads projects/ in "
         "~/.claude, in each ~/.claude-t3/<profile> folder, and in "
         "CLAUDE_CONFIG_DIR. Codex reads sessions/ and any archived_sessions/ "
-        "in ~/.codex and in CODEX_HOME. It selects the first matching copy of each session. "
+        "in ~/.codex and in CODEX_HOME. It prefers the first copy with matching events "
+        "and keeps one diagnostic-only copy if none has matching events. "
         "Antigravity reads ~/.gemini/antigravity-cli, ~/.gemini/antigravity, and "
         "antigravity-acp in each ~/.t3/userdata/providers/antigravity/<profile> "
         "folder. The manifest lists each root with its status. "
@@ -634,7 +635,7 @@ def main(argv=None):
     candidates = 0
     diagnostics = []
     seen_paths = set()
-    selected_codex_sessions = set()
+    selections = {}
     for host, paths in (("claude", args.claude_root), ("codex", args.codex_root),
                         ("antigravity", args.antigravity_root)):
         for root in paths:
@@ -687,24 +688,26 @@ def main(argv=None):
                     extracted = extract(stream, host, repository_roots, after, through,
                                         args.max_events, args.max_text, workspace, linked_parents,
                                         args.removed_worktrees)
-                if host == "codex" and extracted["worktree"] is not None:
-                    # Without a session ID, equal filenames alone can hide unrelated sessions.
-                    key = extracted["session_id"] or (path.name, extracted["fingerprint"])
-                    if key in selected_codex_sessions:
-                        (output / copy).unlink()
-                        continue
-                    if extracted["counts"]["eligible_events"]:
-                        selected_codex_sessions.add(key)
-                added_worktrees.update(dict.fromkeys(extracted["added_worktrees"]))
                 extracted["diagnostics"] = copy_diagnostics + extracted["diagnostics"]
-                for key in totals:
-                    totals[key] += extracted["counts"][key]
                 if extracted["worktree"] is None:
+                    for key in totals:
+                        totals[key] += extracted["counts"][key]
                     diagnostics.extend({"path": str(path.resolve()), "host": host, **item}
                                        for item in extracted["diagnostics"])
                     (output / copy).unlink()
                     continue
                 events, counts = extracted["events"], extracted["counts"]
+                identity = path
+                if host == "codex":
+                    # Without a session ID, equal filenames alone can hide unrelated sessions.
+                    identity = extracted["session_id"] or (path.name, extracted["fingerprint"])
+                    if identity in selections:
+                        previous, _, _ = selections[identity]
+                        if previous["counts"]["eligible_events"] or not counts["eligible_events"]:
+                            (output / copy).unlink()
+                            continue
+                        for artifact in ("copy", "digest", "timeline"):
+                            (output / previous[artifact]).unlink()
                 with (output / timeline).open("x", encoding="utf-8", errors="backslashreplace") as stream:
                     stream.write(TIMELINE_HEADER)
                     stream.writelines(extracted["timeline"])
@@ -712,12 +715,17 @@ def main(argv=None):
                                             "copy": copy, "timeline": timeline, "events": events, "counts": counts,
                                             "diagnostics": extracted["diagnostics"],
                                             "ignored_types": extracted["ignored_types"]})
-                sources.append({"host": host, "path": str(path.resolve()), "selected": True,
-                                "copy": copy, "digest": digest, "timeline": timeline, "boundary_bytes": boundary,
-                                "copied_bytes": copied, "counts": counts,
-                                "diagnostics": extracted["diagnostics"]})
-                if args.reader_events is not None:
-                    by_worktree.setdefault(extracted["worktree"], []).append(sources[-1])
+                source = {"host": host, "path": str(path.resolve()), "selected": True,
+                          "copy": copy, "digest": digest, "timeline": timeline, "boundary_bytes": boundary,
+                          "copied_bytes": copied, "counts": counts, "diagnostics": extracted["diagnostics"]}
+                selections[identity] = source, extracted["worktree"], extracted["added_worktrees"]
+    for source, worktree, extra in selections.values():
+        sources.append(source)
+        added_worktrees.update(dict.fromkeys(extra))
+        for key in totals:
+            totals[key] += source["counts"][key]
+        if args.reader_events is not None:
+            by_worktree.setdefault(worktree, []).append(source)
     diagnostic_count = sum(item.get("count", 1) for item in diagnostics)
     diagnostic_count += sum(item.get("count", 1) for source in sources for item in source["diagnostics"])
     status = "partial" if diagnostic_count else "ok"

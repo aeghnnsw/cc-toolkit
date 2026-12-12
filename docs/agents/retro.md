@@ -54,7 +54,8 @@ git diff HEAD --binary | git hash-object --stdin
      `CLAUDE_CONFIG_DIR`.
    - Codex: the `sessions` folder in `~/.codex` and in the active
      `CODEX_HOME`, then each home's `archived_sessions` folder if present.
-     The scan counts events from the first matching copy of each session ID.
+     The scan uses the first copy of each session ID with matching events.
+     If only diagnostics match, it keeps one copy with those diagnostics.
      Without an ID, it treats files with the same name and identical content
      as copies.
    - Antigravity: `~/.gemini/antigravity-cli` (CLI),

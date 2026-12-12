@@ -483,6 +483,23 @@ class RetroSessionsTests(unittest.TestCase):
         self.assertEqual(manifest["reader_groups"], [{"events": 2, "sources": paths}])
         self.assertEqual(len(list((self.output / "raw").iterdir())), 2)
 
+    def test_codex_archive_prefers_events_but_keeps_one_diagnostic_only_copy(self):
+        home = Path.home() / ".codex"
+        self.codex_session(home, "sessions/one.jsonl", "one", self.repo, "invalid")
+        usable = self.codex_session(home, "archived_sessions/one.jsonl", "one", self.repo)
+        diagnostic = self.codex_session(home, "sessions/two.jsonl", "two", self.repo, "invalid")
+        self.codex_session(home, "archived_sessions/two.jsonl", "two", self.repo, "invalid")
+        summary, manifest, selected, _ = self.artifacts(self.run_cli(
+            "--claude-root", str(self.claude), "--reader-events", "10", roots=False))
+        paths = {str(usable), str(diagnostic)}
+        self.assertEqual({source["path"] for source in selected}, paths)
+        self.assertEqual(summary["eligible_events"], 1)
+        self.assertEqual(summary["diagnostics"], 1)
+        self.assertEqual(manifest["counts"]["records"], 4)
+        self.assertEqual(set(manifest["reader_groups"][0]["sources"]), paths)
+        for folder in ("raw", "digests", "timelines"):
+            self.assertEqual(len(list((self.output / folder).iterdir())), 2)
+
     def test_codex_archive_recognizes_an_exact_copy_without_a_session_id(self):
         home = Path.home() / ".codex"
         live = self.codex_session(home, "sessions/2026/one.jsonl", None, self.repo)
