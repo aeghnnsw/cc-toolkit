@@ -130,3 +130,21 @@ class ChooseTests(LeadStateTestCase):
         self.assertIn("Skip codex gpt", route)
         self.assertIn("Name an eligible target", route)
         self.assertEqual(self.events()[-1]["next"], "user")
+
+    def test_empty_task_name_cannot_bypass_task_lookup(self):
+        self.ok("init", "demo")
+        self.ok("tiers", "set", json.dumps([[OPUS]]))
+        self.refused("tiers", "choose", "--task", "", reason="no task named")
+
+    def test_invalid_access_mark_stops_a_git_retry_but_keeps_the_flag(self):
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Push", "--writes-git")
+        self.ok("task", "start", "a", WORKER.format(1))
+        path = self.tmp / "home" / ".config" / "cc-toolkit" / "t3-project-lead" / "tiers.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        bad = {"providerInstanceId": "codex", "model": "gpt", "canWriteSharedGit": "false"}
+        path.write_text(json.dumps({"tiers": [[bad]]}), encoding="utf-8")
+        route = self.ok("task", "flag", "a", "claudeAgent_3", OPUS["model"])
+        self.assertIn("canWriteSharedGit must be a boolean", route)
+        self.assertNotIn("1. Codex", route)
+        self.assertEqual(self.events()[-1]["next"], "user")

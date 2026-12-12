@@ -127,9 +127,10 @@ or --model MODEL for each choice the user made. Pass the returned target
 to delegate_task with its options. Read the name as a login inside
 the task only when the user says so. Start every task this way,
 research and review tasks included. Never use your host's native subagent tool.
-For a task that writes Git state, use only the returned target when tiers
-apply. If access rules exclude every match, ask the user for an eligible
-target before you start the worker.
+For a task that writes Git state, apply the access check even when the user
+names a target. With tiers, start a Codex worker only if tiers choose returns
+that target. If access rules exclude every match, ask the user for an
+eligible target before you start the worker.
 Write the brief as t3_project_lead.py brief says, with its quoted lines copied
 exactly. Then add the task, its success criteria, the outcome the user named,
 and your decisions. For a scientific task, give the issue link, not the content.

@@ -1458,7 +1458,8 @@ class TiersTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(words(result.stdout).endswith(
                     f"Tiers: the tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of "
-                    "tiers. Until the user fixes it, work as without a tiers file: dispatch starts each worker on "
+                    "tiers. Until the user fixes it, pause tasks that write shared Git state. "
+                    "For other tasks, work as without a tiers file: dispatch starts each worker on "
                     "your own provider instance and model, or on the instance that the user names for its "
                     "task."), result.stdout)
 
@@ -1541,12 +1542,12 @@ class TiersTests(unittest.TestCase):
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
                 printed = self.ok(name, cwd=repo)
-                # One line names the error, and the step works as without tiers: the project file replaced the
-                # default, so the default tiers do not apply.
+                # The project file replaces the default even when the project file is invalid.
                 tail = printed.split("\n\n")[-1]
                 self.assertEqual(words(tail),
                                  f"Tiers: the tiers file {path} is not valid: the tiers must be a non-empty JSON "
-                                 "list of tiers. Until the user fixes it, work as without a tiers file: dispatch "
+                                 "list of tiers. Until the user fixes it, pause tasks that write shared Git state. "
+                                 "For other tasks, work as without a tiers file: dispatch "
                                  "starts each worker on your own provider instance and model, or on the instance "
                                  "that the user names for its task.")
                 self.assertNotIn("claudeAgent_2", printed)
@@ -1580,8 +1581,9 @@ class TiersTests(unittest.TestCase):
         self.file.write_text('{"tiers": []}', encoding="utf-8")
         line = (f"Tiers: Git cannot name the project: fatal: cannot list the worktrees; the default file applies: the "
                 f"tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of tiers. Until the "
-                "user fixes it, work as without a tiers file: dispatch starts each worker on your own provider "
-                "instance and model, or on the instance that the user names for its task.")
+                "user fixes it, pause tasks that write shared Git state. For other tasks, work as without a tiers "
+                "file: dispatch starts each worker on your own provider instance and model, or on the instance "
+                "that the user names for its task.")
         for name in ("dispatch", "flag"):
             with self.subTest(step=name, default="not valid"):
                 self.assertEqual(self.ok(name, cwd=repo).split("\n\n")[-1], line + "\n")

@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-11, issue #1014).** With tiers, a Codex target
+> needs confirmed access for tasks that write shared Git state.
+> Read [Shared Git write access](#shared-git-write-access).
+
 > **Superseded in part (2026-11-22, issue #531).** In a recorded session, the
 > hook also passes the calls of a gtd-inbox capture. Read
 > [GTD agent captures](0007-gate-the-project-lead-with-a-session-checked-hook.md#gtd-agent-captures)
@@ -1191,7 +1195,9 @@ temporary home folder.
 Added on 2026-12-03 for [#714](https://github.com/aeghnnsw/cc-toolkit/issues/714):
 when the user names a provider instance for a task, such as `codex-1`, the
 lead starts the worker of that task on that instance, by its
-`providerInstanceId` in `orchestrator_capabilities`. The lead reads the name
+`providerInstanceId` in `orchestrator_capabilities`. (For Codex with tiers,
+[Shared Git write access](#shared-git-write-access) supersedes this rule
+when the task writes Git state.) The lead reads the name
 as a login inside the task only when the user says so. A lead had read such a
 name as a login, and started the worker on another provider.
 
@@ -1522,7 +1528,9 @@ main checkout, the default tiers file applies, one line names the error, also
 with the error of a default tiers file that is not valid, and `tiers set`
 refuses and names `--default`. A project file that is not valid gives one
 error line, and the step works as without a tiers file: it does not fall back
-to the default tiers file, because the project file replaced it. Two projects
+to the default tiers file, because the project file replaced it. (For tasks
+that write Git state, [Shared Git write access](#shared-git-write-access)
+supersedes the fallback.) Two projects
 that list one instance still share its usage limit.
 `dev-skills/tests/test_t3_project_lead.py` checks these rules with a temporary
 home folder and temporary repositories.
@@ -1654,7 +1662,9 @@ The route offers no target that the tiers do not list. A tiers file without
 a Sonnet or a Codex target has fewer flag fallbacks than the Codex and
 Sonnet steps gave, and the user
 adds such a target to the tiers. Without a tiers file, or with one that
-cannot be read, the route keeps the Codex step and the Sonnet step. The
+cannot be read, the route keeps the Codex step and the Sonnet step.
+([Shared Git write access](#shared-git-write-access) supersedes the fallback
+for an invalid file when the task writes Git state.) The
 event of a flag names the first target as its instance and model.
 (The event rule is superseded by #1011. Read
 [Target selection within a tier](#target-selection-within-a-tier).)
@@ -1802,3 +1812,24 @@ instance. Limited targets follow all eligible targets to show reset times.
 The flag event records the first eligible target, `wait` when only limited
 targets remain, or `user` when flags exclude every target. Without a tiers
 file, the dispatch and flag routes stay the same.
+
+## Shared Git write access
+
+A Codex worker can edit a linked worktree yet fail to fetch because Git
+writes to the main checkout's shared `.git` folder. Raising the worker's
+access after dispatch can prevent the lead from resuming the worker.
+
+The lead marks a task that commits, fetches, pushes, or otherwise writes
+shared Git state with `task add --writes-git`. Close-out needs this access
+to remove worktrees, so the script marks it automatically. With tiers,
+the lead runs `tiers choose --task TASK` for each new task. For a marked
+task, the script skips each Codex target unless its `canWriteSharedGit`
+field is the boolean `true`. The field records existing access.
+The script omits it from worker requests.
+
+The rule also applies to a user choice, a move at a usage limit, and a
+flag retry. The script reports each target it skips for this reason. If
+access excludes the user's choice, the lead asks for an eligible target.
+If the tiers file is invalid or unreadable, tasks that write shared Git
+state wait for a correction. The script still records a flag. Other tasks
+and projects without a tiers file keep their existing routes.

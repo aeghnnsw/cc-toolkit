@@ -241,17 +241,16 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
         return None
     if tiers is None:
         return None
-    route = flag_tiers(tiers, task.get("flags", []) + [{"instance": instance, "model": model}])
-    if task.get("writes_git"):
-        route, _ = git_targets(route, instance_drivers())
+    flags = task.get("flags", []) + [{"instance": instance, "model": model}]
+    route, _ = flag_tiers(tiers, flags, task, instance_drivers() if task.get("writes_git") else None)
     return (task["worker"], tiers, *provider_usage.read_tiers(route))
 
 
-def flag_tiers(tiers: list, flags: list) -> list:
-    """Return the tiers of the flag route: the first tier that lists the instance and model of the last flag, then
-    the other tiers in tier order, each without the targets whose model a flag of `flags` ran on."""
+def flag_tiers(tiers: list, flags: list, task: dict, drivers: dict | None) -> tuple[list, list[str]]:
+    """Locate the worker's tier before excluding flagged models and checking Git access."""
     last = flags[-1]["instance"], model_name(flags[-1]["model"])
-    return without_flagged_models(own_tier_first(tiers, last), flags)
+    route = without_flagged_models(own_tier_first(tiers, last), flags)
+    return git_targets(route, drivers) if task.get("writes_git") else (route, [])
 
 
 def tier_route(tiers: list, usage: dict, drivers: dict | None) -> tuple[list[str], str | None]:
@@ -296,16 +295,20 @@ def change_task_flag(state, args, time):
         try:
             tiers = load_tiers()[0]
         except Refused as error:
-            note = f"Tiers: {error}. Until the user fixes it, the flag route works as without a tiers file."
+            note = f"Tiers: {error}."
     task["flags"] = flags + [{"worker": worker, "instance": instance, "model": model, "time": time}]
     drivers = instance_drivers()
     reasons = []
+    used_up = ROUTE_USED_UP
     if tiers is not None:
-        tiers = flag_tiers(tiers, task["flags"])
-        if task.get("writes_git"):
-            tiers, reasons = git_targets(tiers, drivers)
+        tiers, reasons = flag_tiers(tiers, task["flags"], task, drivers)
         steps, next_target = tier_route(tiers, usage or {}, drivers)
         end = TIER_ROUTE_END
+        if reasons:
+            used_up = "Name an eligible target that can write the shared .git folder, or cancel this task"
+    elif note and task.get("writes_git"):
+        steps, next_target, reasons = [], None, [note]
+        used_up = "Fix the tiers file before retrying this task that writes shared Git state"
     else:
         kinds = route_left(task["flags"], drivers)
         steps, next_target, end = [route_step(kind) for kind in kinds], next(iter(kinds), None), ROUTE_END
@@ -319,12 +322,10 @@ def change_task_flag(state, args, time):
         lines += [f"{number}. {step}" for number, step in enumerate(steps, 1)]
         lines += [f"{len(steps) + 1}. The user: run wait --task {name}.", end.format(name=name)]
         if note:
-            lines.append(note)
+            lines.append(f"{note} Until the user fixes it, the flag route works as without a tiers file.")
         lines += usage_lines
     else:
-        reason = ("Name an eligible target that can write the shared .git folder, or cancel this task"
-                  if reasons else ROUTE_USED_UP)
-        item = add_item(state, time, body=reason, task=task)
+        item = add_item(state, time, body=used_up, task=task)
         event["item"] = item["number"]
         lines.append(f"Flag route of {name}: used up, so {name} waits on the user. Item {item['number']} added: "
                      f"{item_text(item)}")

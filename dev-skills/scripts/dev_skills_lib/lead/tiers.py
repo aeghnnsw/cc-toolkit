@@ -184,7 +184,8 @@ def step_tiers_lines() -> list[str]:
     try:
         tiers, source = load_tiers()
     except Refused as error:
-        return [f"Tiers: {error}. Until the user fixes it, work as without a tiers file: {NO_TIERS}."]
+        return [f"Tiers: {error}. Until the user fixes it, pause tasks that write shared Git state. "
+                f"For other tasks, work as without a tiers file: {NO_TIERS}."]
     if tiers is None:
         return source
     usage, notes = provider_usage.read_tiers(tiers)
@@ -265,14 +266,17 @@ def choose_target(tiers: list, args) -> str:
         tiers = own_tier_first(tiers, key)
         skipped.add(key)
     task_name = args.move[0] if args.move else args.task
-    task = find_task(load(require_lead()), task_name) if task_name else {}
+    task = find_task(load(require_lead()), task_name) if task_name is not None else {}
     if args.instance or args.model:
         tiers = [[target for target in tier
                   if (not args.instance or target["providerInstanceId"] == args.instance)
                   and (not args.model or model_name(target["model"]) == model_name(args.model))]
                  for tier in tiers]
-        if not any(tiers) and not task.get("writes_git"):
-            return "No matching target in the tiers. Use the user's choice from orchestrator_capabilities."
+        if not any(tiers):
+            message = "No matching target in the tiers. Use the user's choice from orchestrator_capabilities"
+            if task.get("writes_git"):
+                return message + " only for a non-Codex driver. For Codex, ask for a marked tier target."
+            return message + "."
     if args.move:
         tiers = without_flagged_models(tiers, task.get("flags", []))
     if task.get("writes_git"):
