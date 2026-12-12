@@ -46,6 +46,7 @@ class DirectPytestTest(unittest.TestCase):
         self.root = Path(tmp.name)
         tests = self.root / "dev-skills" / "tests"
         tests.mkdir(parents=True)
+        (tests / "test_other.py").write_text("def test_other(): pass\n")
         source = Path(__file__).resolve().parent
         (tests.parent / "scripts").symlink_to(source.parent / "scripts")
         for name in ("conftest.py", "sandbox_check.py"):
@@ -86,9 +87,26 @@ class DirectPytestTest(unittest.TestCase):
         result = self.run_pytest("exit 1", target=node)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
+    def test_filtered_suite_needs_no_ps_for_unrelated_tests(self):
+        for args in (("-k", "test_other"), ("--ignore=dev-skills/tests/test_limit_call.py",)):
+            with self.subTest(args=args):
+                result = self.run_pytest("exit 1", *args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse((self.root / "probes").exists())
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "needs pytest-xdist")
+    def test_parallel_filter_checks_only_selected_modules(self):
+        other = self.run_pytest("exit 1", "-n", "2", "-k", "test_other")
+        self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+        self.assertFalse((self.root / "probes").exists())
+        affected = self.run_pytest("exit 1", "-n", "2", "-k", "test_example")
+        self.assertEqual(affected.returncode, 2, affected.stdout + affected.stderr)
+        self.assertIn("run_suite.py", affected.stdout + affected.stderr)
+        self.assertFalse((self.root / "ran").exists())
+        self.assertEqual((self.root / "probes").read_text().splitlines(), ["-o pid= -p 1"])
+
     def test_unrelated_file_needs_no_ps(self):
         target = "dev-skills/tests/test_other.py"
-        (self.root / target).write_text("def test_other(): pass\n")
         result = self.run_pytest("exit 1", target=target)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.root / "probes").exists())

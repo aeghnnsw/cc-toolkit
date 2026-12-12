@@ -14,22 +14,50 @@ del sys.path[:2]
 PS_MODULES = {"test_cleanup_plan.py", "test_codex_critic.py", "test_limit_call.py", "test_live_worktrees.py"}
 
 
-def needs_ps(arg):
-    path = Path(arg.split("::", 1)[0]).resolve()
-    return path in (TESTS, TESTS.parent) or (path.parent == TESTS and path.name in PS_MODULES)
-
-
 def pytest_sessionstart(session):
     config = session.config
-    if config.option.collectonly or not any(needs_ps(arg) for arg in config.args):
+    if config.option.collectonly:
+        return
+    if hasattr(config, "workerinput"):
+        # The controller checks before scheduling tests. Workers also run unittest setUpModule.
+        mark_checked(config)
         return
 
-    # pytest also runs unittest setUpModule in each worker.
+    # A filter can exclude every module that needs ps. Wait for the selected node IDs then.
+    filters = ("keyword", "markexpr", "ignore", "ignore_glob", "deselect", "lf", "stepwise")
+    if any(config.getoption(name, default=False) for name in filters):
+        return
+    if any(Path(arg).resolve() in (TESTS, TESTS.parent) for arg in config.args):
+        check_ps(config)
+
+
+def pytest_collection_finish(session):
+    if not hasattr(session.config, "workerinput"):
+        check_selection(session.config, (item.nodeid for item in session.items))
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_node_collection_finished(node, ids):
+    check_selection(node.config, ids)
+
+
+def check_selection(config, ids):
+    if config.option.collectonly or sandbox_check.pytest_checked_ps:
+        return
+    for nodeid in ids:
+        path = config.rootpath / nodeid.split("::", 1)[0]
+        if path.name in PS_MODULES and path.resolve().parent == TESTS:
+            check_ps(config)
+            return
+
+
+def mark_checked(config):
     patch = pytest.MonkeyPatch()
     patch.setattr(sandbox_check, "pytest_checked_ps", True)
     config.add_cleanup(patch.undo)
-    if hasattr(config, "workerinput"):
-        return
+
+
+def check_ps(config):
     block = ps_block()
     if block is not None:
         pytest.exit(
@@ -39,3 +67,4 @@ def pytest_sessionstart(session):
             "-p no:cacheprovider -n auto dev-skills/tests",
             returncode=2,
         )
+    mark_checked(config)
