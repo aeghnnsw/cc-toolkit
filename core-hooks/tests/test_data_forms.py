@@ -160,9 +160,34 @@ class DataFormTests(SafetyGuardTestCase):
                 result = self.run_command(command, tool_name="Bash")
                 self.assertEqual(result.returncode, status, result.stderr)
 
+    def test_quoted_python_body_in_a_command_list(self):
+        python = "python3 - <<'PY'\nx = '$(echo hi'\nPY"
+        for command in (
+            python,
+            "true && " + python,
+            "true ; " + python,
+            "true 2>&1 && " + python,
+            "true && python3 - <<'PY'\nx = '`echo hi'\nPY",
+            "true && python3 - <<'PY'\nx = '$(echo hi)'\nPY",
+            'S=/tmp/s && cat "$S/build_corpus.py" && python3 - "$S" '
+            "<<'PY'\ni = c.find('$(case')\nPY",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool_name="Bash")
+
     def test_blocks_quoted_body_outside_allowed_forms(self):
         env = "prints every environment variable"
         cases = (
+            # Commands around a Python heredoc still run in the shell.
+            ("env && python3 - <<'PY'\nx = '$(echo hi'\nPY", env),
+            ("true && python3 - <<'PY'\nx = '$(echo hi'\nPY\nrm -rf ~", "home directory target"),
+            ("true && python3 - <<'PY' && rm -rf ~\nx = '$(echo hi'\nPY", "home directory target"),
+            ("true > out && python3 - <<'PY'\nx = '$(echo hi'\nPY", UNREADABLE),
+            ("true && python3 - <<PY\nx = '$(echo hi'\nPY", UNREADABLE),
+            ("true && bash <<'SH'\nx='$(echo hi'\nSH", UNREADABLE),
+            ("true && cat <<'EOF'\n`env`\nEOF", env),
+            ("true && git commit -F - <<'EOF'\n`env`\nEOF", env),
+            ("true && gh pr create --body-file - <<'EOF'\n`env`\nEOF", env),
             # Programs that run the body as code, or are not on the list.
             ("bash <<'EOF'\n`env`\nEOF", env),
             ("sh <<'EOF'\necho `env`\nEOF", env),
