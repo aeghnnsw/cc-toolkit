@@ -56,7 +56,7 @@ from dev_skills_lib.lead.tasks import flagged_keys, ready_lines, thread_key
 from dev_skills_lib.lead.tiers import cmd_tiers, step_tiers_lines
 from dev_skills_lib.lead.view import (
     RULE_STEPS, closeout_lines, compact_lines, failed_start_lines, holds_waiting_list, report_lines, view_lines,
-    waiting_lines)
+    waiting_lines, worktree_warning)
 
 # The step text is in this file of the plugin, one part for each step name and each name of BRIEF_PARTS. Only
 # print_step reads it, so that the hook can import this script when the file is missing.
@@ -133,6 +133,11 @@ def run_change(args) -> str:
         for _, event in results:
             append_event(folder, {"time": time, "command": args.label, **event})
     output = " ".join(messages)
+    if args.label == "task start":
+        _, start_event = results[0]
+        warning = worktree_warning(start_event["worktree"])
+        if warning:
+            output += "\n" + warning
     if [item["number"] for item in state["items"]] != before:
         # Leads edited an earlier list by hand and got it wrong (#796): print the list that the turn ends with.
         output += "\n\n" + "\n".join(waiting_lines(state))
