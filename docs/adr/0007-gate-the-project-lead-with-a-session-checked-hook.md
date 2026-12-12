@@ -584,6 +584,10 @@ find. The hook cannot tell which thread the link names, because a Codex
 hook may lack `T3CODE_THREAD_ID`. Other operations, such as
 `delete_capture`, pass.
 
+The commands `prepare --help` and `prepare -h` display usage and take no
+request. The hook allows these exact arguments after the optional
+`--config` prefix. A help flag with extra arguments grants no exemption.
+
 The check fails closed. The hook blocks notes that are missing or not a
 string, a `prepare` in another form, such as after an abbreviated
 `--config` or with other words, and operations that are not a JSON list of

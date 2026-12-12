@@ -295,8 +295,8 @@ def check_prepare(hook, arguments):
     """Raise Blocked when the gtd_sql.py `arguments` run a prepare whose captures name no thread.
 
     gtd_sql.py takes `--config <path>` or `--config=<path>` before its command, and `prepare` takes the request
-    file and the operations. A command that is not a prepare passes. A prepare in another form, such as after an
-    abbreviated option, or with other words, fails closed, and so do operations that are not JSON.
+    file and the operations or a single help flag. A command other than prepare passes. Other forms, such as an
+    abbreviated option or extra words, fail closed, and so do operations that are not JSON.
     """
     rest = arguments
     if rest[:1] == ["--config"]:
@@ -307,7 +307,9 @@ def check_prepare(hook, arguments):
         if rest[:1] and rest[0].startswith("-") and "prepare" in rest:
             raise hook.Blocked("capture")
         return
-    if len(rest) != 3:
+    if rest in (["prepare", "--help"], ["prepare", "-h"]):
+        return
+    if len(rest) != 3 or rest[1].startswith("-"):
         raise hook.Blocked("capture")
     try:
         operations = json.loads(rest[2])

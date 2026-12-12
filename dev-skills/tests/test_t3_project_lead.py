@@ -165,10 +165,10 @@ LEAD_ACTIONS = (
     # gtd_sql.py prepare writes the request file of a GTD write, and the lead hook allows the command.
     # The Source line names the lead thread, so that read --source finds the capture and the GTD decision relay
     # sends the user's answer to the lead, never to a worker thread (#973).
-    "8. Keep agent captures of what waits on the user when your instructions ask for them. Write a gtd-inbox "
-    "request file with gtd_sql.py prepare, and a binding copy with your edit tool; use no other shell command "
-    'for them. Start the notes of each capture with "Source: <T3 thread link of this thread>, item <waiting item '
-    'number>". Put a worker\'s thread link in the Context line.',
+    "8. Only when instructed, use gtd-inbox for agent captures. Add --capture <claude|codex|antigravity> "
+    "<lead-link> to wait for guidance. Use only gtd_sql.py prepare for requests and your edit tool for the "
+    'binding copy. Start notes with "Source: <T3 thread link of this thread>, item <waiting item number>". '
+    "Put worker links in Context.",
 )
 # Lines that each step must keep, from the decisions of issues #448, #468, #476, #478, #493, #520,
 # and #529. Each brief, the close-out brief too, tells its worker to add no GTD capture (#529).

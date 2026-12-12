@@ -305,6 +305,14 @@ class GtdInboxTests(HookCase):
         writes = [call for operations in requests for call in self.writes(request(operations))]
         self.check_captures(commands, writes, allowed=True)
 
+    def test_only_exact_prepare_help_passes_without_operations(self):
+        renderer = f"{PREFIX} {self.script}"
+        self.check_captures([f"{renderer} {config}prepare {flag}"
+                             for flag in ("--help", "-h")
+                             for config in ("", "--config b.json ", "--config=b.json ")], (), allowed=True)
+        self.check_captures([f"{renderer} prepare {args}" for args in (
+            "--hel", "-h extra", "--help --help", "r.json --help", "--help '[]'")], (), allowed=False)
+
     def test_a_prepare_that_the_hook_cannot_read_is_blocked(self):
         linked = json.dumps([capture(NOTES)])
         commands = (self.prepare([capture(NOTES)], config=f"--conf {self.private}/b.json"),

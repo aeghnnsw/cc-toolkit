@@ -46,6 +46,7 @@ from dev_skills_lib.lead.changes import (
     change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree, check_decisions,
     check_worker_checkout, task_flag_usage)
 from dev_skills_lib.lead.items import (
+    capture_guidance,
     change_decision_add, change_decision_drop, change_decision_start, change_done, change_rule_add, change_rule_drop,
     change_wait)
 # t3_project_lead_hook.py and its gate, dev_skills_lib/lead/gate.py, read these names of this script: find_lead, load,
@@ -138,6 +139,8 @@ def run_change(args) -> str:
         for _, event in results:
             append_event(folder, {"time": time, "command": args.label, **event})
     output = " ".join(messages)
+    if args.label == "wait" and args.capture:
+        output += "\n" + capture_guidance(*args.capture, results[0][1]["item"])
     if args.label in ("task verified", "task settled"):
         batches = {task["batch"] for task in state["tasks"] if task["name"] in args.name}
         for line in closeout_due_lines(state, batches, include_settles=True):
@@ -352,6 +355,8 @@ def parser() -> argparse.ArgumentParser:
     wait.add_argument("--task")
     wait.add_argument("--decisions", type=int)
     wait.add_argument("--link")
+    wait.add_argument("--capture", nargs=2, metavar=("HOST", "LEAD_LINK"),
+                      help="show GTD guidance for claude, codex or antigravity and this lead's T3 link")
     wait.add_argument("--recommend", action="append",
                       help="the recommended option; for --task, the worker's Recommended line of each decision, "
                            "copied word for word")
