@@ -15,7 +15,8 @@ work tree of the current folder with `git`, and makes these checks:
 3. Blockers: each native "blocked by" issue, and each issue that the
    "## Blocked by" section of the ticket body references, has at least one
    merged pull request that closes it. A line such as
-   "None (can start immediately)" names no blocker.
+   "None (can start immediately)" names no blocker. A line that starts with
+   "None" and also references an issue fails the check.
 4. Worktree: no tracked file differs from HEAD, as
    `git status --porcelain --untracked-files=no --ignore-submodules=none`
    lists them. A tracked file that an assume-unchanged or skip-worktree flag
@@ -220,7 +221,7 @@ def section(body: str, title: str) -> list[str]:
     return lines
 
 
-def references(lines: list[str], repo: str) -> tuple[list[int], list[str]]:
+def references(lines: list[str], repo: str, *, blockers: bool = False) -> tuple[list[int], list[str]]:
     """Return the issue numbers that the lines reference, and the problems."""
     numbers, problems = [], []
     for line in lines:
@@ -229,12 +230,17 @@ def references(lines: list[str], repo: str) -> tuple[list[int], list[str]]:
             continue
         # A part of an HTML comment that spans lines can hide a reference.
         found = [] if "<!--" in text or "-->" in text else list(REFERENCE.finditer(text))
-        if not found and not NONE.match(text):
+        none = NONE.match(text)
+        if not found and not none:
             problems.append(f"cannot read an issue reference in {text!r}")
         for match in found:
             url_repo, kind, url_number, short_repo, short_number = match.groups()
             other = url_repo or short_repo
-            if other and other.lower() != repo.lower():
+            if blockers and none and kind != "pull":
+                problems.append(f"None conflicts with {match.group(0)}. List each blocker on its own line. "
+                                "If there are no blockers, keep None alone and move the note to another "
+                                "section of the ticket body.")
+            elif other and other.lower() != repo.lower():
                 problems.append(f"{match.group(0)} is in another repository")
             elif kind == "pull":
                 problems.append(f"{match.group(0)} is a pull request, not an issue")
@@ -289,7 +295,7 @@ def gate(ticket: int, results: list[bool]) -> None:
                                     "another repository")
         else:
             native[node["number"]] = node
-    body_blockers, problems = references(section(body, "Blocked by"), repo)
+    body_blockers, problems = references(section(body, "Blocked by"), repo, blockers=True)
     blocker_problems += [f"## Blocked by section: {problem}" for problem in problems]
 
     # One more query reads the body references that the ticket query lacks.

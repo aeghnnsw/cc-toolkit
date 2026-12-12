@@ -113,6 +113,16 @@ class AutomodePhasesTests(StepScriptCase):
         self.assertEqual(self.state()["phases"]["spec"]["issue"], 10)
         self.assertEqual(self.lines(result, "Current:"), ["Current: phase 3 tickets"])
 
+    def test_pass_tickets_requires_sections_in_the_ticket_body_even_if_a_comment_has_them(self):
+        body, heading, content = TICKET_BODY.partition("## Blocked by")
+        ticket = issue(11, body)
+        ticket["comments"] = {"nodes": [{"body": heading + content}]}
+        self.through_tickets_until_spec(subs=(ticket,))
+
+        reason = self.refused("pass", "tickets")
+
+        self.assertIn("#11 has no ## Blocked by section in the ticket body", reason)
+
     def test_pass_tickets_checks_each_sub_issue(self):
         bad = issue(11, "## Parent\n\n#99\n\n## What to build\n\nA thing.\n", labels=())
         self.through_tickets_until_spec(subs=(bad, issue(12, TICKET_BODY)))
