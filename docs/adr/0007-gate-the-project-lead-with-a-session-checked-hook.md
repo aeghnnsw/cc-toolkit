@@ -1,5 +1,8 @@
 # Gate the project lead with a session-checked plugin hook
 
+> **Superseded in part (2026-12-12, issue #1045).** A lead can ask for
+> renderer help without a request. Read [Prepare help](#prepare-help).
+>
 > **Superseded in part (2026-12-11, issue #747).** Antigravity also gets
 > the lead reminder. Read [Antigravity reminder](#antigravity-reminder).
 >
@@ -584,18 +587,28 @@ find. The hook cannot tell which thread the link names, because a Codex
 hook may lack `T3CODE_THREAD_ID`. Other operations, such as
 `delete_capture`, pass.
 
-The commands `prepare --help` and `prepare -h` display usage and take no
-request. The hook allows these exact arguments after the optional
-`--config` prefix. A help flag with extra arguments grants no exemption.
-
 The check fails closed. The hook blocks notes that are missing or not a
 string, a `prepare` in another form, such as after an abbreviated
 `--config` or with other words, and operations that are not a JSON list of
-objects. Like the other checks, it catches the mistakes of a cooperative
+objects. (Superseded in part. Read [Prepare help](#prepare-help).)
+Like the other checks, it catches the mistakes of a cooperative
 lead, and it gates only a recorded lead session.
 
 `dev-skills/tests/test_lead_hook_gtd_inbox.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
+
+## Prepare help
+
+The commands `prepare --help` and `prepare -h` display usage and take no
+request. The hook allows these exact arguments after the optional
+`--config` prefix. A second option cannot stand in for the config path.
+A help flag with extra arguments grants no exemption.
+
+When the lead needs an agent capture, `wait --capture` uses the host's
+skill resolver to show the active renderer. This avoids an old cached
+version. The lead supplies its thread link because the lead state keeps
+only the thread ID. Both the guidance and the hook reject malformed
+percent escapes so the duplicate check can use the source link.
 
 ## Short waiting list at Stop
 

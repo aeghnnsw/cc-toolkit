@@ -475,7 +475,7 @@ the user. Name no detail of a worker's decisions other than the Recommended
 lines of its item.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
-Use wait --capture.
+Then add --capture.
 When a due line says to run finish, first add each such decision. Run finish
 only when nothing waits. Leave this thread open: only the user settles or
 archives the lead thread.

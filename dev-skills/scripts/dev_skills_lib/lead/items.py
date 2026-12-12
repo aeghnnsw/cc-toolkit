@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from dev_skills_lib.lead.gate import GTD_CONTRACT, GTD_SCRIPT, THREAD_LINK, is_thread_link
+from dev_skills_lib.lead.gate import GTD_CONTRACT, GTD_SCRIPT, is_capture_source
 from dev_skills_lib.lead.state import DONE, SETTLED, Refused, outside_work_trees, plural
 from dev_skills_lib.lead.tasks import (
     accepted, busy_task, evidence_refusal, find_task, item_body, link, same_thread, settle_items, settle_refusal, text,
@@ -105,7 +105,7 @@ def change_wait(state, args, time):
         host, source = args.capture
         if host not in ("claude", "codex", "antigravity"):
             raise Refused("--capture needs claude, codex or antigravity")
-        if not is_thread_link(re.fullmatch(THREAD_LINK, source)) or not same_thread(source, state["owner"]):
+        if not is_capture_source(source) or not same_thread(source, state["owner"]):
             raise Refused("--capture needs the link of this lead thread from t3_thread_read")
     if args.answer_in is not None:
         return change_wait_answer_in(state, args, time)

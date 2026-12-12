@@ -279,13 +279,18 @@ def check_captures(hook, operations):
             raise hook.Blocked("capture")
 
 
+def is_capture_source(value):
+    """Require a whole thread link with complete percent escapes in both IDs."""
+    return is_thread_link(re.fullmatch(THREAD_LINK, value)) and not re.search(r"%(?![0-9A-Fa-f]{2})", value)
+
+
 def has_source_link(notes):
     """Return whether `notes` has a Source line with a T3 thread link as one word."""
     if not isinstance(notes, str):
         return False
     for line in notes.split("\n"):
         match = SOURCE_LINE.match(line)
-        if match and any(is_thread_link(re.fullmatch(THREAD_LINK, word.rstrip(SOURCE_TRAILERS)))
+        if match and any(is_capture_source(word.rstrip(SOURCE_TRAILERS))
                          for word in SOURCE_SEPARATORS.split(match.group(1))):
             return True
     return False
@@ -300,8 +305,12 @@ def check_prepare(hook, arguments):
     """
     rest = arguments
     if rest[:1] == ["--config"]:
+        if "prepare" in rest and (not rest[1] or rest[1].startswith("-")):
+            raise hook.Blocked("capture")
         rest = rest[2:]
     elif rest[:1] and rest[0].startswith("--config="):
+        if "prepare" in rest and rest[0] == "--config=":
+            raise hook.Blocked("capture")
         rest = rest[1:]
     if rest[:1] != ["prepare"]:
         if rest[:1] and rest[0].startswith("-") and "prepare" in rest:

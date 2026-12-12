@@ -20,7 +20,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.env["CODEX_HOME"] = str(self.tmp / "empty-profile")
         owner, source = LEAD_ID, LEAD_LINK
         self.ok("init", "demo", thread=owner)
-        for invalid in (owner, source.replace(owner, "0" + owner[1:])):
+        for invalid in (owner, source.replace(owner, "0" + owner[1:]), source.replace(f"/{owner}", f"%ZZ/{owner}")):
             self.refused("wait", "Confirm", "--capture", "codex", invalid,
                          thread=owner, reason="link of this lead thread")
         output = self.ok("wait", "Confirm", "--capture", "codex", source, thread=owner)
