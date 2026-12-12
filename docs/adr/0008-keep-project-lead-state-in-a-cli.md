@@ -4,6 +4,10 @@
 > needs confirmed access for tasks that write shared Git state.
 > Read [Shared Git write access](#shared-git-write-access).
 
+> **Superseded in part (2026-12-11, issue #1013).** The waiting list
+> groups unchanged numbers on one line.
+> Read [Short waiting list](#short-waiting-list).
+>
 > **Superseded in part (2026-11-22, issue #531).** In a recorded session, the
 > hook also passes the calls of a gtd-inbox capture. Read
 > [GTD agent captures](0007-gate-the-project-lead-with-a-session-checked-hook.md#gtd-agent-captures)
@@ -230,6 +234,7 @@ after a takeover; read
 in ADR 0009. Superseded in part by #545: the script has ten steps; read
 [The discover step](#the-discover-step).) The project lead changes its state
 only through these commands.
+(Superseded in part by [#1013](#short-waiting-list).)
 This supersedes the rule of ADR 0007 that the step script only prints.
 
 The script keeps the life cycle of each task and refuses every transition
@@ -1488,7 +1493,9 @@ the no-wake due line names the triage of a `needs-triage` issue next to a
 ## Numbers in the typed section
 
 The "Type in that thread" section prints each item with its number, as
-`- 41: In [worker thread](<link>): <text>`. The user could not name such an
+`- 41: In [worker thread](<link>): <text>`.
+(Superseded in part by [#1013](#short-waiting-list).)
+The user could not name such an
 item in a reply, and the text of one item kept the number of a done item
 ([#783](https://github.com/aeghnnsw/cc-toolkit/issues/783)). The section
 does not need to hide the number: an answer that the user gives in the lead
@@ -1569,7 +1576,9 @@ new worker. The heading of the list says that `report` prints the worker
 links. The `report` step prints a "Running:" list before the waiting list, one
 line for each running or pr-open task, `- <task> <state>: <worker link>`,
 which is the Running form of the report. `show` keeps the full lines, and the
-waiting list does not change. The other option, a `start` that prints only
+waiting list does not change.
+(Superseded in part by [#1013](#short-waiting-list).)
+The other option, a `start` that prints only
 the lines that changed since the last `start`, would need a `start --full`
 after each context summary.
 
@@ -1833,3 +1842,19 @@ access excludes the user's choice, the lead asks for an eligible target.
 If the tiers file is invalid or unreadable, tasks that write shared Git
 state wait for a correction. The script still records a flag. Other tasks
 and projects without a tiers file keep their existing routes.
+
+## Short waiting list
+
+Repeating long worker links made each turn expensive and led to copying
+errors. The header counts all waiting items. One line lists the unchanged
+numbers. Only new and changed items have full lines. The heading for answers
+in a worker thread counts the full lines in that section. The lead can
+look up any item with `waiting --full`.
+
+The step script keeps a digest per item number from the last report in
+the lead state. A first report or a takeover shows everything. Reading a
+view cannot hide an item from a later report. The Stop hook calls the
+script to record a matching final message under the lead lock. Antigravity
+does not give its hook the message. There the owner runs `report --record`
+once, immediately before sending. If the turn ends before sending, the
+next report can show those items as unchanged.

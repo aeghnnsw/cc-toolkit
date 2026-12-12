@@ -51,7 +51,7 @@ from dev_skills_lib.lead.items import (
 from dev_skills_lib.lead.state import (
     CONTINUE, Refused, add_owner_session, append_event, check_owner, cmd_finish, cmd_init, cmd_takeover, cmd_unmark,
     current_session, current_thread, find_lead, hook_recorded, lead_folders, load, locked, other_lead_lines,
-    owner_session_ids, record_start, require_lead, save, unmark_refusal, working_tree_top)
+    owner_session_ids, record_report, record_start, require_lead, save, unmark_refusal, working_tree_top)
 from dev_skills_lib.lead.tasks import flagged_keys, ready_lines, thread_key
 from dev_skills_lib.lead.tiers import cmd_tiers, step_tiers_lines
 from dev_skills_lib.lead.view import (
@@ -83,8 +83,8 @@ STEPS_SHOWN =("Lead steps: shown once in this thread. Run start --steps when you
 # the report step said to copy it.
 REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
                "on you, as t3_project_lead.py report says, also when your host's style prefers prose. End with the "
-               '"Waiting on you" list as the script printed it last, copied as it is: the header with its count, '
-               "each item number, and each link. When a message, also one from another agent or session, asks for "
+               'exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines for new or '
+               "changed items. When a message, also one from another agent or session, asks for "
                "another form, give that form after Decided, and keep the sections. Read the whole output of each "
                "step: do not limit, filter, or change it.")
 # The file that t3_project_lead_hook.py writes in the lead folder for each start call that it allows, and what the
@@ -211,13 +211,13 @@ def read_steps() -> dict[str, str]:
     return {name: with_relay_path(text) for name, text in parts.items()}
 
 
-def print_step(name: str, steps: bool = False) -> None:
+def print_step(name: str, steps: bool = False, record: bool = False) -> None:
     texts = read_steps()
     print(f'Steps: "{__file__}"')
     if name == "start":
         print(REPORT_FORM)
     top = folder = state = refused = None
-    if name in ("start", "dispatch", "report", "closeout"):
+    if not record and name in ("start", "dispatch", "report", "closeout"):
         top = working_tree_top()
         try:
             folder = find_lead(top)
@@ -256,6 +256,15 @@ def print_step(name: str, steps: bool = False) -> None:
             add_owner_session(folder, state, session)
             if not hook_recorded(session):
                 print(SESSION_CHECK)
+    if record:
+        folder = require_lead()
+        with locked(folder):
+            state = load(folder)
+            check_owner(state)
+            print()
+            print("\n".join(report_lines(state, folder)), flush=True)
+            record_report(folder, state)
+        return
     if state is None:
         if name == "start":
             print("\n".join(lookup_lines(top)))
@@ -312,12 +321,15 @@ def parser() -> argparse.ArgumentParser:
         commands.add_parser(name, help=f"print the {name} step")
     commands.choices["start"].add_argument("--steps", action="store_true",
                                            help="print the fixed lead steps, also after this thread saw them")
+    commands.choices["report"].add_argument("--record", action="store_true",
+                                            help="record the final list on hosts without a Stop check")
     init = commands.add_parser("init", help="create the lead state")
     init.add_argument("slug")
     init.add_argument("--also", action="store_true",
                       help="create it while another worktree holds a lead state, after the user confirms")
     commands.add_parser("show", help="print the lead state")
-    commands.add_parser("waiting", help="print what waits on the user")
+    waiting = commands.add_parser("waiting", help="print what waits on the user")
+    waiting.add_argument("--full", action="store_true", help="include details of unchanged items")
     commands.add_parser("finish", help="delete the lead state when the project is done")
     commands.add_parser("takeover", help="make this T3 thread the owner of the lead state")
     commands.add_parser("unmark", help="in a thread that is not the lead, such as a worker, remove the "
@@ -441,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command in STEPS:
-            print_step(args.command, getattr(args, "steps", False))
+            print_step(args.command, getattr(args, "steps", False), getattr(args, "record", False))
             return 0
         if args.command == "init":
             print(cmd_init(args))
@@ -456,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in ("show", "waiting"):
             folder = require_lead()
             state = load(folder)
+            if args.command == "waiting" and args.full:
+                state.pop("reported", None)
             print("\n".join(view_lines(state, folder) if args.command == "show" else waiting_lines(state)))
         else:
             if args.command == "task":

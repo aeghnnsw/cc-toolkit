@@ -1,5 +1,9 @@
 # Gate the project lead with a session-checked plugin hook
 
+> **Superseded in part (2026-12-11, issue #1013).** Only new and changed
+> waiting items need full lines.
+> Read [Short waiting list at Stop](#short-waiting-list-at-stop).
+>
 > **Superseded in part (2026-11-22, issue #530).** The step script now also
 > keeps the lead state, so it no longer only prints. In a recorded session,
 > the hook allows only the step script's commands and reads of T3
@@ -432,7 +436,8 @@ Code's app-server; both use the same hook code.
 ## Stop check
 
 A lead must end each turn with the "Waiting on you" list as the step script
-prints it: the header with its count, each item number, and each link. The
+prints it: the header with its count, each item number, and each link.
+(Superseded in part by [#1013](#short-waiting-list-at-stop).) The
 Codex leads examined in
 [#796](https://github.com/aeghnnsw/cc-toolkit/issues/796) rewrote 45 of 45
 lists, also when the copy rule of the `report` step was in view. Their base
@@ -443,7 +448,9 @@ So in a recorded session, the hook also runs on the Stop event of Claude
 Code and Codex. It reads the final message from `last_assistant_message`
 and compares it with the waiting list of the current lead state. The
 message passes when it holds the header with its count, and the number and
-the whole link of each item. Only the text that the user reads counts, so a
+the whole link of each item.
+(Superseded in part by [#1013](#short-waiting-list-at-stop).)
+Only the text that the user reads counts, so a
 line in a code block, an HTML comment, or an HTML element does not. A link
 counts only as a whole link, not as the start of a longer one. Otherwise the
 hook returns
@@ -567,3 +574,16 @@ lead, and it gates only a recorded lead session.
 
 `dev-skills/tests/test_lead_hook_gtd_inbox.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
+
+## Short waiting list at Stop
+
+The Stop check compares the visible end of the message with the list that
+the step script prints. It checks the total, the unchanged numbers, and
+the details of each new or changed item, including links and recommendations.
+This lets the lead omit repeated links without losing a changed decision.
+
+Only a matching message from a known owner updates the record, including
+a correction after a block. The hook still blocks at most once per turn.
+An uncertain owner still gets the check. See
+[ADR 0008](0008-keep-project-lead-state-in-a-cli.md#short-waiting-list)
+for the record and the Antigravity command.

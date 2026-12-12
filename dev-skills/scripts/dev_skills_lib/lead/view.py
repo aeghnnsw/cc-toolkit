@@ -50,11 +50,8 @@ TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with i
 # What the check of a lead's final message reads past (#796): an HTML comment or HTML element, which the user does
 # not read as text, and the emphasis marks and bullet around a line of the list.
 HIDDEN_HTML = re.compile(r"<!--.*?(?:-->|\Z)|<([A-Za-z][\w-]*)\b[^>]*>.*?</\1\s*>", re.DOTALL)
-LIST_MARKS = re.compile(r"[*_`]")
-BULLET = re.compile(r"^[-+]\s+")
-# A link of an item in a line of the final message: the whole link, as the list prints it in a Markdown link or as
-# a word, and not the start of a longer link (#796).
-WHOLE_LINK = r"(?:^|[\s(]){}(?=[\s)]|$)"
+BULLET = re.compile(r"^[-+*]\s+")
+NUMBER_MARKS = re.compile(r"^(\d+:)[*_`]+(?=\s)")
 # A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
 # cannot start wakes no one either.
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
@@ -85,19 +82,20 @@ def item_text(item: dict, recommend: bool = True) -> str:
 
 
 def waiting_lines(state: dict) -> list[str]:
-    """Return the waiting list. Each item is a bullet that keeps its number as text (#534): a
-    Markdown renderer renumbers a numbered list from its first number.
-
-    The items that the user answers in a worker's thread follow in their own section, whose heading says
-    where to answer. They keep their numbers, so that the user can name each item in a reply: an answer given
-    in the lead thread reaches the worker as an approval relay. The header counts every item and comes first
-    also when only such items wait, so that the lead's final message can always hold it (#796).
-    """
+    """Keep each number as text in a bullet because Markdown renumbers a numbered list."""
     if not state["items"]:
         return ["Waiting on you: nothing."]
-    items = [item for item in state["items"] if not item.get("answer_in")]
-    typed = [item for item in state["items"] if item.get("answer_in")]
+    items, typed, unchanged = [], [], []
+    for item in state["items"]:
+        if lead_state.unchanged_item(state, item):
+            unchanged.append(str(item["number"]))
+        elif item.get("answer_in"):
+            typed.append(item)
+        else:
+            items.append(item)
     lines = [f"Waiting on you ({len(state['items'])}):"]
+    if unchanged:
+        lines.append("Unchanged: " + ", ".join(unchanged) + ".")
     for item in items:
         lines += waiting_item_lines(f"- {item['number']}: ", item)
     if typed:
@@ -108,24 +106,16 @@ def waiting_lines(state: dict) -> list[str]:
 
 
 def holds_waiting_list(state: dict, message: str) -> bool:
-    """Return whether `message`, the final message of a lead's turn, holds the waiting list of `state` (#796),
-    which t3_project_lead_hook.py checks at the end of each turn: the header with its count, the "Type in that
-    thread" header when such an item waits, and for each item a line that starts with its number and a colon and
-    holds its link as a whole link. Markdown emphasis, a heading mark, and a bullet do not count. Only the text
-    that the user reads counts: no line of a code block, an HTML comment, or an HTML element."""
-    lines = [(BULLET.sub("", LIST_MARKS.sub("", raw).strip().lstrip("#").strip()), raw)
-             for raw in read_text_lines(message)]
+    """Match the visible end of the message to the list, including links and recommendations."""
+    def plain(line: str) -> str:
+        line = BULLET.sub("", line.strip().lstrip("#").strip())
+        while len(line) > 1 and line[0] in "*_`" and line[-1] == line[0]:
+            line = line[1:-1]
+        return NUMBER_MARKS.sub(r"\1", line.lstrip("*_`"))
 
-    def starts(prefix: str, url: str | None = None) -> bool:
-        return any(line.startswith(prefix) and (url is None or re.search(WHOLE_LINK.format(re.escape(url)), raw))
-                   for line, raw in lines)
-
-    if not state["items"]:
-        return starts("Waiting on you: nothing.")
-    typed_count = sum(1 for item in state["items"] if item.get("answer_in"))
-    return (starts(f"Waiting on you ({len(state['items'])}):")
-            and (not typed_count or starts(TYPED_HEADER.format(count=typed_count).split(":")[0] + ":"))
-            and all(starts(f"{item['number']}:", item["link"]) for item in state["items"]))
+    expected = [plain(line) for line in waiting_lines(state) if line]
+    visible = [plain(line) for line in read_text_lines(message) if line.strip()]
+    return visible[-len(expected):] == expected
 
 
 def read_text_lines(message: str) -> list[str]:
@@ -375,8 +365,11 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
                              "no PR.")
                 lines.append(line)
     tasks = {task["name"]: task for task in state["tasks"]}
+    typed_reminder = False
     for item in state["items"]:
-        if item.get("answer_in"):
+        if item.get("answer_in") and lead_state.unchanged_item(state, item):
+            typed_reminder = True
+        elif item.get("answer_in"):
             lines.append(f"Item {item['number']} waits for the user's answer in "
                          f"{thread_link(item['link'], 'worker thread')}: run done {item['number']} when that "
                          "worker resumes.")
@@ -385,6 +378,9 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
         if task is not None and task["state"] in DONE and not only_user:
             lines.append(f"Item {item['number']}: task {task['name']} is {task['state']}. Run done "
                          f"{item['number']}, or keep it.")
+    if typed_reminder:
+        lines.append("For unchanged items answered in a worker thread, run waiting --full for the links. "
+                     "Run done <number> when that worker resumes.")
     active = [task for task in state["tasks"] if task["state"] in ACTIVE]
     # A planned task counts only when it can start (#791): one that waits for a waiting task wakes no one.
     if (state["outcome"] and active and not any(can_start(state, task) for task in state["tasks"])

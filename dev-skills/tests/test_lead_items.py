@@ -8,10 +8,21 @@ from __future__ import annotations
 import json
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, before_list, words
+from t3_project_lead_support import LeadStateTestCase, OTHER, WORKER, before_list, words
 
 
 class WaitingItemTests(LeadStateTestCase):
+    def test_only_the_owner_can_record_a_report_and_takeover_shows_all_items(self) -> None:
+        self.ok("init", "demo")
+        self.ok("wait", "Approve the release")
+        full = self.ok("waiting")
+        self.refused("report", "--record", thread=OTHER, reason="cannot change this lead state")
+        self.assertTrue(self.ok("report", "--record").endswith(full))
+        self.assertEqual(self.ok("waiting"), "Waiting on you (1):\nUnchanged: 1.\n")
+        self.assertTrue(self.ok("start").endswith("Waiting on you (1):\nUnchanged: 1.\n"))
+        self.ok("takeover", thread=OTHER)
+        self.assertEqual(self.ok("waiting", thread=OTHER), full)
+
     def test_waiting_items_keep_their_numbers_and_point_to_the_worker(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "grill", "Design the cache")

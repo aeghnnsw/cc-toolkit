@@ -43,7 +43,7 @@ RECORD_DAYS = 30
 # What the Stop check gives a lead whose final message lacks the waiting list (#796), before the list, and what it
 # gives when it cannot read the list.
 STOP_REASON = ("t3-project-lead: your final message lacks the waiting list as the script prints it. End the turn "
-               "with this list, copied as it is: the header with its count, each item number, and each link.")
+               "with this exact list. Keep the count, unchanged numbers, and full lines for new or changed items.")
 STOP_ERROR = ("t3-project-lead: the hook could not read the waiting list ({error}). Run python3 \"{script}\" "
               "waiting, and end the turn with its output, copied as it is.")
 BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a worker with "
@@ -215,8 +215,8 @@ def main(argv):
                         f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the '
                         "sections of the report step: one status line, then Running, Done (verified), Decided, "
                         "and Waiting on you, also when your host's style prefers prose or a message asks for "
-                        'another form. End with the "Waiting on you" list as the script printed it last, '
-                        "copied as it is: the header with its count, each item number, and each link. When "
+                        'another form. End with the exact "Waiting on you" list. Keep the count, unchanged '
+                        "numbers, and full lines for new or changed items. When "
                         "this thread is not the lead, as in a worker, run "
                         f'python3 "{sibling_script()}" unmark instead of these steps.')
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
@@ -245,25 +245,29 @@ def stop_check(payload, host, session):
     waiting list of the lead state (#796); print nothing otherwise. Where the hook cannot decide, it blocks."""
     import json
 
-    if payload.get("stop_hook_active") is True:
-        return
     cwd = payload_cwd(payload)
     try:
         if cwd is None:
             raise ValueError("the payload has no absolute cwd")
         lead = step_module()
         folder = lead.find_lead(tree_top(cwd))
-        if folder is None or not owns_lead(cwd, session, host):
+        if folder is None:
             return
-        state = lead.load(folder)
-        lines = lead.waiting_lines(state)
-        message = payload.get("last_assistant_message")
-        if isinstance(message, str) and lead.holds_waiting_list(state, message):
-            return
-        reason = STOP_REASON + "\n\n" + "\n".join(lines)
+        with lead.locked(folder):
+            state = lead.load(folder)
+            owner = session_owns_state(lead, state, session, host)
+            if owner is False:
+                return
+            message = payload.get("last_assistant_message")
+            if isinstance(message, str) and lead.holds_waiting_list(state, message):
+                if owner:
+                    lead.record_report(folder, state)
+                return
+            reason = STOP_REASON + "\n\n" + "\n".join(lead.waiting_lines(state))
     except Exception as error:
         reason = STOP_ERROR.format(error=f"{type(error).__name__}: {error}", script=sibling_script())
-    print(json.dumps({"decision": "block", "reason": reason}))
+    if payload.get("stop_hook_active") is not True:
+        print(json.dumps({"decision": "block", "reason": reason}))
 
 
 def block(allowed_line, first_line=BLOCK_LINE):
@@ -363,15 +367,20 @@ def owns_lead(cwd, session, host):
         folder = lead.find_lead(tree_top(cwd))
         if folder is None:
             return False
-        state = lead.load(folder)
-        owner, thread, sessions = state.get("owner"), lead.current_thread(), lead.owner_session_ids(state)
+        return session_owns_state(lead, lead.load(folder), session, host) is not False
     except Exception:
         return True
+
+
+def session_owns_state(lead, state, session, host):
+    """An unknown owner still requires the check, but cannot record a report."""
+    owner, thread = state.get("owner"), lead.current_thread()
     if not isinstance(owner, str) or not owner.strip():
-        return True
+        return None
     if thread:
         return owner.strip() == thread
-    return session in sessions if host == CODEX and sessions is not None else True
+    sessions = lead.owner_session_ids(state)
+    return session in sessions if host == CODEX and sessions is not None else None
 
 
 def add_script_folder():
