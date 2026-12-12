@@ -31,7 +31,7 @@ from safety_guard_support import (
 sys.path.insert(0, str(SCRIPT.parent))
 try:
     from core_hooks_lib import (
-        data_forms, env_policy, heredoc_lexer, hidden_policy, rm_policy, shell_commands,
+        env_policy, heredoc_lexer, hidden_policy, rm_policy, shell_commands,
         shell_lexer,
     )
 finally:
@@ -119,7 +119,7 @@ class CommentContinuationTests(SafetyGuardTestCase):
         None. The cap check stands for `code_readings`, which raises on it
         first."""
         checks = (
-            data_forms.remove_data_heredoc_bodies,
+            shell_commands.remove_data_heredoc_bodies,
             shell_lexer.too_many_comment_continuations,
             rm_policy.dangerous_rm_reason,
             env_policy.prints_environment,
@@ -129,7 +129,7 @@ class CommentContinuationTests(SafetyGuardTestCase):
             start = time.perf_counter()
             result = check(command)
             self.assertLess(time.perf_counter() - start, 2, check.__name__)
-            if check is data_forms.remove_data_heredoc_bodies:
+            if check is shell_commands.remove_data_heredoc_bodies:
                 command = result
             elif result:
                 return check.__name__, result

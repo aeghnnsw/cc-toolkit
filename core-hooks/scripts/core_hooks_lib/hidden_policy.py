@@ -13,10 +13,7 @@ from core_hooks_lib.command_wrappers import (
     PARALLEL_INPUT_SEPARATORS, PARALLEL_VALUE_OPTIONS, SHELL_PROGRAMS,
     XARGS_VALUE_OPTIONS,
 )
-from core_hooks_lib.data_forms import (
-    items_in_data_pipelines, later_program_and_reduced_command,
-    remove_data_heredoc_bodies,
-)
+from core_hooks_lib.data_forms import items_in_data_pipelines
 from core_hooks_lib.heredoc_lexer import (
     HERE_STRING_RE, executable_text, heredoc_delimiter_candidates,
     placed_heredoc_bodies, code_readings, strip_heredoc_bodies,
@@ -483,26 +480,10 @@ def hidden_command_reason(command):
     """Return the reason the guard cannot read a program or its code, or
     None (#710). Each such command can run `rm` or print every variable, so
     the guard fails closed. A shell or `source` that runs a named file stays
-    allowed, as `./script.sh` does. A quoted heredoc body that
-    `remove_data_heredoc_bodies` removes is data. This check runs after the
-    rm and environment checks, so that their reasons come first."""
+    allowed, as `./script.sh` does."""
     try:
-        context = HiddenInput(False, (PLACEHOLDER_RE,))
-        text = remove_data_heredoc_bodies(command, after_code=True)
-        reason = _hidden_reason(text, 0, context)
+        return _hidden_reason(command, 0, HiddenInput(False, (PLACEHOLDER_RE,)))
     except UnreadableCommand:
         raise
     except Exception:
         return "shell command safety analysis failed"
-    if reason and "<<" in text:
-        try:
-            program, reduced = later_program_and_reduced_command(text)
-            if program and not _hidden_reason(reduced, 0, context):
-                return (
-                    f"{reason}\nThe guard reads the quoted heredoc body as code "
-                    f"because `{program}` is outside the list of programs that "
-                    "can follow a data heredoc. Run the later command in a separate call."
-                )
-        except Exception:
-            pass  # A diagnostic failure must preserve the original block.
-    return reason

@@ -13,7 +13,8 @@ from collections import namedtuple
 from core_hooks_lib import arithmetic, heredoc_readings
 from core_hooks_lib.shell_lexer import (
     AMBIGUOUS_AFTER_PID, EXPANSION_OPENERS, MAX_UNREAD_LINES,
-    SHELL_PUNCTUATION, SINGLE_QUOTES, continued_lines, expansion_end,
+    MAX_COMMENT_SCAN, SHELL_PUNCTUATION, SINGLE_QUOTES, UNREADABLE_REASON,
+    UnreadableCommand, continued_lines, expansion_end,
     joins_next_line, remove_line_continuations,
     strip_shell_comments, substitution_parts,
 )
@@ -34,6 +35,7 @@ HEREDOC_OPERATOR_RE = re.compile(
 # `<<\EOF`, so the shell expands nothing in the body. `tabs`: the operator
 # is `<<-`, which removes the leading tabs of each body line.
 HeredocOperator = namedtuple("HeredocOperator", "quoted tabs")
+HeredocRange = namedtuple("HeredocRange", "start end quoted nested")
 # The mark of a heredoc operator that the guard cannot place. The split of
 # the text stops at its line, and the rest of the text stays code.
 UNREADABLE_OPERATOR = ((), None, (0, 0))
@@ -416,7 +418,7 @@ def body_end_line(lines, start, word, operator, first_line_tabs):
     return None
 
 
-def _read_heredoc_lines(command, scan, body_end, starts=None):
+def _read_heredoc_lines(command, scan, body_end, starts=None, ranges=None):
     """Split `command` into its command lines and heredoc bodies.
 
     `scan(line, state)` returns the operators of one command line, each as
@@ -439,7 +441,10 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
     None), or a body never ends, the rest of `command` stays code, and no
     later operator opens a body that could hide a command line.
     """
-    lines = continued_lines(command)
+    # The first pass skips data before the continuation limit. Bound the
+    # cost of scanning comments on the command lines during that pass too.
+    lines = continued_lines(command) if ranges is None else command.split("\n")
+    budget = MAX_COMMENT_SCAN
     kept = []
     bodies = []
     state = None
@@ -459,6 +464,10 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
         index += 1
         joined = False
         while True:
+            if ranges is not None and "#" in lines[index - 1] and lines[index - 1].endswith("\\"):
+                budget -= len(code)
+                if budget < 0:
+                    raise UnreadableCommand(UNREADABLE_REASON)
             if index < len(lines) and joins_next_line(code, lines[index - 1]):
                 line, code, cut = line[:-1], code[:-1], ""
             else:
@@ -481,9 +490,30 @@ def _read_heredoc_lines(command, scan, body_end, starts=None):
             span = None if joined else (
                 line_offset + start, line_offset + stop
             )
-            bodies.append(("\n".join(lines[index:end]), flag, span))
+            if ranges is None:
+                bodies.append(("\n".join(lines[index:end]), flag, span))
+            else:
+                operator, nested = flag
+                ranges.append(HeredocRange(index, end, operator.quoted, nested))
             index = end + 1
     return "\n".join(kept), bodies, None
+
+
+def heredoc_ranges(command):
+    """Return the code and each body range with its quote and nesting flags."""
+    def scan(line, state):
+        operators, state = heredoc_operators(line, state)
+        return [
+            (words, (heredoc_operator(line[start:end]), nested) if words else None, (start, end))
+            for words, nested, (start, end) in operators
+        ], state
+
+    def body_end(lines, start, words, flags):
+        return _heredoc_body_end(lines, start, words, flags[0])
+
+    ranges = []
+    code, _, _ = _read_heredoc_lines(command, scan, body_end, ranges=ranges)
+    return code, ranges
 
 
 def strip_heredoc_bodies(command):

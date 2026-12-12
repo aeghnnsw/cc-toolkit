@@ -46,8 +46,10 @@ class HeredocReadingsTests(SafetyGuardTestCase):
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")
 
-    def test_blocks_more_restarts_after_such_bodies_than_it_reads(self):
+    def test_quoted_data_does_not_use_the_restart_limit(self):
         part = ISSUE_916_FIRST + "\necho ok\n"
+        self.assert_allowed(part * (shell_lexer.MAX_UNREAD_LINES + 1), tool_name="Bash")
+        part = part.replace("'EOF'", "EOF")
         self.assert_allowed(part * shell_lexer.MAX_UNREAD_LINES, tool_name="Bash")
         self.assert_blocked(
             part * (shell_lexer.MAX_UNREAD_LINES + 1), shell_lexer.UNREADABLE_REASON, tool_name="Bash"

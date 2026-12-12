@@ -12,17 +12,19 @@ from collections import namedtuple
 
 from core_hooks_lib.command_wrappers import (
     ASSIGNMENT_RE, ATTACHED_VALUE_LETTERS, CODE_READERS, CONTROL_PREFIXES,
-    ENV_VALUE_OPTIONS, FIND_PROGRAMS, NO_COMMAND_PROGRAMS, PARALLEL_FLAGS,
+    ENV_VALUE_OPTIONS, FIND_PROGRAMS, MAX_COMMAND_STARTS, MAX_NESTED_SHELL_DEPTH,
+    NO_COMMAND_PROGRAMS, PARALLEL_FLAGS,
     PARALLEL_INPUT_SEPARATORS, PARALLEL_VALUE_OPTIONS, PROCESS_WRAPPERS,
     READ_PROGRAMS, SHELL_PROGRAMS, SIMPLE_WRAPPERS, SUDO_VALUE_OPTIONS,
 )
 from core_hooks_lib.data_forms import items_in_data_pipelines
 from core_hooks_lib.heredoc_lexer import (
-    HERE_STRING_RE, heredoc_operators, placed_heredoc_bodies,
+    HERE_STRING_RE, heredoc_operator, heredoc_operators, heredoc_ranges, placed_heredoc_bodies,
 )
 from core_hooks_lib.shell_lexer import (
-    PATTERN_WORD_RE, SUBSTITUTION_WORD, body_substitutions,
-    command_segments, command_substitutions,
+    PATTERN_WORD_RE, PIPE_OPERATORS, SUBSTITUTION_WORD, UNREADABLE_REASON,
+    UnreadableCommand, body_substitutions,
+    bounded_segments, command_segments, command_substitutions, redirection_readings,
     remove_line_continuations, shell_tokens, strip_shell_comments,
 )
 from core_hooks_lib.substitution_ends import find_substitution_end
@@ -483,6 +485,120 @@ def _reads_code(code):
     return False
 
 
+def _heredoc_programs(words):
+    """Yield possible program words and arguments, including those after launchers."""
+    for number, start in enumerate(command_starts(words)):
+        if number >= MAX_COMMAND_STARTS:
+            raise UnreadableCommand(UNREADABLE_REASON)
+        command = words[start:]
+        position = command_index(command)
+        if position < len(command):
+            yield command[position], command[position + 1:]
+
+
+def _script_files(program, args, depth=0):
+    """Yield script operands, including those in shell and eval strings."""
+    name = program_name(program)
+    if name in ("source", "."):
+        operands = args[1:] if args[:1] == ["--"] else args
+        yield from operands[:1]
+    elif name in SHELL_PROGRAMS:
+        operand = shell_call(name, args).operand
+        if operand:
+            yield operand
+    elif "/" in program:
+        yield program
+    if depth >= MAX_NESTED_SHELL_DEPTH:
+        return
+    for code in shell_code_strings([program] + args):
+        for words in command_segments(shell_tokens(code)):
+            for nested, arguments in _heredoc_programs(words):
+                yield from _script_files(nested, arguments, depth + 1)
+
+
+def _script_heredocs(code, count):
+    """Return the indexes of bodies that can reach a shell, source or eval."""
+    code = strip_shell_comments(remove_line_continuations(code))
+    scripts = set()
+    files = set()
+    body_segments = []
+    first = index = depth = 0
+    reader = compound = False
+    for segment, boundary in bounded_segments(shell_tokens(code)):
+        boundary = (boundary or "").strip("\n")
+        readings = redirection_readings(segment)
+        index += segment.count("<<")
+        # A double-quoted substitution is one argument of the outer program.
+        for word in readings[0]:
+            if "<<" in word:
+                for part in command_substitutions(word):
+                    if "<<" in part:
+                        after = index + part.count("<<")
+                        if _reads_code(part):
+                            scripts.update(range(index, after))
+                        index = after
+        flowing = range(first, index)
+        if flowing:
+            body_segments.append((flowing, segment))
+            compound |= bool(depth) or ")" in boundary
+        # A group can receive a redirection or feed a pipe as a unit.
+        if segment[0] in ("}", "done", "fi", "esac"):
+            compound |= bool(flowing) or boundary in PIPE_OPERATORS
+        compound |= segment[0] in ("exec", "function") or "()" in boundary
+        for words in readings:
+            for program, args in _heredoc_programs(words):
+                name = program_name(program)
+                if name in CODE_READERS:
+                    reader = True
+                    scripts.update(flowing)
+                    files.update(
+                        os.path.normpath(word) for op, word in zip(segment, segment[1:])
+                        if op == "<"
+                    )
+                files.update(os.path.normpath(path) for path in _script_files(program, args))
+                # An editor can run a commit message as a shell script.
+                if name == "git" and "commit" in args and ("-e" in args or "--edit" in args):
+                    scripts.update(flowing)
+        depth += boundary.count("(") - boundary.count(")")
+        if boundary not in PIPE_OPERATORS:
+            first = index
+    if reader and (compound or index != count):
+        return set(range(count))
+    # A shell may read a file that an earlier pipeline wrote.
+    for indexes, segment in body_segments:
+        if any(os.path.normpath(word) in files for word in segment[1:] if word):
+            scripts.update(indexes)
+    return scripts
+
+
+def remove_data_heredoc_bodies(command, depth=0):
+    """Remove quoted data before the checks, keeping each delimiter in place."""
+    if "<<" not in command or depth > MAX_NESTED_SHELL_DEPTH:
+        return command
+    code, ranges = heredoc_ranges(command)
+    if not any(body.quoted for body in ranges):
+        return command
+    try:
+        scripts = _script_heredocs(code, len(ranges))
+    except ValueError:
+        return command
+    lines = command.split("\n")
+    kept = []
+    previous = 0
+    for index, body in enumerate(ranges):
+        if not body.quoted:
+            continue
+        text = "\n".join(lines[body.start:body.end])
+        # Bash 3.2 runs the text after an unbalanced closing parenthesis.
+        if body.nested and find_substitution_end(text, 0, case_patterns=False) is not None:
+            continue
+        kept.extend(lines[previous:body.start])
+        if index in scripts:
+            kept.extend(remove_data_heredoc_bodies(text, depth + 1).split("\n"))
+        previous = body.end
+    return "\n".join(kept + lines[previous:])
+
+
 def nested_commands(command):
     """Return the text that `command` runs as code beside its own words,
     without repeats.
@@ -512,9 +628,12 @@ def nested_commands(command):
         word = match.group(1)
         if reads_code and index not in data:
             found.append(word[1:-1] if word[0] in "'\"" else word)
-    for index, (body, nested, _) in enumerate(bodies, len(here_matches)):
+    for index, (body, nested, span) in enumerate(bodies, len(here_matches)):
         found.extend(body_substitutions(body))
-        if reads_code and index not in data:
+        # The initial pass keeps quoted input for a shell behind a launcher
+        # even when the launcher itself is not a code reader.
+        quoted = span is not None and heredoc_operator(code[span[0]:span[1]]).quoted
+        if quoted or reads_code and index not in data:
             found.append(body)
         end = find_substitution_end(body, 0, case_patterns=False) if nested else None
         if end is not None:

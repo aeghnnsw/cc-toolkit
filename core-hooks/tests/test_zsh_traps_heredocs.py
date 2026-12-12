@@ -101,6 +101,13 @@ def heredoc_commands():
 
 
 class HeredocTrapTests(unittest.TestCase):
+    def test_only_the_zsh_body_is_shell_code(self):
+        command = ".venv/bin/python - <<'PY'\nif x == y: pass\nPY\nzsh <<'SH'\necho {}\nSH"
+        self.assertEqual(zsh_traps.zsh_traps(command.format("ok")), [])
+        traps = zsh_traps.zsh_traps(command.format("=missing"))
+        self.assertEqual([trap.blocks for trap in traps], [True])
+        self.assertIn("`=missing`", traps[0].message)
+
     def test_denies_an_equals_word_after_a_heredoc_body_where_zsh_ends_it(self):
         for command in HEREDOC_END_TRAPS:
             with self.subTest(command=command):
@@ -132,7 +139,7 @@ class HeredocTrapTests(unittest.TestCase):
             ISSUE_916_FIRST + later,
             "(\n" + ISSUE_916_FIRST + later + "\n)",
             # Neither heredoc scan reads the last operator line (#915).
-            ISSUE_916_FIRST + later + "\n" + "cat <<A ${x:-<<}\nit's\nA\necho hi # '",
+            ISSUE_916_FIRST.replace("'EOF'", "EOF") + later + "\n" + "cat <<A ${x:-<<}\nit's\nA\necho hi # '",
         ):
             with self.subTest(command=command):
                 traps = zsh_traps.zsh_traps(command)

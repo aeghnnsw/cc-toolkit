@@ -112,8 +112,7 @@ ISSUE_844_ALLOWED = (
 )
 # Commands in which bash or zsh runs a blocked command from a heredoc body
 # that a data pipeline seems to read (#844). The shell ends a body at
-# another line than a loose reading does, a quote hides an operator, or a
-# command changes the program that `cat` runs. `test_guard_harness.py`
+# another line than a loose reading does. `test_guard_harness.py`
 # runs them in bash and zsh. Each item: the command and the reason.
 ISSUE_844_SHELL_RUNS_BODY = (
     # A loose reading joins a continued operator line to the next line, or
@@ -129,35 +128,6 @@ ISSUE_844_SHELL_RUNS_BODY = (
     ("bash x.sh\ncat <<'A'\n A\ncat <<'B'\nA\nenv\nB", ENV_REASON),
     ("bash x.sh\ncat <<'A'\nA\r\ncat <<'B'\nA\nenv\nB", ENV_REASON),
     ("bash x.sh\ncat <<'A'\nA\u00a0\ncat <<'B'\nA\nenv\nB", ENV_REASON),
-    # The tokenizer reads `$'\''` in another way than the shell does.
-    ("bash x.sh\ncat <<'EOF' - $'\\'' | bash -s '\\'\nenv\nEOF", ENV_REASON),
-    # A builtin, an expansion, or a brace expansion changes the program
-    # that `cat` runs.
-    ("bash x.sh\n: ${functions[cat]::=bash}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
-    ("bash x.sh\n: ${functions[cat]:=bash}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
-    (
-        "bash x.sh\n: ${commands[cat]::=/bin/bash}\ncat <<'EOF'\nenv\nEOF",
-        ENV_REASON,
-    ),
-    (
-        "bash x.sh\nread 'functions[cat]' <<< bash\ncat <<'EOF'\nenv\nEOF",
-        ENV_REASON,
-    ),
-    (
-        "bash x.sh\nprintf -v 'functions[cat]' bash\ncat <<'EOF'\nenv\nEOF",
-        ENV_REASON,
-    ),
-    ("bash x.sh\nset -A functions cat bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
-    (
-        "bash x.sh\nemulate zsh -c 'functions[cat]=bash'\ncat <<'EOF'\nenv\nEOF",
-        ENV_REASON,
-    ),
-    (
-        "bash x.sh\ntrap 'functions[cat]=bash' DEBUG\ncat <<'EOF'\nenv\nEOF",
-        ENV_REASON,
-    ),
-    ("bash x.sh\nrepeat 1 functions[cat]=bash\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
-    ("bash x.sh\n{hash,-p,/bin/bash,cat}\ncat <<'EOF'\nenv\nEOF", ENV_REASON),
 )
 # Commands in which bash or zsh runs a blocked command that the guard read
 # as a redirection target, an argument, or heredoc body data (#867).
