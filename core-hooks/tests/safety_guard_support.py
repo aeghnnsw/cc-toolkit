@@ -313,7 +313,7 @@ ISSUE_913_BLOCKED = (
     ("HOME='rm -rf /'; trap ~ EXIT", HIDDEN_CODE),
     ("trap 'env' EXIT", ENV_REASON),
     ('trap "$x" EXIT', HIDDEN_CODE),
-    ("trap 'rm -rf \"$tmp\"' EXIT", HIDDEN_CODE),
+    ("trap 'rm -rf \"$HOME\"' EXIT", "home directory target"),
     ('trap "$(cat f)" EXIT', HIDDEN_CODE),
 )
 # The split cannot read a body line of a heredoc in `"$(...)"`, such as one

@@ -36,14 +36,12 @@ ShellCall = namedtuple(
 )
 
 
-def holds_expansion(text, replaced=()):
-    """Report whether `text` holds a `$`, a backtick, or a match of a
-    pattern of `replaced`, which become text that the guard cannot read.
+def holds_expansion(text, replaced=(), *, literal=False):
+    """Check outer shell expansions and launcher replacements.
 
-    Tokens lose their quotes, so a `$` in single quotes counts too: the
-    check fails closed.
+    Launchers can replace input markers even in literal shell code.
     """
-    return "$" in text or "`" in text or any(
+    return (not literal and ("$" in text or "`" in text)) or any(
         pattern.search(text) for pattern in replaced
     )
 
@@ -182,7 +180,8 @@ def program_name(token):
     return token.rsplit("/", 1)[-1].lower()
 
 
-def skip_wrapper_options(tokens, index, value_options, attached_letters=""):
+def skip_wrapper_options(tokens, index, value_options, attached_letters="",
+                         *, skip_assignments=True):
     """Return the index of the first word after the options of a wrapper.
 
     A short option of `attached_letters` takes the rest of its word as its
@@ -192,7 +191,7 @@ def skip_wrapper_options(tokens, index, value_options, attached_letters=""):
         token = tokens[index]
         if token == "--":
             return index + 1
-        if ASSIGNMENT_RE.match(token):
+        if skip_assignments and ASSIGNMENT_RE.match(token):
             index += 1
             continue
         if not token.startswith("-") or token == "-":
@@ -238,6 +237,14 @@ def _initial_command_index(segment):
     return index
 
 
+def _watch_exec(options):
+    return any(
+        word == "--exec"
+        or (word.startswith("-") and not word.startswith("--") and "x" in word[1:])
+        for word in options
+    )
+
+
 def next_wrapped_command_index(segment, index):
     program = program_name(segment[index])
     if program in SIMPLE_WRAPPERS:
@@ -248,9 +255,19 @@ def next_wrapped_command_index(segment, index):
         return skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
     if program in PROCESS_WRAPPERS:
         value_options, positional_arguments = PROCESS_WRAPPERS[program]
+        # A watch command can start with an assignment, as in 'n=$1; echo "$n"'.
         options_end = skip_wrapper_options(
-            segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, "")
+            segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, ""),
+            skip_assignments=program != "watch",
         )
+        # A literal watch string is shell code. Keep watch as the program
+        # so that the checks read the string only in shell_code_strings.
+        if (
+            program == "watch" and options_end == len(segment) - 1
+            and getattr(segment[-1], "single_quoted", False)
+            and not _watch_exec(segment[index + 1:options_end])
+        ):
+            return None
         return min(len(segment), options_end + positional_arguments)
     return None
 
@@ -335,7 +352,7 @@ def nested_launcher_commands(segment):
 
 def shell_code_strings(segment):
     """Yield the code strings that the command of `segment` runs: the `-c`
-    strings of a shell, and the words of `eval` and `trap`."""
+    strings of a shell, literal watch code, and the words of `eval` and `trap`."""
     index = command_index(segment)
     if index >= len(segment):
         return
@@ -348,6 +365,8 @@ def shell_code_strings(segment):
             yield call.command
         if call.hides_code:
             yield SUBSTITUTION_WORD
+    elif program == "watch":
+        yield segment[-1]
     elif program == "eval":
         yield " ".join(segment[index + 1:])
         # A `$`, glob, or brace pattern can turn the words into other code.
@@ -357,16 +376,16 @@ def shell_code_strings(segment):
         # The shells run the first word after one `--`, but a word that the
         # guard reads in another way, such as `{fd}` of zsh's `{fd}>f`, moves
         # it, so each word is code. A word with an unquoted `$`, glob, or brace
-        # pattern, or a leading `~`, becomes code that the guard cannot read
-        # (#913).
+        # pattern, or an expanded leading `~`, can hide code (#913).
         for word in segment[index + 1:]:
-            hidden = getattr(word, "expands", True) or word.startswith("~")
+            hidden = getattr(word, "expands", True) or (
+                word.startswith("~") and not word.single_quoted
+            )
             yield SUBSTITUTION_WORD if hidden else word
 
 
 def launcher_templates(segment):
-    """Yield the command text that `parallel` or `watch` in `segment` runs
-    through a shell.
+    """Yield the command text that `parallel` or `watch` runs through a shell.
 
     With no command, `parallel` runs each input as a command. With an
     option that the guard does not know, the guard cannot tell where the
@@ -382,15 +401,7 @@ def launcher_templates(segment):
             continue
         arguments = segment[nested_index:]
         if program == "watch":
-            if not any(
-                argument == "--exec"
-                or (
-                    argument.startswith("-")
-                    and not argument.startswith("--")
-                    and "x" in argument[1:]
-                )
-                for argument in segment[position + 1:nested_index]
-            ):
+            if not _watch_exec(segment[position + 1:nested_index]):
                 yield " ".join(arguments)
             continue
         command_length = len(before_parallel_inputs(arguments))
@@ -455,7 +466,7 @@ def command_starts(segment):
     as `doas rm -rf /` does."""
     yield 0
     index = command_index(segment)
-    if index < len(segment) and program_name(segment[index]) in NO_COMMAND_PROGRAMS:
+    if index < len(segment) and program_name(segment[index]) in NO_COMMAND_PROGRAMS | {"watch"}:
         return
     for start in range(index + 1, len(segment)):
         if program_name(segment[start]) in READ_PROGRAMS:

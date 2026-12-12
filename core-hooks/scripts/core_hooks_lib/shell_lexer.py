@@ -85,12 +85,24 @@ PATTERN_WORD_RE = re.compile(r"[*?]|\[[^\]]*\]|\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 
 def shell_tokens(command):
+    if "\0" in command:
+        raise ValueError("a shell word cannot contain a null byte")
     command = _protect_quoted_punctuation(command)
     lexer = shlex.shlex(command, posix=True, punctuation_chars=SHELL_PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
-    return [piece for token in lexer for piece in _split_joined_operators(token)]
+    tokens = []
+    for token in lexer:
+        if "\0" in token:
+            word = ShellWord(token.replace("\0", ""))
+            word.single_quoted = (
+                token.startswith("\0") and token.endswith("\0") and token.count("\0") == 2
+            )
+            tokens.append(word)
+        else:
+            tokens.extend(_split_joined_operators(token))
+    return tokens
 
 
 def _split_joined_operators(token):
@@ -147,6 +159,10 @@ def _protect_quoted_punctuation(command):
             index += 2
             continue
         if character in {"'", '"'}:
+            # shlex removes the quotes. Mark both ends to distinguish a
+            # single-quoted word from a quoted part next to an expansion.
+            if character == "'" and quote != '"':
+                result.append("\0")
             if quote is None:
                 quote = character
             elif quote == character:
@@ -172,11 +188,14 @@ class ShellWord(str):
     or brace pattern, outside quotes, so the shell can split or match it;
     `matches` is true when it holds such a pattern."""
 
+    single_quoted = False
+
 
 def _restore_quoted_punctuation(token):
     word = ShellWord("".join(
         RESTORED_PUNCTUATION.get(character, character) for character in token
     ))
+    word.single_quoted = getattr(token, "single_quoted", False)
     word.matches = PATTERN_WORD_RE.search(token) is not None
     word.expands = "$" in token or word.matches
     return word

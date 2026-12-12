@@ -55,6 +55,9 @@ HIDDEN_CODE_REASON = (
 # `{}` and the other words that `find -exec`, `xargs -i`, `parallel`, and
 # `fd -x` replace with input text.
 PLACEHOLDER_RE = re.compile(r"\{(?:[0-9]*(?:\.|/|//|/\.)?|#|%)\}")
+# Only parallel or an explicit replacement option can replace the braces
+# of `${1}` or `${#}`. Keep the plain {} marker even after a dollar sign.
+DEFAULT_PLACEHOLDER_RE = re.compile(r"\{\}|(?<!\$)" + PLACEHOLDER_RE.pattern)
 # An array element assignment, such as `a[0]=x`, is not a program word.
 ARRAY_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=")
 PIPE_RE = re.compile(r"(?<!\|)\|(?!\|)")
@@ -123,13 +126,17 @@ def _takes_program_from_input(segment):
 
 def _replace_patterns(segment):
     """Return patterns of the words that `xargs` or `parallel` in `segment`
-    replace with input text, other than those of PLACEHOLDER_RE: the word
+    replace with input text, including parallel's numbered markers and the word
     of `-I`, `-J`, `-i<word>`, or a REPLACE_OPTIONS option, also in a bundle
     such as `-0I{}`."""
+    patterns = []
     words = set()
     positions, index = command_analysis(segment)
     for number, position in enumerate(positions):
-        if program_name(segment[position]) not in ("xargs", "parallel"):
+        program = program_name(segment[position])
+        if program == "parallel":
+            patterns.append(PLACEHOLDER_RE)
+        elif program != "xargs":
             continue
         end = positions[number + 1] if number + 1 < len(positions) else index
         options = segment[position + 1:end]
@@ -137,7 +144,8 @@ def _replace_patterns(segment):
             following = options[option_index + 1:option_index + 2]
             words.update(_replace_option_words(option, following))
     words.discard("")
-    return tuple(re.compile(re.escape(word)) for word in sorted(words))
+    patterns.extend(re.compile(re.escape(word)) for word in sorted(words))
+    return tuple(patterns)
 
 
 def _replace_option_words(option, following):
@@ -385,7 +393,11 @@ def _hidden_command_reason(segment, depth, context):
         if _lacks_command_string(invocation) or _parallel_hides_commands(invocation):
             return HIDDEN_CODE_REASON
         for code in shell_code_strings(invocation):
-            if holds_expansion(code, replaced):
+            program = program_name(invocation[command_index(invocation)])
+            literal = program in {"sh", "bash", "zsh", "trap", "watch"} and getattr(
+                code, "single_quoted", False
+            )
+            if holds_expansion(code, replaced, literal=literal):
                 return HIDDEN_CODE_REASON
             reason = _hidden_reason(code, depth + 1, nested_context)
             if reason:
@@ -482,7 +494,7 @@ def hidden_command_reason(command):
     the guard fails closed. A shell or `source` that runs a named file stays
     allowed, as `./script.sh` does."""
     try:
-        return _hidden_reason(command, 0, HiddenInput(False, (PLACEHOLDER_RE,)))
+        return _hidden_reason(command, 0, HiddenInput(False, (DEFAULT_PLACEHOLDER_RE,)))
     except UnreadableCommand:
         raise
     except Exception:
