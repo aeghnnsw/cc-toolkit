@@ -2,17 +2,12 @@
   "core-hooks": {
     "PreToolUse": [
       {
-        "matcher": "run_command|read_file|write_file|edit_file|multi_replace_file_content",
+        "matcher": "run_command",
         "hooks": [
           {
             "type": "command",
             "command": "if response=$(uv run --no-project \"scripts/safety_guard.py\" --host antigravity); then printf '%s' \"$response\"; else printf '{\"decision\":\"deny\",\"reason\":\"BLOCKED: core-hooks safety hook failed (exit %s)\"}\\n' \"$?\"; fi"
-          }
-        ]
-      },
-      {
-        "matcher": "run_command",
-        "hooks": [
+          },
           {
             "type": "command",
             "command": "if response=$(uv run --no-project \"scripts/pre_git_hook.py\" --host antigravity); then printf '%s' \"$response\"; else printf '{\"decision\":\"deny\",\"reason\":\"BLOCKED: core-hooks git policy hook failed (exit %s)\"}\\n' \"$?\"; fi"

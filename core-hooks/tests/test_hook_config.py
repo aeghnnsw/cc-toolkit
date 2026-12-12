@@ -8,20 +8,34 @@ import unittest
 from host_config_support import ANTIGRAVITY_HOOKS, CLAUDE_HOOKS, ROOT, configured_hooks
 
 
-# Antigravity, Claude Code, and Codex hook configuration files.
-HOOK_FILES = (ANTIGRAVITY_HOOKS, CLAUDE_HOOKS, ROOT / "hooks" / "hooks.codex.json")
+SHELL_TOOLS = {
+    CLAUDE_HOOKS: ("Bash", "Monitor"),
+    ROOT / "hooks" / "hooks.codex.json": ("Bash", "exec_command"),
+    ANTIGRAVITY_HOOKS: ("run_command",),
+}
 # The flags that make system_notification.py play a sound.
 SOUND_FLAGS = {"--success", "--error", "--info", "--attention"}
-# The Claude Code tools that run a shell command, and the scripts that check
-# that command before it runs (#527).
-CLAUDE_SHELL_TOOLS = ("Bash", "Monitor")
 SHELL_CHECKS = ("safety_guard.py", "pre_git_hook.py", "zsh_traps.py")
 
 
 class HookConfigTests(unittest.TestCase):
+    def test_guard_checks_only_shell_tools_and_post_hook_logs_all_tools(self):
+        for path, shell_tools in SHELL_TOOLS.items():
+            for script, event, matcher in (
+                ("safety_guard.py", "PreToolUse", "|".join(shell_tools)),
+                ("post_tool_use.py", "PostToolUse", ".*"),
+            ):
+                with self.subTest(file=path.relative_to(ROOT), script=script):
+                    registrations = [
+                        (name, pattern)
+                        for name, pattern, command in configured_hooks(path)
+                        if script in command
+                    ]
+                    self.assertEqual(registrations, [(event, matcher)])
+
     def test_notification_commands_pass_one_sound_flag(self):
         checked = 0
-        for path in HOOK_FILES:
+        for path in SHELL_TOOLS:
             for _, _, command in configured_hooks(path):
                 if "system_notification.py" not in command:
                     continue
@@ -43,7 +57,7 @@ class HookConfigTests(unittest.TestCase):
                     if script not in hook["command"]:
                         continue
                     found.add(script)
-                    for tool in CLAUDE_SHELL_TOOLS:
+                    for tool in SHELL_TOOLS[CLAUDE_HOOKS]:
                         with self.subTest(script=script, tool=tool):
                             self.assertIsNotNone(
                                 re.fullmatch(entry["matcher"], tool), entry["matcher"]

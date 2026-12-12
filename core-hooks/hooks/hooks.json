@@ -13,17 +13,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Monitor|Write|Edit|MultiEdit|Read",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
             "command": "uv run --no-project ${CLAUDE_PLUGIN_ROOT}/scripts/safety_guard.py"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|Monitor",
-        "hooks": [
+          },
           {
             "type": "command",
             "command": "uv run --no-project ${CLAUDE_PLUGIN_ROOT}/scripts/pre_git_hook.py"

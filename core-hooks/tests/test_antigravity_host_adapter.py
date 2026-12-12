@@ -18,7 +18,6 @@ SCRIPTS = ROOT / "scripts"
 ZSH = shutil.which("zsh") or "/bin/zsh"
 CONVERSATION_ID = "0e1e1830-ad54-4a2e-b756-99d69967d686"
 BRAIN = "/home/user/.gemini/antigravity-cli/brain/" + CONVERSATION_ID
-FILE_TOOLS = ("read_file", "write_file", "edit_file", "multi_replace_file_content")
 # Each script, whether a failure blocks, and the failure message.
 POLICY_CASES = (
     ("safety_guard.py", True, "BLOCKED: core-hooks safety hook failed"),
@@ -185,12 +184,6 @@ class AntigravityHostAdapterTests(unittest.TestCase):
                 self.assertNotIn("PLUGIN_ROOT", command)
                 # zsh reserves `status`, so the wrappers use another name.
                 self.assertNotIn("status=", command)
-        safety_matcher = next(
-            matcher for _, matcher, command in hooks if "safety_guard.py" in command
-        )
-        self.assertEqual(
-            safety_matcher.split("|"), ["run_command", *FILE_TOOLS]
-        )
         for script_name in ("pre_git_hook.py", "zsh_traps.py"):
             with self.subTest(script_name=script_name):
                 matcher = next(
@@ -268,20 +261,13 @@ class AntigravityHostAdapterTests(unittest.TestCase):
         self.assertIn("echo -n '=====CODEX' done", reason)
         self.assertNotIn("WARNING", reason)
 
-    def test_plain_commands_and_file_tools_are_allowed_silently(self):
+    def test_plain_commands_are_allowed_silently(self):
         for script_name in ("safety_guard.py", "pre_git_hook.py", "zsh_traps.py"):
             for command in ("echo hello", "echo ${(f)x}"):
                 with self.subTest(script_name=script_name, command=command):
                     result = self.run_shell_hook(script_name, command)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "")
-        (self.project / "notes.txt").write_text("rm -rf ~\n")
-        result = self.run_hook(
-            command_for("safety_guard.py"),
-            payload("PreToolUse", self.project, read_file_call(self.project)),
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
 
     def test_git_reminders_have_no_channel_and_print_nothing(self):
         for command in (
@@ -305,18 +291,16 @@ class AntigravityHostAdapterTests(unittest.TestCase):
         claude_project.mkdir()
         env = {"CLAUDE_PROJECT_DIR": str(claude_project)}
         for cwd, log_root in ((subdir, repo), (plain, plain)):
-            pre = payload("PreToolUse", cwd, read_file_call(cwd))
-            post = payload("PostToolUse", cwd, shell_call("pwd"))
-            for script_name, data, log_name in (
-                ("safety_guard.py", pre, "pre_tool_use.jsonl"),
-                ("post_tool_use.py", post, "post_tool_use.jsonl"),
-            ):
-                with self.subTest(cwd=cwd.name, script_name=script_name):
-                    result = self.run_hook(command_for(script_name), data, env=env)
+            with self.subTest(cwd=cwd.name):
+                calls = (shell_call("pwd"), read_file_call(cwd))
+                events = [payload("PostToolUse", cwd, call) for call in calls]
+                for data in events:
+                    result = self.run_hook(command_for("post_tool_use.py"), data, env=env)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "")
-                    lines = (log_root / "logs" / log_name).read_text().splitlines()
-                    self.assertEqual([json.loads(line) for line in lines], [data])
+                log = log_root / "logs" / "post_tool_use.jsonl"
+                lines = log.read_text().splitlines()
+                self.assertEqual([json.loads(line) for line in lines], events)
         self.assertFalse((subdir / "logs").exists())
         self.assertFalse((self.plugin_root / "logs").exists())
         self.assertFalse((claude_project / "logs").exists())

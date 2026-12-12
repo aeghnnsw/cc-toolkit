@@ -20,7 +20,7 @@ try:
     from core_hooks_lib.hook_errors import exit_after_error, exit_blocked
     from core_hooks_lib.rm_policy import dangerous_rm_reason
     from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
-    from hook_logs import append_log, host_log_dir
+    from hook_logs import host_log_dir
     from hook_payload import get_shell_command, host_argument
 except BaseException as import_error:
     if __name__ != "__main__":
@@ -76,31 +76,6 @@ def exit_hidden_command(reason, host):
     )
 
 
-def log_allowed_call(host, input_data):
-    """Append the allowed tool call to `pre_tool_use.jsonl`.
-
-    The guard has already decided, and the log does not decide safety. So
-    when the write fails, the call still runs, and one warning line on
-    stderr names the error and the log file (#535). Stdout stays empty,
-    because Antigravity reads text on stdout as a decision.
-    """
-    log_file = None
-    try:
-        directory = host_log_dir(host, input_data, create=False)
-        if directory is None:
-            return
-        log_file = directory / 'pre_tool_use.jsonl'
-        directory.mkdir(parents=True, exist_ok=True)
-        append_log(log_file.name, input_data, directory)
-    except Exception as error:
-        print(
-            "WARNING: The core-hooks safety guard allowed this tool call but "
-            f"could not write its log. Log: {log_file or 'unknown'}. "
-            f"Error: {type(error).__name__}: {error}",
-            file=sys.stderr,
-        )
-
-
 def main():
     host = host_argument(sys.argv[1:])
     input_data = None
@@ -141,7 +116,6 @@ def main():
         if reason:
             exit_hidden_command(reason, host)
 
-        log_allowed_call(host, input_data)
         sys.exit(0)
 
     except UnreadableCommand:

@@ -9,13 +9,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "scripts"
-LOGGING_HOOKS = (
-    ("post_tool_use.py", "post_tool_use.jsonl"),
-    ("safety_guard.py", "pre_tool_use.jsonl"),
-)
+POST_HOOK = ROOT / "scripts" / "post_tool_use.py"
+LOG_NAME = "post_tool_use.jsonl"
 PAYLOAD = {
-    "hook_event_name": "PreToolUse",
+    "hook_event_name": "PostToolUse",
     "tool_name": "Bash",
     "tool_input": {"command": "pwd"},
 }
@@ -35,7 +32,7 @@ class HookLogTests(unittest.TestCase):
         self.addCleanup(temp_dir.cleanup)
         self.temp = Path(temp_dir.name).resolve()
 
-    def run_hook(self, script_name, cwd, project_dir=None, payload=PAYLOAD):
+    def run_hook(self, cwd, project_dir=None, payload=PAYLOAD):
         env = os.environ.copy()
         env.pop("CLAUDE_PROJECT_DIR", None)
         # Stop Git from finding a repository that contains the temp directory.
@@ -43,7 +40,7 @@ class HookLogTests(unittest.TestCase):
         if project_dir is not None:
             env["CLAUDE_PROJECT_DIR"] = str(project_dir)
         return subprocess.run(
-            [sys.executable, str(SCRIPTS / script_name)],
+            [sys.executable, str(POST_HOOK)],
             input=json.dumps(payload),
             text=True,
             capture_output=True,
@@ -60,12 +57,10 @@ class HookLogTests(unittest.TestCase):
         return repo, subdir
 
     def assert_logs_in(self, root, cwd, project_dir=None):
-        for script_name, log_name in LOGGING_HOOKS:
-            with self.subTest(script_name=script_name):
-                result = self.run_hook(script_name, cwd, project_dir)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                log_path = root / "logs" / log_name
-                self.assertEqual(read_log(log_path), [PAYLOAD])
+        result = self.run_hook(cwd, project_dir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log_path = root / "logs" / LOG_NAME
+        self.assertEqual(read_log(log_path), [PAYLOAD])
         if cwd != root:
             self.assertFalse((cwd / "logs").exists())
 
@@ -111,12 +106,10 @@ class HookLogTests(unittest.TestCase):
         old_log.write_text("[]")
         payloads = [numbered_payload(number) for number in range(3)]
 
-        for script_name, log_name in LOGGING_HOOKS:
-            with self.subTest(script_name=script_name):
-                for payload in payloads:
-                    result = self.run_hook(script_name, project, project, payload)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(read_log(project / "logs" / log_name), payloads)
+        for payload in payloads:
+            result = self.run_hook(project, project, payload)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(read_log(project / "logs" / LOG_NAME), payloads)
         self.assertEqual(old_log.read_text(), "[]")
 
     def test_concurrent_runs_keep_every_line(self):
@@ -125,21 +118,17 @@ class HookLogTests(unittest.TestCase):
         # Payloads larger than a pipe or I/O buffer make split writes visible.
         payloads = [numbered_payload(number, size=200_000) for number in range(16)]
 
-        for script_name, log_name in LOGGING_HOOKS:
-            with self.subTest(script_name=script_name):
-                with ThreadPoolExecutor(max_workers=len(payloads)) as pool:
-                    results = list(
-                        pool.map(
-                            lambda payload: self.run_hook(
-                                script_name, project, project, payload
-                            ),
-                            payloads,
-                        )
-                    )
-                for result in results:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                entries = read_log(project / "logs" / log_name)
-                self.assertCountEqual(entries, payloads)
+        with ThreadPoolExecutor(max_workers=len(payloads)) as pool:
+            results = list(
+                pool.map(
+                    lambda payload: self.run_hook(project, project, payload),
+                    payloads,
+                )
+            )
+        for result in results:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        entries = read_log(project / "logs" / LOG_NAME)
+        self.assertCountEqual(entries, payloads)
 
 
 if __name__ == "__main__":

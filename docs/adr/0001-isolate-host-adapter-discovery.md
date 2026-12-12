@@ -21,6 +21,10 @@
 >
 > **Superseded in part (2026-12-12, issue #1077).** Only the squash
 > reminder remains. Read [Git policy messages](#git-policy-messages).
+>
+> **Superseded in part (2026-12-12, issue #1078).** The safety guard runs
+> only on shell tools and no longer logs allowed calls. Read
+> [Tool-call logging](#tool-call-logging).
 
 Core Hooks ships host-specific manifests and hook configurations alongside
 shared scripts so each host can load its own installed copy independently.
@@ -99,7 +103,8 @@ Added on 2026-11-22 for
 An error that the safety script catches blocks the tool call in Claude
 Code, Codex, and Antigravity. Examples are unreadable input and a failed log
 write. (Superseded in part: a failed log write after the script allows a
-call lets the call run; read [Log write errors](#log-write-errors).) Where a
+call lets the call run. The guard no longer writes that log. Read
+[Tool-call logging](#tool-call-logging).) Where a
 safety check cannot decide, it blocks, and an error is such a case. The
 script writes the error and the host's way to turn off Core Hooks to stderr,
 so that a bug in the guard does not leave the user with no way to run a
@@ -123,18 +128,30 @@ part; read [Git policy script errors](#git-policy-script-errors).)
 Added on 2026-11-22 for
 [#535](https://github.com/aeghnnsw/cc-toolkit/issues/535).
 
-The safety script writes its log after it decides to allow a tool call.
+(Superseded by [Tool-call logging](#tool-call-logging).)
+~~The safety script writes its log after it decides to allow a tool call.
 When that write fails, the call runs. The script exits 0 with empty stdout
 on each host and writes one warning line to stderr that names the error and
 the log file. The log does not decide safety: the check has decided before
-the write. Before, a log folder that the script could not write blocked
+the write.~~ Before, a log folder that the script could not write blocked
 every call that the script checks.
 
 A call that the script blocks stays blocked; the script writes no log for
 it. Every other error that the script catches still blocks, as
 [Safety script errors](#safety-script-errors) records. The PostToolUse
-logging script `post_tool_use.py` also ignores a failed log write, but it
-writes no warning.
+logging script `post_tool_use.py` ignores a failed log write without a warning.
+
+## Tool-call logging
+
+The safety guard checks only shell tools. File tools supply no shell
+command, so starting the guard adds delay and lets an import error
+block a file operation.
+
+Only `post_tool_use.py` logs tool calls. It appends one record to
+`post_tool_use.jsonl` for each PostToolUse event. This covers shell and
+file tools without a second write for calls the guard allows. The guard
+still reports script errors in `hook_errors.log` when it can. A failure
+to write that diagnostic does not change the block.
 
 ## Git policy script errors
 

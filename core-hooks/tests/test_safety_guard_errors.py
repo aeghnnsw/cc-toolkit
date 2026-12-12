@@ -1,5 +1,4 @@
-"""Safety guard tests of errors on each host: a script error, a failed log
-write, and a helper module that does not import."""
+"""Check guard decisions on each host, including errors and failed imports."""
 
 import json
 import os
@@ -35,18 +34,6 @@ def configured_safety_command(hooks_path):
     )
 
 
-# Each host, its hook configuration file, a log fault, and the error that
-# the fault raises when the hook writes its log.
-LOG_FAULT_CASES = tuple(
-    (host, hooks_path, log_fault, error)
-    for host, hooks_path, _ in SCRIPT_ERROR_HOSTS
-    for log_fault, error in (
-        ("logs is a file", "FileExistsError"),
-        ("logs is read-only", "PermissionError"),
-    )
-)
-
-
 def bash_payload(command):
     """Return a Bash PreToolUse payload whose `cwd` is the project."""
     return json.dumps({
@@ -58,28 +45,18 @@ def bash_payload(command):
 
 
 class ScriptErrorTests(unittest.TestCase):
-    """An error that the safety script catches blocks the tool call on every
-    host, because the guard cannot decide (#487). A failed log write after
-    the guard allows a call lets the call run with a warning (#535)."""
+    """The guard blocks when it cannot decide, even if it cannot log the error."""
 
-    def run_configured_command(self, host, hooks_path, data, log_fault=None):
-        """Run the safety command of `hooks_path` through `/bin/sh` as `host`
-        does, with `data` on stdin and `<temp>/project` as the project.
-        `PROJECT` in `data` becomes the project path. `log_fault` is None or
-        a log fault of `LOG_FAULT_CASES`. Return the result and the path of
-        the log file that the hook writes."""
+    def run_configured_command(self, host, hooks_path, data, logs_blocked=False):
+        """Run the configured guard with PROJECT set to a temporary project."""
         with tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir).resolve()
             project = temp / "project"
             project.mkdir()
             logs = project / "logs"
             data = data.replace("PROJECT", str(project))
-            if log_fault == "logs is a file":
+            if logs_blocked:
                 logs.write_text("")
-            elif log_fault == "logs is read-only":
-                if os.geteuid() == 0:
-                    self.skipTest("root can write to a read-only folder")
-                logs.mkdir(mode=0o555)
             env = os.environ.copy()
             env.pop("CLAUDE_PROJECT_DIR", None)
             env.update({
@@ -102,7 +79,7 @@ class ScriptErrorTests(unittest.TestCase):
                 check=False,
                 timeout=60,
             )
-            return result, logs / "pre_tool_use.jsonl"
+            return result, logs.exists()
 
     def test_script_error_blocks_and_says_how_to_turn_off_the_plugin(self):
         for host, hooks_path, turn_off in SCRIPT_ERROR_HOSTS:
@@ -112,24 +89,24 @@ class ScriptErrorTests(unittest.TestCase):
                 self.assertIn("JSONDecodeError", reason)
                 self.assertIn(turn_off, reason)
 
-    def test_failed_log_write_allows_the_call_with_one_warning_line(self):
-        for host, hooks_path, log_fault, error in LOG_FAULT_CASES:
-            with self.subTest(host=host, log_fault=log_fault):
-                result, log_file = self.run_configured_command(
-                    host, hooks_path, bash_payload("echo hello"), log_fault
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertTrue(result.stderr.startswith("WARNING: "), result.stderr)
-                self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
-                self.assertIn(error, result.stderr)
-                self.assertIn(str(log_file), result.stderr)
+    def test_allowed_call_is_silent_and_writes_no_log(self):
+        for host, hooks_path, _ in SCRIPT_ERROR_HOSTS:
+            for logs_blocked in (False, True):
+                with self.subTest(host=host, logs_blocked=logs_blocked):
+                    result, logs_exist = self.run_configured_command(
+                        host, hooks_path, bash_payload("echo hello"), logs_blocked
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(result.stderr, "")
+                    if not logs_blocked:
+                        self.assertFalse(logs_exist)
 
-    def test_failed_log_write_keeps_a_block(self):
-        for host, hooks_path, log_fault, _ in LOG_FAULT_CASES:
-            with self.subTest(host=host, log_fault=log_fault):
+    def test_unavailable_log_directory_does_not_change_a_block(self):
+        for host, hooks_path, _ in SCRIPT_ERROR_HOSTS:
+            with self.subTest(host=host):
                 result, _ = self.run_configured_command(
-                    host, hooks_path, bash_payload("rm -rf /"), log_fault
+                    host, hooks_path, bash_payload("rm -rf /"), logs_blocked=True
                 )
                 reason = block_reason(self, result, host.lower(), codex_status=2)
                 self.assertTrue(reason.startswith("BLOCKED: Potentially dangerous rm"), reason)
