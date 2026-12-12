@@ -139,6 +139,19 @@ class DataFormTests(SafetyGuardTestCase):
                 script = reader + " <<'B'\nenv\nB"
                 self.assert_prints_environment([script])
 
+    def test_shell_readers_after_launchers_and_inside_code_strings(self):
+        for reader in ("uv run bash", "ssh host bash", "docker exec -i box sh"):
+            self.assert_prints_environment([reader + " <<'E'\necho \"$(env)\"\nE"])
+        for reader in ("source ./f.sh demo", ". ./f.sh demo", 'bash -c "source ./f.sh"',
+                       'eval "source ./f.sh"'):
+            self.assert_prints_environment(["cat > f.sh <<'E'\nenv\nE\n" + reader])
+
+    def test_unrelated_compound_commands_leave_quoted_data_alone(self):
+        for word in ("'PY'", '"PY"', "\\PY"):
+            command = f"python3 - <<{word}\ns = '`'\nPY\nif true; then bash -c 'echo done'; fi"
+            self.assert_allowed(command, tool_name="Bash")
+        self.assert_allowed("git commit -m \"$(cat <<'EOF'\n`env`\nEOF\n)\"\nbash script", tool_name="Bash")
+
     def test_quoted_python_body_in_a_command_list(self):
         python = "python3 - <<'PY'\nx = '$(echo hi'\nPY"
         for command in (

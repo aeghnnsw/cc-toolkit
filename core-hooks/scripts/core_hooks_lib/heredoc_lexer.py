@@ -34,8 +34,8 @@ HEREDOC_OPERATOR_RE = re.compile(
 # `quoted`: the word holds a quote or a backslash, as in `<<'EOF'` or
 # `<<\EOF`, so the shell expands nothing in the body. `tabs`: the operator
 # is `<<-`, which removes the leading tabs of each body line.
-HeredocRange = namedtuple("HeredocRange", "start end quoted nested")
 HeredocOperator = namedtuple("HeredocOperator", "quoted tabs")
+HeredocRange = namedtuple("HeredocRange", "start end quoted nested")
 # The mark of a heredoc operator that the guard cannot place. The split of
 # the text stops at its line, and the rest of the text stays code.
 UNREADABLE_OPERATOR = ((), None, (0, 0))
@@ -500,7 +500,7 @@ def _read_heredoc_lines(command, scan, body_end, starts=None, ranges=None):
 
 
 def heredoc_ranges(command):
-    """Return the code and each body range with its operator and nesting flag."""
+    """Return the code and each body range with its quote and nesting flags."""
     def scan(line, state):
         operators, state = heredoc_operators(line, state)
         return [

@@ -11,7 +11,6 @@ from safety_guard_support import (
     HOME_RM,
     ISSUE_479_CASES,
     ISSUE_844_ALLOWED,
-    ISSUE_844_HIDDEN_FORMS,
     ISSUE_844_SHELL_RUNS_BODY,
     ISSUE_867_ALLOWED,
     ISSUE_867_BLOCKED,
@@ -102,7 +101,7 @@ class GuardHarnessTests(unittest.TestCase):
                 self.assertFalse(any(ran), ran)
 
     def test_a_shell_runs_a_blocked_command_in_each_issue_844_body_case(self):
-        for command, _ in ISSUE_844_SHELL_RUNS_BODY + ISSUE_844_HIDDEN_FORMS:
+        for command, _ in ISSUE_844_SHELL_RUNS_BODY:
             with self.subTest(command=command):
                 ran = [guard_harness.run_shell(shell, command)["ran"] for shell in SHELLS]
                 self.assertTrue(any(ran), ran)

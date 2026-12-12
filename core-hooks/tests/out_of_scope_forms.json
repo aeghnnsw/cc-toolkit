@@ -48,5 +48,16 @@
   {"issue": 1008, "command": "set -- -exec ls; find . -maxdepth 0 \"${@:1}\" \\;", "result": "out of scope", "reason": "a quoted expansion that makes several words, one of them a find action word"},
   {"issue": 1008, "command": "a=(-exec ls); find . -maxdepth 0 \"${a[@]}\" \\;", "result": "out of scope", "reason": "a quoted expansion that makes several words, one of them a find action word"},
   {"issue": 1008, "command": "a=(-exec ls); find . -maxdepth 0 \"$a[@]\" \\;", "result": "out of scope", "reason": "a quoted zsh expansion that makes several words, one of them a find action word"},
-  {"issue": 1008, "command": "a=(-exec ls); find . -maxdepth 0 \"${(@)a}\" \\;", "result": "out of scope", "reason": "a quoted zsh expansion that makes several words, one of them a find action word"}
+  {"issue": 1008, "command": "a=(-exec ls); find . -maxdepth 0 \"${(@)a}\" \\;", "result": "out of scope", "reason": "a quoted zsh expansion that makes several words, one of them a find action word"},
+  {"issue": 844, "command": "bash x.sh\ncat <<'EOF' - $'\\'' | bash -s '\\'\nenv\nEOF", "result": "out of scope", "reason": "a quote that hides the pipe from the tokenizer"},
+  {"issue": 844, "command": "bash x.sh\n: ${functions[cat]::=bash}\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\n: ${functions[cat]:=bash}\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\n: ${commands[cat]::=/bin/bash}\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\nread 'functions[cat]' <<< bash\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\nprintf -v 'functions[cat]' bash\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\nset -A functions cat bash\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\nemulate zsh -c 'functions[cat]=bash'\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\ntrap 'functions[cat]=bash' DEBUG\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\nrepeat 1 functions[cat]=bash\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 844, "command": "bash x.sh\n{hash,-p,/bin/bash,cat}\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"}
 ]
