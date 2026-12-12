@@ -1263,6 +1263,18 @@ class StepFileTests(unittest.TestCase):
         headings = [line[3:] for line in STEP_FILE.read_text(encoding="utf-8").splitlines() if line.startswith("## ")]
         self.assertEqual(headings, list(STEPS + BRIEF_PARTS))
 
+    def test_read_steps_returns_each_markdown_part_unchanged(self) -> None:
+        probe = "import json, t3_project_lead; print(json.dumps(t3_project_lead.read_steps()))"
+        result = self.run_copy("-c", probe, cwd=SCRIPT.parent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        parts = json.loads(result.stdout)
+        self.assertCountEqual(parts, STEPS + BRIEF_PARTS)
+        text = STEP_FILE.read_text(encoding="utf-8")
+        for section in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
+            name, body = section.split("\n", 1)
+            with self.subTest(part=name):
+                self.assertEqual(parts[name], body.strip("\n"))
+
     def test_step_commands_need_the_file_but_state_commands_and_imports_do_not(self) -> None:
         self.assert_each_step_fails("cannot read the lead steps", "No such file or directory")
         for args in (("init", "demo"), ("task", "add", "a", "Task a"), ("show",), ("waiting",)):
