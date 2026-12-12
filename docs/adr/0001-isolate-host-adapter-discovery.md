@@ -25,6 +25,9 @@
 > **Superseded in part (2026-12-12, issue #1078).** The safety guard runs
 > only on shell tools and no longer logs allowed calls. Read
 > [Tool-call logging](#tool-call-logging).
+>
+> **Superseded in part (2026-12-12, issue #1080).** All hosts now leave
+> unmatched globs to zsh. Read [Shell diagnostics](#shell-diagnostics).
 
 Core Hooks ships host-specific manifests and hook configurations alongside
 shared scripts so each host can load its own installed copy independently.
@@ -89,7 +92,8 @@ policy reminders and the branch-prefix message, and each zsh trap blocks.
 (Superseded in part. Read [Git policy messages](#git-policy-messages).)
 The adapter skips the unmatched-glob check. That check reads the files
 before the command runs, so it can block a command that creates them
-first. The adapter also skips the pipefail warning, which must not block a
+first. (Superseded. Read [Shell diagnostics](#shell-diagnostics).)
+The adapter also skips the pipefail warning, which must not block a
 command. No measured Antigravity contract changes the command, so the zsh
 rewrite becomes a block that names the corrected command. See
 [ADR 0006](0006-antigravity-plugin-layout.md#hook-failure-policy) and the
@@ -220,3 +224,10 @@ silently. Its blocks already explain violations. Claude Code and Codex
 still recommend squash for a merge without it, because a project can
 allow other merge methods. Antigravity skips this reminder because a
 warning would block the merge.
+
+## Shell diagnostics
+
+The zsh trap hook leaves unmatched globs, zero counts for `head`, GNU
+options for `cat`, and a missing `timeout` command to the shell and tools
+on every host. They report these errors directly. A warning would repeat
+the diagnostic and can be wrong when an earlier command creates a file.

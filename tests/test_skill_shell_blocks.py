@@ -1,4 +1,4 @@
-"""Each shell block of a shipped Markdown file parses in bash and zsh and has no zsh or BSD tool trap.
+"""Each shell block of a shipped Markdown file parses in bash and zsh and has no zsh trap.
 
 A skill's shell blocks run in the user's shell, which can be bash or zsh. Prose fixes of single skills did not
 stop shell mistakes from coming back, and tests ran the blocks of only two skills (#457). This check reads each
@@ -8,7 +8,6 @@ registry selects, outside its tests/. It replaces each placeholder without a spa
 zsh_traps check reads it as Claude Code would. tests/test_mktemp_form.py checks the mktemp form.
 """
 import importlib.util
-import os
 import re
 import shutil
 import subprocess
@@ -16,7 +15,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from package_support import ROOT, git_files, validator
@@ -90,13 +88,9 @@ def syntax_problems(root, names, shell):
 
 
 def trap_problems(root, names):
-    """Return each zsh or BSD tool trap that zsh_traps finds in a shell block of the Markdown files in names.
-
-    The check runs with an empty PATH, so it treats `timeout` as missing, as on macOS releases without it.
-    """
-    with mock.patch.dict(os.environ, {'PATH': ''}):
-        return [f'{location}: {trap.message}' for location, code in markdown_blocks(root, names)
-                for trap in zsh_traps.zsh_traps(code, host='claude')]
+    """Return each zsh trap found in the shell blocks of the Markdown files in names."""
+    return [f'{location}: {trap.message}' for location, code in markdown_blocks(root, names)
+            for trap in zsh_traps.zsh_traps(code, host='claude')]
 
 
 def shipped_markdown(root):
@@ -117,7 +111,7 @@ class SkillShellBlockTests(unittest.TestCase):
         self.require_shell('zsh')
         self.assertEqual(syntax_problems(ROOT, shipped_markdown(ROOT), 'zsh'), [], FIX)
 
-    def test_blocks_have_no_zsh_or_bsd_tool_trap(self):
+    def test_blocks_have_no_zsh_trap(self):
         self.assertEqual(trap_problems(ROOT, shipped_markdown(ROOT)), [], FIX)
 
     def test_fixture(self):
@@ -141,7 +135,7 @@ class SkillShellBlockTests(unittest.TestCase):
             '[[ a == (b|c) ]] && echo ${!x}',
             '~~~',
             '```bash',
-            '[ "$a" == b ] && cat -A x && timeout 5 make',
+            '[ "$a" == b ] && pytest | head',
             '```',
         ])
         with tempfile.TemporaryDirectory() as directory:
@@ -161,8 +155,8 @@ class SkillShellBlockTests(unittest.TestCase):
                     self.assertEqual([problem.split(f': {shell}: ')[0] for problem in found],
                                      [location(line) for line in lines], found)
             found = trap_problems(root, names)
-            self.assertEqual(len(found), 3, found)
-            for problem, text in zip(found, ('`==` starts with `=`', 'option `-A`', 'no `timeout` command')):
+            self.assertEqual(len(found), 2, found)
+            for problem, text in zip(found, ('`==` starts with `=`', 'set -o pipefail;')):
                 self.assertTrue(problem.startswith(f'{location(19)}: '), problem)
                 self.assertIn(text, problem)
 

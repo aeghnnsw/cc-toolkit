@@ -334,7 +334,7 @@ class CorrectedCommandTests(unittest.TestCase):
     def test_denial_stays_when_the_correction_fails(self):
         traps = zsh_traps.zsh_traps("echo =====")
         with mock.patch.object(zsh_traps, "corrected_command", side_effect=ValueError):
-            message = zsh_traps._trap_message(traps, "echo =====", None, None)
+            message = zsh_traps._trap_message(traps, "echo =====", None)
         self.assertEqual(message, traps[0].message)
 
 

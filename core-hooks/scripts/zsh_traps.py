@@ -2,40 +2,29 @@
 # /// script
 # requires-python = ">=3.8"
 # ///
-"""Check a shell command for zsh traps and BSD tool traps before it runs.
+"""Check a shell command for zsh traps before it runs.
 
 Usage: `zsh_traps.py [--host claude|codex|antigravity]`, with the PreToolUse
 payload as JSON on stdin. The hook runs only when the user's shell is zsh. It
 reads the command as shell words; it is a heuristic, not a full zsh parser.
 
-1. zsh replaces an unquoted word `=name` with the path of the command `name`.
-   When no such command exists, as for `=====`, zsh stops the command line.
-   An unquoted `${~name}` can give such a word.
-2. zsh does not split an unquoted variable into words, as in `$PY x`.
-3. zsh stops a command when an unquoted glob matches no file.
-4. Claude Code denies a command with a zsh parameter flag, such as `${(f)x}`.
-5. zsh can read a letter after `$NAME:` as a modifier of the variable.
-6. A pipe to `tail` or `head` hides the exit status of a test command when
-   the `pipefail` option is off.
-7. BSD `head` rejects a count of 0, BSD `cat` has no GNU option such as `-A`,
-   and on some macOS releases no `timeout` command is on `PATH`.
+Claude Code and Codex block unquoted `=name` words that zsh expands,
+unquoted GLOB_SUBST expansions that can produce such words, and commands
+the hook cannot read. Claude Code also blocks zsh parameter flags. For a
+`Bash` payload, the hook can correct separators instead of blocking them.
+See `_quote_echo_separators` and `separator_correction`.
 
-`claude`, `codex`: the hook prints JSON and exits 0. For a `Bash` payload, it
-gives a changed command as `updatedInput`, under the conditions of
-`_quote_echo_separators` (quoted `echo` separators) and `separator_correction`.
-It denies each other command with trap 1, for `claude` with trap 4, and a
-command that it cannot read. Each other trap is a warning to the agent.
+The hook warns about unsplit variables, modifiers after `$NAME:`, and
+test commands piped to `tail` or `head` without `pipefail`.
 
-`antigravity`: this host cannot warn without a block, and it takes no changed
-command. The hook prints a JSON denial and exits 0 for trap 1, 2, or 5, for
-a command that it cannot read, and for `echo` separators that it can quote.
-It skips traps 3, 6, and 7. It stays silent when it finds no trap.
+Antigravity cannot warn without blocking. It cannot accept a changed
+command. The hook skips the pipefail warning and blocks unsplit variables
+and modifiers. It gives the corrected command when it can.
 """
 
 import json
 import os
 import re
-import shutil
 import sys
 from collections import namedtuple
 
@@ -51,7 +40,7 @@ from core_hooks_lib.zsh_tokens import (
     blank_heredoc_bodies as _blank_heredoc_bodies, spanned_tokens,
     zsh_body_end as _zsh_body_end,
 )
-from core_hooks_lib.zsh_words import matches_no_file, names_no_command
+from core_hooks_lib.zsh_words import names_no_command
 from hook_payload import ANTIGRAVITY, get_shell_command, host_argument
 
 
@@ -114,12 +103,6 @@ SPLIT_WARNING = (
     "a variable, define a function. To split a value into words, run the "
     "commands in a script with `bash`."
 )
-GLOB_WARNING = (
-    "zsh trap: the unquoted glob `{word}` matches no file. zsh stops the "
-    "command that holds it with \"no matches found\", so that command did "
-    "not run. When the command reads the pattern itself, quote the word, "
-    "for example `'{word}'`. Otherwise, name files that exist."
-)
 FLAG_DENIAL = (
     "zsh trap: the Claude Code Bash safety check cannot read the zsh "
     "parameter flag `{flag}`. It denies the whole command with a message "
@@ -163,24 +146,6 @@ PIPEFAIL_WARNING = (
     "can exit 0 when `{test}` fails. Start the command with "
     "`set -o pipefail;`."
 )
-HEAD_WARNING = (
-    "BSD tool trap: BSD `head`, as on macOS, rejects the count 0 in "
-    "`head {option}`. It prints \"illegal line count -- 0\" or \"illegal "
-    "byte count -- 0\" and exits 1. To discard the output, redirect it to "
-    "/dev/null. To print lines, give a count of 1 or more."
-)
-CAT_WARNING = (
-    "BSD tool trap: BSD `cat`, as on macOS, has no option `{option}`, so "
-    "the command fails with \"illegal option\". BSD `cat` accepts only "
-    "-b, -e, -l, -n, -s, -t, -u, and -v. To show tabs and line ends, use "
-    "`cat -vet`."
-)
-TIMEOUT_WARNING = (
-    "BSD tool trap: no `timeout` command is on PATH, so the shell stops "
-    "this command with \"command not found\". Some macOS releases have no "
-    "`timeout`. Leave it out, and give the time limit to the tool that "
-    "runs the command."
-)
 
 
 # One finding: the message for the agent, and whether the hook blocks the
@@ -188,7 +153,7 @@ TIMEOUT_WARNING = (
 Trap = namedtuple('Trap', 'message blocks')
 
 
-def corrected_command(command, cwd=None, host=None, seen=None):
+def corrected_command(command, host=None, seen=None):
     """Return `command` with a backslash before the `=` of each `=name` word
     that names no command, or None.
 
@@ -198,7 +163,8 @@ def corrected_command(command, cwd=None, host=None, seen=None):
     or when the hook blocks the corrected command. Also returns None for a
     command with a heredoc: the analysis can read a heredoc body as code,
     and a backslash in a body or in its end word changes the command.
-    A dict `seen` gets the words that name no command as "missing".
+    A dict `seen` gets the words that name no command as "missing" and
+    the traps in the corrected command as "traps".
     """
     if len(command) > MAX_CORRECTED_LENGTH or HEREDOC_RE.search(command):
         return None
@@ -215,14 +181,16 @@ def corrected_command(command, cwd=None, host=None, seen=None):
         end = start
     parts.append(command[end:])
     corrected = "".join(parts)
+    traps = zsh_traps(corrected, host)
     if seen is not None:
+        seen["traps"] = traps
         seen["missing"] = [word.text for word in missing]
-    if any(trap.blocks for trap in zsh_traps(corrected, cwd, host)):
+    if any(trap.blocks for trap in traps):
         return None
     return corrected
 
 
-def separator_correction(command, cwd=None, host=None, seen=None):
+def separator_correction(command, host=None, seen=None):
     """Return the corrected command that the hook runs in place of
     `command`, or None.
 
@@ -236,13 +204,12 @@ def separator_correction(command, cwd=None, host=None, seen=None):
     if UNSAFE_CORRECTION_RE.search(command):
         return None
     seen = {} if seen is None else seen
-    corrected = seen["corrected"] = corrected_command(command, cwd, host, seen)
+    corrected = seen["corrected"] = corrected_command(command, host, seen)
     if corrected is None or not all(
         SEPARATOR_RE.fullmatch(word) for word in seen["missing"]
     ):
         return None
-    # The check runs again: a file that a glob matched can be gone by now.
-    return None if zsh_traps(corrected, cwd, host) else corrected
+    return None if seen["traps"] else corrected
 
 
 def _quote_echo_separators(command):
@@ -293,15 +260,13 @@ def _quote_echo_separators(command):
     return "".join(parts)
 
 
-def zsh_traps(command, cwd=None, host=None):
+def zsh_traps(command, host=None):
     """Return one Trap for each zsh trap in `command`.
 
     A variable is a trap when it holds a quoted value with whitespace, such
     as `PY="uv run python"`, or when it is the only word of a `set` command
     or a `for` list, as in `set -- $pr`. An array is split in zsh too.
-    `cwd` is the directory where the command runs. The glob check uses it
-    unless the command changes the directory. `host` selects the checks,
-    as the module docstring describes.
+    `host` selects the checks described in the module docstring.
     """
     findings = Findings()
     # As in the guard's `main`, a quoted data heredoc body is not read (#924).
@@ -321,9 +286,6 @@ def zsh_traps(command, cwd=None, host=None):
     equals_words = [word.text for word in findings.equals_words if word.text[0] == "="]
     expansions = [word.text for word in findings.equals_words if word.text[0] == "$"]
     missing = [word for word in equals_words if names_no_command(word)]
-    directory = None if findings.changes_directory else cwd
-    glob_words = [] if host == ANTIGRAVITY else findings.glob_words
-    unmatched = [word for word in glob_words if matches_no_file(word, directory)]
     traps = []
     if findings.flags and host == "claude":
         traps.append(Trap(FLAG_DENIAL.format(flag=findings.flags[0]), True))
@@ -340,24 +302,16 @@ def zsh_traps(command, cwd=None, host=None):
         traps.append(Trap(UNREAD_DENIAL, True))
     if unsplit:
         traps.append(Trap(SPLIT_WARNING.format(word=unsplit[0]), False))
-    if unmatched:
-        traps.append(Trap(GLOB_WARNING.format(word=unmatched[0]), False))
     if findings.modifiers:
         name, letter = findings.modifiers[0]
         traps.append(Trap(MODIFIER_WARNING.format(name=name, letter=letter), False))
     if findings.hidden_statuses and host != ANTIGRAVITY:
         test, pager = findings.hidden_statuses[0]
         traps.append(Trap(PIPEFAIL_WARNING.format(test=test, pager=pager), False))
-    if findings.head_zero_counts and host != ANTIGRAVITY:
-        traps.append(Trap(HEAD_WARNING.format(option=findings.head_zero_counts[0]), False))
-    if findings.gnu_cat_options and host != ANTIGRAVITY:
-        traps.append(Trap(CAT_WARNING.format(option=findings.gnu_cat_options[0]), False))
-    if findings.timeout and host != ANTIGRAVITY and shutil.which("timeout") is None:
-        traps.append(Trap(TIMEOUT_WARNING, False))
     return traps
 
 
-def _trap_message(traps, command, cwd, host, seen=()):
+def _trap_message(traps, command, host, seen=()):
     """Join the messages of `traps`. A denial ends with the corrected
     command of `corrected_command`, when there is one; `seen` can hold it
     as "corrected"."""
@@ -368,7 +322,7 @@ def _trap_message(traps, command, cwd, host, seen=()):
         if "corrected" in seen:
             corrected = seen["corrected"]
         else:
-            corrected = corrected_command(command, cwd, host)
+            corrected = corrected_command(command, host)
     except Exception:
         # The corrected command is optional; the denial stays without it.
         return message
@@ -377,32 +331,19 @@ def _trap_message(traps, command, cwd, host, seen=()):
     return message + "\n" + CORRECTED_COMMAND.format(command=corrected)
 
 
-def _working_directory(input_data):
-    """Return the directory where the command runs, or None."""
-    cwd = input_data.get("cwd")
-    cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else None
-    tool_input = input_data.get("tool_input", input_data.get("toolInput"))
-    workdir = tool_input.get("workdir") if isinstance(tool_input, dict) else None
-    if isinstance(workdir, str) and workdir:
-        workdir = os.path.join(cwd or "", workdir)
-        return workdir if os.path.isabs(workdir) and os.path.isdir(workdir) else None
-    return cwd
-
-
 def main():
     try:
         input_data = json.load(sys.stdin)
         command = get_shell_command(input_data)
         if not command or os.path.basename(os.environ.get("SHELL", "")) != "zsh":
             sys.exit(0)
-        cwd = _working_directory(input_data)
         host = host_argument(sys.argv[1:])
     except Exception:
         # Without a command, the hook has nothing to check.
         sys.exit(0)
     read_failed = True
     try:
-        traps = zsh_traps(command, cwd, host)
+        traps = zsh_traps(command, host)
         read_failed = False
     except UnreadableCommand:
         traps = [Trap(UNREADABLE_DENIAL, True)]
@@ -426,15 +367,15 @@ def main():
             and isinstance(input_data.get("tool_input"), dict)
         ):
             rewritten = _quote_echo_separators(command)
-            if rewritten is not None and zsh_traps(rewritten, cwd, host):
+            if rewritten is not None and zsh_traps(rewritten, host):
                 rewritten = None
             if rewritten is None and any(trap.blocks for trap in traps):
-                rewritten = separator_correction(command, cwd, host, seen)
+                rewritten = separator_correction(command, host, seen)
             if rewritten is not None:
                 updated_input = dict(input_data["tool_input"], command=rewritten)
         elif host == ANTIGRAVITY:
             quoted = _quote_echo_separators(command)
-            if quoted is not None and not zsh_traps(quoted, cwd, host):
+            if quoted is not None and not zsh_traps(quoted, host):
                 corrected = quoted
     except Exception:
         # The rewrite is optional; the decision of the checks stays.
@@ -443,7 +384,7 @@ def main():
         if corrected is not None:
             message = REWRITE_DENIAL.format(command=corrected)
         elif traps:
-            message = _trap_message(traps, command, cwd, host)
+            message = _trap_message(traps, command, host)
         else:
             sys.exit(0)
         exit_blocked(host, f"BLOCKED: {message}")
@@ -455,7 +396,7 @@ def main():
             output["permissionDecision"] = "allow"
         print(json.dumps({"hookSpecificOutput": output}))
     elif traps:
-        message = _trap_message(traps, command, cwd, host, seen)
+        message = _trap_message(traps, command, host, seen)
         # Both hosts show `systemMessage` to the user as a notice, and give
         # PreToolUse `additionalContext` to the agent. A block shows its
         # reason to the user too; a warning reaches only the agent, because
