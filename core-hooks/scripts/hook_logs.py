@@ -27,9 +27,8 @@ def _git_toplevel(cwd=None):
     return Path(toplevel)
 
 
-def log_dir(base=None, create=True):
-    """Return the `logs` directory for this session, and create it unless
-    `create` is false.
+def log_dir(base=None):
+    """Create and return the `logs` directory for this session.
 
     Claude Code gives hooks the project root in `CLAUDE_PROJECT_DIR`. Codex
     gives no project directory and runs hooks in the session `cwd`, so use
@@ -49,26 +48,25 @@ def log_dir(base=None, create=True):
         else:
             root = _git_toplevel() or Path.cwd()
     path = root / "logs"
-    if create:
-        path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-def host_log_dir(host, input_data=None, create=True):
+def host_log_dir(host, input_data=None):
     """Return the `logs` directory for a hook run on `host`, or None.
 
     Antigravity runs hooks from the plugin root, and the hook environment
     can keep a `CLAUDE_PROJECT_DIR` of another session. So in Antigravity
     mode the logs go under the project directory in the payload `cwd`. A
     payload without an absolute `cwd` of an existing directory gives None:
-    the hook writes no log. `create` is as in `log_dir()`.
+    the hook writes no log.
     """
     if host != ANTIGRAVITY:
-        return log_dir(create=create)
+        return log_dir()
     cwd = input_data.get("cwd") if isinstance(input_data, dict) else None
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
         return None
-    return log_dir(cwd, create=create)
+    return log_dir(cwd)
 
 
 def append_log(name, record, directory):

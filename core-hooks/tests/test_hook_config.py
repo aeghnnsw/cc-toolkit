@@ -19,6 +19,24 @@ SHELL_CHECKS = ("safety_guard.py", "pre_git_hook.py", "zsh_traps.py")
 
 
 class HookConfigTests(unittest.TestCase):
+    def test_guard_checks_only_shell_tools_and_post_hook_logs_all_tools(self):
+        for path, shell_tools in (
+            (CLAUDE_HOOKS, "Bash|Monitor"),
+            (ROOT / "hooks" / "hooks.codex.json", "Bash|exec_command"),
+            (ANTIGRAVITY_HOOKS, "run_command"),
+        ):
+            for script, event, matcher in (
+                ("safety_guard.py", "PreToolUse", shell_tools),
+                ("post_tool_use.py", "PostToolUse", ".*"),
+            ):
+                with self.subTest(file=path.relative_to(ROOT), script=script):
+                    registrations = [
+                        (name, pattern)
+                        for name, pattern, command in configured_hooks(path)
+                        if script in command
+                    ]
+                    self.assertEqual(registrations, [(event, matcher)])
+
     def test_notification_commands_pass_one_sound_flag(self):
         checked = 0
         for path in HOOK_FILES:
