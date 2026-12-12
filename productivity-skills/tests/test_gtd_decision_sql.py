@@ -683,6 +683,27 @@ class RendererTests(base.RendererCase):
     def queue(self, *args, ok=True):
         return self.cli(*args, ok=ok, script=SCRIPT)
 
+    def test_prepare_names_wrong_fields_and_accepts_optional_hours(self):
+        path = self.root / "queue.json"
+        operation = {"op": "hide", "id": OWNER, "hours": 2, "revision": "PRIVATE"}
+        error = self.queue("prepare", str(path), json.dumps([operation]), ok=False)
+        self.assertEqual(error, "gtd_decision_sql: invalid input (ValueError): unsupported operation fields: "
+                         "revision; missing operation fields: expected_revision; no SQL was sent.\n")
+        self.assertFalse(path.exists())
+
+    def test_apply_names_invalid_decision_fields_without_packet_text(self):
+        add = {"op": "add", "id": OWNER, "lock_id": OWNER, "item_id": OWNER, "item_revision": 1}
+        for decision, reason in (
+            ({"question": "PRIVATE", "choices": []},
+             "unsupported decision fields: choices; missing decision fields: options, reason, recommended"),
+            ({**content()["decisions"][0], "recommended": "PRIVATE"}, "recommended must be the number of one option"),
+        ):
+            with self.subTest(decision=decision):
+                path = self.request([{**add, "content": content(decisions=[decision])}])
+                error = self.queue("apply", str(path), ok=False)
+                self.assertIn("(ValueError): " + reason, error)
+                self.assertNotIn("PRIVATE", error)
+
     def test_apply_renders_one_short_call_that_checks_the_payload_digest(self):
         request_id, packet = str(uuid.uuid4()), str(uuid.uuid4())
         operations = [{"op": "hide", "id": packet, "expected_revision": 3}]

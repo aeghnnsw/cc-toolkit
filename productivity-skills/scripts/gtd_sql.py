@@ -23,7 +23,8 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from productivity_skills_lib.gtd_render import (
-    BINDING, PrepareError, identifier, links_query, load_binding, load_json, prepare, write_query)
+    BINDING, PrepareError, ValidationError, identifier, links_query, load_binding, load_json, prepare,
+    validate_fields, validate_operations, write_query)
 
 
 APPLY_CALL = ("public.gtd_connector_apply_v1('{owner}'::uuid, '{request}'::uuid, "
@@ -66,74 +67,72 @@ OP_FIELDS = {
 }
 
 
-def validate_date(value):
+def validate_date(value, field):
     if value is None:
         return
     if not isinstance(value, dict):
-        raise ValueError("date must be an object or null")
+        raise ValidationError(f"{field} must be an object or null")
     kind = value.get("kind")
-    if kind == "date_only" and set(value) == {"kind", "date"}:
+    if "kind" not in value:
+        raise ValidationError(f"missing {field} fields: kind")
+    if kind == "date_only":
+        validate_fields(value, field, {"kind", "date"})
         day = value["date"]
         if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-            raise ValueError("date must be YYYY-MM-DD")
+            raise ValidationError("date must be YYYY-MM-DD")
         date.fromisoformat(day)
         return
     fields = {"kind", "local", "time_zone"} if kind == "zoned_datetime" else {"kind", "local"}
-    if kind not in ("floating_datetime", "zoned_datetime") or set(value) != fields:
-        raise ValueError("unsupported date shape")
+    if kind not in ("floating_datetime", "zoned_datetime"):
+        raise ValidationError(f"unsupported {field} kind")
+    validate_fields(value, field, fields)
     local = value["local"]
     if not isinstance(local, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?", local):
-        raise ValueError("local datetime must include seconds and no offset")
+        raise ValidationError("local datetime must include seconds and no offset")
     datetime.fromisoformat(local)
     if kind == "zoned_datetime":
         if not isinstance(value["time_zone"], str):
-            raise ValueError("time_zone must name an IANA timezone")
+            raise ValidationError("time_zone must name an IANA timezone")
         ZoneInfo(value["time_zone"])
 
 
 def validate_data(data, create=False):
-    if not isinstance(data, dict) or not data or set(data) - DATA_FIELDS:
-        raise ValueError("unsupported data fields")
-    if create and not {"title", "kind"} <= set(data):
-        raise ValueError("create needs title and kind")
+    validate_fields(data, "data", {"title", "kind"} if create else set(), DATA_FIELDS)
+    if not data:
+        raise ValidationError("patch requires at least one data field")
     if "kind" in data and data["kind"] not in KINDS:
-        raise ValueError("invalid kind")
+        raise ValidationError("invalid kind")
     if "title" in data and (not isinstance(data["title"], str) or not data["title"].strip()):
-        raise ValueError("title must be nonblank text")
+        raise ValidationError("title must be nonblank text")
     for key in ("notes", "duration_label"):
         if key in data and data[key] is not None and not isinstance(data[key], str):
-            raise ValueError("invalid text field")
+            raise ValidationError(f"{key} must be text or null")
     # The write function trims the same ASCII whitespace and lowercases the same way.
     label = data.get("duration_label")
     if isinstance(label, str) and label.strip(" \t\n\r\f\v").lower() == "@agent":
-        raise ValueError("duration_label must not be the legacy @agent label")
+        raise ValidationError("duration_label must not be the legacy @agent label")
     if "priority" in data and (type(data["priority"]) is not int or data["priority"] not in PRIORITIES):
-        raise ValueError("priority must be 0 (None), 1 (High), 5 (Medium), or 9 (Low)")
+        raise ValidationError("priority must be 0 (None), 1 (High), 5 (Medium), or 9 (Low)")
     for key in ("due", "start"):
         if key in data:
-            validate_date(data[key])
+            try:
+                validate_date(data[key], key)
+            except ValidationError:
+                raise
+            except (ValueError, KeyError):
+                raise ValidationError(f"invalid {key} date, time or time_zone") from None
 
 
 def validate_request(request):
-    if not isinstance(request, dict) or set(request) != {"request_id", "operations"}:
-        raise ValueError("request requires request_id and operations only")
-    request["request_id"] = identifier(request["request_id"])
-    operations = request["operations"]
-    if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
-        raise ValueError("request requires 1 through 20 operations")
-    for operation in operations:
-        if not isinstance(operation, dict) or not isinstance(operation.get("op"), str):
-            raise ValueError("invalid operation")
+    for operation in validate_operations(request, OP_FIELDS):
         name = operation["op"]
-        if name not in OP_FIELDS or set(operation) != OP_FIELDS[name]:
-            raise ValueError("unsupported operation or fields")
         operation["id"] = identifier(operation["id"])
         if name != "create":
             revision = operation["expected_revision"]
             if type(revision) is not int or not 1 <= revision <= 9223372036854775807:
-                raise ValueError("expected_revision must be a positive bigint integer")
+                raise ValidationError("expected_revision must be a positive bigint integer")
         if name in ("link", "unlink"):
-            operation["project_id"] = identifier(operation["project_id"])
+            operation["project_id"] = identifier(operation["project_id"], "project_id")
         if name in ("create", "patch"):
             validate_data(operation["data" if name == "create" else "patch"], create=name == "create")
     return request
@@ -165,8 +164,8 @@ def render(args):
         query = write_query(call, payload)
     elif args.command == "read":
         if not 1 <= args.limit <= 100 or (args.request_count is not None and not 0 <= args.request_count <= 9223372036854775807):
-            raise ValueError("invalid page limit or request count")
-        after = "NULL::uuid" if args.after is None else f"'{identifier(args.after)}'::uuid"
+            raise ValidationError("invalid page limit or request count")
+        after = "NULL::uuid" if args.after is None else f"'{identifier(args.after, '--after')}'::uuid"
         kind = "NULL::text" if args.kind is None else f"'{args.kind}'::text"
         baseline = "NULL::bigint" if args.request_count is None else str(args.request_count)
         source = "NULL::text" if args.source is None else f"'{source_link(args.source)}'::text"

@@ -60,63 +60,54 @@ def is_integer(value, low, high):
 
 
 def validate_content(content):
-    if not isinstance(content, dict) or set(content) != CONTENT:
-        raise ValueError("content requires context, decisions, open_questions, and sources only")
+    gtd_render.validate_fields(content, "content", CONTENT)
     if not is_text(content["context"]):
-        raise ValueError("context must be nonblank text")
+        raise gtd_render.ValidationError("context must be nonblank text")
     decisions = content["decisions"]
     if not isinstance(decisions, list) or not 1 <= len(decisions) <= 10:
-        raise ValueError("content requires 1 through 10 decisions")
+        raise gtd_render.ValidationError("content requires 1 through 10 decisions")
     for decision in decisions:
-        if (not isinstance(decision, dict) or set(decision) != DECISION or not is_text(decision["question"])
-                or not is_text(decision["reason"]) or not isinstance(decision["options"], list)):
-            raise ValueError("each decision requires question, options, recommended, and reason only")
-        if not 2 <= len(decision["options"]) <= 6 or not all(is_text(option) for option in decision["options"]):
-            raise ValueError("each decision requires 2 through 6 nonblank options")
+        gtd_render.validate_fields(decision, "decision", DECISION)
+        for key in ("question", "reason"):
+            if not is_text(decision[key]):
+                raise gtd_render.ValidationError(key + " must be nonblank text")
+        options = decision["options"]
+        if not isinstance(options, list) or not 2 <= len(options) <= 6 or not all(is_text(option) for option in options):
+            raise gtd_render.ValidationError("each decision requires 2 through 6 nonblank options")
         if not is_integer(decision["recommended"], 1, len(decision["options"])):
-            raise ValueError("recommended must be the number of one option")
+            raise gtd_render.ValidationError("recommended must be the number of one option")
     for key in ("open_questions", "sources"):
         entries = content[key]
         if not isinstance(entries, list) or len(entries) > 20 or not all(is_text(entry) for entry in entries):
-            raise ValueError(key + " must be a list of at most 20 nonblank texts")
+            raise gtd_render.ValidationError(key + " must be a list of at most 20 nonblank texts")
 
 
 def validate_request(request):
     """Check a queue request as the queue write function does, and return it with normal UUIDs."""
-    if not isinstance(request, dict) or set(request) != {"request_id", "operations"}:
-        raise ValueError("request requires request_id and operations only")
-    request["request_id"] = gtd_render.identifier(request["request_id"])
-    operations = request["operations"]
-    if not isinstance(operations, list) or not 1 <= len(operations) <= 20:
-        raise ValueError("request requires 1 through 20 operations")
-    for operation in operations:
-        if not isinstance(operation, dict) or not isinstance(operation.get("op"), str):
-            raise ValueError("invalid operation")
+    for operation in gtd_render.validate_operations(request, OP_FIELDS, OPTIONAL_FIELDS):
         name = operation["op"]
-        required = OP_FIELDS.get(name)
-        if required is None or not required <= set(operation) <= required | OPTIONAL_FIELDS.get(name, set()):
-            raise ValueError("unsupported operation or fields")
         for key in ("id", "lock_id", "item_id"):
             if key in operation:
-                operation[key] = gtd_render.identifier(operation[key])
+                operation[key] = gtd_render.identifier(operation[key], key)
         for key, low in COUNTS.items():
             if key in operation and not is_integer(operation[key], low, BIGINT):
-                raise ValueError(key + " must be an integer of at least " + str(low))
+                raise gtd_render.ValidationError(key + " must be an integer of at least " + str(low))
         for key in ("answer", "reason"):
             if key in operation and not is_text(operation[key]):
-                raise ValueError(key + " must be nonblank text")
+                raise gtd_render.ValidationError(key + " must be nonblank text")
         if name == "settings" and not (is_integer(operation["target_size"], 1, 50)
                                        and is_integer(operation["refill_level"], 1, operation["target_size"])
                                        and is_integer(operation["max_age_hours"], 1, 720)):
-            raise ValueError("invalid settings: target_size 1-50, refill_level 1-target_size, max_age_hours 1-720")
+            raise gtd_render.ValidationError(
+                "invalid settings: target_size 1-50, refill_level 1-target_size, max_age_hours 1-720")
         if name == "lock" and not is_integer(operation["minutes"], 1, 120):
-            raise ValueError("minutes must be 1 through 120")
+            raise gtd_render.ValidationError("minutes must be 1 through 120")
         if name == "hide" and "hours" in operation and not is_integer(operation["hours"], 1, 720):
-            raise ValueError("hours must be 1 through 720")
+            raise gtd_render.ValidationError("hours must be 1 through 720")
         if name == "finish" and operation["outcome"] not in OUTCOMES:
-            raise ValueError("outcome must be filled, no_more_candidates, or stopped")
+            raise gtd_render.ValidationError("outcome must be filled, no_more_candidates, or stopped")
         if name in ("answer", "deliver") and not is_integer(operation["decision"], 1, 10):
-            raise ValueError("decision must be 1 through 10")
+            raise gtd_render.ValidationError("decision must be 1 through 10")
         if name == "add":
             validate_content(operation["content"])
     return request
