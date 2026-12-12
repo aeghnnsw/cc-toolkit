@@ -17,8 +17,8 @@ from dev_skills_lib import gitx, mdparts
 from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.github import github_lines
 from dev_skills_lib.lead.state import (
-    ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, RUNNING, SETTLED, current_thread,
-    parse_time, recommendations, with_period, worktree_tops)
+    ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED, RUNNING, SETTLED,
+    current_thread, parse_time, recommendations, with_period, worktree_tops)
 from dev_skills_lib.lead.tasks import (
     REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task,
     evidence_refusal, find_task,
@@ -319,6 +319,42 @@ def failed_start_lines(state: dict) -> list[str]:
             f"link>. Ask an idle worker to find the cause. Idle workers: {idle}. {end}"]
 
 
+def settle_line(state: dict, task: dict) -> str:
+    name = task["name"]
+    if not task["worker"]:
+        return f"{name} has no worker: run task settled {name}."
+    runner = busy_task(state, task["worker"], task)
+    if runner is not None:
+        return (f"Run task settled {name}, and keep its worker's thread: "
+                f"{runner['name']} runs on it now: {worker_text(runner)}")
+    return f"Unpin and settle the worker of {name}, then run task settled {name}: {worker_text(task)}"
+
+
+def blocked_closeout(state: dict, batch: int) -> bool:
+    """A planned close-out without a ready line can still have workers to settle."""
+    task = closeout_task(state, batch)
+    return (task is not None and task["state"] == PLANNED and batch_done(state, batch)
+            and bool(merged_prs(state, batch)) and not can_start(state, task))
+
+
+def closeout_due_lines(state: dict, batches: set[int], *, include_settles: bool = False) -> list[str]:
+    """The full view lists settles separately, including those of batches without a close-out."""
+    lines = []
+    for batch in sorted(batches):
+        needs = needs_closeout(state, batch)
+        if not needs and not (include_settles and blocked_closeout(state, batch)):
+            continue
+        due = settles_due(state, batch)
+        if needs:
+            prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
+            next_step = "Settle its workers that the due lines below name, then run" if due else "Run"
+            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
+                         "t3_project_lead.py closeout.")
+        if include_settles:
+            lines.extend(settle_line(state, find_task(state, name)) for name in due)
+    return lines
+
+
 def due_lines(state: dict, compact: bool = False) -> list[str]:
     """Return the due lines; `compact`, for start, gives the count of paused tasks in place of their names."""
     # Only the owner can act on the takeover due line.
@@ -332,13 +368,7 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
                          "the user names the work.")
         else:
             lines.append("No outcome yet: run t3_project_lead.py discover.")
-    for batch in sorted({task["batch"] for task in state["tasks"]}):
-        if needs_closeout(state, batch):
-            prs = " ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
-            next_step = ("Settle its workers that the due lines below name, then run" if settles_due(state, batch)
-                         else "Run")
-            lines.append(f"Batch {batch}: every task is verified; merged PRs {prs}. {next_step} "
-                         "t3_project_lead.py closeout.")
+    lines += closeout_due_lines(state, {task["batch"] for task in state["tasks"]})
     lines += ready_lines(state)
     # One line for each package with more than one open PR (#660): each merge makes the others conflict.
     packages = dict.fromkeys(pr["package"] for task in state["tasks"] for pr in task["prs"] if pr.get("package"))
@@ -362,15 +392,7 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
         if task["state"] == SETTLED:
             continue
         if settle_due(state, task):
-            runner = busy_task(state, task["worker"], task) if task["worker"] else None
-            if runner is not None:
-                lines.append(f"Run task settled {task['name']}, and keep its worker's thread: "
-                             f"{runner['name']} runs on it now: {worker_text(runner)}")
-            elif task["worker"]:
-                lines.append(f"Unpin and settle the worker of {task['name']}, then run task settled "
-                             f"{task['name']}: {worker_text(task)}")
-            else:
-                lines.append(f"{task['name']} has no worker: run task settled {task['name']}.")
+            lines.append(settle_line(state, task))
         elif reason := evidence_refusal(state, task["worker"]):
             lines.append(reason)
         if task["kind"] == "check" and task["state"] in ACCEPTED:
