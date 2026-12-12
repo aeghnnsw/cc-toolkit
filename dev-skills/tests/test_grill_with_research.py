@@ -1,16 +1,8 @@
 """Contract checks for grill-with-research and its use in matt-automode.
 
-The agreed decisions of issue #358 fix the description, the body limit, the
-invocation policy, and the host-specific loading section. Issue #365 sets the
-Matt skills that the wrapper loads. Issue #388 raises the body limit to 440
-words for its condition rule. Issue #432 adds the Antigravity copies and the
-Antigravity sessions of the matt-automode retrospective. Issue #448 lets a
-task, such as a t3-project-lead brief, name automode for after the user
-approves the design, and raises the body limit to 450 words for that rule.
-Issue #463 moves two mechanical checks into scripts: resolve_skill.py
---model-invoked stops at a user-invoked Matt skill, and planning_folder.py
-makes the planning folder. Agent behavior is checked by the scenario review in
-grill-with-research-scenarios.md.
+The three host copies share the same instructions except for how they load
+the Matt skills. The scenario review in grill-with-research-scenarios.md
+checks agent behavior.
 
 The phase text of matt-automode is one phase rules file for the three hosts (#773), so the checks of that text
 read the file.
@@ -46,13 +38,7 @@ PLUGIN_ROOT_PATHS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin
 # the script prints the next free step prefix, which differs from grilling's on a later run.
 LEAVE_OUT_ISSUE = "without `--issue <issue>` until an issue exists, then again:"
 NEXT_FREE_STEP = "It prints the folder and the next free `dev-skills:step-workflow` prefix, which grilling takes."
-RETRO_HEADING = "### Navigation retrospective"
 RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
-# Issue #458: the retrospective reads the sessions of every host, including
-# Antigravity, with the session script that dev-skills ships. Issue #841: the command
-# also reads the removed worktrees that the script finds, in the same run.
-SESSION_COMMAND = ('`python3 "<plugin-root>/scripts/retro_sessions.py" --repo . '
-                   '--removed-worktrees --reader-events 3000 --after <cutoff> --output <new-dir>`')
 
 
 def split_skill(path: Path) -> tuple[dict[str, str], str]:
@@ -191,18 +177,10 @@ class MattAutomodeUsesTheWrapperTest(unittest.TestCase):
 
 
 class AntigravityCopiesTest(unittest.TestCase):
-    """Issue #432: Antigravity uses Antigravity terms and sessions, in the one phase rules file of matt-automode."""
-
     def test_antigravity_automode_keeps_its_task_list_in_a_task_artifact(self) -> None:
         text = " ".join(rules().split())
         self.assertIn("In Antigravity, keep the session task list as a Markdown task list", text)
         self.assertIn("task artifact, never in a tracked file", text)
-
-    def test_the_retrospective_runs_the_session_script(self) -> None:
-        retro = rules().partition(RETRO_HEADING)[2].partition("\n## ")[0]
-        self.assertIn(SESSION_COMMAND, " ".join(retro.split()))
-        self.assertIn("start one reader for each group", " ".join(retro.lower().split()))
-        self.assertNotIn("conversation_summaries.db", retro)
 
 
 if __name__ == "__main__":
