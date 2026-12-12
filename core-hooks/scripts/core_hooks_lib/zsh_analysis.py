@@ -15,7 +15,7 @@ from core_hooks_lib.zsh_tokens import (
     substitution_end, zsh_body_end,
 )
 from core_hooks_lib.zsh_words import (
-    brace_end, code_strings, is_glob, reads_input_code, single_quote_end, unquote,
+    brace_end, code_strings, reads_input_code, single_quote_end, unquote,
 )
 
 
@@ -49,8 +49,6 @@ DECLARATION_PRECOMMANDS = {"-", "builtin", "exec", "noglob"}
 BARE_VARIABLE_RE = re.compile(
     r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})"
 )
-# After one of these commands, a glob expands in another directory.
-DIRECTORY_COMMANDS = {"cd", "popd", "pushd"}
 # A zsh parameter flag after `$`, such as `{(f)` in `${(f)x}`.
 FLAG_RE = re.compile(r"\{\(([^)]*)\)")
 # An unbraced variable followed by `:` and a letter, after `$`.
@@ -61,12 +59,6 @@ TEST_MODULES = {"pytest", "unittest"}
 # Words after which a test program is a command, as in `uv run pytest`.
 RUN_WORDS = {"run", "uvx"}
 PYTHON_RE = re.compile(r"python[0-9.]*")
-# A `head` option that holds the count 0, such as `-0`, `-n0`, or
-# `--lines=0`; and the options whose next word is the count.
-HEAD_ZERO_RE = re.compile(r"-[nc]?0+|--(?:lines|bytes)=0+")
-HEAD_COUNT_OPTIONS = {"-n", "-c", "--lines", "--bytes"}
-# A GNU `cat` option that BSD `cat` lacks: -A, -E, -T, or a long option.
-GNU_CAT_OPTION_RE = re.compile(r"-[A-Za-z]*[AET][A-Za-z]*|--.+")
 
 
 class Findings:
@@ -80,8 +72,6 @@ class Findings:
         self.split_lists = []
         # Variable name -> "array", "spaced", or "scalar".
         self.assignments = {}
-        self.glob_words = []
-        self.changes_directory = False
         self.flags = []
         # (name, letter) of each `$NAME:` followed by a letter.
         self.modifiers = []
@@ -90,9 +80,6 @@ class Findings:
         # (test, pager) of each test command whose output goes through a
         # pipe to `tail` or `head` while `pipefail` is off.
         self.hidden_statuses = []
-        self.head_zero_counts = []
-        self.gnu_cat_options = []
-        self.timeout = False
         # True when substitutions nest deeper than the analysis reads, and
         # the unread text holds an `=`.
         self.too_deep = False
@@ -287,32 +274,6 @@ def _test_command(words):
     return None
 
 
-def _record_bsd_options(words, findings):
-    """Add the BSD tool traps of one command to `findings`.
-
-    `words` start at the command name. A `--` word ends the options. A path
-    to `timeout`, such as `/usr/bin/timeout`, is not a trap.
-    """
-    if not words:
-        return
-    if words[0] == "timeout":
-        findings.timeout = True
-    name = os.path.basename(words[0])
-    if name not in ("head", "cat"):
-        return
-    arguments = words[1:]
-    for index, word in enumerate(arguments):
-        if word == "--":
-            return
-        following = arguments[index + 1] if index + 1 < len(arguments) else ""
-        if name == "cat" and GNU_CAT_OPTION_RE.fullmatch(word):
-            findings.gnu_cat_options.append(word)
-        elif name == "head" and HEAD_ZERO_RE.fullmatch(word):
-            findings.head_zero_counts.append(word)
-        elif name == "head" and word in HEAD_COUNT_OPTIONS and re.fullmatch(r"0+", following):
-            findings.head_zero_counts.append(f"{word} {following}")
-
-
 def _record_codes(codes, findings, depth, offset):
     """Add the `=word` findings of each text of `codes`, which zsh reads as
     code, as in `eval '...'`, to `findings`. Each gets the index `offset`,
@@ -324,7 +285,7 @@ def _record_codes(codes, findings, depth, offset):
 
 
 def _end_command(words, operator, piped_test, findings, depth, offset):
-    """Record the pipefail, BSD tool, code string, and input code findings
+    """Record the pipefail, code string, and input code findings
     of one command that ends at `operator`.
 
     `piped_test` is the test word of an earlier command of the pipeline.
@@ -336,7 +297,6 @@ def _end_command(words, operator, piped_test, findings, depth, offset):
     findings.reads_input = findings.reads_input or reads_input_code(words)
     words = _command_words(words)
     name = os.path.basename(words[0]) if words else ""
-    _record_bsd_options(words, findings)
     if name in ("set", "setopt", "unsetopt"):
         for previous, word in zip(words, words[1:]):
             if word.lower().replace("_", "") == "pipefail":
@@ -373,7 +333,7 @@ def analyze(text, findings, depth, offset=0):
     split_words = None
     # The part of a `case` statement: "word", "in", "pattern", or "body";
     # None outside one. zsh does no brace expansion in the word and the
-    # patterns, and a glob between `case` and `esac` can be a pattern.
+    # patterns.
     case_state = None
     # The words of the current command, without redirection targets.
     words = []
@@ -503,8 +463,6 @@ def analyze(text, findings, depth, offset=0):
             findings.equals_words.extend(timed_equals)
             timed_equals = []
             repeat_count = word == "repeat"
-            if word in DIRECTORY_COMMANDS:
-                findings.changes_directory = True
             if word in ("case", "esac"):
                 case_state = "word" if word == "case" else None
             if word == "for":
@@ -524,11 +482,7 @@ def analyze(text, findings, depth, offset=0):
             # The body of `function NAME {` or `function {` starts here.
             command_start, command_word = True, None
             continue
-        equals = equals_words_in(word, offset + start)
-        if equals:
-            findings.equals_words.extend(equals)
-        elif case_state is None and command_word != "noglob" and is_glob(word):
-            findings.glob_words.append(word)
+        findings.equals_words.extend(equals_words_in(word, offset + start))
         if split_words is not None and not (
             command_word == "set" and word.startswith("-")
         ):

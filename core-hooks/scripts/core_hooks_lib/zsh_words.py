@@ -2,9 +2,8 @@
 
 The functions find the end of a quoted string or of an expansion, remove
 quotes as zsh does, find the code that a command makes zsh read again or
-read from its standard input, and check `=name` words and glob words.
+read from its standard input, and check `=name` words.
 """
-import glob
 import os
 import re
 import shutil
@@ -50,10 +49,6 @@ NAMED_FD_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
 # The whitespace and shell operators at which a word that a program runs as
 # a command, as in `env -S 'zsh -f'` or `bash -c 'cd x && zsh'`, splits.
 COMMAND_BREAK_RE = re.compile(r"[\s;&|()<>`]+")
-GLOB_RE = re.compile(r"[*?]|\[[^\]]+\]")
-# Quotes, escapes, expansions, and brace lists change what a glob matches,
-# so the glob check skips a word that holds one.
-UNMODELED_RE = re.compile(r"""['"\\$`{}()]""")
 
 
 def brace_end(text, index):
@@ -94,28 +89,6 @@ def names_no_command(word):
     there too when the file is no command.
     """
     return shutil.which(word[1:]) is None
-
-
-def is_glob(word):
-    """Report whether `word` is an unquoted glob that the check can match."""
-    return bool(GLOB_RE.search(word)) and not UNMODELED_RE.search(word)
-
-
-def matches_no_file(word, directory):
-    """Report whether the glob `word` matches no file in `directory`.
-
-    A word that starts with `-` is an option, such as `--include=*.md`, and
-    matches no file. Without a known directory, and for a recursive `**`
-    glob, the check reports no finding.
-    """
-    if word.startswith("-"):
-        return True
-    if not directory or "**" in word:
-        return False
-    # zsh negates a bracket with `^` or `!`; Python's glob only with `!`.
-    word = os.path.expanduser(word).replace("[^", "[!")
-    pattern = os.path.join(glob.escape(directory), word)
-    return next(glob.iglob(pattern), None) is None
 
 
 def _ansi_character(match):

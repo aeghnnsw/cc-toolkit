@@ -34,21 +34,13 @@ class SeparatorWordTests(unittest.TestCase):
                 self.assertEqual(output["permissionDecision"], "deny")
                 self.assertNotIn("updatedInput", output)
 
-    def test_separator_correction_checks_the_corrected_command_twice(self):
-        """A file that a glob matched can go away after the first check. The
-        second check then finds a trap, and the hook keeps the denial."""
-        command = next(iter(SEPARATOR_CORRECTIONS))
-        check = zsh_traps.zsh_traps
-        checked = []
-
-        def trap_in_the_second_check(text, cwd=None, host=None):
-            checked.append(text)
-            traps = check(text, cwd, host)
-            return traps if len(checked) == 1 else [zsh_traps.Trap("no match", False)]
-
-        with mock.patch.object(zsh_traps, "zsh_traps", trap_in_the_second_check):
-            self.assertIsNone(zsh_traps.separator_correction(command, host="claude"))
-        self.assertEqual(checked, [SEPARATOR_CORRECTIONS[command]] * 2)
+    def test_unmatched_glob_allows_separator_correction(self):
+        with tempfile.TemporaryDirectory() as empty:
+            for host in ("claude", "codex"):
+                with self.subTest(host=host):
+                    result = run_hook("echo ===== *.missing", host=host, cwd=empty)
+                    output = json.loads(result.stdout)["hookSpecificOutput"]
+                    self.assertEqual(output["updatedInput"]["command"], "echo \\===== *.missing")
 
     @unittest.skipUnless(ZSH, "zsh is not installed")
     def test_current_hosts_run_the_corrected_command_for_separator_words(self):
@@ -286,19 +278,18 @@ class SeparatorWordTests(unittest.TestCase):
 
     def test_unsupported_commands_preserve_other_warnings(self):
         cases = (
-            ("echo ===== *.missing", "matches no file"),
+            ("echo ===== $C:A", "as a modifier"),
             ('WORDS="a b"; echo ===== $WORDS', "does not split"),
             ("pytest | tail; echo =====", "set -o pipefail;"),
         )
-        with tempfile.TemporaryDirectory() as temp_dir:
-            for command, warning in cases:
-                for host in ("claude", "codex"):
-                    with self.subTest(host=host, command=command):
-                        result = run_hook(command, host=host, cwd=temp_dir)
-                        output = json.loads(result.stdout)["hookSpecificOutput"]
-                        self.assertEqual(output["permissionDecision"], "deny")
-                        self.assertIn(warning, output["permissionDecisionReason"])
-                        self.assertNotIn("updatedInput", output)
+        for command, warning in cases:
+            for host in ("claude", "codex"):
+                with self.subTest(host=host, command=command):
+                    result = run_hook(command, host=host)
+                    output = json.loads(result.stdout)["hookSpecificOutput"]
+                    self.assertEqual(output["permissionDecision"], "deny")
+                    self.assertIn(warning, output["permissionDecisionReason"])
+                    self.assertNotIn("updatedInput", output)
 
     def test_valid_equals_expansions_are_denied_without_a_corrected_command(self):
         with tempfile.TemporaryDirectory() as temp_dir:
