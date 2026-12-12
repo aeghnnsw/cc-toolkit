@@ -319,9 +319,9 @@ user; the route leaves out each step that a flag of the task ran on.
 When the flagged worker still runs, stop it with task_cancel and the taskId
 of its delegate_task run. Start a new worker on the target that the route
 names, with delegate_task, isolation "worktree", and no role. Give it the
-same brief, line 1 in the form that the route names, the branch, PR, and
-issue from start and pull_request_list, and "Continue from this state." Do
-not read the flagged thread or give its link.
+same brief, the branch, PR, and issue from start and pull_request_list, and
+"Continue from this state." If the brief has line 1, use the form that the
+route names. Do not read the flagged thread or give its link.
 Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names. When the route is used up, task flag adds the item for the
@@ -335,8 +335,8 @@ provider instance of the same driverKind in
 orchestrator_capabilities, with the same model. In the same driverKind, move
 the worker thread: t3_thread_configure with modelSelection instanceId, model,
 and options. Then resume it with t3_thread_send. For another driverKind, start
-a new worker as for a flag, with that target and line 1 in the form of its
-host. When no other target is free, wait for the reset that the message
+a new worker on that target as for a flag. If the brief has line 1, use the
+form of the new host. When no other target is free, wait for the reset that the message
 names, then resume the worker. When your own thread hits the limit, wait for
 its reset too: nothing can move it.
 Next: t3_project_lead.py report.

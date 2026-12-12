@@ -488,10 +488,12 @@ REQUIRED = {
              "worker to another provider instance of the same driverKind in "
              "orchestrator_capabilities, with the same model. In the same driverKind, move the worker thread: "
              "t3_thread_configure with modelSelection instanceId, model, and options. Then resume it with "
-             "t3_thread_send. For another driverKind, start a new worker as for a flag, with that target and line "
-             "1 in the form of its host. When no other target is free, wait for the reset that the message "
+             "t3_thread_send. For another driverKind, start a new worker on that target as for a flag. If the "
+             "brief has line 1, use the form of the new host. When no other target is free, wait for the reset "
+             "that the message "
              "names, then resume the worker. When your own thread hits the limit, wait for its reset too: "
              "nothing can move it.",
+             "If the brief has line 1, use the form that the route names.",
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
