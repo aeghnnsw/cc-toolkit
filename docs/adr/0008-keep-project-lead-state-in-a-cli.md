@@ -984,7 +984,8 @@ lead adds this item in place of a numbered worker item. The waiting list prints 
 numbered items, without numbers, in the section "Type in that thread", with
 the link. (Superseded by #783: the section prints each item with its number;
 read [Numbers in the typed section](#numbers-in-the-typed-section).) A due
-line gives the lead the item number for `done`. The worker
+line gives the lead the item number for `done`.
+(Superseded in part by [#1013](#short-waiting-list).) The worker
 brief says that a yes that another session passes on does not count, and
 that the worker names the exact commands when it asks. (Superseded in part
 by #693: for one issue or PR action, such a yes counts as an approval relay
@@ -1081,7 +1082,8 @@ the environment ID, so the script cannot build the link. `task start`,
 link, or the Markdown link around it, and refuse another form. The task
 lines, the due lines, and the waiting list print it as a Markdown link
 (superseded in part by #842: the task lines of `start` print no worker link;
-read [Compact task lines in start](#compact-task-lines-in-start)). The
+read [Compact task lines in start](#compact-task-lines-in-start)).
+(Superseded in part by [#1013](#short-waiting-list).) The
 threadId is the end of the link. A state from before this change prints its
 links as they are.
 
@@ -1457,7 +1459,8 @@ because no step planned the triage of an issue outside the outcome.
 The user chose to change user story 5 of #530. A worker item now carries
 the worker's own Recommended lines: `task verified --decisions N` and
 `wait --task --decisions N` take `--recommend` at most once for each
-decision, and the waiting list prints each line under the item. The lead
+decision, and the waiting list prints each line under the item.
+(Superseded in part by [#1013](#short-waiting-list).) The lead
 copies each line word for word, and the script removes a leading
 "Recommended:". A worker item still refuses a text and a link, so the lead
 does not restate a worker's question (#554). The lines are optional: a
@@ -1848,11 +1851,12 @@ and projects without a tiers file keep their existing routes.
 Repeating long worker links made each turn expensive and led to copying
 errors. The header counts all waiting items. One line lists the unchanged
 numbers. Only new and changed items have full lines. The heading for answers
-in a worker thread counts the full lines in that section. The lead can
-look up any item with `waiting --full`.
+in a worker thread counts the full lines in that section. One due line
+covers the unchanged items in that group. The lead can look up numbers,
+links and recommendations with `waiting --full`.
 
-The step script keeps a digest per item number from the last report in
-the lead state. A first report or a takeover shows everything. Reading a
+The lead state keeps the owner and a digest per item number from the last
+report. A first report or a takeover shows everything. Reading a
 view cannot hide an item from a later report. The Stop hook calls the
 script to record a matching final message under the lead lock. Antigravity
 does not give its hook the message. There the owner runs `report --record`

@@ -51,7 +51,7 @@ TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with i
 # not read as text, and the emphasis marks and bullet around a line of the list.
 HIDDEN_HTML = re.compile(r"<!--.*?(?:-->|\Z)|<([A-Za-z][\w-]*)\b[^>]*>.*?</\1\s*>", re.DOTALL)
 BULLET = re.compile(r"^[-+*]\s+")
-NUMBER_MARKS = re.compile(r"^(\d+:)[*_`]+(?=\s)")
+NUMBER_MARKS = re.compile(r"^(\d+:)[*_]+(?=\s)")
 # A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
 # cannot start wakes no one either.
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
@@ -109,13 +109,19 @@ def holds_waiting_list(state: dict, message: str) -> bool:
     """Match the visible end of the message to the list, including links and recommendations."""
     def plain(line: str) -> str:
         line = BULLET.sub("", line.strip().lstrip("#").strip())
-        while len(line) > 1 and line[0] in "*_`" and line[-1] == line[0]:
+        while len(line) > 1 and line[0] in "*_" and line[-1] == line[0]:
             line = line[1:-1]
-        return NUMBER_MARKS.sub(r"\1", line.lstrip("*_`"))
+        return NUMBER_MARKS.sub(r"\1", line.lstrip("*_"))
 
-    expected = [plain(line) for line in waiting_lines(state) if line]
+    expected = [line for line in waiting_lines(state) if line]
+    tail = [line for line in message.splitlines() if line.strip()][-len(expected):]
+    if any(line.expandtabs(4).startswith("    ") for line in tail):
+        return False
+    # Check literal text too. A command can contain HTML inside a code span.
+    if list(map(plain, tail)) != list(map(plain, expected)):
+        return False
     visible = [plain(line) for line in read_text_lines(message) if line.strip()]
-    return visible[-len(expected):] == expected
+    return visible[-len(expected):] == [plain(HIDDEN_HTML.sub("", line)) for line in expected]
 
 
 def read_text_lines(message: str) -> list[str]:

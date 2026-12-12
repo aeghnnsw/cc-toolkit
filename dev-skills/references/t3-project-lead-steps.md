@@ -433,7 +433,7 @@ have no worker links.
 A worker's turn end wakes you. Make no promise that needs a signal from the
 middle of a worker's run. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.
-Copy the "Waiting on you" list exactly. Keep the count, unchanged numbers,
+End with the exact "Waiting on you" list. Keep the count, unchanged numbers,
 and full lines for new or changed items. Use waiting --full for lookup only.
 In Antigravity, run report --record once just before sending.
 Before that, add each new decision that only the user can make,

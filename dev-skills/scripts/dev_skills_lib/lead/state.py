@@ -201,16 +201,20 @@ def item_digest(item: dict) -> str:
 
 
 def unchanged_item(state: dict, item: dict) -> bool:
-    return state.get("reported", {}).get(str(item["number"])) == item_digest(item)
+    reported = state.get("reported", {})
+    return (reported.get("owner") == state.get("owner") and reported.get("owner") is not None
+            and reported["items"].get(str(item["number"])) == item_digest(item))
 
 
 def record_report(folder: str, state: dict) -> None:
     """Record the owner's waiting items under the lead lock. Keep no copy of their text."""
-    reported = {str(item["number"]): item_digest(item) for item in state["items"]}
-    if reported != state.get("reported", {}):
+    items = {str(item["number"]): item_digest(item) for item in state["items"]}
+    reported = {"owner": state["owner"], "items": items}
+    if reported != state.get("reported") and (items or "reported" in state):
+        # A failed history write must leave the list available for the retry.
+        append_event(folder, {"time": utc_now(), "command": "report", "count": len(items)})
         state["reported"] = reported
         save(folder, state)
-        append_event(folder, {"time": utc_now(), "command": "report", "count": len(reported)})
 
 
 def append_event(folder: str, event: dict) -> None:

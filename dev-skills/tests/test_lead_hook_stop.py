@@ -63,6 +63,7 @@ class StopCheckTests(HookCase):
         holds `text`."""
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
+        self.assertTrue(result.stdout, "Stop accepted the message")
         output = json.loads(result.stdout)
         self.assertEqual(set(output), {"decision", "reason"})
         self.assertEqual(output["decision"], "block")
@@ -94,6 +95,32 @@ class StopCheckTests(HookCase):
         self.assertEqual(self.step("waiting").strip(), short)
         self.assertNotIn(self.link, self.step("show"))
         self.assert_passes(self.run_stop("claude", short))
+
+    def test_code_cannot_hide_a_report_or_its_links(self):
+        indented = "Status.\n\n" + "\n".join("    " + line for line in self.list.splitlines())
+        first = self.list.splitlines()[1]
+        for message in (indented, self.list.replace(first, f"`{first}`")):
+            self.assert_continues(self.run_stop("codex", message), self.list)
+        self.step("wait", "Check markup", "--recommend", "Retain `<b>foo</b>`")
+        listed = self.step("waiting")
+        self.assert_continues(self.run_stop("codex", listed.replace("foo", "bar")), listed.strip())
+        self.assert_passes(self.run_stop("codex", listed))
+        self.assertIn("Unchanged: 1, 2, 3.", self.step("waiting"))
+
+    def test_history_failure_keeps_the_full_list_for_retry(self):
+        history = self.state_file.with_name("events.jsonl")
+        history.rename(history.with_suffix(".backup"))
+        history.mkdir()
+        self.assert_continues(self.run_stop("claude", self.message), "could not")
+        self.assertEqual(self.step("waiting").strip(), self.list)
+
+    def test_a_report_belongs_to_its_owner_even_after_an_older_script_moves_the_state(self):
+        self.assert_passes(self.run_stop("claude", self.message))
+        self.assertIn("Unchanged: 1, 2.", self.step("waiting"))
+        state = json.loads(self.state_file.read_text())
+        state["owner"] = WORKER_THREAD
+        self.state_file.write_text(json.dumps(state))
+        self.assertEqual(self.step("waiting").strip(), self.list)
 
     def test_long_waiting_list_stays_short_across_views_and_changes(self) -> None:
         state = json.loads(self.state_file.read_text())

@@ -1,5 +1,8 @@
 # Bind the lead state to its T3 thread, and find it in any worktree
 
+> **Superseded in part (2026-12-11, issue #1013).** Only the owner can
+> record a report. Read [Report ownership](#report-ownership).
+
 A project lead keeps its lead state in `.scratch/` of its own working tree
 ([ADR 0008](0008-keep-project-lead-state-in-a-cli.md)). `t3_project_lead.py`
 looked for a lead state only there. A new T3 Code session usually gets a new
@@ -52,7 +55,8 @@ Decisions:
    is empty. Each command that changes or deletes the state refuses when the
    current thread is not the owner, or when the state has no owner. The
    refusal names the owner, `takeover`, and the recovery of a flagged lead.
-   `show`, `waiting`, and the steps do not check the owner. The view of
+   `show`, `waiting`, and the steps do not check the owner.
+   (Superseded in part by [#1013](#report-ownership).) The view of
    `start` and `show` names the owner, and says so when the current thread is
    not the owner. The schema stays 1: `owner` is a new optional field, so
    older code still reads the state.
@@ -106,3 +110,11 @@ The first `start` of the owner removes the mark and appends one event,
 and the history keeps each change of the state. This supersedes in part the
 sentence of ADR 0008 that the steps only print text: `start` now changes the
 state once after a takeover.
+
+## Report ownership
+
+An owner can run `report --record` to record which waiting items the
+user saw. A different thread can read the list. It cannot mark items as
+unchanged for the owner. A takeover starts with a full list because the
+new thread can lack the earlier reports. See
+[ADR 0008](0008-keep-project-lead-state-in-a-cli.md#short-waiting-list).
