@@ -249,9 +249,8 @@ def worktree_warning(worktree: str | None) -> str:
             return ""
     except (OSError, subprocess.SubprocessError, ValueError):
         return ""
-    default = shlex.quote(ref.removeprefix("refs/remotes/"))
     return (f"Worktree {worktree} is behind by {behind} commit{'s' if behind != 1 else ''}. "
-            f"Tell the worker to run git rebase {default} in that worktree.")
+            f"Tell the worker to run git rebase {shlex.quote(ref)} in that worktree.")
 
 
 def task_line(task: dict, times: dict[str, tuple[int, int]], compact: bool = False) -> str:

@@ -32,7 +32,7 @@ class WorkerTests(LeadStateTestCase):
         fresh = self.ok("task", "start", "current", WORKER.format("current"), "--worktree", str(current))
 
         self.assertIn(f"{old} is behind by 2 commits", stale)
-        self.assertIn("git rebase origin/trunk", stale)
+        self.assertIn("git rebase refs/remotes/origin/trunk", stale)
         self.assertNotIn("behind by", fresh)
         self.assertNotIn("git rebase", fresh)
 

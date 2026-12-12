@@ -134,7 +134,8 @@ def run_change(args) -> str:
             append_event(folder, {"time": time, "command": args.label, **event})
     output = " ".join(messages)
     if args.label == "task start":
-        warning = worktree_warning(results[0][1]["worktree"])
+        _, start_event = results[0]
+        warning = worktree_warning(start_event["worktree"])
         if warning:
             output += "\n" + warning
     if [item["number"] for item in state["items"]] != before:
