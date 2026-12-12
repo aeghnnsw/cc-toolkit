@@ -55,26 +55,29 @@ def is_text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def require_text(value, key):
+    if not is_text(value):
+        raise gtd_render.ValidationError(key + " must be nonblank text")
+
+
 def is_integer(value, low, high):
     return type(value) is int and low <= value <= high
 
 
 def validate_content(content):
     gtd_render.validate_fields(content, "content", CONTENT)
-    if not is_text(content["context"]):
-        raise gtd_render.ValidationError("context must be nonblank text")
+    require_text(content["context"], "context")
     decisions = content["decisions"]
     if not isinstance(decisions, list) or not 1 <= len(decisions) <= 10:
         raise gtd_render.ValidationError("content requires 1 through 10 decisions")
     for decision in decisions:
         gtd_render.validate_fields(decision, "decision", DECISION)
         for key in ("question", "reason"):
-            if not is_text(decision[key]):
-                raise gtd_render.ValidationError(key + " must be nonblank text")
+            require_text(decision[key], key)
         options = decision["options"]
         if not isinstance(options, list) or not 2 <= len(options) <= 6 or not all(is_text(option) for option in options):
             raise gtd_render.ValidationError("each decision requires 2 through 6 nonblank options")
-        if not is_integer(decision["recommended"], 1, len(decision["options"])):
+        if not is_integer(decision["recommended"], 1, len(options)):
             raise gtd_render.ValidationError("recommended must be the number of one option")
     for key in ("open_questions", "sources"):
         entries = content[key]
@@ -93,8 +96,8 @@ def validate_request(request):
             if key in operation and not is_integer(operation[key], low, BIGINT):
                 raise gtd_render.ValidationError(key + " must be an integer of at least " + str(low))
         for key in ("answer", "reason"):
-            if key in operation and not is_text(operation[key]):
-                raise gtd_render.ValidationError(key + " must be nonblank text")
+            if key in operation:
+                require_text(operation[key], key)
         if name == "settings" and not (is_integer(operation["target_size"], 1, 50)
                                        and is_integer(operation["refill_level"], 1, operation["target_size"])
                                        and is_integer(operation["max_age_hours"], 1, 720)):

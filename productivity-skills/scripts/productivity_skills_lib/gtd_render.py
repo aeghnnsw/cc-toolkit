@@ -52,6 +52,7 @@ def validate_fields(value, label, required, optional=()):
 
 
 def validate_operations(request, fields, optional=None):
+    optional = optional or {}
     validate_fields(request, "request", {"request_id", "operations"})
     request["request_id"] = identifier(request["request_id"], "request_id")
     operations = request["operations"]
@@ -61,11 +62,12 @@ def validate_operations(request, fields, optional=None):
         if not isinstance(operation, dict):
             raise ValidationError("operation must be an object")
         if "op" not in operation:
-            raise ValidationError("missing operation fields: op")
+            possible = set().union(*fields.values(), *optional.values())
+            validate_fields(operation, "operation", {"op"}, possible)
         name = operation["op"]
         if not isinstance(name, str) or name not in fields:
             raise ValidationError("unsupported operation in op")
-        validate_fields(operation, "operation", fields[name], (optional or {}).get(name, ()))
+        validate_fields(operation, "operation", fields[name], optional.get(name, ()))
     return operations
 
 
@@ -158,7 +160,7 @@ def prepare(path, text, validate, creates, keys, reuses=()):
             if isinstance(value, str) and value.startswith("new:") and value not in labels:
                 if not PLACEHOLDER.fullmatch(value):
                     raise ValidationError(f"invalid {key} placeholder")
-                raise PrepareError(f"{key} {value} names no {names} of this request")
+                raise ValidationError(f"{key} placeholder names no {names} of this request")
     check_request_path(path)
     ids = {label: str(uuid.uuid4()) for label in labels}
     request = validate({"request_id": str(uuid.uuid4()), "operations": fill_placeholders(operations, ids, keys)})

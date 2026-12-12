@@ -733,8 +733,9 @@ class RendererTests(base.RendererCase):
         self.assertIn("each add or skip or lock needs its own new:<label> id",
                       self.queue("prepare", str(self.root / "other.json"), json.dumps(
                           [{**operations[1], "id": str(uuid.uuid4()), "lock_id": lock_id}]), ok=False))
-        self.assertIn("lock_id new:lock names no add or skip or lock of this request",
-                      self.queue("prepare", str(self.root / "other.json"), json.dumps(operations[1:2]), ok=False))
+        error = self.queue("prepare", str(self.root / "other.json"), json.dumps(operations[1:2]), ok=False)
+        self.assertIn("lock_id placeholder names no add or skip or lock of this request", error)
+        self.assertNotIn("new:lock", error)
 
     def test_prepare_keeps_the_uuid_of_a_lock_that_extends_the_held_lock(self):
         path, lock_id = self.root / "queue-request.json", str(uuid.uuid4())

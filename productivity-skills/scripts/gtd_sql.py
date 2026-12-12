@@ -72,9 +72,9 @@ def validate_date(value, field):
         return
     if not isinstance(value, dict):
         raise ValidationError(f"{field} must be an object or null")
-    kind = value.get("kind")
     if "kind" not in value:
-        raise ValidationError(f"missing {field} fields: kind")
+        validate_fields(value, field, {"kind"}, {"date", "local", "time_zone"})
+    kind = value["kind"]
     if kind == "date_only":
         validate_fields(value, field, {"kind", "date"})
         day = value["date"]

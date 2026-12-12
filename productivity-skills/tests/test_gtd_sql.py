@@ -50,7 +50,7 @@ class RendererCase(unittest.TestCase):
         self.config = self.root / "config.json"
         self.config.write_text(json.dumps({"project_id": "synthetic-project", "owner_id": OWNER}))
 
-    def cli(self, *args, ok=True, config=None, script=SCRIPT, python=sys.executable, env=None):
+    def cli(self, *args, ok=True, config=None, script=SCRIPT, python=sys.executable, env=None, error_status=2):
         process = subprocess.run(
             [python, str(script), "--config", str(config or self.config), *args],
             text=True, capture_output=True, timeout=10, env=env,
@@ -61,7 +61,7 @@ class RendererCase(unittest.TestCase):
             self.assertEqual(set(result), {"project_id", "query"})
             self.assertEqual(result["project_id"], "synthetic-project")
             return result["query"]
-        self.assertEqual(process.returncode, 2 if python == sys.executable else 1, process.stderr)
+        self.assertEqual(process.returncode, error_status, process.stderr)
         self.assertEqual(process.stdout, "")
         self.assertNotIn("Traceback", process.stderr)
         return process.stderr
@@ -210,7 +210,7 @@ class RendererTests(RendererCase):
                 break
         else:
             self.skipTest("no Python 3.6 through 3.10 interpreter on PATH")
-        error = self.cli("read", "--limit", "1", ok=False, python=python)
+        error = self.cli("read", "--limit", "1", ok=False, python=python, error_status=1)
         self.assertTrue(error.startswith(f"gtd_sql: needs Python 3.11 or newer; Python {probe[1]} is running."),
                         error)
         self.assertIn("No SQL was sent.", error)
@@ -336,6 +336,9 @@ class RendererTests(RendererCase):
             ([{**create, "data": {**create["data"], "priority": "PRIVATE"}}], "(ValueError): priority must be"),
             ([{**create, "data": {**create["data"], "due": {"kind": "date_only", "day": "PRIVATE"}}}],
              "unsupported due fields: day; missing due fields: date"),
+            ([{**create, "data": {**create["data"], "due": {"knd": "PRIVATE", "date": "2026-12-10"}}}],
+             "unsupported due fields: knd; missing due fields: kind"),
+            ([{"opp": "PRIVATE", "id": OWNER}], "unsupported operation fields: opp; missing operation fields: op"),
             ([{"op": "delete", "id": "PRIVATE" * 4 + "1234", "expected_revision": 1}], "id must be a UUID"),
             ([{"op": "PRIVATE"}], "unsupported operation"),
             ([{"op": "delete", "id": "new:PRIVATE\ntext", "expected_revision": 1}], "invalid id placeholder"),
@@ -348,9 +351,9 @@ class RendererTests(RendererCase):
             ([{**create, "id": "new:a b"}], "each create needs its own new:<label> id"),
             ([{**create, "id": "new:" + "a" * 41}], "each create needs its own new:<label> id"),
             ([create, create], "each create needs its own new:<label> id"),
-            ([{"op": "delete", "id": "new:1", "expected_revision": 1}], "id new:1 names no create"),
+            ([{"op": "delete", "id": "new:PRIVATE", "expected_revision": 1}], "id placeholder names no create"),
             ([create, {"op": "link", "id": "new:1", "expected_revision": 1, "project_id": "new:2"}],
-             "project_id new:2 names no create"),
+             "project_id placeholder names no create"),
             ([{**create, "data": {"kind": "inbox", "title": "Capture", "priority": 3}}], "(ValueError)"),
             ([], "(ValueError)"), ([None], "(ValueError)"), ({}, "(ValueError)"),
         ):
