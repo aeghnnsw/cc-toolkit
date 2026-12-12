@@ -18,12 +18,14 @@ TIERS_FOLDER = os.path.join(".config", "cc-toolkit", "t3-project-lead")
 TIERS_FILE = "tiers.json"
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
+TIER_KEYS = TARGET_KEYS + ("canWriteSharedGit",)
 NO_TIERS = ("dispatch starts each worker on your own provider instance and model, or on the instance that the "
             "user names for its task")
 # A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
 # tier 1. The script cannot read the lead's instance; the lead reads it. A flagged worker restarts as the flag
 # step says, not by this order.
-TIERS_RULE = ("Run tiers choose for each new task. At a usage limit, run tiers choose --move TASK INSTANCE MODEL. "
+TIERS_RULE = ("Run tiers choose --task TASK for each new task. At a usage limit, run tiers choose --move TASK "
+              "INSTANCE MODEL. "
               "This skips that target and tries its tier first, then the other tiers in order. "
               "It excludes all models flagged on that task across instances. "
               "Add --skip INSTANCE MODEL for each other target known to be unavailable. "
@@ -36,7 +38,9 @@ TIERS_RULE = ("Run tiers choose for each new task. At a usage limit, run tiers c
               "Your own thread runs outside tier 1: read its "
               "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
-              "for a task, its worker starts on that instance, as dispatch says.")
+              "for a task, use only that instance, as dispatch says. "
+              "For tasks marked --writes-git and for close-out, the script skips Codex targets unless the tiers "
+              "file sets canWriteSharedGit to true on that target. This records existing access only.")
 
 
 def tiers_folder() -> str:
@@ -89,14 +93,16 @@ def check_tiers(tiers) -> list:
         if not isinstance(tier, list) or not tier or not all(isinstance(target, dict) for target in tier):
             raise Refused(f"tier {number} must be a non-empty list of JSON objects")
         for target in tier:
-            unknown = sorted(set(target) - set(TARGET_KEYS))
+            unknown = sorted(set(target) - set(TIER_KEYS))
             if unknown:
                 raise Refused(f"tier {number} has the unknown key {', '.join(unknown)}; a target has "
-                              f"{', '.join(TARGET_KEYS)}")
+                              f"{', '.join(TIER_KEYS)}")
             for key in REQUIRED_KEYS:
                 value = target.get(key)
                 if not isinstance(value, str) or not value or any(char.isspace() for char in value):
                     raise Refused(f"each target of tier {number} needs {key}, one word")
+            if not isinstance(target.get("canWriteSharedGit", False), bool):
+                raise Refused(f"tier {number}: canWriteSharedGit must be a boolean")
             options = target.get("options", {})
             if not isinstance(options, dict) or not all(isinstance(value, (str, bool)) for value in options.values()):
                 raise Refused(f"the options of tier {number} must be an object of string or boolean values")
@@ -149,6 +155,11 @@ def load_tiers() -> tuple[list | None, list[str]]:
         return None, [f"No tiers file at {path}, the file of the project {key}, or at {default}, the default file: "
                       f"{NO_TIERS}."]
     return tiers, [f"Tiers file: {default}, the default file: the project {key} has no file at {path}."]
+
+
+def worker_target(target: dict) -> dict:
+    """Only delegate_task fields belong in the worker request."""
+    return {key: value for key, value in target.items() if key in TARGET_KEYS}
 
 
 def tier_entry(target: dict, usage: dict | None) -> str:
@@ -211,29 +222,71 @@ def choices(tiers: list, usage: dict, skipped: set):
                 models.remove(target)
 
 
+def instance_drivers() -> dict | None:
+    """Return the driver of each provider instance in the T3 settings file, or None when the file cannot be read
+    (#828)."""
+    try:
+        records = provider_usage.settings_records(provider_usage.settings_file())
+    except provider_usage.NotRead:
+        return None
+    return {instance: record["driver"] for instance, record in records.items()
+            if isinstance(record, dict) and isinstance(record.get("driver"), str)}
+
+
+def instance_kind(instance: str, drivers: dict | None) -> str | None:
+    """Return the kind of a provider instance: its driver in `drivers`, or without one, the step kind that its ID
+    starts with (#828)."""
+    if drivers is not None and instance in drivers:
+        return drivers[instance]
+    return next((kind for kind in (provider_usage.CODEX_DRIVER, provider_usage.CLAUDE_DRIVER)
+                 if instance.casefold().startswith(kind.casefold())), None)
+
+
+def git_targets(tiers: list, drivers: dict | None) -> tuple[list, list[str]]:
+    """Skip Codex targets without confirmed write access to the main checkout's Git state."""
+    notes = []
+
+    def eligible(target: dict) -> bool:
+        instance = target["providerInstanceId"]
+        if instance_kind(instance, drivers) != provider_usage.CODEX_DRIVER or target.get("canWriteSharedGit"):
+            return True
+        notes.append(f"Skip {instance} {target['model']}: Codex needs canWriteSharedGit set to true "
+                     "to write the shared .git folder.")
+        return False
+
+    return [[target for target in tier if eligible(target)] for tier in tiers], notes
+
+
 def choose_target(tiers: list, args) -> str:
     skipped = {(instance, model_name(model)) for instance, model in args.skip}
     if args.move:
-        name, instance, model = args.move
+        _, instance, model = args.move
         key = instance, model_name(model)
         tiers = own_tier_first(tiers, key)
         skipped.add(key)
+    task_name = args.move[0] if args.move else args.task
+    task = find_task(load(require_lead()), task_name) if task_name else {}
     if args.instance or args.model:
         tiers = [[target for target in tier
                   if (not args.instance or target["providerInstanceId"] == args.instance)
                   and (not args.model or model_name(target["model"]) == model_name(args.model))]
                  for tier in tiers]
-        if not any(tiers):
+        if not any(tiers) and not task.get("writes_git"):
             return "No matching target in the tiers. Use the user's choice from orchestrator_capabilities."
     if args.move:
-        task = find_task(load(require_lead()), name)
         tiers = without_flagged_models(tiers, task.get("flags", []))
+    if task.get("writes_git"):
+        tiers, reasons = git_targets(tiers, instance_drivers())
+        for reason in reasons:
+            print(reason, file=sys.stderr)
+        if not any(tiers):
+            return "No matching target can write the shared .git folder. Ask the user for an eligible target."
     usage, notes = provider_usage.read_tiers(tiers)
     for note in notes:
         print(note, file=sys.stderr)
     target = next(choices(tiers, usage, skipped), None)
     if target is not None:
-        return json.dumps(target)
+        return json.dumps(worker_target(target))
     return "Wait for a reset. No eligible tier target remains."
 
 

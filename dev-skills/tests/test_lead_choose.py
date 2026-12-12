@@ -64,3 +64,69 @@ class ChooseTests(LeadStateTestCase):
             output = self.ok("task", "flag", "a", "claudeAgent", "claude-haiku-5-5")
         self.assertIn("1. " + json.dumps(SONNET), output)
         self.assertEqual(self.events()[-1]["next"], "claudeAgent_3 claude-sonnet-5-5")
+
+    def test_git_task_skips_unmarked_codex_but_read_only_task_can_use_it(self):
+        codex = {"providerInstanceId": "codex_1", "model": "gpt"}
+        self.ok("tiers", "set", json.dumps([[codex], [OPUS]]))
+        self.ok("init", "demo")
+        self.ok("task", "add", "read", "Review the diff")
+        self.ok("task", "add", "write", "Fetch and commit", "--writes-git")
+        self.assertEqual(json.loads(self.ok("tiers", "choose", "--task", "read")), codex)
+        choice = self.run_lead("tiers", "choose", "--task", "write")
+        self.assertEqual(choice.returncode, 0, choice.stderr)
+        self.assertEqual(json.loads(choice.stdout), OPUS)
+        self.assertIn("Skip codex_1 gpt", choice.stderr)
+        self.assertIn("shared .git", choice.stderr)
+        blocked = self.ok("tiers", "choose", "--task", "write", "--instance", "codex_1")
+        self.assertIn("No matching target can write", blocked)
+
+    def test_git_access_is_per_target_and_stays_out_of_worker_options(self):
+        first = {"providerInstanceId": "codex", "model": "one", "canWriteSharedGit": False}
+        second = {"providerInstanceId": "codex", "model": "two", "options": {"fastMode": False}}
+        marked = dict(second, canWriteSharedGit=True)
+        self.ok("tiers", "set", json.dumps([[first, marked]]))
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Push", "--writes-git")
+        choice = self.run_lead("tiers", "choose", "--task", "a")
+        self.assertIn("Skip codex one", choice.stderr)
+        self.assertEqual(json.loads(choice.stdout), second)
+        self.assertEqual(json.loads(self.ok("tiers", "choose", "--model", "two")), second)
+        self.assertIn('"canWriteSharedGit": true', self.ok("tiers"))
+        wrong = self.run_lead("tiers", "set", json.dumps([[dict(second, canWriteSharedGit="true")]]))
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn("canWriteSharedGit must be a boolean", wrong.stderr)
+
+    def test_git_retries_skip_a_codex_alias_and_keep_the_workers_tier(self):
+        alias = {"providerInstanceId": "personal", "model": "one"}
+        allowed = {"providerInstanceId": "codex_b", "model": "two"}
+        settings = self.tmp / "t3" / "userdata" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"providerInstances": {"personal": {"driver": "codex"}}}))
+        self.ok("tiers", "set", json.dumps([[SONNET], [OPUS, alias, dict(allowed, canWriteSharedGit=True)]]))
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Commit", "--writes-git")
+        self.ok("task", "start", "a", WORKER.format(1))
+        move = self.run_lead("tiers", "choose", "--move", "a", "claudeAgent_3", OPUS["model"])
+        self.assertEqual(json.loads(move.stdout), allowed)
+        self.assertIn("Skip personal one", move.stderr)
+        route = self.ok("task", "flag", "a", "claudeAgent_3", OPUS["model"])
+        self.assertIn("Skip personal one", route)
+        self.assertNotIn(json.dumps(alias), route)
+        self.assertIn("1. " + json.dumps(allowed), route)
+        self.assertEqual(self.events()[-1]["next"], "codex_b two")
+
+    def test_closeout_needs_git_access_even_after_a_flag(self):
+        codex = {"providerInstanceId": "codex", "model": "gpt"}
+        self.ok("tiers", "set", json.dumps([[codex, OPUS]]))
+        self.start_task()
+        self.ok("task", "pr", "a", "5")
+        self.ok("task", "merged", "a", "5", "abcdef1")
+        self.ok("task", "verified", "a", "--decisions", "0")
+        self.ok("task", "settled", "a")
+        self.ok("task", "add", "close", "Remove worktrees", "--kind", "closeout")
+        self.assertEqual(json.loads(self.ok("tiers", "choose", "--task", "close")), OPUS)
+        self.ok("task", "start", "close", WORKER.format(2))
+        route = self.ok("task", "flag", "close", "claudeAgent_3", OPUS["model"])
+        self.assertIn("Skip codex gpt", route)
+        self.assertIn("Name an eligible target", route)
+        self.assertEqual(self.events()[-1]["next"], "user")

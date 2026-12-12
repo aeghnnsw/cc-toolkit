@@ -91,7 +91,7 @@ is at most 200 characters; quote it with single quotes.
 init <slug>, once, on the first start; add --also only after the user
 confirms a second lead state; outcome <text>, after the user names the work;
 criteria <text>; task add <name> <title> [--batch N] [--after NAME]
-[--kind work|check|closeout] [--of NAME] [--issue N] [--scientific] [--talk];
+[--kind work|check|closeout] [--of NAME] [--issue N] [--scientific] [--talk] [--writes-git];
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
 D7: the script prints its ID; cite that ID. Record a user rule with rule add
@@ -100,6 +100,9 @@ merged then shows it; rule drop <id>. A task name has
 lowercase letters, digits, and hyphens. Give each issue that the user names
 with --issue N: task add shows its title and state with gh, and refuses an
 issue that gh does not show.
+Mark each task that commits, fetches, pushes, or otherwise writes shared Git
+state with --writes-git. This includes code changes. The script marks each
+close-out automatically.
 Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
 scientific detail, and you keep only links.
 Mark with --talk each task whose worker the user talks with after its report,
@@ -119,11 +122,14 @@ its provider instance as the tiers lines below say. When the user names a
 provider instance for a task, such as "codex-1", start its worker on that
 instance: give the providerInstanceId of the instance with that name in
 orchestrator_capabilities as the delegate_task target.
-With tiers, run tiers choose for each new task. Give --instance INSTANCE
+With tiers, run tiers choose --task TASK for each new task. Give --instance INSTANCE
 or --model MODEL for each choice the user made. Pass the returned target
 to delegate_task with its options. Read the name as a login inside
 the task only when the user says so. Start every task this way,
 research and review tasks included. Never use your host's native subagent tool.
+For a task that writes Git state, use only the returned target when tiers
+apply. If access rules exclude every match, ask the user for an eligible
+target before you start the worker.
 Write the brief as t3_project_lead.py brief says, with its quoted lines copied
 exactly. Then add the task, its success criteria, the outcome the user named,
 and your decisions. For a scientific task, give the issue link, not the content.

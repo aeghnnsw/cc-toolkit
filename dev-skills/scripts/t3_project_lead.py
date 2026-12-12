@@ -352,6 +352,8 @@ def parser() -> argparse.ArgumentParser:
                      help="an issue of the task; task add shows its title and state with gh issue view, and refuses "
                           "a number that gh does not show as an issue")
     add.add_argument("--scientific", action="store_true")
+    add.add_argument("--writes-git", action="store_true",
+                     help="the worker needs to write the shared .git folder, for example to fetch, commit or push")
     add.add_argument("--talk", action="store_true",
                      help="the user talks with the worker after its report: task verified keeps the worker pinned "
                           "until the user ends the talk")
@@ -418,8 +420,10 @@ def parser() -> argparse.ArgumentParser:
     choose = tiers_actions.add_parser("choose", help="print one delegate_task target from the provider tiers")
     choose.add_argument("--instance", help="use only the providerInstanceId the user named")
     choose.add_argument("--model", help="use only the model the user named")
-    choose.add_argument("--move", nargs=3, metavar=("TASK", "INSTANCE", "MODEL"),
-                        help="try this tier first, excluding the limited target and models flagged on the task")
+    task_choice = choose.add_mutually_exclusive_group()
+    task_choice.add_argument("--task", help="apply the planned task's Git write requirement")
+    task_choice.add_argument("--move", nargs=3, metavar=("TASK", "INSTANCE", "MODEL"),
+                             help="try this tier first, excluding the limited target and models flagged on the task")
     choose.add_argument("--skip", nargs=2, metavar=("INSTANCE", "MODEL"), action="append", default=[],
                         help="skip a known unavailable target (repeat as needed)")
     tiers_set = tiers_actions.add_parser("set", help="replace the tiers file of the project, after the user agrees")
@@ -427,7 +431,9 @@ def parser() -> argparse.ArgumentParser:
                            help="replace the default tiers file, which a project without its own file reads")
     tiers_set.add_argument(
         "tiers", help='a JSON list of tiers; a tier is a list of targets such as {"providerInstanceId": '
-                      '"claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}')
+                      '"claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}. '
+                      'Set "canWriteSharedGit": true beside "model" only for a target that can write the shared '
+                      '.git folder.')
     return root
 
 
