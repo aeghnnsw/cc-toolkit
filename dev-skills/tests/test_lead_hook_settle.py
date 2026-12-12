@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -19,6 +20,9 @@ SETTLE_LINES = ["BLOCKED: t3-project-lead: Only the user settles a lead thread."
 ARCHIVE_LINES = ["BLOCKED: t3-project-lead: Only the user archives a lead thread.",
                  "Leave the lead thread open: only the user archives it. To archive a worker's thread, name its "
                  "threadId."]
+EVIDENCE_LINE = "BLOCKED: t3-project-lead: The hook could not verify the decision evidence."
+CHECK_LINES = [EVIDENCE_LINE, "Keep the worker pinned. Check the lead state, the absolute cwd and the bare threadId."]
+RELEASE = tuple({"action": action, "threadId": WORKER_THREAD} for action in ("unpin", "settle", "archive"))
 
 
 class SettleTests(HookCase):
@@ -34,7 +38,7 @@ class SettleTests(HookCase):
         self.tree = Path(temp_dir.name).resolve()
         self.lead_state = self.tree / ".scratch" / "20261126-lead-y" / "state.json"
         self.lead_state.parent.mkdir(parents=True)
-        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD}),
+        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD, "items": []}),
                                    encoding="utf-8")
 
     def check_settles(self, inputs, *, allowed, cwd=None, thread=LEAD_THREAD, lines=SETTLE_LINES):
@@ -92,18 +96,75 @@ class SettleTests(HookCase):
         # absolute cwd, and when it cannot read the lead state.
         worker = ({"action": "settle", "threadId": WORKER_THREAD},)
         self.check_settles(worker, allowed=False, thread=None)
-        self.check_settles(worker, allowed=False, cwd="relative/cwd")
+        self.check_settles(worker, allowed=False, cwd="relative/cwd", lines=CHECK_LINES)
         self.lead_state.write_text("{not json", encoding="utf-8")
-        self.check_settles(worker, allowed=False, cwd=self.tree)
+        self.check_settles(RELEASE, allowed=False, cwd=self.tree, lines=CHECK_LINES)
         second = self.tree / ".scratch" / "20261126-lead-z" / "state.json"
         second.parent.mkdir()
         second.write_text(json.dumps({"schema": 1, "slug": "z", "owner": OWNER_THREAD}), encoding="utf-8")
-        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD}),
+        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD, "items": []}),
                                    encoding="utf-8")
-        self.check_settles(worker, allowed=False, cwd=self.tree)
+        self.check_settles(RELEASE, allowed=False, cwd=self.tree, lines=CHECK_LINES)
         self.check_settles(("not a dict", None, {"threadId": WORKER_THREAD},
                             *({"action": value, "threadId": WORKER_THREAD} for value in (None, ["settle"], 1))),
                            allowed=False)
+
+    def test_no_release_when_the_hook_cannot_identify_the_worker(self):
+        invalid = [dict(call, threadId="thread%2Fworker") for call in RELEASE]
+        self.check_settles([{"action": "unpin"}, *invalid], allowed=False, cwd=self.tree, lines=CHECK_LINES)
+
+    def test_damaged_lead_state_is_not_an_empty_list_of_decisions(self):
+        payload = tool_payload("codex", ORGANIZE["codex"][0], RELEASE[0], self.tree)
+        for fields in ({}, {"items": {}}, {"items": [{"evidence": {}}]}):
+            self.lead_state.write_text(json.dumps({"schema": 1, "owner": OWNER_THREAD, **fields}))
+            with self.subTest(fields=fields):
+                self.assertEqual(self.block_lines("codex", self.run_hook("codex", payload)), CHECK_LINES)
+        self.lead_state.unlink()
+        self.lead_state.mkdir()
+        self.assertEqual(self.block_lines("codex", self.run_hook("codex", payload)), CHECK_LINES)
+
+    def check_pinned(self):
+        for call in (*RELEASE, {"action": " Unpin ", "threadId": "THREAD%3Aworker-1"}):
+            with self.subTest(call=call):
+                payload = tool_payload("codex", ORGANIZE["codex"][0], call, self.tree)
+                result = self.run_hook("codex", payload)
+                first, reason = self.block_lines("codex", result)
+                self.assertEqual(first, EVIDENCE_LINE)
+                self.assertIn("task preserve audit", reason)
+                self.assertNotIn("wait --settles", reason)
+
+    def test_codex_apps_organize_cannot_unpin_a_worker_with_pending_evidence(self):
+        name = "mcp__codex_apps__t3_code_t3_thread_organize"
+        config = Path(__file__).resolve().parents[1] / "hooks" / "hooks.codex.json"
+        entries = json.loads(config.read_text())["hooks"]["PreToolUse"]
+        matcher, = (entry["matcher"] for entry in entries if "t3_project_lead_hook.py" in str(entry["hooks"]))
+        self.assertRegex(name, matcher)
+        evidence = {"worker": f"t3-thread://v2/env/{WORKER_THREAD}", "task": "audit"}
+        state = {"schema": 1, "slug": "y", "owner": OWNER_THREAD, "items": [{"number": 1, "evidence": [evidence]}]}
+        self.lead_state.write_text(json.dumps(state))
+        payload = tool_payload("codex", name, {"action": "unpin", "threadId": WORKER_THREAD}, self.tree)
+        self.assertIn("task preserve audit", self.run_hook("codex", payload).stderr)
+
+    def test_keep_the_worker_with_the_report_pinned_until_the_copy_is_safe(self):
+        root = self.tree / "worker"
+        root.mkdir()
+        report = root / "report.md"
+        report.write_bytes(b"report")
+        evidence = {"task": "audit", "worker": f"t3-thread://v2/env/{WORKER_THREAD}",
+                    "root": str(root), "path": report.name}
+        state = {"schema": 1, "slug": "y", "owner": OWNER_THREAD, "items": [{"number": 1, "evidence": [evidence]}]}
+        self.lead_state.write_text(json.dumps(state), encoding="utf-8")
+        self.check_pinned()
+        self.check_settles([dict(call, threadId="other") for call in RELEASE], allowed=True, cwd=self.tree)
+        saved = self.lead_state.parent / "report.md"
+        saved.write_bytes(report.read_bytes())
+        evidence.update(saved=str(saved), sha256=hashlib.sha256(saved.read_bytes()).hexdigest())
+        self.lead_state.write_text(json.dumps(state), encoding="utf-8")
+        self.check_settles(RELEASE, allowed=True, cwd=self.tree)
+        saved.write_bytes(b"changed")
+        self.check_pinned()
+        saved.unlink()
+        self.check_pinned()
 
     def test_an_archive_of_a_lead_thread_is_blocked(self):
         # An archive takes a thread off the user's active list, as a settle does (#659).
@@ -117,7 +178,7 @@ class SettleTests(HookCase):
         # It fails closed as a settle does: no known lead thread, or no absolute cwd.
         worker = ({"action": "archive", "threadId": WORKER_THREAD},)
         self.check_settles(worker, allowed=False, thread=None, lines=ARCHIVE_LINES)
-        self.check_settles(worker, allowed=False, cwd="relative/cwd", lines=ARCHIVE_LINES)
+        self.check_settles(worker, allowed=False, cwd="relative/cwd", lines=CHECK_LINES)
 
     def test_an_archive_of_a_worker_thread_passes(self):
         inputs = ({"action": "archive", "threadId": WORKER_THREAD},)
@@ -131,7 +192,8 @@ class SettleTests(HookCase):
                   for action in ("pin", "unpin", "unsettle") for extra in ({}, {"environmentId": "env-1"})]
         self.check_settles(inputs, allowed=True)
         self.check_settles(inputs, allowed=True, cwd=self.tree, thread=None)
-        self.check_settles(inputs, allowed=True, cwd="relative/cwd")
+        for call in inputs:
+            self.check_settles([call], allowed=call["action"] != "unpin", cwd="relative/cwd", lines=CHECK_LINES)
 
     def test_other_actions_pass(self):
         self.check_settles(({"action": "pin"}, {"action": "unsettle"}, {"action": "mark_unread"},

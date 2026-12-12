@@ -20,7 +20,8 @@ from dev_skills_lib.lead.state import (
     ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, RUNNING, SETTLED, current_thread,
     parse_time, recommendations, with_period, worktree_tops)
 from dev_skills_lib.lead.tasks import (
-    REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task, find_task,
+    REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task,
+    evidence_refusal, find_task,
     idle_workers, merge_order, merged_prs, needs_closeout, open_failed_starts, order_text, ready_lines, rule_lines,
     settle_due, settles_due, thread_link, trial_end, worker_text, worker_waits)
 
@@ -81,12 +82,22 @@ def item_text(item: dict, recommend: bool = True) -> str:
     return line
 
 
+def report_items(state: dict) -> list[dict]:
+    """A copy can go stale after the lead asks the user to settle. Digest the instruction the user sees."""
+    items = []
+    for item in state["items"]:
+        if item.get("settles") and evidence_refusal(state, item["link"]):
+            item = dict(item, text="Keep the worker pinned until the lead saves the decision evidence.")
+        items.append(item)
+    return items
+
+
 def waiting_lines(state: dict) -> list[str]:
     """Keep each number as text in a bullet because Markdown renumbers a numbered list."""
     if not state["items"]:
         return ["Waiting on you: nothing."]
     items, typed, unchanged = [], [], []
-    for item in state["items"]:
+    for item in report_items(state):
         if lead_state.unchanged_item(state, item):
             unchanged.append(str(item["number"]))
         elif item.get("answer_in"):
@@ -360,6 +371,8 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
                              f"{task['name']}: {worker_text(task)}")
             else:
                 lines.append(f"{task['name']} has no worker: run task settled {task['name']}.")
+        elif reason := evidence_refusal(state, task["worker"]):
+            lines.append(reason)
         if task["kind"] == "check" and task["state"] in ACCEPTED:
             target = find_task(state, task["of"])
             if target["state"] not in DONE:
@@ -443,6 +456,10 @@ def view_lines(state: dict, folder: str) -> list[str]:
     closed = sum(task["state"] == CLOSED_OUT for task in state["tasks"])
     if closed:
         lines.append(f"Closed out, worker not settled: {closed} task{'s' if closed > 1 else ''}.")
+    for item in state["items"]:
+        for file in item.get("evidence", []):
+            lines.append(f"Item {item['number']} evidence from {file['task']}: {file['path']} "
+                         f"({file.get('saved', 'copy pending')})")
     lines.append("Decisions:")
     lines += [f"- {decision['id']} {decision['text']}" for decision in state["decisions"]] or ["- (none)"]
     rules = state.get("rules", [])

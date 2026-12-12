@@ -37,6 +37,7 @@ PR_CHECKS_ONLY = ["checks"]
 # The t3_thread_organize actions that take a thread off the user's active list: only the user does them to a
 # lead thread (#645, #659).
 CLOSING_ACTIONS = ("settle", "archive")
+CHECK_EVIDENCE = "Keep the worker pinned. Check the lead state, the absolute cwd and the bare threadId."
 # Path arguments: Claude Code first, then Antigravity.
 PATH_KEYS = ("file_path", "notebook_path", "path", "AbsolutePath", "Path", "File", "FilePath",
              "TargetFile", "DirectoryPath", "SearchPath", "SearchDirectory")
@@ -119,6 +120,8 @@ def t3_tool(hook, name):
     environment segment before the server. Another T3 Code tool gives None,
     so no check acts on it (#692).
     """
+    if name == "mcp__codex_apps__t3_code_t3_thread_organize":
+        return "t3_thread_organize"
     parts = name.split("__")
     if len(parts) < 3 or parts[0] != "mcp" or parts[-2].replace("-", "_") not in T3_SERVERS:
         return None
@@ -174,16 +177,10 @@ def check_thread_read(hook, tool, arguments):
 
 
 def check_settle(hook, tool, arguments, cwd):
-    """Raise Blocked when a `t3_thread_organize` call settles (#645) or archives (#659) a lead thread.
+    """Only the user settles or archives a lead. A missing threadId targets the caller.
 
-    Only the user settles or archives a lead thread. Such a call with no
-    `threadId` acts on the calling thread, which is a lead thread in a
-    recorded session. A call that names a thread of lead_threads also
-    blocks. One that names another thread, such as a worker's, passes, and so
-    do the other actions, such as pin, unpin, and unsettle. An input that is
-    not an object and an action that is not a string block as a settle. A
-    settle or archive that names a thread when the hook knows no lead thread
-    or cannot read the lead state fails closed.
+    T3 can settle a worker as soon as the lead unpins it. Check decision evidence before
+    each release and keep the worker pinned when the check fails.
     """
     if tool != "t3_thread_organize":
         return
@@ -191,16 +188,25 @@ def check_settle(hook, tool, arguments, cwd):
     if not isinstance(action, str):
         raise hook.Blocked("settle")
     action = action.strip().lower()
-    if action not in CLOSING_ACTIONS:
+    if action not in CLOSING_ACTIONS and action != "unpin":
         return
     thread = arguments.get("threadId")
     if not isinstance(thread, str) or not thread.strip():
+        if action == "unpin":
+            raise hook.Blocked("evidence", CHECK_EVIDENCE)
         raise hook.Blocked(action)
+    thread = thread.strip()
     try:
-        leads = hook.lead_threads(cwd)
+        key = hook.step_module().thread_key
+        worker = key(thread, links=False)
+        if worker is None:
+            raise hook.Blocked("evidence", CHECK_EVIDENCE)
+        leads = hook.lead_threads(cwd, worker)
+    except hook.Blocked:
+        raise
     except Exception:
-        raise hook.Blocked(action) from None
-    if not leads or thread.strip() in leads:
+        raise hook.Blocked("evidence", CHECK_EVIDENCE) from None
+    if action in CLOSING_ACTIONS and (not leads or any(key(lead) == worker for lead in leads)):
         raise hook.Blocked(action)
 
 
