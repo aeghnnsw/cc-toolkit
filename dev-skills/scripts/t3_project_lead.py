@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Print the steps of the t3-project-lead skill, and keep the lead state.
 
-Usage: t3_project_lead.py <step> | init <slug> | show | waiting | <change> ... | takeover | unmark | finish | tiers;
+Usage: t3_project_lead.py <step> | init <slug> | show [--tasks] | waiting | <change> ... |
+       takeover | unmark | finish | tiers;
 -h lists each command, and `task -h`, `decision -h`, and `rule -h` list their actions.
 
 The skill runs `start`, and each step names the next one. The first line of a step gives the script's path, so that
@@ -336,7 +337,8 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("slug")
     init.add_argument("--also", action="store_true",
                       help="create it while another worktree holds a lead state, after the user confirms")
-    commands.add_parser("show", help="print the lead state")
+    show = commands.add_parser("show", help="print the lead state")
+    show.add_argument("--tasks", action="store_true", help="list only the name and state of every task")
     waiting = commands.add_parser("waiting", help="print what waits on the user")
     waiting.add_argument("--full", action="store_true", help="include details of unchanged items")
     commands.add_parser("finish", help="delete the lead state when the project is done")
@@ -487,9 +489,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in ("show", "waiting"):
             folder = require_lead()
             state = load(folder)
-            if args.command == "waiting" and args.full:
-                state.pop("reported", None)
-            print("\n".join(view_lines(state, folder) if args.command == "show" else waiting_lines(state)))
+            if args.command == "show":
+                lines = view_lines(state, folder, tasks_only=args.tasks)
+            else:
+                if args.full:
+                    state.pop("reported", None)
+                lines = waiting_lines(state)
+            print("\n".join(lines))
         else:
             if args.command == "task":
                 args.change, args.label = TASK_CHANGES[args.action], f"task {args.action}"

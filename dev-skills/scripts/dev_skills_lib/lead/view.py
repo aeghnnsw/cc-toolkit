@@ -467,9 +467,11 @@ def end_lines(state: dict, compact: bool = False, more_due: list[str] | None = N
     return lines + [""] + waiting_lines(state)
 
 
-def view_lines(state: dict, folder: str) -> list[str]:
-    """Return the full view that `show` prints: every task that is not closed out or settled, and
-    every decision."""
+def view_lines(state: dict, folder: str, *, tasks_only: bool = False) -> list[str]:
+    """Return the full lead view or just the names and states of all tasks."""
+    if tasks_only:
+        tasks = [f"- {task['name']} {task['state']}" for task in state["tasks"]]
+        return ["Tasks:"] + (tasks or ["- (none)"])
     time = lead_state.utc_now()
     times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Tasks:"]
