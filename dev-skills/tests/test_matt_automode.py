@@ -225,6 +225,9 @@ CLOSURE_UNDER_LEAD = ('When the task says "Do not run repo-cleanup", skip only i
                       "issue steps of this phase yourself. Verify ticket closure and close the parent only "
                       "when fully satisfied.")
 RETRO_STEP = '8. **Retro.** After cleanup reports, follow "Navigation retrospective" below once for the run.'
+RETRO_HEADING = "### Navigation retrospective"
+SESSION_COMMAND = ('`python3 "<plugin-root>/scripts/retro_sessions.py" --repo . '
+                   '--removed-worktrees --reader-events 3000 --after <cutoff> --output <new-dir>`')
 LOAD_RULE = ("When the resolver exits with status 3 because a skill is user-invoked, also report a blocker, "
              "and use no other workflow for that skill.")
 OLD_LOAD_RULES = ("user-invoked skills, resolve their paths", "Explicit-only skills may be omitted",
@@ -416,13 +419,21 @@ class ReviewLoopIsBoundedTest(unittest.TestCase):
 
 class RetrospectiveRunsTheShippedCutoffScriptTest(unittest.TestCase):
     def test_steps_one_and_four_run_the_shipped_script(self) -> None:
-        steps = between("### Navigation retrospective", "A leader is a session")
+        steps = between(RETRO_HEADING, "A leader is a session")
         self.assertIn(f'Run `python3 "{ROOT}/scripts/find_retrospective_cutoff.py"` from the checkout root', steps)
         self.assertIn("4. Run the cutoff script again.", steps)
         self.assertIn("Copy the Session coverage line directly above", steps)
         self.assertIn("If coverage changed, restart at step 1.", steps)
         self.assertNotIn("scripts/find-retrospective-cutoff.py", steps)
         self.assertNotIn("When the repository has", steps)
+
+
+class RetrospectiveRunsTheSessionScriptTest(unittest.TestCase):
+    def test_the_retrospective_runs_the_session_script(self) -> None:
+        retro = flat(rules().partition(RETRO_HEADING)[2].partition("\n## ")[0])
+        self.assertIn(SESSION_COMMAND, retro)
+        self.assertIn("start one reader for each group", retro.lower())
+        self.assertNotIn("conversation_summaries.db", retro)
 
 
 class ScriptsReplaceProseRulesTest(unittest.TestCase):
@@ -472,7 +483,7 @@ class RetrospectiveProposesACheckFirstTest(unittest.TestCase):
     """Issue #467: a retrospective proposes a check before a prose rule and changes no tracked file."""
 
     def test_steps_propose_a_check_first_and_compare_git_status(self) -> None:
-        steps = between("### Navigation retrospective", "## When work changes or waits")
+        steps = between(RETRO_HEADING, "## When work changes or waits")
         self.assertIn("Propose a check, a script, or a test first. Propose new text in a steering "
                       "file only when no check, script, or test can work, and give the reason in the "
                       "issue.", steps)
@@ -519,7 +530,7 @@ class PhasesTwoThreeAndEightNameTheirStepsTest(unittest.TestCase):
             self.assertIn(step, spec)
         for step in TICKET_STEPS:
             self.assertIn(step, tickets)
-        self.assertIn(RETRO_STEP, between("8. **Retro", "### Navigation retrospective"))
+        self.assertIn(RETRO_STEP, between("8. **Retro", RETRO_HEADING))
 
     def test_every_named_matt_skill_is_model_invoked(self) -> None:
         for name, text in [("rules", rules())] + [(host, automode(host)) for host in HOSTS]:
