@@ -57,7 +57,7 @@ ISSUE_479_CASES = (
     (4, f"echo $(true)#$({HOME_RM})", "home directory target"),
     # A partly quoted delimiter word ends at the word without its quotes.
     (5, "cat <<'E'OF > notes.md\nhello\nEOF\nenv", ENV_REASON),
-    (5, "cat <<'E'OF > notes.md\nhello\nEOF\nrm -rf /var/log/example",
+    (5, "cat <<'E'OF > notes.md\nhello\nEOF\nrm -rf /var",
         "protected system path /var"),
     (5, "cat <<E\"O\"F > notes.md\nhello\nEOF\nenv", ENV_REASON),
     (5, "cat <<$'EOF' > notes.md\nhello\nEOF\nenv", ENV_REASON),

@@ -52,7 +52,7 @@ class HeredocLexerTests(SafetyGuardTestCase):
             "cat > notes.md <<'EOF'\n"
             "A target's file.\n"
             "EOF\n"
-            "rm -rf /var/log/example",
+            "rm -rf /var",
             "protected system path /var",
         )
 
@@ -61,11 +61,11 @@ class HeredocLexerTests(SafetyGuardTestCase):
         # following line from inspection.
         commands = (
             # Arithmetic left shift, not a heredoc named `3`.
-            "echo $((1 << 3))\nrm -rf /var/log/example",
-            "echo $((1 << 3 + 2))\nrm -rf /var/log/example",
+            "echo $((1 << 3))\nrm -rf /var",
+            "echo $((1 << 3 + 2))\nrm -rf /var",
             # A comment, not a heredoc named `EOF`.
-            "# use <<EOF to start a heredoc\nrm -rf /var/log/example",
-            "echo ready  # <<EOF\nrm -rf /var/log/example",
+            "# use <<EOF to start a heredoc\nrm -rf /var",
+            "echo ready  # <<EOF\nrm -rf /var",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -78,7 +78,7 @@ class HeredocLexerTests(SafetyGuardTestCase):
             "cat > notes.md <<'EOF'\n"
             "a target's data\\\n"
             "EOF\n"
-            "rm -rf /var/log/example",
+            "rm -rf /var",
             "protected system path /var",
         )
 
@@ -86,8 +86,8 @@ class HeredocLexerTests(SafetyGuardTestCase):
         # A here string keeps its data on the same line, and a `<<` inside
         # quotes is text. Neither opens a body that could swallow the removal.
         commands = (
-            'grep -q ready <<< "status"\nrm -rf /var/log/example',
-            'echo "use << to start a heredoc"\nrm -rf /var/log/example',
+            'grep -q ready <<< "status"\nrm -rf /var',
+            'echo "use << to start a heredoc"\nrm -rf /var',
         )
         for command in commands:
             with self.subTest(command=command):
