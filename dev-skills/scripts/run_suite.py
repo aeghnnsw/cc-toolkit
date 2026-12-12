@@ -189,26 +189,32 @@ def snapshot(top: str) -> str | None:
     """Hash the working files, including nonignored untracked files, without staging them."""
     try:
         listing = subprocess.run(
-            ["git", "--no-optional-locks", "ls-files", "-z", "-v", "--cached", "--deleted",
+            ["git", "--no-optional-locks", "ls-files", "-z", "-v", "--stage", "--deleted",
              "--others", "--exclude-standard"], cwd=top, capture_output=True, check=True)
         # Git can warn about an unreadable directory and still exit successfully.
         if listing.stderr:
             return None
         paths = set()
         for entry in listing.stdout.split(b"\0"):
-            if entry.startswith((b"H ", b"? ")):
+            if entry.startswith(b"? ") and not entry.endswith(b"/"):
                 paths.add(entry[2:])
+            elif entry.startswith((b"H 100", b"H 120000 ")):
+                paths.add(entry.split(b"\t", 1)[1])
             elif entry.startswith(b"R "):
                 # --deleted reports a second entry for a missing tracked file.
-                paths.discard(entry[2:])
+                paths.discard(entry.split(b"\t", 1)[1])
             elif entry:
-                # Skip unmerged, skip-worktree and assume-unchanged entries.
+                # Gitlinks, nested repositories and hidden index changes make caching unsafe.
                 return None
 
         digest = hashlib.sha256()
         for name in sorted(paths):
             path = os.path.join(os.fsencode(top), name)
             mode = os.lstat(path).st_mode
+            # Git still lists the old file when a directory replaces it. Its children
+            # appear separately as untracked files.
+            if stat.S_ISDIR(mode):
+                continue
             digest.update(name + b"\0")
             if stat.S_ISLNK(mode):
                 digest.update(b"link" + os.readlink(path) + b"\0")

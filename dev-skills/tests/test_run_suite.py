@@ -242,6 +242,18 @@ class RunSuiteTests(GitRepoTestCase):
         self.assertIn("the command did not run", reused.stdout)
         self.assertEqual(self.log_lines(), ["start a", "end a"] * 2)
 
+    def test_pass_survives_replacing_a_tracked_file_with_a_directory(self):
+        replaced = self.repo / "sub" / "file.txt"
+        replaced.unlink()
+        replaced.mkdir()
+        (replaced / "input").write_text("tested\n")
+        self.release.touch()
+        self.assertIn("recorded the pass", self.run_suite("--", *self.hold()).stdout)
+        self.git("add", "sub")
+        self.git("commit", "-qm", "replace file with directory")
+        self.assertIn("the command did not run", self.run_suite("--", *self.hold()).stdout)
+        self.assertEqual(self.log_lines(), ["start a", "end a"])
+
     def test_changed_untracked_content_during_the_run_leaves_no_pass(self):
         untracked = self.repo / "input"
         untracked.write_text("before")
