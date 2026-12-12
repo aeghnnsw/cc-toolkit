@@ -8,6 +8,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 
+from lead_brief_support import READ_ONLY
 from t3_project_lead_hook_support import (ENVIRONMENT_ID, LEAD_THREAD, OTHER_PROJECT, OTHER_PROJECT_CALLS, TASK_LINK,
                                           HookCase, project_calls, tool_payload)
 
@@ -43,8 +44,8 @@ UNLINKED_BODIES = ("Facts.", "", "https://github.com/o/r/issues/1", f"x{SOURCE_L
                    "t3-thread://v2/X/Y", "t3-thread://v2/.../...")
 # For each tool, the calls of OTHER_PROJECT_CALLS aimed at the lead's own project, which name no project.
 OWN_PROJECT_CALLS = {
-    "delegate_task": ({"task": "Fix it.", "isolation": "worktree"},
-                      {"task": "Fix it.", "isolation": "worktree", "target": {"model": "model-a"}}),
+    "delegate_task": ({"task": READ_ONLY, "isolation": "worktree"},
+                      {"task": READ_ONLY, "isolation": "worktree", "target": {"model": "model-a"}}),
     "create_threads": ({"threads": [{"prompt": "Fix it."}, {"prompt": "Check it.",
                                                             "target": {"model": "model-a"}}]},),
     "t3_thread_launch": ({"title": "Fix", "message": "Fix it.",

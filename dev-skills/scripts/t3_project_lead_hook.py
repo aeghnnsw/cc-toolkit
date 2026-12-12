@@ -20,7 +20,7 @@ each model call.
   Code calls that answer a worker's question, read issue or PR text, read a
   thread without a page size, take a lead thread off the user's active list,
   release a worker with unprotected decision evidence, aim at another project,
-  file an issue without its source thread, or send to a flagged worker.
+  omit required brief lines, file an issue without a source, or send to a flagged worker.
   It blocks calls it cannot check. A block sends JSON to stdout and exits
   0 on Antigravity. On Claude Code and Codex it uses stderr and exits 2.
 - The first model call of a turn gets the lead reminder. A Stop without the
@@ -57,10 +57,12 @@ FIRST_LINES = {"settle": "BLOCKED: t3-project-lead: Only the user settles a lead
                "evidence": "BLOCKED: t3-project-lead: The hook could not verify the decision evidence.",
                "unmark": "BLOCKED: t3-project-lead: The hook keeps the lead record of this session.",
                "project": "BLOCKED: t3-project-lead: A lead works only in its own project.",
+               "brief": "BLOCKED: t3-project-lead: The worker brief is incomplete.",
                "issue": "BLOCKED: t3-project-lead: A lead's issue names its source thread.",
                "capture": "BLOCKED: t3-project-lead: A lead's agent capture names the lead thread.",
                "send": "BLOCKED: t3-project-lead: Send nothing more to a flagged worker."}
 ALLOWED = {
+    "brief": "Run t3_project_lead.py brief or closeout. {reason}",
     "project": ("Leave out projectId, allProjects, and scratch: the call then uses this project. For work of "
                 "another project, report it to that project's lead with t3_thread_send, or have a worker file "
                 "an issue there. Do not list or offer that work."),

@@ -73,6 +73,15 @@ def gate(hook, payload, host, folder, session):
     check_thread_read(hook, tool, arguments)
     check_settle(hook, tool, arguments, cwd)
     check_project(hook, tool, arguments)
+    if tool == "delegate_task":
+        from dev_skills_lib.lead.brief import missing_lines
+
+        task = arguments.get("task")
+        if not isinstance(task, str) or not task.strip():
+            raise hook.Blocked("brief", "Give delegate_task a nonempty task string.")
+        missing = missing_lines(hook.step_module(), task)
+        if missing:
+            raise hook.Blocked("brief", "Copy these missing instructions:\n" + "\n".join(missing))
     check_issue(hook, tool, arguments)
     check_send(hook, tool, arguments, cwd)
     if name in hook.EDIT_TOOLS:

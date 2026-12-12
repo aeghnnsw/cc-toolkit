@@ -1,5 +1,8 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-12, issue #1033).** The lead hook reads
+> the step text before delegation. Read [Worker briefs](#worker-briefs).
+
 > **Superseded in part (2026-12-12, issue #1038).** Check decision evidence
 > before releasing a worker. Read [Decision evidence](#decision-evidence).
 
@@ -1611,15 +1614,35 @@ has one level 2 part for each step, and one part each for the discovery brief
 and the close-out rule, in the form of the phase rules of matt-automode.
 `t3_project_lead.py` keeps the step names, and only a step command reads the
 file, through the reader in `dev_skills_lib` that `matt_automode.py` also
-uses. When the file is missing or not valid, each step command exits 1 with
+uses. (Superseded in part. Read [Worker briefs](#worker-briefs).)
+When the file is missing or not valid, each step command exits 1 with
 one error line that names the file. The state commands and the hook, which
 imports the script, do not read the file, so they still work.
+(Superseded in part. Read [Worker briefs](#worker-briefs).)
 
 The reason: the step text was about 490 of the script's lines. An agent that
 changed the logic of the script read all of that text, and a change of the
 text changed the largest script. Text in its own file keeps the script to its
 state and its commands, and one reader gives both step scripts the same file
 rules.
+
+## Worker briefs
+
+A lead can omit the approval relay or sandbox instructions when it copies
+a brief. In a recorded lead session, the hook checks the task text before
+`delegate_task` starts the worker. It reads the same quoted instructions
+as the step commands so that a change to the brief reaches both. It lists
+all missing instructions in one refusal. If it cannot read the task or the
+steps, it blocks the call. State commands and other hook checks still work.
+
+The lead records the worker after delegation. The call gives the hook
+no task kind. The first skill in the opening instruction identifies an
+ordinary brief or a panel check. A verification check can omit both
+opening lines. The hook
+accepts that form for a brief without a skill. A close-out uses its own
+questions and approval rule. The hook checks the fixed lines and leaves
+decisions that need project knowledge, such as access to a live system,
+to the lead.
 
 ## Questions go to the user in plain text
 
