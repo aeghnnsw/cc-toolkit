@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 import difflib
 from pathlib import Path
 import re
+import shlex
 import sys
 import unittest
 
@@ -200,6 +201,21 @@ class HostCopyTests(unittest.TestCase):
                     if 'disable-model-invocation' in fields:
                         self.assertEqual(fields['disable-model-invocation'], 'true',
                                          'write disable-model-invocation only as true')
+
+    def test_codex_default_prompts_name_the_plugin_and_skill(self):
+        for package, _, skills in self.registrations:
+            if package.host != 'codex':
+                continue
+            for skill in skills:
+                policy = skill.parent / CODEX_POLICY
+                if not policy.is_file():
+                    continue
+                for line in read_lines(policy):
+                    if line.strip().startswith('default_prompt:'):
+                        with self.subTest(file=relative(policy)):
+                            prompt = ' '.join(shlex.split(line, comments=True))
+                            mentions = re.findall(r'\$[\w:-]+', prompt)
+                            self.assertIn(f'${package.name}:{skill.parent.name}', mentions)
 
     def test_copies_agree_on_the_invocation_policy(self):
         for (plugin, skill), hosts in self.copies.items():
