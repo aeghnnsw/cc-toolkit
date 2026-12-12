@@ -41,7 +41,7 @@ THREAD_VARIABLE = "T3CODE_THREAD_ID"
 SESSION_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 RECORD_DAYS = 30
 SHELL_TOOLS = ("Bash", "Monitor")
-MERGE_TOOL = "mcp__t3-code__pull_request_merge"
+MERGE_TOOLS = ("mcp__t3-code__pull_request_merge", "mcp__claude_ai_T3_Code__pull_request_merge")
 VERIFY = "verify"
 # The names of the matt-automode skill in a Skill tool call and in a typed skill command (#767), exactly.
 SKILL_NAMES = frozenset({"matt-automode", "dev-skills:matt-automode"})
@@ -226,7 +226,7 @@ def call_merges(payload: dict, tool: object, command: str | None) -> list:
     """Return the merges of a merge call; raise Unreadable of dev_skills_lib.automode.call_text."""
     from dev_skills_lib.automode import merge_check
 
-    if tool == MERGE_TOOL:
+    if tool in MERGE_TOOLS:
         return [merge_check.tool_merge(payload.get("tool_input"), payload_cwd(payload))]
     return merge_check.shell_merges(command, payload_cwd(payload))
 
@@ -402,8 +402,8 @@ def main() -> int:
                 pass
         record = read_record(folder, session)
         command = shell_command(payload) if tool in SHELL_TOOLS else None
-        merge_call = event == "PreToolUse" and (tool == MERGE_TOOL or (command is not None
-                                                                      and may_name_gh(command)))
+        merge_call = event == "PreToolUse" and (
+            tool in MERGE_TOOLS or (command is not None and may_name_gh(command)))
         if record is None:
             path = os.path.join(folder, session)
             if not (merge_call and record_exists(path)):
