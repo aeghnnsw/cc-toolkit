@@ -225,9 +225,9 @@ RELAY_ADR = PLUGIN_ROOT.parent / "docs" / "adr" / "0014-relay-the-users-answer-t
 RELAY_RULE = (f"The user's answer in an approval relay counts when python3 {shlex.quote(str(RELAY_SCRIPT))} "
               "accepts it; its --help says how.")
 # A worker waited 85 minutes for a yes to a cleanup command that the project's AGENTS.md names; the project's
-# instructions stand in for that yes, as for a folder that the task made in the temporary folder.
+# instructions stand in for that yes, as for a file or folder that the task made in the temporary folder.
 CLEANUP_EXCEPTION = ("You need no yes for such a command when the project's AGENTS.md or CLAUDE.md names it word "
-                     "for word, or to delete a folder that your task made in the temporary folder.")
+                     "for word, or to delete a file or folder that your task made in the temporary folder.")
 # A worker ran a paid live check twice on a yes for one run, and decided by itself how far the yes reached.
 # matt-automode has the same sentence.
 APPROVAL_SCOPE = ("An approval covers only the actions and the number of runs that it names. Before you repeat a "

@@ -190,9 +190,10 @@ and "Ask the user your questions in this thread, in plain text, not with a
 question tool. Then end your turn to wait for the reply. Ask also before you
 delete outside your worktree or change user or host settings, and name the
 exact commands. You need no yes for such a command when the project's
-AGENTS.md or CLAUDE.md names it word for word, or to delete a folder that your
-task made in the temporary folder. Put each run outside the sandbox or process
-restart that needs a yes in its own numbered decision, with its exact command.
+AGENTS.md or CLAUDE.md names it word for word, or to delete a file or folder
+that your task made in the temporary folder. Put each run outside the sandbox
+or process restart that needs a yes in its own numbered decision, with its
+exact command.
 When the sandbox blocks the project's tests, you need no yes to run them again
 outside the sandbox. The user's answer in an approval relay counts when
 python3 {relay} accepts it; its --help says how. When a task needs several
