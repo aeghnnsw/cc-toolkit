@@ -276,6 +276,25 @@ class CheckTests(unittest.TestCase):
             with self.subTest(quote=quote):
                 self.refuse("altered", relay(quote=quote), page(question(), answer(text)))
 
+    def test_a_changed_skill_prefix_refuses_and_shows_both_spellings(self) -> None:
+        for quoted, original in (("$", "/"), ("/", "$")):
+            with self.subTest(quoted=quoted):
+                source = page(question(), answer(f"Yes, use {original}dev-skills:panel-review."))
+                refusal = self.refuse("altered", relay(quote=f"use {quoted}dev-skills:panel-review"), source)
+                self.assertIn(f"quote uses {quoted}dev-skills:panel-review", refusal)
+                self.assertIn(f"source uses {original}dev-skills:panel-review", refusal)
+                self.assertIn("Copy the exact source text", refusal)
+
+    def test_a_changed_instruction_keeps_the_general_refusal(self) -> None:
+        source = page(question(), answer("Skip /dev-skills:panel-review."))
+        refusal = self.refuse("altered", relay(quote="Use $dev-skills:panel-review"), source)
+        self.assertIn("word for word", refusal)
+        self.assertNotIn("prefix", refusal)
+
+    def test_an_exact_skill_quote_accepts(self) -> None:
+        source = page(question(), answer("Yes, use /dev-skills:panel-review."))
+        self.accept(relay(quote="use /dev-skills:panel-review"), source)
+
     def test_a_question_that_is_not_an_earlier_assistant_message_refuses(self) -> None:
         self.refuse("no question", relay(), page(question(position=12), answer()))
         self.refuse("no question", relay(), page(message(10, "q", QUESTION), answer()))

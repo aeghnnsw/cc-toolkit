@@ -197,6 +197,17 @@ def is_word_for_word(quote: str, text: str) -> bool:
     return re.search(start + pattern + end, text) is not None
 
 
+def altered_quote_detail(quote: str, text: str) -> str:
+    """Explain a refusal when only a skill prefix differs."""
+    for match in re.finditer(r"(?<![\w/])([$/])([\w-]+:[\w-]+)", quote):
+        prefix, name = match.groups()
+        source = ("/" if prefix == "$" else "$") + name
+        if source in text and is_word_for_word(quote[:match.start()] + source + quote[match.end():], text):
+            return (f"Skill prefix mismatch. The quote uses {match[0]}. The source uses {source}. "
+                    "Copy the exact source text.")
+    return "The quote is empty, or it is not whole words of the user's message, word for word."
+
+
 def message_lines(item: dict, bullet: str) -> list[str]:
     """Return the whole text of a message, under a line that names it."""
     note = " Cut off: read it with maxCharsPerItem 20000." if item.get("textTruncated") is not False else ""
@@ -249,9 +260,9 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
     # answer of the user.
     if user.get("type") != "user_message":
         raise Refusal("not a user message", f"Item {user['itemId']} is a {user.get('type')}, not a user message.")
-    if not is_word_for_word(fields["quote"], text_of(user)):
-        raise Refusal("altered", "The quote is empty, or it is not whole words of the user's message, word for "
-                                 "word.")
+    quote, text = fields["quote"], text_of(user)
+    if not is_word_for_word(quote, text):
+        raise Refusal("altered", altered_quote_detail(quote, text))
     if question is not None and (question.get("type") != "assistant_message"
                                  or question["position"] >= user["position"]):
         raise Refusal("no question", f"Item {question['itemId']} is no assistant message before the user's "
