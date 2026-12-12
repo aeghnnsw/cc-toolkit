@@ -467,7 +467,8 @@ change from the repository root:
 | A Codex copy of a skill | `uv run --no-project --with pyyaml python "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" <plugin>/codex-skills/<name>` |
 | A plugin with an Antigravity manifest, when `agy` is installed | `agy plugin validate <plugin>` |
 | `allowed-models.json`, a `pressure-test` `SKILL.md`, or code or a test in `dev-skills` | `uv run --no-project --python '>=3.11' --with pytest --with pytest-cov --with pytest-xdist python -m pytest -p no:cacheprovider -n auto dev-skills/tests` |
-| Code or a test in `cc-customize`, `core-hooks`, `creator-skills`, or `pymol-skills` | `python3 -m unittest discover -s <plugin>/tests -p 'test_*.py'` |
+| Code or a test in `core-hooks` | `uv run --no-project --python '>=3.11' --with 'pytest>=9' --with pytest-xdist python -m pytest -p no:cacheprovider -n auto core-hooks/tests` |
+| Code or a test in `cc-customize`, `creator-skills`, or `pymol-skills` | `python3 -m unittest discover -s <plugin>/tests -p 'test_*.py'` |
 | Code or a test in `productivity-skills` | `uv run --no-project --python '>=3.11' python -m unittest discover -s productivity-skills/tests -p 'test_*.py'` |
 | A GitHub Actions workflow | Validate the YAML. Check its triggers and permissions against the intended behavior. |
 
@@ -545,8 +546,11 @@ contract tests. To run the SQL contract tests again on the same tree, add
 `--rerun`. CI installs PostgreSQL and does not set the variable, so the SQL
 contract tests run in CI.
 
-The `dev-skills` command runs pytest in pytest-xdist workers, one for each
-CPU. On a 12-core Mac, the suite takes about 1 minute, and longer when
+The `core-hooks` and `dev-skills` commands use pytest-xdist to run tests in
+parallel. Core Hooks uses pytest 9 or later for `unittest` subtests. To run
+one test, omit `-n auto` and replace the test folder with the test's node ID.
+
+On a 12-core Mac, the `dev-skills` suite takes about 1 minute, and longer when
 other test runs share the machine. The tests are `unittest` test cases, so
 `python -m unittest discover -s dev-skills/tests -p 'test_*.py'` also runs
 them, one at a time. With the `uv run` options of the `dev-skills` command,
