@@ -14,9 +14,13 @@ from __future__ import annotations
 import os
 import subprocess
 
+pytest_checked_ps = False
+
 
 def require_ps() -> None:
     """Raise one error that names the sandbox and the fix when ps may not start."""
+    if pytest_checked_ps:
+        return
     try:
         subprocess.run(["ps", "-o", "pid=", "-p", str(os.getpid())], capture_output=True)
     except FileNotFoundError:
