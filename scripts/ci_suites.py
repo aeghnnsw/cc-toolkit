@@ -29,7 +29,9 @@ SUITES = (
      'uv run --no-project --python 3.11 python scripts/validate_packages.py --base origin/master'),
     ('Root tests', None, "uv run --no-project --python 3.11 python -m unittest discover -s tests -p 'test_*.py'"),
     ('CC Customize tests', ('cc-customize/',), "python3 -m unittest discover -s cc-customize/tests -p 'test_*.py'"),
-    ('Core Hooks tests', ('core-hooks/',), "python3 -m unittest discover -s core-hooks/tests -p 'test_*.py'"),
+    ('Core Hooks tests', ('core-hooks/',),
+     "uv run --no-project --python '>=3.11' --with 'pytest>=9' --with pytest-xdist python -m pytest"
+     " -p no:cacheprovider -n auto core-hooks/tests"),
     ('Creator Skills tests', ('creator-skills/',),
      "python3 -m unittest discover -s creator-skills/tests -p 'test_*.py'"),
     ('PyMOL Skills tests', ('pymol-skills/',), "python3 -m unittest discover -s pymol-skills/tests -p 'test_*.py'"),
