@@ -14,7 +14,8 @@ from core_hooks_lib.command_wrappers import (
     XARGS_VALUE_OPTIONS,
 )
 from core_hooks_lib.data_forms import (
-    items_in_data_pipelines, remove_data_heredoc_bodies,
+    items_in_data_pipelines, later_program_and_reduced_command,
+    remove_data_heredoc_bodies,
 )
 from core_hooks_lib.heredoc_lexer import (
     HERE_STRING_RE, executable_text, heredoc_delimiter_candidates,
@@ -479,20 +480,29 @@ def _runs_code_reader(command, depth):
 
 
 def hidden_command_reason(command):
-    """Return HIDDEN_PROGRAM_REASON, HIDDEN_CODE_REASON, or UNREADABLE_REASON
-    when the guard cannot read a program or code that `command` runs, or
+    """Return the reason the guard cannot read a program or its code, or
     None (#710). Each such command can run `rm` or print every variable, so
     the guard fails closed. A shell or `source` that runs a named file stays
     allowed, as `./script.sh` does. A quoted heredoc body that
     `remove_data_heredoc_bodies` removes is data. This check runs after the
     rm and environment checks, so that their reasons come first."""
     try:
-        return _hidden_reason(
-            remove_data_heredoc_bodies(command, after_code=True),
-            0,
-            HiddenInput(False, (PLACEHOLDER_RE,)),
-        )
+        context = HiddenInput(False, (PLACEHOLDER_RE,))
+        text = remove_data_heredoc_bodies(command, after_code=True)
+        reason = _hidden_reason(text, 0, context)
     except UnreadableCommand:
         raise
     except Exception:
         return "shell command safety analysis failed"
+    if reason and "<<" in text:
+        try:
+            program, reduced = later_program_and_reduced_command(text)
+            if program and not _hidden_reason(reduced, 0, context):
+                return (
+                    f"{reason}\nThe guard reads the quoted heredoc body as code "
+                    f"because `{program}` is outside the list of programs that "
+                    "can follow a data heredoc. Run the later command in a separate call."
+                )
+        except Exception:
+            pass  # A diagnostic failure must preserve the original block.
+    return reason

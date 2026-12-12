@@ -288,7 +288,7 @@ def _data_body_end(lines, start, delimiter):
     return end
 
 
-def _command_without_data_bodies(command, after_code):
+def _command_without_data_bodies(command, after_code, unlisted=None):
     """Return `command` without each quoted heredoc body that is data, or
     None when the guard must read the whole command.
 
@@ -299,6 +299,7 @@ def _command_without_data_bodies(command, after_code):
     `_later_line_delimiter`, so no later command reads a body as shell code.
     Any other line, such as `bash f.sh`, `./f.sh`, `find -exec`, or a
     `git commit -e` heredoc, makes the guard read the whole command.
+    Only a diagnostic scan supplies `unlisted` to try one extra program.
     """
     form = _data_form(command)
     if form is None:
@@ -313,7 +314,8 @@ def _command_without_data_bodies(command, after_code):
         if not line.strip(" \t"):
             continue
         delimiter = (
-            _later_line_delimiter(line, after_code) if form.kind == "heredoc" else None
+            _later_line_delimiter(line, after_code, unlisted)
+            if form.kind == "heredoc" else None
         )
         if delimiter is None:
             return None
@@ -326,14 +328,15 @@ def _command_without_data_bodies(command, after_code):
     return "\n".join(lines)
 
 
-def _later_line_delimiter(line, after_code):
+def _later_line_delimiter(line, after_code, unlisted):
     """Return the delimiter of the quoted heredoc that a later line starts,
     "" when it starts none, or None when the line can read a body as code.
 
-    The line fits the grammar of `DATA_FORM_TOKEN_RE`, and each of its
-    programs is in `LATER_LINE_PROGRAMS` or is Python. A `sed` or Python
-    program passes only when `after_code` is true, because it can run a file
-    that a form wrote as shell code. One segment of another program can hold
+    The line fits the grammar of `DATA_FORM_TOKEN_RE`. The policy accepts
+    programs in `LATER_LINE_PROGRAMS` and Python. The diagnostic scan can
+    record one other program without its own heredoc in `unlisted`.
+    A `sed` or Python program passes only when `after_code` is true because
+    it can run a file that a form wrote as shell code. One other segment can hold
     a heredoc operator, so that its body is data too. A `sed`, Python, `git`,
     or `gh` heredoc after a form fails: `sed` and Python can run their input,
     and a form can write a file, such as `.git/config`, that makes `git` run
@@ -349,15 +352,27 @@ def _later_line_delimiter(line, after_code):
         if runs_code and not after_code:
             return None
         if not runs_code and program not in LATER_LINE_PROGRAMS:
-            return None
+            if unlisted is None or unlisted or not re.fullmatch(r"[\w./+-]+", program):
+                return None
+            unlisted.append(program)
         for kind, _, delimiter in segment:
-            if kind == "heredoc" and not runs_code:
+            if kind == "heredoc" and not runs_code and program in LATER_LINE_PROGRAMS:
                 delimiters.append(delimiter)
             elif kind not in ("word", "redirection"):
                 return None
     if len(delimiters) > 1:
         return None
     return delimiters[0] if delimiters else ""
+
+
+def later_program_and_reduced_command(command):
+    """Return the one later program that kept the hidden check from
+    removing data bodies, and the text it would have checked without them."""
+    unlisted = []
+    reduced = _command_without_data_bodies(command, after_code=True, unlisted=unlisted)
+    if reduced is not None and unlisted:
+        return unlisted[0], reduced
+    return None, command
 
 
 def remove_data_heredoc_bodies(command, after_code=False):
