@@ -51,28 +51,6 @@
           }
         ]
       }
-    ],
-    "SubagentStop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "uv run --no-project ${CLAUDE_PLUGIN_ROOT}/scripts/system_notification.py --success"
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "uv run --no-project ${CLAUDE_PLUGIN_ROOT}/scripts/system_notification.py --success"
-          }
-        ]
-      }
     ]
   }
 }

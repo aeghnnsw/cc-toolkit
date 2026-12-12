@@ -33,6 +33,17 @@ class HookConfigTests(unittest.TestCase):
                     ]
                     self.assertEqual(registrations, [(event, matcher)])
 
+    def test_success_chime_runs_only_on_stop(self):
+        for path in SHELL_TOOLS:
+            with self.subTest(file=path.relative_to(ROOT)):
+                notifications = [
+                    (event, command)
+                    for event, _, command in configured_hooks(path)
+                    if "system_notification.py" in command
+                ]
+                self.assertEqual([event for event, _ in notifications], ["Stop"])
+                self.assertIn("--success", shlex.split(notifications[0][1]))
+
     def test_notification_commands_pass_one_sound_flag(self):
         checked = 0
         for path in SHELL_TOOLS:
