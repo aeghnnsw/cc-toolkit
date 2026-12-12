@@ -28,6 +28,24 @@ def run_state(owner: str | None, phases: int = 3, finished: str | None = None) -
 
 
 class TaskVerifiedTests(LeadStateTestCase):
+    def test_verification_names_the_settles_and_closeout_only_for_the_completed_batch(self) -> None:
+        self.ok("init", "demo")
+        self.merged_task("earlier", "4")
+        for name in ("a", "b", "c"):
+            self.ok("task", "add", name, f"Task {name}", "--batch", "2")
+            self.ok("task", "start", name, *worker_args(name))
+        self.ok("task", "pr", "a", "5")
+        self.ok("task", "merged", "a", "5", "abcdef1")
+        self.assertNotIn("closeout", self.ok("task", "verified", "a", "--decisions", "0"))
+
+        output = self.ok("task", "verified", "b", "c", "--decisions", "0", "--no-pr")
+        self.assertNotIn("earlier", output)
+        self.assertNotIn("Batch 1", output)
+        self.assertEqual(output.count("Batch 2: every task is verified; merged PRs #5."), 1)
+        self.assertIn("then run t3_project_lead.py closeout.", output)
+        for name in ("a", "b", "c"):
+            self.assertEqual(output.count(f"then run task settled {name}:"), 1)
+
     def test_task_verified_needs_a_recorded_pr_or_no_pr(self) -> None:
         # A lead verified four running tasks whose workers had merged PRs, and the state recorded no PR (#631).
         self.ok("init", "demo")
