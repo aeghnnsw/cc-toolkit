@@ -141,6 +141,15 @@ class AutomodePhasesTests(StepScriptCase):
 
         self.assertIn("#11 has no ## Blocked by section in the ticket body", reason)
 
+    def test_a_fenced_list_item_cannot_hide_an_invalid_parent(self):
+        example = "1. ```markdown\n   ## Parent\n   #10\n   ```\n\n"
+        body = example + TICKET_BODY.replace("#10", "other/r#13")
+        self.through_tickets_until_spec(subs=(issue(11, body),))
+
+        reason = self.refused("pass", "tickets")
+
+        self.assertIn("#11: ## Parent section: other/r#13 is in another repository", reason)
+
     def test_pass_tickets_checks_each_sub_issue(self):
         bad = issue(11, "## Parent\n\n#99\n\n## What to build\n\nA thing.\n", labels=())
         self.through_tickets_until_spec(subs=(bad, issue(12, TICKET_BODY)))

@@ -175,6 +175,18 @@ class PhaseGateTests(unittest.TestCase):
                 ])
                 self.assertNotIn("i13:", self.gh_calls()[-1][-1])
 
+    def test_a_fenced_list_item_cannot_hide_an_unmerged_blocker(self):
+        body = "- ~~~markdown\n  ## Blocked by\n  None\n  ~~~\n\n## Blocked by\n- #13\n"
+
+        result = self.gate(issue(12, body))
+
+        self.assert_gate(result, 1, [
+            "PASS ticket: issue #12 exists in o/r",
+            "FAIL blocker #13: no merged PR closes it; closing PRs: #21 (OPEN)",
+            *CLEAN,
+            "FAIL: do not start coding ticket #12; 1 of 4 checks failed",
+        ])
+
     def test_fails_when_the_ticket_does_not_exist(self):
         self.assert_gate(self.gate(None), 1, [
             "FAIL ticket: issue #12 does not exist in o/r",
