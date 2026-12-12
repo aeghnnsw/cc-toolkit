@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 import difflib
 from pathlib import Path
 import re
+import shlex
 import sys
 import unittest
 
@@ -212,7 +213,8 @@ class HostCopyTests(unittest.TestCase):
                 for line in read_lines(policy):
                     if line.strip().startswith('default_prompt:'):
                         with self.subTest(file=relative(policy)):
-                            mentions = re.findall(r'\$[\w:-]+', line)
+                            prompt = ' '.join(shlex.split(line, comments=True))
+                            mentions = re.findall(r'\$[\w:-]+', prompt)
                             self.assertIn(f'${package.name}:{skill.parent.name}', mentions)
 
     def test_copies_agree_on_the_invocation_policy(self):
