@@ -110,6 +110,12 @@ if args[:3] == ["pr", "list", "--head"] and args[4:] == ["--state", "all", "--js
     sys.exit(0)
 if args[:3] == ["api", "--paginate", "--slurp"]:
     number = args[3].split("/")[-2]
+    if args[3] == "repos/{owner}/{repo}/pulls/" + number + "/files?per_page=100":
+        answer = issues.get("files", {}).get(number, [[]])
+        if isinstance(answer, dict):
+            sys.exit(answer["error"])
+        print(json.dumps(answer))
+        sys.exit(0)
     if args[3] == "repos/{owner}/{repo}/issues/" + number + "/comments?per_page=100":
         answer = issues.get("comments", {}).get(number, [[]])
         if isinstance(answer, dict):

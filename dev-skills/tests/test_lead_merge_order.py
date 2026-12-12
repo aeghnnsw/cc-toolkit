@@ -19,7 +19,49 @@ REBASE_CHECKS = ("After a rebase that changes only versions and changelog entrie
                  "suites; CI runs them.")
 
 
+def manifest(package: str, host: str, old: str = "1.9.0", new: str = "1.10.0") -> dict:
+    return {"filename": f"{package}/.{host}-plugin/plugin.json", "status": "modified",
+            "patch": (f'@@ -1,4 +1,4 @@\n {{\n   "name": "{package}",\n'
+                      f'-  "version": "{old}"\n+  "version": "{new}"\n }}')}
+
+
 class MergeOrderTests(LeadStateTestCase):
+    def test_missing_package_commands_append_two_prs_that_raise_the_same_version(self) -> None:
+        files = [manifest("dev-skills", host) for host in ("claude", "codex", "antigravity")]
+        self.fake_gh({"files": {"9": [files], "11": [files]}})
+        self.ok("init", "demo")
+        for name in ("a", "b", "c", "d"):
+            self.ok("task", "add", name, f"Task {name}")
+            self.ok("task", "start", name, *worker_args(name))
+        self.ok("task", "pr", "a", "5", "--package", "dev-skills")
+        self.ok("task", "pr", "b", "7", "--package", "dev-skills")
+        self.ok("task", "later", "a", "5")
+        for name, number in (("c", "9"), ("d", "11")):
+            message = self.ok("task", "pr", name, number)
+            command = f"task pr {name} {number} --package dev-skills"
+            self.assertEqual(message.splitlines(), [f"{name}: PR #{number} is open.",
+                                                    f"This PR raises the version of dev-skills. Run {command}"])
+            self.ok(*command.split())
+        self.assertIn(self.package_line("#7 (b), #5 (a), #9 (c), #11 (d)", "#7", "b"), self.ok("show"))
+
+    def test_recording_requires_one_clear_increase_to_suggest_a_package(self) -> None:
+        plugin = manifest("dev-skills", "codex")
+        self.fake_gh({"files": {
+            "1": [[{"filename": "README.md", "status": "modified", "patch": "+Documentation"}]],
+            "2": [[manifest("dev-skills", "codex", "1.10.0", "1.9.0")]],
+            "3": [[plugin], [manifest("core-hooks", "claude")]],
+            "4": [[manifest("bad name", "claude")]],
+            "5": {"error": "offline"},
+            "6": [[{**plugin, "patch": None}]],
+            "7": [[{**plugin, "patch": plugin["patch"].replace('  "version"', '    "version"')}]],
+        }})
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", *worker_args("a"))
+        for number in range(1, 8):
+            with self.subTest(number=number):
+                self.assertEqual(self.ok("task", "pr", "a", str(number)).strip(), f"a: PR #{number} is open.")
+
     def test_report_gives_the_worker_the_next_ticket_or_finish_after_a_merge(self) -> None:
         self.assertIn(MERGE_MESSAGE.format(""), words(self.ok("report")))
 

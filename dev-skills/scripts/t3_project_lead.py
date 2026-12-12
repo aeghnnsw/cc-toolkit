@@ -40,11 +40,12 @@ from dev_skills_lib import mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
 from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.changes import (
-    change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_evidence,
+    PACKAGE, change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_evidence,
     change_task_flag, change_task_later, change_task_merged, change_task_pause, change_task_pr, change_task_preserve,
     change_task_resume, change_task_settled, change_task_start,
     change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree, check_decisions,
     check_worker_checkout, task_flag_usage)
+from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
     capture_guidance,
     change_decision_add, change_decision_drop, change_decision_start, change_done, change_rule_add, change_rule_drop,
@@ -139,6 +140,11 @@ def run_change(args) -> str:
         for _, event in results:
             append_event(folder, {"time": time, "command": args.label, **event})
     output = " ".join(messages)
+    if args.label == "task pr" and args.package is None:
+        package = raised_package(args.number)
+        if package and PACKAGE.fullmatch(package):
+            output += (f"\nThis PR raises the version of {package}. "
+                       f"Run task pr {args.name} {args.number} --package {package}")
     if args.label == "wait" and args.capture:
         output += "\n" + capture_guidance(*args.capture, results[0][1]["item"])
     if args.label in ("task verified", "task settled"):
@@ -415,7 +421,8 @@ def parser() -> argparse.ArgumentParser:
     pr.add_argument("name")
     pr.add_argument("number", type=int)
     pr.add_argument("--package", help="the package, such as a plugin, whose version the PR raises: the open PRs "
-                                      "of one package merge one at a time, in the order recorded")
+                                      "of one package merge one at a time, in the order recorded. If omitted, "
+                                      "check GitHub for a plugin version increase and suggest the command to add it")
     later = task.add_parser("later", help="move an open PR to the end of the merge order of its package")
     later.add_argument("name")
     later.add_argument("number", type=int)
