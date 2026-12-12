@@ -6,10 +6,15 @@ t3_project_lead.py and changes.py import this module.
 from __future__ import annotations
 
 import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
 
-from dev_skills_lib.lead.state import DONE, SETTLED, Refused, plural
+from dev_skills_lib.lead.gate import GTD_CONTRACT, GTD_SCRIPT, is_capture_source
+from dev_skills_lib.lead.state import DONE, SETTLED, Refused, outside_work_trees, plural
 from dev_skills_lib.lead.tasks import (
-    accepted, busy_task, evidence_refusal, find_task, item_body, link, settle_items, settle_refusal, text,
+    accepted, busy_task, evidence_refusal, find_task, item_body, link, same_thread, settle_items, settle_refusal, text,
     waiting_items, worker_link)
 from dev_skills_lib.lead.view import item_text
 
@@ -62,7 +67,46 @@ def change_wait_answer_in(state, args, time):
             f"{number} when the worker resumes."), {"item": number, "to": "open", "answer_in": item["link"]}
 
 
+def capture_renderer(host: str) -> Path | None:
+    """Find the installed renderer for this host without running it or reading the GTD binding."""
+    resolver = Path(__file__).resolve().parents[2] / "resolve_skill.py"
+    skill = "productivity-skills:gtd-inbox"
+    try:
+        result = subprocess.run([sys.executable, str(resolver), "--host", host, "--model-invoked", skill],
+                                capture_output=True, text=True, timeout=10, check=True)
+        path = Path(result.stdout.removeprefix(skill + " ").rstrip("\n"))
+        root = path.parent.parent.parent
+        renderer = root / "scripts" / GTD_SCRIPT
+        if (renderer.is_file() and renderer.resolve() == renderer
+                and (root / "references" / GTD_CONTRACT).is_file() and outside_work_trees(str(root))):
+            return renderer
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return None
+
+
+def capture_guidance(host: str, source: str, number: int) -> str:
+    renderer = capture_renderer(host)
+    notes = ("Follow gtd-inbox. Put any worker link in Context. Start the notes with\n"
+             f"Source: {source}, item {number}")
+    if renderer is None:
+        return f"{notes}\nCannot locate the installed GTD renderer for {host}. Check the active gtd-inbox skill."
+    command = f"uv run --no-project --python '>=3.11' python {shlex.quote(str(renderer))} --config '<binding-copy.json>'"
+    return (f"{notes}\nCheck once per source. Skip pending inbox items and open actions with the same "
+            "source and decision, finding or result.\n"
+            f"{command} read --source '{source}'\n"
+            "Group this turn's new captures in batches of up to 20, one create per capture. "
+            "Use one prepare and one connected SQL call per batch.\n"
+            f"{command} prepare '<request.json>' '<operations-json>'")
+
+
 def change_wait(state, args, time):
+    if args.capture:
+        host, source = args.capture
+        if host not in ("claude", "codex", "antigravity"):
+            raise Refused("--capture needs claude, codex or antigravity")
+        if not is_capture_source(source) or not same_thread(source, state["owner"]):
+            raise Refused("--capture needs the link of this lead thread from t3_thread_read")
     if args.answer_in is not None:
         return change_wait_answer_in(state, args, time)
     if args.settles is not None:

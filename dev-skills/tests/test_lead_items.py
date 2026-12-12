@@ -6,12 +6,56 @@ an item prints, decision, and rule.
 from __future__ import annotations
 
 import json
+import shlex
 import unittest
 
 from t3_project_lead_support import LeadStateTestCase, OTHER, WORKER, before_list, worker_args, words
 
+LEAD_ID = "4c6f8a2e-1b3d-4f5a-8e7c-9d0b1a2c3e4f"
+LEAD_LINK = f"t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/{LEAD_ID}"
+
 
 class WaitingItemTests(LeadStateTestCase):
+    def test_capture_needs_the_lead_link_and_keeps_the_item_if_discovery_fails(self) -> None:
+        self.env["CODEX_HOME"] = str(self.tmp / "empty-profile")
+        owner, source = LEAD_ID, LEAD_LINK
+        self.ok("init", "demo", thread=owner)
+        for invalid in (owner, source.replace(owner, "0" + owner[1:]), source.replace(f"/{owner}", f"%ZZ/{owner}")):
+            self.refused("wait", "Confirm", "--capture", "codex", invalid,
+                         thread=owner, reason="link of this lead thread")
+        output = self.ok("wait", "Confirm", "--capture", "codex", source, thread=owner)
+        self.assertIn(f"Source: {source}, item 1", output)
+        self.assertIn("Cannot locate the installed GTD renderer", output)
+        self.assertNotIn("uv run", output)
+        self.assertIn("- 1: Confirm.", self.ok("waiting", thread=owner))
+
+    def test_wait_shows_capture_commands_for_the_lead_and_the_active_installation(self) -> None:
+        home = self.tmp / "Codex profile"
+        self.env["CODEX_HOME"] = str(home)
+        cache = home / "plugins/cache/test/productivity-skills"
+        for version in ("9", "10"):
+            for name in ("skills/gtd-inbox/SKILL.md", "scripts/gtd_sql.py", "references/gtd-cloud.md"):
+                path = cache / version / name
+                path.parent.mkdir(parents=True)
+                path.touch()
+        (home / "config.toml").write_text('[plugins."productivity-skills@test"]\nenabled = true\n')
+        owner, source = LEAD_ID, LEAD_LINK
+        self.ok("init", "demo", thread=owner)
+        self.ok("wait", "Approve the release", thread=owner)
+        output = self.ok("wait", "Confirm", "--answer-in", WORKER.format("a"),
+                         "--capture", "codex", source, thread=owner)
+        hint = before_list(output)
+        self.assertIn(f"Source: {source}, item 2", hint)
+        self.assertIn(f"read --source '{source}'", hint)
+        self.assertIn("pending inbox items and open actions", hint)
+        self.assertIn("one create per capture", hint)
+        command = next(line for line in hint.splitlines() if " prepare " in line and line.startswith("uv "))
+        self.assertEqual(shlex.split(command), ["uv", "run", "--no-project", "--python", ">=3.11", "python",
+                                               str(cache / "10/scripts/gtd_sql.py"), "--config", "<binding-copy.json>",
+                                               "prepare", "<request.json>", "<operations-json>"])
+        self.assertTrue(output.endswith("\n\n" + self.ok("waiting", thread=owner)))
+        self.assertNotIn(str(cache), self.state_text() + str(self.events()))
+
     def test_only_the_owner_can_record_a_report_and_takeover_shows_all_items(self) -> None:
         self.ok("init", "demo")
         self.ok("wait", "Approve the release")

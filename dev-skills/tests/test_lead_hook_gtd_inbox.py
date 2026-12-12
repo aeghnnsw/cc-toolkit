@@ -36,6 +36,7 @@ LINKED_NOTES = (NOTES, f"Source: {LEAD_LINK}", f"Source: <{LEAD_LINK}>, item 3",
 UNLINKED_NOTES = (None, "", 7, [NOTES], "Source: lead-1, item 3", f"Context: {LEAD_LINK}", f"source: {LEAD_LINK}",
                   f"- Source: {LEAD_LINK}", f"Source:\n{LEAD_LINK}", f"Source: x{LEAD_LINK}",
                   f"Source: {LEAD_LINK}/more", f"Source: {LEAD_LINK}#c", f"Source: {LEAD_LINK.replace('v2', 'v1')}",
+                  f"Source: {LEAD_LINK}%", f"Source: {LEAD_LINK.replace(ENVIRONMENT_ID, ENVIRONMENT_ID + '%ZZ')}",
                   "Source: t3-thread://v2/<environmentId>/<threadId>, item 3",
                   "Source: t3-thread://v2/env-1/thread-lead-1", f"Source: t3-thread://v2/{ENVIRONMENT_ID}/thread-lead-1",
                   f"Source: {LEAD_LINK}\u00a0, item 3", f"Source:\u00a0{LEAD_LINK}", f"\u00a0Source: {LEAD_LINK}",
@@ -304,6 +305,16 @@ class GtdInboxTests(HookCase):
                      f"{PREFIX} {self.script} --config {self.private}/b.json apply {self.private}/held.json"]
         writes = [call for operations in requests for call in self.writes(request(operations))]
         self.check_captures(commands, writes, allowed=True)
+
+    def test_only_exact_prepare_help_passes_without_operations(self):
+        renderer = f"{PREFIX} {self.script}"
+        self.check_captures([f"{renderer} {config}prepare {flag}"
+                             for flag in ("--help", "-h")
+                             for config in ("", "--config b.json ", "--config=b.json ")], (), allowed=True)
+        self.check_captures([f"{renderer} prepare {args}" for args in (
+            "--hel", "-h extra", "--help --help", "r.json --help", "--help '[]'")], (), allowed=False)
+        self.check_captures([f"{renderer} {config} prepare -h" for config in (
+            "--config --help", "--config --config", "--config -h", "--config=", "--config ''")], (), allowed=False)
 
     def test_a_prepare_that_the_hook_cannot_read_is_blocked(self):
         linked = json.dumps([capture(NOTES)])

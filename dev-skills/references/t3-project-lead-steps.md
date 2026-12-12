@@ -31,11 +31,12 @@ with rule add <text> --when <step>: the script shows it at that step.
 Before unpin/settle, protect decision evidence per plan.
 7. Set issue state. A worker sets triage labels: name the label in the brief
 of the worker that files the issue.
-8. Keep agent captures of what waits on the user when your instructions ask
-for them. Write a gtd-inbox request file with gtd_sql.py prepare, and a binding
-copy with your edit tool; use no other shell command for them. Start the notes
-of each capture with "Source: <T3 thread link of this thread>, item <waiting
-item number>". Put a worker's thread link in the Context line.
+8. Only when instructed, use gtd-inbox for agent captures. Add
+--capture <claude|codex|antigravity> <lead-link> to wait for guidance.
+Use only gtd_sql.py prepare for requests and your edit tool for the binding
+copy. Start notes with "Source: <T3 thread link of this thread>, item
+<waiting item number>". Put worker links in Context. Get the lead link
+from t3_thread_read with maxCharsPerItem 8000.
 9. Work only in this project. For another project, only report to its lead
 with t3_thread_send, or have a worker file an issue there. The issue gives the
 T3 thread link of its source thread: the thread where the user asked for it.
@@ -474,6 +475,7 @@ the user. Name no detail of a worker's decisions other than the Recommended
 lines of its item.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
+Then add --capture.
 When a due line says to run finish, first add each such decision. Run finish
 only when nothing waits. Leave this thread open: only the user settles or
 archives the lead thread.

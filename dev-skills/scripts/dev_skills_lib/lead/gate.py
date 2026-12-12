@@ -279,13 +279,18 @@ def check_captures(hook, operations):
             raise hook.Blocked("capture")
 
 
+def is_capture_source(value):
+    """Require a whole thread link with complete percent escapes in both IDs."""
+    return is_thread_link(re.fullmatch(THREAD_LINK, value)) and not re.search(r"%(?![0-9A-Fa-f]{2})", value)
+
+
 def has_source_link(notes):
     """Return whether `notes` has a Source line with a T3 thread link as one word."""
     if not isinstance(notes, str):
         return False
     for line in notes.split("\n"):
         match = SOURCE_LINE.match(line)
-        if match and any(is_thread_link(re.fullmatch(THREAD_LINK, word.rstrip(SOURCE_TRAILERS)))
+        if match and any(is_capture_source(word.rstrip(SOURCE_TRAILERS))
                          for word in SOURCE_SEPARATORS.split(match.group(1))):
             return True
     return False
@@ -295,19 +300,25 @@ def check_prepare(hook, arguments):
     """Raise Blocked when the gtd_sql.py `arguments` run a prepare whose captures name no thread.
 
     gtd_sql.py takes `--config <path>` or `--config=<path>` before its command, and `prepare` takes the request
-    file and the operations. A command that is not a prepare passes. A prepare in another form, such as after an
-    abbreviated option, or with other words, fails closed, and so do operations that are not JSON.
+    file and the operations or a single help flag. A command other than prepare passes. Other forms, such as an
+    abbreviated option or extra words, fail closed, and so do operations that are not JSON.
     """
     rest = arguments
     if rest[:1] == ["--config"]:
+        if "prepare" in rest and (not rest[1] or rest[1].startswith("-")):
+            raise hook.Blocked("capture")
         rest = rest[2:]
     elif rest[:1] and rest[0].startswith("--config="):
+        if "prepare" in rest and rest[0] == "--config=":
+            raise hook.Blocked("capture")
         rest = rest[1:]
     if rest[:1] != ["prepare"]:
         if rest[:1] and rest[0].startswith("-") and "prepare" in rest:
             raise hook.Blocked("capture")
         return
-    if len(rest) != 3:
+    if rest in (["prepare", "--help"], ["prepare", "-h"]):
+        return
+    if len(rest) != 3 or rest[1].startswith("-"):
         raise hook.Blocked("capture")
     try:
         operations = json.loads(rest[2])
