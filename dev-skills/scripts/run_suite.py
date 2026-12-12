@@ -41,24 +41,24 @@ names a folder that does not exist. Such a marker starts no wait, and
 during a wait it counts as gone. When the marker wait starts, the script prints one line
 to stderr with the named worktree and the time that the marker gives.
 
-Recorded pass. A run passes when the command exits 0. When the working tree
-was clean (git status --porcelain printed nothing, untracked files included)
-before and after the run, with the same HEAD^{tree}, the script records the
-pass in run-suite-passes.json in the Git common folder: the tree hash, the
-command, the folder relative to the worktree root, the time, and the HEAD
-commit. A dirty tree records nothing. To change the records, the script
+Recorded pass. A run passes when the command exits 0. The script takes a
+snapshot before and after the run without changing the index. It hashes
+paths, file contents, executable bits and symbolic link targets across the
+worktree, including nonignored untracked files. Only complete, matching
+snapshots record a pass. An unreadable file or a submodule prevents caching.
+The script saves the snapshot hash, command, relative folder and time in
+run-suite-passes.json in the Git common folder. For a clean checkout it
+also saves the tree hash and HEAD commit. To change the records, the script
 takes a short lock on run-suite-passes.lock in the Git common folder, so
 runs of different suites that end at the same time keep each other's
 records. When another run holds that lock, the script prints
 "run_suite: waiting for the pass-records lock" to stderr, and then waits.
 
 Reuse. After it takes the suite lock, the script looks for a recorded pass
-with the same tree, command, and relative folder. When the tree is clean and
-such a pass exists, it does not run the command. It prints the time and
-commit of that pass and exits 0. So a run that waited for the suite lock
-reuses the pass of the run before it, and a squash merge whose tree equals
-the pull request head reuses the pass of that head. --rerun always runs the
-command.
+with the same snapshot, command and relative folder. A dirty checkout always
+runs the command. A clean checkout can reuse a pass from before the commit
+or from another commit with the same files. The script prints the time and
+source of the pass and exits 0. --rerun always runs the command.
 
 Output. The command's stdout and stderr stream together as the command runs.
 Then the script prints a summary: the failing test IDs and the totals lines of
@@ -118,6 +118,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -184,11 +185,51 @@ def git(*args: str) -> str | None:
     return None if output is None else output.strip()
 
 
-def clean_tree() -> str | None:
-    """Return HEAD^{tree} when the working tree is clean, else None."""
-    if git("status", "--porcelain", "--untracked-files=normal") != "":
+def snapshot(top: str) -> str | None:
+    """Hash the working files, including nonignored untracked files, without staging them."""
+    try:
+        listing = subprocess.run(
+            ["git", "--no-optional-locks", "ls-files", "-z", "-v", "--stage", "--deleted",
+             "--others", "--exclude-standard"], cwd=top, capture_output=True, check=True)
+        # Git can warn about an unreadable directory and still exit successfully.
+        if listing.stderr:
+            return None
+        paths = set()
+        for entry in listing.stdout.split(b"\0"):
+            if entry.startswith(b"? ") and not entry.endswith(b"/"):
+                paths.add(entry[2:])
+            elif entry.startswith((b"H 100", b"H 120000 ")):
+                paths.add(entry.split(b"\t", 1)[1])
+            elif entry.startswith(b"R "):
+                # --deleted reports a second entry for a missing tracked file.
+                paths.discard(entry.split(b"\t", 1)[1])
+            elif entry:
+                # Gitlinks, nested repositories and hidden index changes make caching unsafe.
+                return None
+
+        digest = hashlib.sha256()
+        for name in sorted(paths):
+            path = os.path.join(os.fsencode(top), name)
+            mode = os.lstat(path).st_mode
+            # Git still lists the old file when a directory replaces it. Its children
+            # appear separately as untracked files.
+            if stat.S_ISDIR(mode):
+                continue
+            digest.update(name + b"\0")
+            if stat.S_ISLNK(mode):
+                digest.update(b"link" + os.readlink(path) + b"\0")
+            elif stat.S_ISREG(mode):
+                digest.update(b"x" if mode & stat.S_IXUSR else b"f")
+                content = hashlib.sha256()
+                with open(path, "rb") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        content.update(block)
+                digest.update(content.digest())
+            else:
+                return None
+        return digest.hexdigest()
+    except (OSError, subprocess.CalledProcessError):
         return None
-    return git("rev-parse", "HEAD^{tree}")
 
 
 def read_holder(handle: TextIO) -> dict | None:
@@ -478,32 +519,38 @@ def main() -> None:
     suite = {"command": command, "folder": folder}
 
     lock, wait_lines = take_lock(suite_lock_path(common, suite), command, common, top)
-    tree = clean_tree()
-    key = {"tree": tree, **suite}
-    if tree and not args.rerun:
+    changes = git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal",
+                  "--ignore-submodules=none")
+    tree = git("rev-parse", "HEAD^{tree}") if changes == "" else None
+    before = snapshot(top) if changes or tree else None
+    key = {"snapshot": before, **suite}
+    if tree and before and not args.rerun:
         for entry in reversed(load_passes(common / PASSES)):
             if all(entry.get(name) == value for name, value in key.items()):
+                commit = entry.get("commit")
+                source = f"commit {str(commit)[:12]}" if commit else "working tree"
                 print(f"run_suite: a pass is recorded for tree {tree[:12]} at {entry.get('time')} "
-                      f"(commit {str(entry.get('commit'))[:12]}), so the command did not run. "
+                      f"({source}), so the command did not run. "
                       f"Use --rerun to run it again.", flush=True)
                 for line in wait_lines:
                     print(line, flush=True)
                 sys.exit(0)
-    commit = git("rev-parse", "HEAD")
+    commit = git("rev-parse", "HEAD") if tree else None
 
     status, failures, totals, denied = run(command)
     if status == 0:
-        if tree and clean_tree() == tree:
+        if before and snapshot(top) == before:
             try:
-                record_pass(common, {**key, "time": now(), "commit": commit})
+                record_pass(common, {**key, "time": now(), "tree": tree, "commit": commit})
             except OSError as error:
                 print(f"run_suite: did not record the pass: cannot write {error.filename or common}: "
                       f"{error.strerror or error}", file=sys.stderr, flush=True)
             else:
-                print(f"\nrun_suite: recorded the pass for tree {tree[:12]}.")
+                target = f"tree {tree[:12]}" if tree else f"working tree {before[:12]}"
+                print(f"\nrun_suite: recorded the pass for {target}.")
         else:
-            print("\nrun_suite: did not record the pass: the working tree was not clean, "
-                  "or it changed during the run.")
+            print("\nrun_suite: did not record the pass: the working tree changed "
+                  "or its snapshot was incomplete.")
     lock.close()
 
     lines = ["", "==== run_suite summary ===="]
