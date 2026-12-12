@@ -626,6 +626,9 @@ time or work, such as slow information searches and stale guidance. It
 proposes changes for a human to choose.
 _Avoid_: Lessons learned, retro fixes
 
+**Reader group**:
+The set of sources that one reader examines in a **navigation retrospective**.
+
 **Steering file**:
 A file whose purpose is to tell an agent how to work: `AGENTS.md` and
 `CLAUDE.md` at any level, contributor and coding-standards documents, agent

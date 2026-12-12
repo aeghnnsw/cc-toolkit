@@ -52,7 +52,7 @@ RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
 # Antigravity, with the session script that dev-skills ships. Issue #841: the command
 # also reads the removed worktrees that the script finds, in the same run.
 SESSION_COMMAND = ('`python3 "<plugin-root>/scripts/retro_sessions.py" --repo . '
-                   '--removed-worktrees --after <cutoff> --output <new-dir>`')
+                   '--removed-worktrees --reader-events 3000 --after <cutoff> --output <new-dir>`')
 
 
 def split_skill(path: Path) -> tuple[dict[str, str], str]:
@@ -201,6 +201,7 @@ class AntigravityCopiesTest(unittest.TestCase):
     def test_the_retrospective_runs_the_session_script(self) -> None:
         retro = rules().partition(RETRO_HEADING)[2].partition("\n## ")[0]
         self.assertIn(SESSION_COMMAND, " ".join(retro.split()))
+        self.assertIn("start one reader for each group", " ".join(retro.lower().split()))
         self.assertNotIn("conversation_summaries.db", retro)
 
 

@@ -284,7 +284,7 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
     ignored_types = {}
     counts = {"records": 0, "foreign_records": 0, "outside_window_records": 0,
               "unattributed_records": 0, "ignored_records": 0, "unsupported_items": 0}
-    selected = False
+    source_worktree = None
     added_worktrees = {}
     time_field = "created_at" if host == "antigravity" else "timestamp"
     for line, raw in enumerate(stream, 1):
@@ -340,7 +340,10 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
         if instant is not None and not in_window(instant):
             counts["outside_window_records"] += 1
             continue
-        selected = True
+        if source_worktree is None:
+            source_worktree = worktree or max(
+                (root for root in repository_roots if current_path.is_relative_to(root)),
+                key=lambda root: len(root.parts))
         if worktree is not None:
             added_worktrees[worktree] = None
         if instant is None:
@@ -370,7 +373,7 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
     counts.update(eligible_events=eligible_events, shown_events=len(events),
                   omitted_events=eligible_events - len(events),
                   clipped_characters=sum(event["omitted_characters"] for event in events))
-    return {"selected": selected, "events": events, "timeline": timeline, "counts": counts,
+    return {"worktree": source_worktree, "events": events, "timeline": timeline, "counts": counts,
             "diagnostics": diagnostics, "ignored_types": ignored_types,
             "added_worktrees": list(added_worktrees)}
 
@@ -492,6 +495,26 @@ def snapshot(path, destination):
     return boundary, copied, diagnostics
 
 
+def reader_groups(by_worktree, cap):
+    """Keep each worktree together when it fits, splitting only between sources."""
+    groups = []
+    group = None
+    for sources in by_worktree.values():
+        total = sum(source["counts"]["eligible_events"] for source in sources)
+        if total <= cap and group and group["events"] + total > cap:
+            group = None
+        for source in sources:
+            events = source["counts"]["eligible_events"]
+            if group is None or group["events"] + events > cap:
+                group = {"sources": [], "events": 0}
+                groups.append(group)
+            group["sources"].append(source["path"])
+            group["events"] += events
+            if events > cap:
+                group["over_cap"] = True
+    return groups
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "A root option replaces only the default roots of its own host; the "
@@ -537,6 +560,9 @@ def main(argv=None):
         "also select the Claude Code and Codex records whose cwd is in a removed worktree: a missing "
         "folder in the same parent folder as a linked worktree that Git lists; the manifest lists each "
         "such folder that holds a selected record in repository.added_worktrees and repository.roots"))
+    parser.add_argument("--reader-events", type=int, metavar="N", help=(
+        "group sources in manifest.reader_groups by the worktree of each source's first selected record. "
+        "Limit each group to N timeline events. A larger source stands alone with over_cap set to true."))
     parser.add_argument("--max-events", type=int, default=60, help="head/tail events per digest (default: 60)")
     parser.add_argument("--max-text", type=int, default=300, help="characters per displayed text field (default: 300)")
     parser.add_argument("--claude-root", action="append", type=Path, default=[],
@@ -557,6 +583,8 @@ def main(argv=None):
         parser.error("--after must be earlier than --through")
     if args.max_events < 1 or args.max_text < 1:
         parser.error("--max-events and --max-text must be positive")
+    if args.reader_events is not None and args.reader_events < 1:
+        parser.error("--reader-events must be positive")
     # A root option replaces only the default roots of its own host.
     home = Path.home()
     if not args.claude_root:
@@ -610,6 +638,7 @@ def main(argv=None):
     (output / "digests").mkdir()
     (output / "timelines").mkdir()
     sources = []
+    by_worktree = {}
     unchanged = 0
     totals = {"eligible_events": 0, "shown_events": 0, "omitted_events": 0,
               "clipped_characters": 0, "records": 0, "foreign_records": 0,
@@ -675,7 +704,7 @@ def main(argv=None):
                 extracted["diagnostics"] = copy_diagnostics + extracted["diagnostics"]
                 for key in totals:
                     totals[key] += extracted["counts"][key]
-                if not extracted["selected"]:
+                if extracted["worktree"] is None:
                     diagnostics.extend({"path": str(path.resolve()), "host": host, **item}
                                        for item in extracted["diagnostics"])
                     (output / copy).unlink()
@@ -692,6 +721,8 @@ def main(argv=None):
                                 "copy": copy, "digest": digest, "timeline": timeline, "boundary_bytes": boundary,
                                 "copied_bytes": copied, "counts": counts,
                                 "diagnostics": extracted["diagnostics"]})
+                if args.reader_events is not None:
+                    by_worktree.setdefault(extracted["worktree"], []).append(sources[-1])
     diagnostic_count = sum(item.get("count", 1) for item in diagnostics)
     diagnostic_count += sum(item.get("count", 1) for source in sources for item in source["diagnostics"])
     status = "partial" if diagnostic_count else "ok"
@@ -719,6 +750,8 @@ def main(argv=None):
                 "counts": {"candidate_sources": candidates, "selected_sources": len(sources),
                            "skipped_sources": candidates - len(sources), "unchanged_sources": unchanged,
                            **totals, "diagnostics": diagnostic_count}}
+    if args.reader_events is not None:
+        manifest["reader_groups"] = reader_groups(by_worktree, args.reader_events)
     write_json(output / "manifest.json", manifest)
     print(json.dumps({"status": status, "manifest": str(output / "manifest.json"),
                       "selected_sources": len(sources), "eligible_events": totals["eligible_events"],

@@ -115,6 +115,7 @@ class RetroSessionsTests(unittest.TestCase):
         self.assertEqual(summary["status"], "ok")
         self.assertEqual(summary["selected_sources"], 1)
         self.assertEqual(manifest["counts"]["eligible_events"], 1)
+        self.assertNotIn("reader_groups", manifest)
         self.assertEqual((self.output / selected[0]["copy"]).read_bytes(), before)
         self.assertEqual(digests[0]["events"][0]["line"], 1)
         self.assertEqual(digests[0]["events"][0]["text"], "Inspect the contributor guide.")
@@ -214,6 +215,39 @@ class RetroSessionsTests(unittest.TestCase):
         self.assertEqual(events[-1]["cwd"], str(self.repo))
         self.assertNotIn("private reasoning", json.dumps(digests))
         self.assertNotIn("duplicate message", json.dumps(digests))
+
+    def test_reader_groups_count_full_timelines_and_keep_fitting_worktrees_together(self):
+        nested = self.repo / "trees" / "feature"
+        other = self.base / "other"
+        counts = {}
+        for name, cwd, count in [
+            ("a", self.repo, 2), ("b", nested, 2), ("c", other, 5),
+            ("d", nested / "src", 2), ("e", other, 3), ("f", other, 2),
+        ]:
+            path = self.transcript(self.claude, name + ".jsonl", [self.claude_message(name, cwd=str(cwd))] * count)
+            counts[str(path)] = count
+        diagnostic = self.transcript(self.claude, "g.jsonl", [
+            self.claude_message("missing time", cwd=str(other), timestamp=None)])
+        counts[str(diagnostic)] = 0
+
+        _, manifest, selected, _ = self.artifacts(self.run_cli(
+            "--worktree", str(nested), "--worktree", str(other),
+            "--reader-events", "4", "--max-events", "1", "--max-text", "1"))
+        groups = manifest["reader_groups"]
+        self.assertCountEqual([source["path"] for source in selected], counts.keys())
+        self.assertCountEqual([path for group in groups for path in group["sources"]],
+                              [source["path"] for source in selected])
+        self.assertIn({"b.jsonl", "d.jsonl"}, [{Path(path).name for path in group["sources"]} for group in groups])
+        for group in groups:
+            paths = group["sources"]
+            self.assertTrue(paths)
+            self.assertEqual(group["events"], sum(counts[path] for path in paths))
+            if str(self.claude / "c.jsonl") in paths:
+                self.assertEqual(len(paths), 1)
+                self.assertTrue(group["over_cap"])
+            else:
+                self.assertLessEqual(group["events"], 4)
+                self.assertFalse(group.get("over_cap"))
 
     def test_digest_limits_keep_head_and_tail_and_report_omissions(self):
         self.transcript(self.claude, "long.jsonl", [self.claude_message("x" * 350) for _ in range(65)])
@@ -486,6 +520,9 @@ class RetroSessionsTests(unittest.TestCase):
             (["--through", "bad"], self.output),
             (["--after", "2026-01-04T00:00:00Z", "--through", "2026-01-03T00:00:00Z"], self.output),
             (["--max-events", "0"], self.output),
+            (["--reader-events", "0"], self.output),
+            (["--reader-events", "-1"], self.output),
+            (["--reader-events", "1.5"], self.output),
             (["--max-text", "-1"], self.output),
             ([], existing), ([], self.claude / "output"), ([], alias / "output"),
             (["--repo", str(self.base)], self.output),
