@@ -114,9 +114,23 @@ PROCESS_WRAPPERS = {
         0,
     ),
 }
+UV_RUN_DATA_VALUE_OPTIONS = {"--python", "-p", "--with"}
+UV_RUN_VALUE_OPTIONS = UV_RUN_DATA_VALUE_OPTIONS | {
+    "--extra", "--no-extra", "--group", "--no-group", "--only-group",
+    "--no-editable-package", "--env-file", "-w", "--with-editable",
+    "--with-requirements", "--package", "--python-platform", "--index",
+    "--default-index", "-i", "--index-url", "--extra-index-url", "-f",
+    "--find-links", "--index-strategy", "--keyring-provider", "-P",
+    "--upgrade-package", "--upgrade-group", "--resolution", "--prerelease",
+    "--prerelease-package", "--fork-strategy", "--exclude-newer",
+    "--exclude-newer-package", "--no-sources-package", "--reinstall-package",
+    "--link-mode", "-C", "--config-setting", "--config-settings-package",
+    "--no-build-isolation-package", "--no-build-package", "--no-binary-package",
+    "--cache-dir", "--refresh-package", "--color", "--allow-insecure-host",
+    "--directory", "--project", "--config-file",
+}
 # The safety guard also follows these subcommands, options with values,
 # and positional arguments before the program word.
-UV_RUN_VALUE_OPTIONS = {"--python", "-p", "--with"}
 GUARD_WRAPPERS = {
     "busybox": ([], set(), 0),
     "doas": ([], {"-C", "-u"}, 0),
@@ -125,9 +139,8 @@ GUARD_WRAPPERS = {
         {"-e", "--env", "--env-file", "-u", "--user", "-w", "--workdir", "--detach-keys"},
         1,
     ),
-    "git": (["bisect", "run"], set(), 0),
     "ssh": ([], {f"-{letter}" for letter in "BbcDEeFIiJLlmOoPpQRSWw"}, 1),
-    "uv": (["run"], UV_RUN_VALUE_OPTIONS | {"--project", "--directory", "--group", "--extra"}, 0),
+    "uv": (["run"], UV_RUN_VALUE_OPTIONS, 0),
 }
 # Short options whose value can only follow them in the same word, such as
 # GNU `xargs -i{}`, `-e<eof>`, and `-l<lines>`.

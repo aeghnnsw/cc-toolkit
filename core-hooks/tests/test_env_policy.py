@@ -136,7 +136,9 @@ class EnvPolicyTests(SafetyGuardTestCase):
             "doas -u root printenv",
             "uv run env",
             "uv run --with pyyaml env",
+            "uv run --env-file .env printenv",
             "git bisect run env",
+            "git -C . bisect run env",
             "ssh -p 2222 host env",
             "docker exec -u root box env",
         ))
@@ -204,6 +206,7 @@ class EnvPolicyTests(SafetyGuardTestCase):
             "noglob ls *.py",
             "nocorrect git status",
             "python3 -m venv env/",
+            "python3 -m venv env",
         ):
             with self.subTest(command=command):
                 self.assert_allowed(command, tool_name="Bash")

@@ -22,6 +22,7 @@ class FileOperandTests(SafetyGuardTestCase):
         for command in (
             "git rm --cached build/*.log",
             "git rm ../shared/old.txt",
+            "git -C . rm --cached build/*.log",
             "make env",
             "just env",
             "mytool rm -rf /",

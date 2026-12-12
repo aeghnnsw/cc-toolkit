@@ -16,6 +16,7 @@ from core_hooks_lib.command_wrappers import (
     SHELL_PROGRAMS, SIMPLE_WRAPPERS, SUDO_VALUE_OPTIONS,
 )
 from core_hooks_lib.data_forms import items_in_data_pipelines
+from core_hooks_lib.git_words import GIT_VALUE_OPTIONS
 from core_hooks_lib.heredoc_lexer import (
     HERE_STRING_RE, heredoc_operator, heredoc_operators, heredoc_ranges, placed_heredoc_bodies,
 )
@@ -250,23 +251,31 @@ def next_wrapped_command_index(segment, index):
         return skip_wrapper_options(segment, index + 1, ENV_VALUE_OPTIONS)
     if program == "sudo":
         return skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
+    if program == "git":
+        subcommand = skip_wrapper_options(segment, index + 1, GIT_VALUE_OPTIONS)
+        if segment[subcommand:subcommand + 2] == ["bisect", "run"]:
+            return subcommand + 2
+        return None
     if program == "fd":
         for marker in range(index + 1, len(segment)):
             if segment[marker] in {"-x", "-X", "--exec", "--exec-batch"}:
                 return marker + 1
         return None
+    start = index + 1
     if program in GUARD_WRAPPERS:
         prefix, value_options, positional_arguments = GUARD_WRAPPERS[program]
-        if segment[index + 1:index + 1 + len(prefix)] != prefix:
+        if program == "uv":
+            start = skip_wrapper_options(segment, start, value_options)
+        if segment[start:start + len(prefix)] != prefix:
             return None
-        index += len(prefix)
+        start += len(prefix)
     elif program in PROCESS_WRAPPERS:
         value_options, positional_arguments = PROCESS_WRAPPERS[program]
     else:
         return None
     # A watch command can start with an assignment, as in 'n=$1; echo "$n"'.
     options_end = skip_wrapper_options(
-        segment, index + 1, value_options, ATTACHED_VALUE_LETTERS.get(program, ""),
+        segment, start, value_options, ATTACHED_VALUE_LETTERS.get(program, ""),
         skip_assignments=program != "watch",
     )
     # A literal watch string is shell code. Keep watch as the program
@@ -274,7 +283,7 @@ def next_wrapped_command_index(segment, index):
     if (
         program == "watch" and options_end == len(segment) - 1
         and getattr(segment[-1], "single_quoted", False)
-        and not _watch_exec(segment[index + 1:options_end])
+        and not _watch_exec(segment[start:options_end])
     ):
         return None
     return min(len(segment), options_end + positional_arguments)

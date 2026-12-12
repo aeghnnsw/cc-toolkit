@@ -120,6 +120,8 @@ ISSUE_710_BLOCKED = (
     ("builtin $X", HIDDEN_PROGRAM),
     ('doas env "$X"', HIDDEN_PROGRAM),
     ('uv run env "$X"', HIDDEN_PROGRAM),
+    ('uv run --env-file .env sh -c "$CMD"', HIDDEN_CODE),
+    ('git -C . bisect run sh -c "$CMD"', HIDDEN_CODE),
     ("{rm,-rf,/}", HIDDEN_PROGRAM),
     ("/bin/r? -rf /", HIDDEN_PROGRAM),
     ("/bin/[r]m -rf /", HIDDEN_PROGRAM),
