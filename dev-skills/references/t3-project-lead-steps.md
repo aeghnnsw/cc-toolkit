@@ -384,7 +384,10 @@ thread stays readable, and its session logs stay on disk.
 Then add one close-out task for the batch with task add <name> <title> --batch
 N --kind closeout, unless a due line names a planned one. The script refuses it
 until each task of the batch is verified or cancelled, and while a settle of
-the batch is due. Start its worker as t3_project_lead.py dispatch says.
+the batch is due. Run t3_project_lead.py start before each close-out.
+While another close-out is running or pr-open, leave the new task planned.
+Start its worker as t3_project_lead.py dispatch says only when a due line
+names the task as ready.
 From t3_project_lead.py brief, use only line 1 for matt-automode, the line
 about hook blocks, and the project line. Write: "Add no GTD capture; report
 what waits on the user." and the close-out rule below, copied exactly. Then

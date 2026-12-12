@@ -35,6 +35,33 @@ class CloseoutTests(LeadStateTestCase):
         (line,) = [line for line in self.ok("closeout").splitlines() if line.startswith("Cleanup line:")]
         return words(line)
 
+    def plan_second_close_out(self) -> None:
+        self.ok("init", "demo")
+        self.merged_task("a", "5")
+        self.ok("task", "settled", "a")
+        self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
+        self.ok("task", "start", "close-1", WORKER.format("close-1"))
+        self.merged_task("b", "6", batch="2")
+        self.ok("task", "settled", "b")
+        self.ok("task", "add", "close-2", "Close out batch 2", "--kind", "closeout")
+
+    def test_a_close_out_waits_until_the_running_close_out_is_verified(self) -> None:
+        self.plan_second_close_out()
+        self.refused("task", "start", "close-2", WORKER.format("close-2"),
+                     reason="close-2 waits for close-1 to finish its retrospective")
+        self.assertNotIn("close-2 is ready to start", self.ok("start"))
+        self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        self.assertIn("close-2 is ready to start", self.ok("start"))
+        self.ok("task", "start", "close-2", WORKER.format("close-2"))
+
+    def test_a_close_out_with_an_open_pr_blocks_the_next_until_cancelled(self) -> None:
+        self.plan_second_close_out()
+        self.ok("task", "pr", "close-1", "7")
+        self.refused("task", "start", "close-2", WORKER.format("close-2"),
+                     reason="close-2 waits for close-1 to finish its retrospective")
+        self.ok("task", "cancel", "close-1")
+        self.ok("task", "start", "close-2", WORKER.format("close-2"))
+
     def test_the_lead_settles_a_batch_before_its_close_out_and_names_the_ended_worktrees(self) -> None:
         # R2-1 of #820: the lead settles the workers of a done batch before its close-out. A close-out that ran while
         # each worker was unsettled and pinned could not tell a finished worker from one that still worked (#744).

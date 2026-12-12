@@ -239,6 +239,9 @@ def start_refusal(state: dict, task: dict) -> str | None:
             return OPEN_BATCH.format(batch)
         if not merged_prs(state, batch):
             return f"batch {batch} has no merged PR, so it needs no close-out"
+        for other in state["tasks"]:
+            if other["kind"] == "closeout" and other["state"] in ACTIVE and not other.get("cancelled"):
+                return f"{task['name']} waits for {other['name']} to finish its retrospective"
     return None
 
 
