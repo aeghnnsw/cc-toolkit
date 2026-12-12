@@ -35,6 +35,15 @@ class MergeOrderTests(LeadStateTestCase):
         self.ok("task", "merged", "a", "3", "abcdef2")
         self.ok("task", "verified", "a", "--decisions", "0")
         self.assertIn("Merged PRs in merge order: #9, #3", self.ok("closeout"))
+        self.assertIn("Post on PR #3 with the first line '## Navigation retrospective for batch 1'.",
+                      self.ok("closeout"))
+        self.ok("task", "settled", "a")
+        self.ok("task", "add", "close", "Close batch 1", "--kind", "closeout")
+        self.ok("task", "start", "close", *worker_args(2))
+        self.publish_retro(9)
+        self.refused("task", "verified", "close", "--decisions", "0", "--no-pr", reason="PR #3")
+        self.publish_retro(3)
+        self.ok("task", "verified", "close", "--decisions", "0", "--no-pr")
 
     def package_line(self, order: str, first: str, task: str) -> str:
         """Return the due line of the merge order of the package dev-skills (#660), whose first PR `first` is

@@ -69,6 +69,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("task", "settled", "a")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "close-1", *worker_args(9))
+        self.publish_retro(6)
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "c", "Task c", "--batch", "2")
         self.ok("task", "start", "c", *worker_args(3))
@@ -101,6 +102,7 @@ class LeadViewTests(LeadStateTestCase):
         self.assertIn(f"History: {self.folder() / 'events.jsonl'}", closeout)
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "close-1", *worker_args(9))
+        self.publish_retro(5)
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         view = self.ok("show")
         # Item 1 of a still waits, so its worker keeps its pin, and no due line settles it (#679).

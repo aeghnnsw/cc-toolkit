@@ -15,7 +15,7 @@ import subprocess
 from dev_skills_lib import gitx, mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
 from dev_skills_lib.lead import state as lead_state
-from dev_skills_lib.lead.github import github_lines
+from dev_skills_lib.lead.github import github_lines, retro_heading
 from dev_skills_lib.lead.state import (
     ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED, RUNNING, SETTLED,
     current_thread, parse_time, recommendations, with_period, worktree_tops)
@@ -544,7 +544,8 @@ def closeout_lines(state: dict, folder: str) -> list[str]:
     lines, batches = [], []
     for batch in sorted({task["batch"] for task in state["tasks"]}):
         closeout = closeout_task(state, batch)
-        if not merged_prs(state, batch) or not batch_done(state, batch) or batch_closed(state, batch):
+        merged = merged_prs(state, batch)
+        if not merged or not batch_done(state, batch) or batch_closed(state, batch):
             continue
         batches.append(batch)
         workers = list(dict.fromkeys(task["worker"] for task in batch_tasks(state, batch)
@@ -552,10 +553,11 @@ def closeout_lines(state: dict, folder: str) -> list[str]:
         # An older state has no worktree paths.
         paths = dict.fromkeys(path for task in batch_tasks(state, batch) if task is not closeout
                               for path in task.get("worktrees") or [])
-        prs = ", ".join(f"#{pr['number']}" for pr in merged_prs(state, batch))
+        prs = ", ".join(f"#{pr['number']}" for pr in merged)
         lines += [f"Batch {batch}:", f"Workers: {' '.join(workers) or '(none)'}",
                   f"Worktrees: {' '.join(shlex.quote(path) for path in paths) or '(none recorded)'}",
-                  f"Merged PRs in merge order: {prs}"]
+                  f"Merged PRs in merge order: {prs}",
+                  f"Post on PR #{merged[-1]['number']} with the first line '{retro_heading(batch)}'."]
     if not lines:
         return ["No batch needs a close-out."]
     return lines + [f"History: {os.path.join(folder, EVENTS_FILE)}"] + cleanup_lines(state, folder, batches)

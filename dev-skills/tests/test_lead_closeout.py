@@ -45,11 +45,48 @@ class CloseoutTests(LeadStateTestCase):
         self.ok("task", "settled", "b")
         self.ok("task", "add", "close-2", "Close out batch 2", "--kind", "closeout")
 
+    def test_a_draft_and_a_newer_record_on_another_pr_cannot_close_the_batch(self) -> None:
+        self.plan_second_close_out()
+        body = "## Navigation retrospective for batch 1\n\n**Reviewed through:** 2026-12-11T11:59:50Z"
+        (self.folder() / "draft.md").write_text(body, encoding="utf-8")
+        newer = body.replace("batch 1", "batch 2").replace("11:59", "12:59")
+        self.fake_gh({"comments": {6: [[{"body": newer}]]}})
+        verify = ("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        self.refused(*verify, reason="PR #5")
+        self.fake_gh({"comments": {5: [[{"body": "Looks good."}], [{"body": body}]], 6: [[{"body": newer}]]}})
+        self.assertIn("Batch 1 is closed out", self.ok(*verify))
+
+    def test_only_a_complete_record_for_this_batch_counts(self) -> None:
+        self.plan_second_close_out()
+        heading = "## Navigation retrospective for batch 1"
+        coverage = "**Session coverage:** " + "a" * 64
+        cutoff = "**Reviewed through:** 2026-12-11T11:59:50Z"
+        body = f"{heading}\r\n\r\n{coverage}\r\n{cutoff}\r\n\r\nNo findings."
+        verify = ("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        for comments in ([body.replace("batch 1", "batch 10")], [heading, cutoff],
+                         [body.replace("12-11", "11-31")], ["Draft:\n" + body],
+                         [heading + "\n## Navigation retrospective for batch 2\n" + cutoff]):
+            with self.subTest(comments=comments):
+                self.fake_gh({"comments": {5: [[{"body": text} for text in comments]]}})
+                self.refused(*verify, reason="PR #5")
+        self.fake_gh({"comments": {5: [[{"body": body}]]}})
+        self.assertIn("Batch 1 is closed out", self.ok(*verify))
+
+    def test_a_failed_lookup_keeps_the_close_out_open_even_when_it_made_a_pr(self) -> None:
+        self.plan_second_close_out()
+        self.ok("task", "pr", "close-1", "7")
+        self.ok("task", "merged", "close-1", "7", "abcdef2")
+        for response in ({"error": "offline"}, "invalid", [[{"body": None}]]):
+            with self.subTest(response=response):
+                self.fake_gh({"comments": {7: response}})
+                self.refused("task", "verified", "close-1", "--decisions", "1", reason="PR #7")
+
     def test_a_close_out_waits_until_the_running_close_out_is_verified(self) -> None:
         self.plan_second_close_out()
         self.refused("task", "start", "close-2", WORKER.format("close-2"),
                      reason="close-2 waits for close-1 to finish its retrospective")
         self.assertNotIn("close-2 is ready to start", self.ok("start"))
+        self.publish_retro(5)
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.assertIn("close-2 is ready to start", self.ok("start"))
         self.ok("task", "start", "close-2", *worker_args("close-2"))
@@ -76,6 +113,7 @@ class CloseoutTests(LeadStateTestCase):
         self.assertIn("then run task settled check:", verified)
         self.assertNotIn("closeout", verified)
         self.assertNotIn("closeout", self.ok("task", "settled", "check"))
+        self.publish_retro(5)
         output = self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.assertIn("close-2 is ready to start: run t3_project_lead.py closeout for it now.", output)
         self.assertEqual(output.count("t3_project_lead.py closeout"), 1)
@@ -138,6 +176,7 @@ class CloseoutTests(LeadStateTestCase):
         close = self.worktree("wt-close-1")
         self.ok("task", "start", "close-1", WORKER.format("close-1"), "--worktree", str(close))
         self.assertEqual(self.cleanup_line(), ENDED + f'{first}"')
+        self.publish_retro(5)
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "close-1")
         second = self.merged_task_in_worktree("b", "6", batch="2")
@@ -187,6 +226,7 @@ class CloseoutTests(LeadStateTestCase):
         self.ok("task", "settled", "a", "g")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "close-1", *worker_args("close-1"))
+        self.publish_retro(6)
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "close-1")
         subprocess.run(["git", "worktree", "remove", str(gone)], cwd=self.repo, env=self.env, check=True)

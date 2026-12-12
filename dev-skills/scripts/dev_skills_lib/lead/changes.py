@@ -16,7 +16,7 @@ from pathlib import Path
 import planning_folder
 from dev_skills_lib import gitx
 from dev_skills_lib.lead import provider_usage
-from dev_skills_lib.lead.github import COMMIT, show_issue
+from dev_skills_lib.lead.github import COMMIT, check_retrospective, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
 from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
@@ -595,6 +595,10 @@ def change_task_verified(state, args, time):
                       "makes no PR, such as a read-only check, add --no-pr.")
     recommend_lines = worker_recommendations(task, args.recommend, args.decisions)
     notes = check_runs(task)
+    if task["kind"] == "closeout":
+        prs = merged_prs(state, task["batch"])
+        if prs:
+            check_retrospective(task["batch"], prs[-1]["number"])
     event = move(task, VERIFIED, time, decisions=args.decisions)
     if args.no_pr:
         event["no_pr"] = True

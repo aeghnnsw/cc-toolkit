@@ -107,6 +107,14 @@ if args[:3] == ["pr", "list", "--head"] and args[4:] == ["--state", "all", "--js
         sys.exit(answer["error"])
     print(answer if isinstance(answer, str) else json.dumps(answer))
     sys.exit(0)
+if args[:3] == ["api", "--paginate", "--slurp"]:
+    number = args[3].split("/")[-2]
+    if args[3] == "repos/{owner}/{repo}/issues/" + number + "/comments?per_page=100":
+        answer = issues.get("comments", {}).get(number, [[]])
+        if isinstance(answer, dict):
+            sys.exit(answer["error"])
+        print(json.dumps(answer))
+        sys.exit(0)
 number = args[2] if len(args) > 2 else ""
 print(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)",
       file=sys.stderr)
@@ -245,6 +253,10 @@ class LeadStateTestCase(unittest.TestCase):
         self.ok("task", "pr", name, pr)
         self.ok("task", "merged", name, pr, "abcdef1")
         self.ok("task", "verified", name, "--decisions", "0")
+
+    def publish_retro(self, number: int) -> None:
+        body = "## Navigation retrospective for batch 1\n\n**Reviewed through:** 2026-12-11T11:59:50Z"
+        self.fake_gh({"comments": {number: [[{"body": body}]]}})
 
     def fake_gh(self, issues: dict) -> Path:
         """Put FAKE_GH first on PATH with the issues that it shows, and return its log of calls (#725)."""
