@@ -72,10 +72,10 @@ the review of K7 checks it.
   goes into the package of its plugin: `dev-skills/scripts/dev_skills_lib/`,
   `core-hooks/scripts/core_hooks_lib/`, or
   `productivity-skills/scripts/productivity_skills_lib/`.
-  [The root test](tests/test_script_imports.py) fails when a script entry
-  imports another script entry of the same plugin for the first time.
-  Its allowlist holds the pairs of script entries that already had this
-  dependency when the test was added.
+  [The root test](tests/test_script_imports.py) checks absolute imports
+  between script entries directly in the same `<plugin>/scripts/` folder.
+  It fails on each new pair of importing and imported entries. Its
+  allowlist holds the pairs that existed when the test was added.
 - **K1.** Keep a comment that states what the code cannot show: host or
   tool behavior, a protocol, or a safety or fail-closed rule.
   _Review only._
