@@ -7,8 +7,11 @@ from __future__ import annotations
 import json
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args
+from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args, words
 
+MERGE_MESSAGE = ('For matt-automode, send "Rebase once if needed. Merge when ready. Then run matt_automode.py status '
+                 'and follow the remaining steps. Continue with any remaining tickets. Run matt_automode.py finish '
+                 'when Next: tells you to."')
 # What the next PR of a merge order runs after a rebase that changes only versions and changelog entries (#660).
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
@@ -16,6 +19,9 @@ REBASE_CHECKS = ("After a rebase that changes only versions and changelog entrie
 
 
 class MergeOrderTests(LeadStateTestCase):
+    def test_report_gives_the_worker_the_next_ticket_or_finish_after_a_merge(self) -> None:
+        self.assertIn(MERGE_MESSAGE, words(self.ok("report")))
+
     def test_merge_order_follows_the_merge_times(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
@@ -35,7 +41,7 @@ class MergeOrderTests(LeadStateTestCase):
         of `task`."""
         return (f"- Merge order of dev-skills: {order}. Resume only the worker of {first}, "
                 f"[{task} thread]({WORKER.format(task)}), to merge; the others do not rebase until their turn. "
-                f"{REBASE_CHECKS} For a PR that cannot merge now, run task later <name> <number>.")
+                f"{REBASE_CHECKS} {MERGE_MESSAGE} For a PR that cannot merge now, run task later <name> <number>.")
 
     def test_the_open_prs_of_one_package_merge_in_the_order_recorded(self) -> None:
         # Each merge of a PR that raises a package version made the other PRs of that package conflict, and
@@ -67,7 +73,7 @@ class MergeOrderTests(LeadStateTestCase):
         self.assertEqual(self.ok("task", "merged", "a", "5", "abcdef1").strip(),
                          "a: PR #5 merged; the task is merged. Next in the merge order of dev-skills: #7 (b). Resume "
                          f"only its worker, [b thread]({WORKER.format('b')}), to rebase once and merge; the others "
-                         f"wait. {REBASE_CHECKS}")
+                         f"wait. {REBASE_CHECKS} {MERGE_MESSAGE}")
         self.assertNotIn("Merge order of", self.ok("show"))
         self.assertEqual(self.ok("task", "merged", "b", "7", "abcdef2").strip(), "b: PR #7 merged; the task is merged.")
         self.assertEqual(self.ok("task", "merged", "c", "9", "abcdef3").strip(), "c: PR #9 merged; the task is merged.")

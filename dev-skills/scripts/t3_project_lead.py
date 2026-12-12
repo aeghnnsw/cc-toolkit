@@ -55,7 +55,7 @@ from dev_skills_lib.lead.state import (
     CONTINUE, Refused, add_owner_session, append_event, check_owner, cmd_finish, cmd_init, cmd_takeover, cmd_unmark,
     current_session, current_thread, find_lead, hook_recorded, lead_folders, load, locked, other_lead_lines,
     owner_session_ids, record_report, record_start, require_lead, save, unmark_refusal, working_tree_top)
-from dev_skills_lib.lead.tasks import flagged_keys, ready_lines, thread_key
+from dev_skills_lib.lead.tasks import MERGE_MESSAGE, flagged_keys, ready_lines, thread_key
 from dev_skills_lib.lead.tiers import cmd_tiers, step_tiers_lines
 from dev_skills_lib.lead.view import (
     RULE_STEPS, closeout_due_lines, closeout_lines, compact_lines, failed_start_lines, holds_waiting_list,
@@ -217,6 +217,7 @@ def read_steps() -> dict[str, str]:
         parts = mdparts.read_parts(STEPS_FILE, {name: name for name in names}, "the lead steps")
     except ValueError as error:
         raise Refused(str(error)) from None
+    parts["report"] = parts["report"].replace("{merge_message}", MERGE_MESSAGE)
     return {name: with_relay_path(text) for name, text in parts.items()}
 
 

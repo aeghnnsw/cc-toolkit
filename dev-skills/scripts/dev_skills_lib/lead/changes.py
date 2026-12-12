@@ -22,10 +22,10 @@ from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
     load, parse_time, worktree_tops)
 from dev_skills_lib.lead.tasks import (
-    OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task, due_rules,
-    evidence_digest, evidence_refusal, find_task, link, merge_order, merged_prs, move, next_place, note_new_thread,
-    open_failed_starts, order_text, preserved, require, reuse_refusal, same_thread, settle_refusal, settles_due,
-    start_refusal, text, thread_key,
+    MERGE_MESSAGE, OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task,
+    due_rules, evidence_digest, evidence_refusal, find_task, link, merge_order, merged_prs, move, next_place,
+    note_new_thread, open_failed_starts, order_text, preserved, require, reuse_refusal, same_thread, settle_refusal,
+    settles_due, start_refusal, text, thread_key,
     waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
 from dev_skills_lib.lead.tiers import (
     choices, git_targets, instance_drivers, instance_kind, limited, load_tiers, model_name, own_tier_first, tier_entry,
@@ -533,7 +533,7 @@ def change_task_merged(state, args, time):
         after, after_pr = order[0]
         message += (f" Next in the merge order of {pr['package']}: #{after_pr['number']} ({after['name']}). "
                     f"Resume only its worker, {worker_text(after)}, to rebase once and merge; the others wait. "
-                    f"{REBASE_CHECKS}")
+                    f"{REBASE_CHECKS} {MERGE_MESSAGE}")
     return message + due_rules(state, "task-merged"), event
 
 

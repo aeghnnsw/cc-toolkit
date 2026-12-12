@@ -20,8 +20,8 @@ from dev_skills_lib.lead.state import (
     ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED, RUNNING, SETTLED,
     current_thread, parse_time, recommendations, with_period, worktree_tops)
 from dev_skills_lib.lead.tasks import (
-    REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start, closeout_task,
-    evidence_refusal, find_task,
+    MERGE_MESSAGE, REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start,
+    closeout_task, evidence_refusal, find_task,
     idle_workers, merge_order, merged_prs, needs_closeout, open_failed_starts, order_text, ready_lines, rule_lines,
     settle_due, settles_due, thread_link, trial_end, worker_text, worker_waits)
 
@@ -378,8 +378,8 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
             first, first_pr = order[0]
             lines.append(f"Merge order of {package}: {order_text(state, package)}. Resume only the worker of "
                          f"#{first_pr['number']}, {worker_text(first)}, to merge; the others do not rebase until "
-                         f"their turn. {REBASE_CHECKS} For a PR that cannot merge now, run task later <name> "
-                         "<number>.")
+                         f"their turn. {REBASE_CHECKS} {MERGE_MESSAGE} For a PR that cannot merge now, run "
+                         "task later <name> <number>.")
     # One line for all paused tasks, so that the view does not grow with them (#555).
     paused = [task["name"] for task in state["tasks"] if task["state"] == PAUSED]
     if paused:
