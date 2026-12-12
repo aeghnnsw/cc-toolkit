@@ -627,7 +627,7 @@ proposes changes for a human to choose.
 _Avoid_: Lessons learned, retro fixes
 
 **Session coverage**:
-The checkout, its linked worktrees and the session folders that a
+The checkout, its linked and added worktrees and the session folders that a
 **navigation retrospective** covers.
 
 **Reader group**:

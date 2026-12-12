@@ -19,7 +19,7 @@ import sys
 import tempfile
 from urllib.parse import unquote, urlsplit
 
-from dev_skills_lib.retro import transcript_roots
+from dev_skills_lib.retro import checkout_roots, transcript_roots
 
 
 CLAUDE_AUXILIARY = (
@@ -590,15 +590,11 @@ def main(argv=None):
     args.claude_root, args.codex_root, args.antigravity_root = transcript_roots(
         args.claude_root, args.codex_root, args.antigravity_root)
     try:
-        worktrees = subprocess.check_output(
-            ["git", "-C", str(args.repo), "worktree", "list", "--porcelain", "-z"],
-            text=True, stderr=subprocess.PIPE)
+        git_roots = checkout_roots(args.repo)
     except (OSError, subprocess.CalledProcessError):
         parser.error("--repo must name an accessible Git checkout")
-    git_roots = list(dict.fromkeys(Path(field[9:]).resolve()
-                                  for field in worktrees.split("\0") if field.startswith("worktree ")))
-    if not git_roots or "bare" in worktrees.split("\0"):
-        parser.error("--repo must name a non-bare Git checkout")
+    except ValueError as error:
+        parser.error(str(error))
     # Git lists the main worktree first. Its parent folder often holds
     # unrelated projects, so the script looks for a removed worktree only in
     # the parent folders of linked worktrees.

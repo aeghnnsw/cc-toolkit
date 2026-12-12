@@ -2,6 +2,20 @@
 
 import os
 from pathlib import Path
+import subprocess
+
+
+def checkout_roots(repo):
+    """Return the main checkout first, then its linked worktrees."""
+    worktrees = subprocess.check_output(
+        ["git", "-C", str(repo), "worktree", "list", "--porcelain", "-z"],
+        text=True, stderr=subprocess.PIPE)
+    fields = worktrees.split("\0")
+    roots = list(dict.fromkeys(Path(field[9:]).resolve()
+                               for field in fields if field.startswith("worktree ")))
+    if not roots or "bare" in fields:
+        raise ValueError("--repo must name a non-bare Git checkout")
+    return roots
 
 
 def transcript_roots(claude_root=None, codex_root=None, antigravity_root=None):

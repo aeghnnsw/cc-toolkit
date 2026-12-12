@@ -62,9 +62,9 @@ class FindRetrospectiveCutoffTests(unittest.TestCase):
             body = re.sub(r"(?m)^(?=(?:\*\*)?Reviewed through:)", coverage + "\n", body)
         return {"issue_url": f"https://api.github.com/repos/o/r/issues/{number}", "body": body}
 
-    def find(self, data: dict, cwd=None) -> subprocess.CompletedProcess[str]:
+    def find(self, data: dict, cwd=None, *options) -> subprocess.CompletedProcess[str]:
         (self.tmp / "gh.json").write_text(json.dumps(data))
-        return subprocess.run([sys.executable, str(SCRIPT)], env=self.env, cwd=cwd or self.repo,
+        return subprocess.run([sys.executable, str(SCRIPT), *options], env=self.env, cwd=cwd or self.repo,
                               capture_output=True, text=True, timeout=60)
 
     def gh_calls(self) -> list[list[str]]:
@@ -94,10 +94,21 @@ class FindRetrospectiveCutoffTests(unittest.TestCase):
         data = {"comments": [comments], "merged": [393, 444]}
         for cwd in (self.repo, linked):
             with self.subTest(cwd=cwd):
-                result = self.find(data, cwd)
+                result = self.find(data, cwd, "--worktree", linked)
                 self.assertEqual(result.stdout, "2026-11-09T00:22:55.226Z PR #393\n", result.stderr)
                 self.assertEqual(result.stderr.strip(), self.marker)
         self.assertEqual(self.find(data, other).stdout, "2026-11-21T05:16:55Z PR #444\n")
+
+    def test_an_extra_removed_worktree_needs_its_own_coverage(self):
+        extra = self.tmp / "private-removed"
+        data = {"comments": [[self.comment(444, PR_444)]], "merged": [393, 444]}
+        first = self.find(data, self.repo, "--worktree", extra)
+        self.assertEqual((first.returncode, first.stdout), (1, ""))
+        self.assertIn("No Navigation retrospective record", first.stderr)
+        self.assertNotIn(extra.name, first.stderr)
+        data["comments"][0].append(self.comment(393, PR_393, first.stderr.splitlines()[0]))
+        result = self.find(data, self.repo, "--worktree", extra)
+        self.assertEqual(result.stdout, "2026-11-09T00:22:55.226Z PR #393\n", result.stderr)
 
     def test_a_new_session_folder_cannot_inherit_a_cutoff(self):
         past = self.comment(444, PR_444)

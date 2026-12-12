@@ -225,9 +225,10 @@ git diff HEAD --binary | git hash-object --stdin
 ```
 
 1. Run `python3 "<plugin-root>/scripts/find_retrospective_cutoff.py"` from the
-   checkout root. Keep the Session coverage line from stderr. The script
+   checkout root. Pass the same `--worktree` paths to both cutoff checks
+   and the session scan. Keep the Session coverage line from stderr. The script
    selects the latest matching cutoff on merged PRs for this checkout,
-   its linked worktrees and default session folders. It ignores older
+   its linked and added worktrees and default session folders. It ignores older
    records without coverage. On `FAIL` at either check, post no record and
    report the retro as blocked. Set this run's cutoff before reading sessions.
 2. Read repository and worktree sessions after the previous cutoff. Without
