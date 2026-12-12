@@ -284,9 +284,11 @@ def idle_workers(state: dict) -> list[str]:
 
 
 def add_worktree(task: dict, worktree: str | None) -> None:
-    """Add a worktree path to the task's paths; earlier paths stay for the close-out (#556)."""
+    """Keep the current worktree last and retain earlier paths for the close-out."""
     paths = task.get("worktrees") or []
-    task["worktrees"] = paths + [worktree] if worktree and worktree not in paths else paths
+    if worktree:
+        paths = [path for path in paths if path != worktree] + [worktree]
+    task["worktrees"] = paths
 
 
 def trial_end(trial: dict) -> datetime.datetime:

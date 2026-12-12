@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 
+from dev_skills_lib import gitx
 from dev_skills_lib.lead.state import ACTIVE, DONE, Refused, parse_time, recommendations, with_period
 
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
@@ -141,18 +142,53 @@ def merged_since(pr: dict, started: str | None) -> bool:
         return True
 
 
+def worktree_branches() -> dict[str, str]:
+    """Return the non-default branches checked out in this repository, keyed by worktree path."""
+    try:
+        trees = gitx.run(".", "worktree", "list", "--porcelain", "-z")
+        remotes = gitx.run(".", "remote")
+        names = remotes.stdout.splitlines()
+        remote = names[0] if len(names) == 1 else "origin"
+        prefix = f"refs/remotes/{remote}/"
+        default = gitx.run(".", "symbolic-ref", "--quiet", prefix + "HEAD")
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return {}
+    if trees.returncode or remotes.returncode or default.returncode not in (0, 1):
+        return {}
+    skip = {"main", "master"} if default.returncode else {default.stdout.strip().removeprefix(prefix)}
+    branches = {}
+    path = None
+    for field in trees.stdout.split("\0"):
+        if field.startswith("worktree "):
+            path = field.removeprefix("worktree ")
+        elif path and field.startswith("branch refs/heads/"):
+            branch = field.removeprefix("branch refs/heads/")
+            if branch not in skip:
+                branches[os.path.realpath(path)] = branch
+    return branches
+
+
 def pr_lines(state: dict) -> tuple[list[str], str | None]:
     """Return a due line for each open or merged PR of the branch of a running or pr-open task that the lead state
     does not record (#794), and the reason of the first failed lookup, which stops the others.
 
     A PR that any task records is known: two workers merged PRs of one branch. A merged PR counts only when it
-    merged after the task started, and a closed PR that did not merge gets no line. A task without a branch has
-    no lookup."""
+    merged after the task started, and a closed PR that did not merge gets no line."""
     known = {pr["number"] for task in state["tasks"] for pr in task["prs"]}
     lines, shown, branch_lists = [], set(), {}
+    branches = None
     for task in state["tasks"]:
+        if task["state"] not in ACTIVE:
+            continue
         branch = task.get("branch")
-        if task["state"] not in ACTIVE or not branch:
+        if not branch and task.get("worktrees"):
+            if branches is None:
+                branches = worktree_branches()
+            path = os.path.realpath(task["worktrees"][-1])
+            # Git can still list a removed worktree until the next prune.
+            if os.path.exists(os.path.join(path, ".git")):
+                branch = branches.get(path)
+        if not branch:
             continue
         if branch not in branch_lists:
             try:
