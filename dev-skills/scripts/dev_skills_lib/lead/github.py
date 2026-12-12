@@ -28,7 +28,8 @@ PR_FIELDS = "number,state,mergedAt,mergeCommit"
 PR_LIMIT = 100
 PLUGIN_MANIFEST = re.compile(r"([^/]+)/\.(?:claude|codex|antigravity)-plugin/plugin\.json")
 # In host manifests, a top-level field has two spaces of indentation.
-VERSION_CHANGE = re.compile(r'^([-+])  "version":\s*"([0-9]+\.[0-9]+\.[0-9]+)",?$', re.MULTILINE)
+VERSION_CHANGE = re.compile(r'^([-+])  "version"[ \t]*:[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"[ \t]*,?[ \t]*\r?$',
+                            re.MULTILINE)
 # An issue that a task title or an item names as "#N". "owner/repo#N" names an issue of another repository; a URL
 # names an issue only when it is the URL that gh gives.
 ISSUE_NUMBER = re.compile(r"(?<![\w./-])#(\d+)(?!\d)")

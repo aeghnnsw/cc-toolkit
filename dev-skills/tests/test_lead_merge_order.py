@@ -27,7 +27,8 @@ def manifest(package: str, host: str, old: str = "1.9.0", new: str = "1.10.0") -
 
 class MergeOrderTests(LeadStateTestCase):
     def test_missing_package_commands_append_two_prs_that_raise_the_same_version(self) -> None:
-        files = [manifest("dev-skills", host) for host in ("claude", "codex", "antigravity")]
+        files = [manifest("dev-skills", "claude"), manifest("dev-skills", "codex", "1.10.0", "1.10.1"),
+                 manifest("dev-skills", "antigravity", "1.9.0", "1.9.1")]
         self.fake_gh({"files": {"9": [files], "11": [files]}})
         self.ok("init", "demo")
         for name in ("a", "b", "c", "d"):
@@ -46,10 +47,12 @@ class MergeOrderTests(LeadStateTestCase):
 
     def test_recording_requires_one_clear_increase_to_suggest_a_package(self) -> None:
         plugin = manifest("dev-skills", "codex")
+        other = manifest("core-hooks", "claude")
+        other["patch"] = other["patch"].replace('"version":', '"version" :')
         self.fake_gh({"files": {
             "1": [[{"filename": "README.md", "status": "modified", "patch": "+Documentation"}]],
             "2": [[manifest("dev-skills", "codex", "1.10.0", "1.9.0")]],
-            "3": [[plugin], [manifest("core-hooks", "claude")]],
+            "3": [[plugin], [other]],
             "4": [[manifest("bad name", "claude")]],
             "5": {"error": "offline"},
             "6": [[{**plugin, "patch": None}]],
