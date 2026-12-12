@@ -195,7 +195,7 @@ class GateTests(HookCase):
                          (("Read", {"file_path": str(worktree)}), ("Read", {"file_path": str(STEP_SCRIPT)}),
                           ("Read", {"file_path": str(installed.parent / "other.py")}),
                           ("Grep", {"pattern": "question", "path": str(installed.parent)})))
-        self.check_tools("antigravity", (("view_file", {"AbsolutePath": str(installed)}),),
+        self.check_tools("antigravity", (("read_file", {"Path": str(installed)}),),
                          (("list_dir", {"DirectoryPath": str(installed.parent)}),))
         # Each other run of the check, a worktree copy, a listing, another file, and every compound form block.
         self.check_shell((f"python3 {sibling} --relay relay.txt --project p page.json", f"python3 {sibling} -h",
@@ -234,7 +234,7 @@ class GateTests(HookCase):
                    ("claude", tool_payload("claude", "Grep", {"pattern": "x", "path": str(attachments)}, self.main)),
                    ("claude", tool_payload("claude", "Glob", {"pattern": "*.png", "path": str(attachments)},
                                            self.main)),
-                   ("antigravity", tool_payload("antigravity", "view_file", {"AbsolutePath": str(shot)}, self.main)),
+                   ("antigravity", tool_payload("antigravity", "read_file", {"Path": str(shot)}, self.main)),
                    ("antigravity", tool_payload("antigravity", "list_dir", {"DirectoryPath": str(attachments)},
                                                 self.main)),
                    ("codex", shell_payload("codex", f"ls {attachments}", self.main)),
@@ -296,16 +296,16 @@ class GateTests(HookCase):
     def test_antigravity_file_tools(self):
         allowed = (("run_command", {"CommandLine": "python3 t3_project_lead.py show",
                                     "Cwd": str(STEP_SCRIPT.parent)}),)
-        blocked = (("view_file", {"AbsolutePath": str(self.lead_md)}), ("read_file", {"Path": str(self.lead_md)}),
+        blocked = (("read_file", {"Path": str(self.lead_md)}),
                    ("list_dir", {"DirectoryPath": str(self.lead)}),
                    ("grep_search", {"SearchPath": str(self.lead), "Query": "x"}),
-                   ("write_to_file", {"TargetFile": str(self.lead / "new.md"), "CodeContent": "x"}),
-                   ("replace_file_content", {"TargetFile": str(self.exclude), "ReplacementContent": "x"}),
+                   ("write_file", {"Path": str(self.lead / "new.md"), "Content": "x"}),
+                   ("edit_file", {"Path": str(self.exclude), "Target": "alpha", "Replacement": "beta"}),
                    ("run_command", {"CommandLine": "cat lead.md", "Cwd": str(self.lead)}),
-                   ("view_file", {"AbsolutePath": str(self.main / "notes.md")}), ("view_file", {}),
+                   ("read_file", {"Path": str(self.main / "notes.md")}), ("read_file", {}),
                    ("grep_search", {"SearchPath": str(self.main), "Query": "x"}),
                    ("multi_replace_file_content", {"TargetFile": str(self.main / "notes.md")}),
-                   ("write_to_file", {"TargetFile": str(self.main / ".gitignore"), "CodeContent": "x"}),
+                   ("write_file", {"Path": str(self.main / ".gitignore"), "Content": "x"}),
                    ("run_command", {"CommandLine": "git status"}))
         self.check_tools("antigravity", allowed, blocked)
 
@@ -316,7 +316,7 @@ class GateTests(HookCase):
                    allowed=False)
 
     def test_mcp_and_other_tools_pass(self):
-        # Antigravity has no known hook payload for its question tool; the step text holds the rule (#554).
+        # The step text holds the Antigravity question rule (#554).
         cases = (("claude", "mcp__t3-code__delegate_task"), ("claude", "TodoWrite"),
                  ("codex", "mcp__t3_code__t3_thread_list"), ("codex", "update_plan"),
                  ("antigravity", "ask_question"), ("claude", "mcp__t3-code__list_issues"),
@@ -417,7 +417,7 @@ class GateTests(HookCase):
                  ("claude", shell_payload("claude", step, self.temp / "missing")),
                  ("claude", tool_payload("claude", "Read", {"file_path": "shot.png"}, "relative/cwd")),
                  ("antigravity", {"conversationId": SESSION, "hookEventName": "PreToolUse",
-                                  "cwd": str(self.main), "toolCall": {"name": "view_file", "args": None}}))
+                                  "cwd": str(self.main), "toolCall": {"name": "read_file", "args": None}}))
         self.check(list(cases), allowed=False)
 
     def test_antigravity_denies_a_call_the_gate_cannot_check(self):
@@ -498,7 +498,7 @@ class ToolResultReadTests(HookCase):
         for transcript in (False, str(self.project / "other-session.jsonl"), f"{SESSION}.jsonl", 7):
             with self.subTest(transcript=transcript):
                 self.check_reads(mine, allowed=False, transcript=transcript)
-        self.check([("antigravity", tool_payload("antigravity", "view_file", {"AbsolutePath": str(self.saved)},
+        self.check([("antigravity", tool_payload("antigravity", "read_file", {"Path": str(self.saved)},
                                                  self.main))], allowed=False)
 
 

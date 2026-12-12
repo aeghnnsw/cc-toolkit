@@ -120,7 +120,7 @@ class GtdInboxTests(HookCase):
                    ("codex", "Bash", {"command": f"sed -n 1,80p {self.copy}/references/gtd-planning.md"}),
                    ("codex", "Bash", {"command": "cat ~/.config/cc-toolkit/gtd.json"}),
                    ("antigravity", "read_file", {"Path": str(self.copy / "skills" / "gtd-inbox" / "SKILL.md")}),
-                   ("antigravity", "view_file", {"AbsolutePath": str(cloud)}))
+                   ("antigravity", "read_file", {"Path": str(cloud)}))
         blocked = (("claude", "Read", {"file_path": str(self.binding.parent / "other.json")}),
                    ("claude", "Read", {"file_path": str(self.dev_copy / "references" / "gtd-cloud.md")}),
                    ("claude", "Read", {"file_path": str(self.partial / "scripts" / "gtd_sql.py")}),
@@ -146,7 +146,7 @@ class GtdInboxTests(HookCase):
         allowed = (("claude", "Read", {"file_path": str(folder / "binding.json")}),
                    ("claude", "Read", {"file_path": str(folder / "request.json")}),
                    ("codex", "Bash", {"command": f"cat {folder}/request.json"}),
-                   ("antigravity", "view_file", {"AbsolutePath": str(folder / "binding.json")}))
+                   ("antigravity", "read_file", {"Path": str(folder / "binding.json")}))
         blocked = [("claude", "Read", {"file_path": str(folder / name)})
                    for name in ("other.json", "request.txt", "broken.json", "link.json", "missing.json")]
         blocked += [("claude", "Read", {"file_path": str(inside)}), ("codex", "Bash", {"command": f"ls {folder}"}),
@@ -196,8 +196,7 @@ class GtdInboxTests(HookCase):
                    ("codex", "apply_patch", add_file_patch(self.private / "request-2.json", REQUEST)),
                    ("antigravity", "write_file", {"Path": str(self.private / "b.json"), "Content": BINDING,
                                                   "Overwrite": False}),
-                   ("antigravity", "write_to_file", {"TargetFile": str(self.private / "r.json"),
-                                                     "CodeContent": REQUEST}))
+                   ("antigravity", "write_file", {"Path": str(self.private / "r.json"), "Content": REQUEST}))
         not_gtd = (BINDING[:-1] + ', "x": "y"}', '{"request_id": "x", "operations": {}}', '{"a": 1}',
                    "[1, 2]", "not json", "")
         blocked = ([("claude", "Write", {"file_path": str(self.private / "x.json"), "content": text})
@@ -229,8 +228,7 @@ class GtdInboxTests(HookCase):
                       ("codex", "apply_patch", add_file_patch(self.private / "notes.json", REQUEST)),
                       ("antigravity", "write_file", {"Path": str(self.main / "r.json"), "Content": REQUEST}),
                       ("antigravity", "write_file", {"Path": str(self.private / "x.json"), "Content": "[]"}),
-                      ("antigravity", "write_to_file", {"TargetFile": str(self.private / "notes.json"),
-                                                        "CodeContent": REQUEST}),
+                      ("antigravity", "write_file", {"Path": str(self.private / "notes.json"), "Content": REQUEST}),
                       ("antigravity", "write_file", {"Path": str(self.private / "held.json"), "Content": REQUEST,
                                                      "Append": True}),
                       ("antigravity", "edit_file", {"Path": str(self.private / "held.json"), "Target": "a",
@@ -262,8 +260,6 @@ class GtdInboxTests(HookCase):
         """Return a whole-file write of `text` to a new request file in each host's write tool."""
         return (("claude", "Write", {"file_path": str(self.private / "r-new.json"), "content": text}),
                 ("codex", "apply_patch", add_file_patch(self.private / "r-new.json", text)),
-                ("antigravity", "write_to_file", {"TargetFile": str(self.private / "r-new.json"),
-                                                  "CodeContent": text}),
                 ("antigravity", "write_file", {"Path": str(self.private / "r-new.json"), "Content": text}))
 
     def check_captures(self, commands, writes, *, allowed):
