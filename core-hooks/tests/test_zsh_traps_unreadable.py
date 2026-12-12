@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from host_config_support import antigravity_reason
 from zsh_traps_support import SCRIPT, ZSH, run_hook, run_zsh, zsh_traps
 
 sys.path.insert(0, str(SCRIPT.parent))
@@ -53,12 +54,15 @@ class UnreadableCommandTests(unittest.TestCase):
                 steps = hook_errors.TURN_OFF_PLUGIN_STEPS.get(
                     host, hook_errors.TURN_OFF_PLUGIN_STEPS[None]
                 )
+                self.assertEqual(exit_status.exception.code, 0)
+                self.assertEqual(stderr.getvalue(), "")
+                response = json.loads(stdout.getvalue())
                 if host == "antigravity":
-                    self.assertEqual(exit_status.exception.code, zsh_traps.block_status(host))
-                    message = stderr.getvalue()
+                    self.assertEqual(response["decision"], "deny")
+                    message = response["reason"]
+                    self.assertTrue(message.startswith("BLOCKED: "), message)
                 else:
-                    self.assertEqual(exit_status.exception.code, 0)
-                    output = json.loads(stdout.getvalue())["hookSpecificOutput"]
+                    output = response["hookSpecificOutput"]
                     self.assertEqual(output["permissionDecision"], "deny")
                     message = output["permissionDecisionReason"]
                 self.assertIn("failed to read the command (RecursionError", message)
@@ -76,9 +80,7 @@ class UnreadableCommandTests(unittest.TestCase):
                 with self.subTest(host=host, lines=command.count("\n")):
                     result = run_hook(command, host=host)
                     if host == "antigravity":
-                        self.assertEqual(result.returncode, 3, result.stderr)
-                        self.assertEqual(result.stdout, "")
-                        message = result.stderr
+                        message = antigravity_reason(self, result)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         output = json.loads(result.stdout)["hookSpecificOutput"]
@@ -119,8 +121,7 @@ class UnreadableCommandTests(unittest.TestCase):
                 with self.subTest(host=host, command=command[:40]):
                     result = run_hook(command, host=host)
                     if host == "antigravity":
-                        self.assertEqual(result.returncode, 3, result.stderr)
-                        message = result.stderr
+                        message = antigravity_reason(self, result)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         output = json.loads(result.stdout)["hookSpecificOutput"]

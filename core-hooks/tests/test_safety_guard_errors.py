@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from host_config_support import block_reason
 from safety_guard_support import CODEX_HOOKS, ROOT, SCRIPT
 
 
@@ -107,11 +108,9 @@ class ScriptErrorTests(unittest.TestCase):
         for host, hooks_path, turn_off in SCRIPT_ERROR_HOSTS:
             with self.subTest(host=host):
                 result, _ = self.run_configured_command(host, hooks_path, "not json")
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
-                self.assertIn("JSONDecodeError", result.stderr)
-                self.assertIn(turn_off, result.stderr)
+                reason = block_reason(self, result, host.lower(), codex_status=2)
+                self.assertIn("JSONDecodeError", reason)
+                self.assertIn(turn_off, reason)
 
     def test_failed_log_write_allows_the_call_with_one_warning_line(self):
         for host, hooks_path, log_fault, error in LOG_FAULT_CASES:
@@ -132,12 +131,8 @@ class ScriptErrorTests(unittest.TestCase):
                 result, _ = self.run_configured_command(
                     host, hooks_path, bash_payload("rm -rf /"), log_fault
                 )
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertTrue(
-                    result.stderr.startswith("BLOCKED: Potentially dangerous rm"),
-                    result.stderr,
-                )
+                reason = block_reason(self, result, host.lower(), codex_status=2)
+                self.assertTrue(reason.startswith("BLOCKED: Potentially dangerous rm"), reason)
 
 
 class ImportErrorTests(unittest.TestCase):

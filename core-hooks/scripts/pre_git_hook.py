@@ -35,12 +35,12 @@ try:
         short_option_letters,
         word_matches,
     )
-    from core_hooks_lib.hook_errors import exit_after_error
+    from core_hooks_lib.hook_errors import exit_after_error, exit_blocked
     # A word with `$` or a backtick: the hook cannot read the text that the
     # command receives for it.
     from core_hooks_lib.shell_commands import holds_expansion as hides_word
     from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
-    from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
+    from hook_payload import ANTIGRAVITY, get_shell_command, host_argument
 except BaseException as import_error:
     if __name__ != "__main__":
         raise
@@ -135,8 +135,7 @@ PATHSPEC_FILE_OPTION = GitOptions(set(), {'--pathspec-from-file'})
 
 
 def block(reason, host=None):
-    print(f"BLOCKED: {reason}", file=sys.stderr)
-    sys.exit(block_status(host))
+    exit_blocked(host, f"BLOCKED: {reason}")
 
 
 def remind(message, host=None):
@@ -583,12 +582,7 @@ def remind_of_guidelines(contributions, is_contribution_cmd, merges, host):
 
 
 def check_tool_call(host):
-    """Read the hook payload on stdin, then block, remind, or allow.
-
-    In Antigravity mode, stdout stays empty: a block is exit 3 with the
-    reason on stderr, which the root hooks.json changes to 2, and an
-    allowed command prints nothing.
-    """
+    """Read the hook payload on stdin, then block, remind, or allow."""
     input_data = json.loads(sys.stdin.read())
 
     command = get_shell_command(input_data)
@@ -621,8 +615,7 @@ def check_tool_call(host):
 def main():
     """Check the tool call. A text that the hook cannot read, as the guard
     (`UnreadableCommand`), blocks with the guard's unreadable reason, not as a
-    hook failure. Another error blocks it on every host, with the status of
-    `hook_errors.error_status`."""
+    hook failure. Another error blocks it on every host."""
     host = None
     try:
         host = host_argument(sys.argv[1:])

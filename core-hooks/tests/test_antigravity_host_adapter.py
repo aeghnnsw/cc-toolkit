@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import host_config_support
-from host_config_support import ROOT, SHELLS, write_failing_scripts
+from host_config_support import ROOT, SHELLS, antigravity_reason, write_failing_scripts
 from host_config_support import ANTIGRAVITY_HOOKS as HOOKS_PATH
 
 
@@ -22,14 +22,13 @@ FILE_TOOLS = (
     "read_file", "write_file", "edit_file", "view_file", "write_to_file",
     "replace_file_content", "multi_replace_file_content",
 )
-# Each script, the exit status of its wrapped command when the script fails,
-# and the line that the wrapper writes to stderr.
+# Each script, whether a failure blocks, and the failure message.
 POLICY_CASES = (
-    ("safety_guard.py", 2, "BLOCKED: core-hooks safety hook failed"),
-    ("pre_git_hook.py", 2, "BLOCKED: core-hooks git policy hook failed"),
-    ("zsh_traps.py", 0, "WARNING: core-hooks zsh trap hook failed"),
-    ("post_tool_use.py", 0, "WARNING: core-hooks logging hook failed"),
-    ("system_notification.py", 0, "WARNING: core-hooks notification hook failed"),
+    ("safety_guard.py", True, "BLOCKED: core-hooks safety hook failed"),
+    ("pre_git_hook.py", True, "BLOCKED: core-hooks git policy hook failed"),
+    ("zsh_traps.py", False, "WARNING: core-hooks zsh trap hook failed"),
+    ("post_tool_use.py", False, "WARNING: core-hooks logging hook failed"),
+    ("system_notification.py", False, "WARNING: core-hooks notification hook failed"),
 )
 configured_hooks = functools.partial(host_config_support.configured_hooks, HOOKS_PATH)
 command_for = functools.partial(host_config_support.command_for, HOOKS_PATH)
@@ -147,8 +146,8 @@ class AntigravityHostAdapterTests(unittest.TestCase):
             check=False,
             timeout=60,
         )
-        # An allow decision skips the Antigravity permission checks.
-        self.assertNotIn("allow", result.stdout)
+        if result.stdout:
+            self.assertEqual(json.loads(result.stdout)["decision"], "deny")
         return result
 
     def run_shell_hook(self, script_name, command, **kwargs):
@@ -184,7 +183,8 @@ class AntigravityHostAdapterTests(unittest.TestCase):
         for event, matcher, command in hooks:
             with self.subTest(command=command):
                 self.assertIn("--host antigravity", command)
-                self.assertRegex(command, r'^uv run --no-project "scripts/\w+\.py"')
+                prefix = r'if response=\$\(' if event == "PreToolUse" else ""
+                self.assertRegex(command, '^' + prefix + r'uv run --no-project "scripts/\w+\.py"')
                 self.assertNotIn("PLUGIN_ROOT", command)
                 # zsh reserves `status`, so the wrappers use another name.
                 self.assertNotIn("status=", command)
@@ -222,7 +222,7 @@ class AntigravityHostAdapterTests(unittest.TestCase):
                 data["toolCall"] = tool_call
                 self.assertEqual(hook_payload.get_shell_command(data), "")
 
-    def test_policy_violations_block_with_a_reason_and_no_stdout(self):
+    def test_policy_violations_return_a_denial_with_the_reason(self):
         cases = (
             ("safety_guard.py", "rm -rf ~", "Reason: home directory target"),
             ("safety_guard.py", "env", "env | cut -d= -f1"),
@@ -244,10 +244,9 @@ class AntigravityHostAdapterTests(unittest.TestCase):
         for script_name, command, reason in cases:
             with self.subTest(command=command):
                 result = self.run_shell_hook(script_name, command)
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertIn(reason, result.stderr)
-                self.assertNotIn("hook failed", result.stderr)
+                message = antigravity_reason(self, result)
+                self.assertIn(reason, message)
+                self.assertNotIn("hook failed", message)
 
     def test_pipefail_and_bsd_option_warnings_do_not_block(self):
         # GNU head and cat accept these options, so the hook must not block them.
@@ -268,9 +267,9 @@ class AntigravityHostAdapterTests(unittest.TestCase):
     def test_zsh_rewrite_names_the_corrected_command_as_the_fix(self):
         result = self.run_shell_hook("zsh_traps.py", "echo -n =====CODEX done")
 
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("echo -n '=====CODEX' done", result.stderr)
-        self.assertNotIn("WARNING", result.stderr)
+        reason = antigravity_reason(self, result)
+        self.assertIn("echo -n '=====CODEX' done", reason)
+        self.assertNotIn("WARNING", reason)
 
     def test_plain_commands_and_file_tools_are_allowed_silently(self):
         for script_name in ("safety_guard.py", "pre_git_hook.py", "zsh_traps.py"):
@@ -359,9 +358,14 @@ class AntigravityHostAdapterTests(unittest.TestCase):
         self.assertIn("--success --host antigravity", command_for("system_notification.py"))
 
     def test_script_failures_follow_each_hook_failure_policy(self):
+        partial = self.plugin_copy("partial", script_exit=1)
+        for name in ("safety_guard.py", "pre_git_hook.py", "zsh_traps.py"):
+            (partial / "scripts" / name).write_text('print("unfinished")\nraise SystemExit(1)\n')
         failures = (
+            ("partial stdout", {"plugin_root": partial}),
             ("exit 1", {"plugin_root": self.plugin_copy("exit-1", script_exit=1)}),
             ("exit 2", {"plugin_root": self.plugin_copy("exit-2", script_exit=2)}),
+            ("exit 3", {"plugin_root": self.plugin_copy("exit-3", script_exit=3)}),
             # uv exits 2 when it cannot start a missing script.
             ("missing script", {"plugin_root": self.plugin_copy("missing")}),
             ("no uv", {"env": {"PATH": ""}}),
@@ -369,22 +373,28 @@ class AntigravityHostAdapterTests(unittest.TestCase):
         data = payload("PreToolUse", self.project, shell_call("echo hello"))
         for shell in SHELLS:
             for failure, kwargs in failures:
-                for script_name, expected_status, marker in POLICY_CASES:
+                for script_name, blocks, marker in POLICY_CASES:
                     with self.subTest(shell=shell, failure=failure, script_name=script_name):
                         result = self.run_hook(
                             command_for(script_name), data, shell=shell, **kwargs
                         )
-                        self.assertEqual(result.returncode, expected_status, result.stderr)
-                        self.assertEqual(result.stdout, "")
-                        self.assertIn(marker, result.stderr)
+                        if blocks:
+                            reason = antigravity_reason(self, result, allow_stderr=True)
+                            self.assertIn(marker, reason)
+                            if failure.startswith("exit "):
+                                self.assertIn(f"({failure})", reason)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertEqual(result.stdout, "")
+                            self.assertIn(marker, result.stderr)
 
     def test_unreadable_payload_blocks_the_safety_and_git_policy_hooks(self):
-        for script_name, expected_status, marker in POLICY_CASES[:2]:
+        for script_name in ("safety_guard.py", "pre_git_hook.py"):
             with self.subTest(script_name=script_name):
                 result = self.run_hook(command_for(script_name), "not json")
-                self.assertEqual(result.returncode, expected_status, result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertIn(marker, result.stderr)
+                reason = antigravity_reason(self, result)
+                self.assertIn("JSONDecodeError", reason)
+                self.assertIn("agy plugin disable core-hooks", reason)
 
     def test_blocks_pass_through_each_wrapper_without_a_failure_line(self):
         cases = (
@@ -396,9 +406,8 @@ class AntigravityHostAdapterTests(unittest.TestCase):
             for script_name, command in cases:
                 with self.subTest(shell=shell, script_name=script_name):
                     result = self.run_shell_hook(script_name, command, shell=shell)
-                    self.assertEqual(result.returncode, 2, result.stderr)
-                    self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
-                    self.assertNotIn("hook failed", result.stderr)
+                    reason = antigravity_reason(self, result)
+                    self.assertNotIn("hook failed", reason)
 
 
 if __name__ == "__main__":

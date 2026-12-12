@@ -73,8 +73,8 @@ class HookFileTests(HookCase):
                                   'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py" --host claude')
         self.assertEqual(self.entries(events, "UserPromptSubmit")[1], command)
         self.assertEqual(self.entries(events, "Stop")[1], command)
-        self.assert_blocks(self.run_configured(command, "claude", {"CLAUDE_PLUGIN_ROOT": str(PLUGIN_ROOT)},
-                                               self.temp))
+        result = self.run_configured(command, "claude", {"CLAUDE_PLUGIN_ROOT": str(PLUGIN_ROOT)}, self.temp)
+        self.assert_blocks("claude", result)
 
     def test_codex_hook_file(self):
         manifest = self.load(".codex-plugin/plugin.json")
@@ -101,7 +101,8 @@ class HookFileTests(HookCase):
                                   'python3 "${PLUGIN_ROOT}/scripts/t3_project_lead_hook.py" --host codex')
         self.assertEqual(self.entries(events, "UserPromptSubmit")[1], command)
         self.assertEqual(self.entries(events, "Stop")[1], command)
-        self.assert_blocks(self.run_configured(command, "codex", {"PLUGIN_ROOT": str(PLUGIN_ROOT)}, self.temp))
+        result = self.run_configured(command, "codex", {"PLUGIN_ROOT": str(PLUGIN_ROOT)}, self.temp)
+        self.assert_blocks("codex", result)
 
     def test_antigravity_hook_file(self):
         config = self.load("hooks.json")
@@ -117,7 +118,8 @@ class HookFileTests(HookCase):
         self.assertEqual(command, '[ -f "scripts/t3_project_lead_hook.py" ] || exit 0; '
                                   'python3 "scripts/t3_project_lead_hook.py" --host antigravity')
         # Antigravity runs each hook command from the plugin root.
-        self.assert_blocks(self.run_configured(command, "antigravity", {}, PLUGIN_ROOT))
+        result = self.run_configured(command, "antigravity", {}, PLUGIN_ROOT)
+        self.assert_blocks("antigravity", result)
 
     def test_host_tools(self):
         # Each native tool of the hook's tables belongs to a host, and HOST_TOOLS names no other tool.

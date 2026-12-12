@@ -27,9 +27,9 @@ It denies each other command with trap 1, for `claude` with trap 4, and a
 command that it cannot read. Each other trap is a warning to the agent.
 
 `antigravity`: this host cannot warn without a block, and it takes no changed
-command. So the hook writes nothing to stdout, and gives the block status and
-the reason on stderr for trap 1, 2, or 5, for a command that it cannot read,
-and for `echo` separators that it can quote. It skips traps 3, 6, and 7.
+command. The hook prints a JSON denial and exits 0 for trap 1, 2, or 5, for
+a command that it cannot read, and for `echo` separators that it can quote.
+It skips traps 3, 6, and 7. It stays silent when it finds no trap.
 """
 
 import json
@@ -42,7 +42,7 @@ from collections import namedtuple
 from core_hooks_lib.command_wrappers import MAX_NESTED_SHELL_DEPTH
 from core_hooks_lib.data_forms import remove_data_heredoc_bodies
 from core_hooks_lib.heredoc_lexer import HEREDOC_MARK_RE as HEREDOC_RE
-from core_hooks_lib.hook_errors import TURN_OFF_PLUGIN_STEPS
+from core_hooks_lib.hook_errors import TURN_OFF_PLUGIN_STEPS, exit_blocked
 from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
 # The tests patch `_analyze` here, so each call below goes through this name.
 from core_hooks_lib.zsh_analysis import Findings, analyze as _analyze, variable_name
@@ -52,7 +52,7 @@ from core_hooks_lib.zsh_tokens import (
     zsh_body_end as _zsh_body_end,
 )
 from core_hooks_lib.zsh_words import matches_no_file, names_no_command
-from hook_payload import ANTIGRAVITY, block_status, get_shell_command, host_argument
+from hook_payload import ANTIGRAVITY, get_shell_command, host_argument
 
 
 EQUALS_COMMAND_DENIAL = (
@@ -446,8 +446,7 @@ def main():
             message = _trap_message(traps, command, cwd, host)
         else:
             sys.exit(0)
-        print(f"BLOCKED: {message}", file=sys.stderr)
-        sys.exit(block_status(host))
+        exit_blocked(host, f"BLOCKED: {message}")
     if updated_input is not None:
         output = {"hookEventName": "PreToolUse", "updatedInput": updated_input}
         # Codex requires allow to apply the rewrite; its normal execution

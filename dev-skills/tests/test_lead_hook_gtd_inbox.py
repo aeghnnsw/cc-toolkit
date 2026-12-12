@@ -246,7 +246,8 @@ class GtdInboxTests(HookCase):
                             self.main)
         for payload in (write, read):
             with self.subTest(payload=payload):
-                self.assert_blocks(self.run_hook("claude", payload, {"HOME": str(self.home), "PATH": "/nonexistent"}))
+                result = self.run_hook("claude", payload, {"HOME": str(self.home), "PATH": "/nonexistent"})
+                self.assert_blocks("claude", result)
                 self.assert_passes(self.run_hook("claude", payload, {"HOME": str(self.home),
                                                                      "LC_ALL": "de_DE.UTF-8"}))
 
@@ -278,8 +279,7 @@ class GtdInboxTests(HookCase):
                 if allowed:
                     self.assert_passes(result)
                 else:
-                    self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
-                    self.assertEqual(result.stderr.splitlines(), CAPTURE_LINES)
+                    self.assertEqual(self.block_lines(host, result), CAPTURE_LINES)
 
     def test_a_capture_without_a_lead_thread_link_is_blocked(self):
         requests = [[capture(notes)] for notes in UNLINKED_NOTES]

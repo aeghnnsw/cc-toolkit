@@ -17,11 +17,11 @@ try:
     from core_hooks_lib.env_policy import prints_environment
     from core_hooks_lib.heredoc_lexer import code_readings
     from core_hooks_lib.hidden_policy import hidden_command_reason
-    from core_hooks_lib.hook_errors import exit_after_error
+    from core_hooks_lib.hook_errors import exit_after_error, exit_blocked
     from core_hooks_lib.rm_policy import dangerous_rm_reason
     from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
     from hook_logs import append_log, host_log_dir
-    from hook_payload import block_status, get_shell_command, host_argument
+    from hook_payload import get_shell_command, host_argument
 except BaseException as import_error:
     if __name__ != "__main__":
         raise
@@ -60,14 +60,12 @@ def block_on_error(error, host, input_data):
 
 def exit_hidden_command(reason, host):
     """Block a command whose program or code the guard cannot read."""
-    print(
+    exit_blocked(
+        host,
         "BLOCKED: The core-hooks safety guard cannot read a program or code "
         "that this command runs, so it cannot tell whether the command "
-        "removes files or prints every variable.",
-        file=sys.stderr,
-    )
-    print(f"Reason: {reason}", file=sys.stderr)
-    print(
+        "removes files or prints every variable.\n"
+        f"Reason: {reason}\n"
         "Write the program and its code in the command itself: run "
         "`python3 x.py`, not `\"$PY\" x.py`, and run the commands of an "
         "`eval` or `sh -c` string directly, and give `trap` a function, as in "
@@ -75,9 +73,7 @@ def exit_hidden_command(reason, host):
         "downloaded script, save it to a file, read the file, and then run "
         "it. With `find -exec`, `xargs`, or `parallel`, give `{}` to a "
         "program as an argument, not inside `sh -c` code.",
-        file=sys.stderr,
     )
-    sys.exit(block_status(host))
 
 
 def log_allowed_call(host, input_data):
@@ -106,10 +102,6 @@ def log_allowed_call(host, input_data):
 
 
 def main():
-    # In Antigravity mode, stdout stays empty, because Antigravity reads text
-    # on stdout as a decision. In Antigravity and Codex mode, a block is exit 3
-    # with the reason on stderr, and the root hooks.json and
-    # hooks/hooks.codex.json change it to 2.
     host = host_argument(sys.argv[1:])
     input_data = None
     try:
@@ -127,22 +119,23 @@ def main():
 
         reason = next(filter(None, map(dangerous_rm_reason, readings)), None)
         if reason:
-            print("BLOCKED: Potentially dangerous rm command detected", file=sys.stderr)
-            print(f"Reason: {reason}", file=sys.stderr)
-            print("Safe explicit removals like 'rm -rf specific_folder' are allowed", file=sys.stderr)
-            sys.exit(block_status(host))
+            exit_blocked(
+                host,
+                "BLOCKED: Potentially dangerous rm command detected\n"
+                f"Reason: {reason}\n"
+                "Safe explicit removals like 'rm -rf specific_folder' are allowed",
+            )
 
         if any(map(prints_environment, readings)):
-            print(
+            exit_blocked(
+                host,
                 "BLOCKED: The command prints every environment variable, and "
                 "a value can be a token. This applies to `env` or `printenv` "
                 "with no command, `export`, `declare`, or `typeset` with no "
                 "name, and `set` with no argument. To list the names only, "
                 "run `env | cut -d= -f1`. To read one variable, run "
                 "`printenv NAME`.",
-                file=sys.stderr,
             )
-            sys.exit(block_status(host))
 
         reason = next(filter(None, map(hidden_command_reason, readings)), None)
         if reason:

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Hold a t3-project-lead session to lead actions.
 
-Claude Code, Codex, and Antigravity run this hook before a tool call
-(PreToolUse); Claude Code and Codex also run it on each user message
-(UserPromptSubmit) and at the end of each turn (Stop). It reads the host's
-JSON payload on stdin:
+All three hosts run this hook before a tool call (PreToolUse). Claude Code
+and Codex also run it on each user message (UserPromptSubmit) and at the end
+of each turn (Stop). It reads the host's JSON payload on stdin.
 
     python3 t3_project_lead_hook.py --host claude|codex|antigravity
 
@@ -21,12 +20,13 @@ JSON payload on stdin:
   Code calls that answer a worker's question, read issue or PR text, read a
   thread without a page size, take a lead thread off the user's active list,
   aim at another project, file an issue without its source thread, or send
-  to a flagged worker. A block, and a call that the hook cannot check, exit 2.
+  to a flagged worker. It blocks calls it cannot check. A block sends a JSON
+  deny decision to stdout and exits 0 on Antigravity. On Claude Code and
+  Codex it sends the reason to stderr and exits 2.
 - A user message gets the lead reminder, a Stop without the waiting list
   continues the turn once, and an allowed `start` writes the hook stamp.
 
-ADR 0007 and ADR 0008 record each rule and its reason. The state folder is
-T3_PROJECT_LEAD_STATE_DIR, by default
+ADRs 0007 and 0008 explain the rules. T3_PROJECT_LEAD_STATE_DIR defaults to
 ${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions.
 """
 
@@ -232,10 +232,10 @@ def main(argv):
         gate(payload, host, folder, session)
     except Blocked as blocked:
         kind, reason = blocked.args[0], blocked.args[1] if len(blocked.args) > 1 else ""
-        return block(ALLOWED[kind].format(script=sibling_script(), reason=reason),
+        return block(host, ALLOWED[kind].format(script=sibling_script(), reason=reason),
                      FIRST_LINES.get(kind, BLOCK_LINE))
     except Exception as error:
-        return block(ALLOWED["error"].format(error=f"{type(error).__name__}: {error}"))
+        return block(host, ALLOWED["error"].format(error=f"{type(error).__name__}: {error}"))
     stamp_start(payload, host)
     return 0
 
@@ -270,9 +270,14 @@ def stop_check(payload, host, session):
         print(json.dumps({"decision": "block", "reason": reason}))
 
 
-def block(allowed_line, first_line=BLOCK_LINE):
-    print(first_line, file=sys.stderr)
-    print(allowed_line, file=sys.stderr)
+def block(host, allowed_line, first_line=BLOCK_LINE):
+    reason = f"{first_line}\n{allowed_line}"
+    if host == ANTIGRAVITY:
+        import json
+
+        print(json.dumps({"decision": "deny", "reason": reason}))
+        return 0
+    print(reason, file=sys.stderr)
     return 2
 
 

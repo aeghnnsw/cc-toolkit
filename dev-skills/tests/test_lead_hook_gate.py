@@ -249,8 +249,8 @@ class GateTests(HookCase):
                    ("codex", shell_payload("codex", f"rm {shot}", self.main))]
         self.check(allowed, allowed=True, env=env)
         self.check(blocked, allowed=False, env=env)
-        self.assert_blocks(self.run_hook("claude", tool_payload("claude", "Read", {"file_path": str(shot)},
-                                                                self.main)))
+        payload = tool_payload("claude", "Read", {"file_path": str(shot)}, self.main)
+        self.assert_blocks("claude", self.run_hook("claude", payload))
 
     def test_claude_file_edits_are_blocked(self):
         blocked = (("Write", {"file_path": str(self.lead_md), "content": "x"}),
@@ -417,10 +417,15 @@ class GateTests(HookCase):
                  ("claude", shell_payload("claude", step, self.temp / "missing")),
                  ("claude", tool_payload("claude", "Read", {"file_path": "shot.png"}, "relative/cwd")),
                  ("antigravity", {"conversationId": SESSION, "hookEventName": "PreToolUse",
-                                  "cwd": str(self.main)}),
-                 ("antigravity", {"conversationId": SESSION, "hookEventName": "PreToolUse",
                                   "cwd": str(self.main), "toolCall": {"name": "view_file", "args": None}}))
         self.check(list(cases), allowed=False)
+
+    def test_antigravity_denies_a_call_the_gate_cannot_check(self):
+        payload = {"conversationId": SESSION, "hookEventName": "PreToolUse", "cwd": str(self.main)}
+        first, second = self.block_lines("antigravity", self.run_hook("antigravity", payload))
+        self.assertEqual(first, BLOCK_LINE)
+        self.assertIn("The hook could not check this call", second)
+        self.assertIn("Allowed: the lead actions that t3_project_lead.py start lists.", second)
 
     def test_a_prompt_gets_the_start_reminder(self):
         for host in ("claude", "codex"):

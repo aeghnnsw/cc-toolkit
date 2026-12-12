@@ -15,6 +15,9 @@
 > **Superseded in part (2026-12-05, issue #886).** A helper module of the
 > safety script that does not import blocks the tool call in Claude Code
 > too. Read [Safety script import errors](#safety-script-import-errors).
+>
+> **Superseded in part (2026-12-11, issue #746).** Antigravity ignores
+> nonzero hook exits. Read [Antigravity denials](#antigravity-denials).
 
 Core Hooks ships host-specific manifests and hook configurations alongside
 shared scripts so each host can load its own installed copy independently.
@@ -54,9 +57,11 @@ Antigravity runs each hook command from the plugin root, so the commands
 name the shared scripts by paths relative to it, and the adapter searches no
 other host's installation. Each command passes `--host antigravity`. In this
 mode, the scripts read the Antigravity payload and write nothing to stdout.
-A block reaches Antigravity as exit status 2 with the reason on stderr. No
-script returns an `allow` decision, because `allow` skips the permission
-checks of Antigravity. Logs go under the Git top level of the payload `cwd`,
+A block reaches Antigravity as exit status 2 with the reason on stderr.
+No script returns an `allow` decision, because `allow` skips the permission
+checks of Antigravity. (These output rules are superseded. Read
+[Antigravity denials](#antigravity-denials).)
+Logs go under the Git top level of the payload `cwd`,
 never under the plugin root or an inherited `CLAUDE_PROJECT_DIR`.
 
 The wrappers apply the Codex failure policy: a safety or git policy hook
@@ -68,7 +73,8 @@ Antigravity safety script error exits 1, so its wrapper blocks; in Claude
 Code and Codex, a safety script error still allows the command. (Superseded
 in part; read [Safety script errors](#safety-script-errors).) The wrappers
 keep the status in `rc`, because zsh reserves `status` as a read-only
-variable.
+variable. (The PreToolUse exit and wrapper rules are superseded. Read
+[Antigravity denials](#antigravity-denials).)
 
 Antigravity has no Notification, SessionEnd, or SubagentStop event, and a
 PreToolUse hook cannot warn without blocking. So the adapter drops the git
@@ -95,6 +101,8 @@ script writes the error and the host's way to turn off Core Hooks to stderr,
 so that a bug in the guard does not leave the user with no way to run a
 command. It exits 2 in Claude Code, which blocks on 2. In Codex and
 Antigravity mode, it exits 1, and the wrapper blocks with the failure line.
+(The output and exit status for Antigravity are superseded. Read
+[Antigravity denials](#antigravity-denials).)
 
 The script catches the errors after it starts. A failure before that, such
 as an import error or a missing `uv`, gets no message from the script. The
@@ -141,6 +149,8 @@ When a check stops with an error, such as on input that is not JSON, the
 script writes the error and the host's way to turn off Core Hooks to
 stderr. It exits 2 in Claude Code, which blocks on 2. In Codex and
 Antigravity mode, it exits 1, and the wrapper blocks with the failure line.
+(The output and exit status for Antigravity are superseded. Read
+[Antigravity denials](#antigravity-denials).)
 When a helper module does not import, the script writes only the error and
 exits 2, which blocks on each host.
 
@@ -165,3 +175,19 @@ Hooks, because that text is in a helper module.
 A failure before the script starts, such as a missing `uv`, still gets no
 message from the script. The Codex and Antigravity wrappers block it, and
 Claude Code lets the tool call run.
+
+## Antigravity denials
+
+Antigravity ignores a nonzero hook exit. See the
+[PreToolUse decision](0006-antigravity-plugin-layout.md#pretooluse-decision).
+The safety, git policy and zsh trap scripts return a JSON denial on stdout
+and exit 0 for a block. The reason includes the corrected command for a
+zsh trap when the hook can supply one. A caught safety or git policy error
+includes the error and the steps to disable the plugin in the reason.
+
+The PreToolUse wrappers forward stdout only on success. A failed script
+can leave partial output that would corrupt a denial. On any nonzero exit,
+the safety and git policy wrappers use the shell's `printf` to return a JSON
+denial with the exit status and exit 0. This works even when `uv` cannot
+start. A zsh trap script failure still gives a warning on stderr and exits
+0. A successful check that permits a call leaves stdout empty.

@@ -184,12 +184,22 @@ class HookCase(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
 
-    def assert_blocks(self, result):
+    def block_lines(self, host, result):
+        if host == "antigravity":
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            reply = json.loads(result.stdout)
+            self.assertEqual(reply["decision"], "deny")
+            return reply["reason"].split("\n")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(result.stdout, "")
-        lines = result.stderr.splitlines()
+        return result.stderr.splitlines()
+
+    def assert_blocks(self, host, result):
+        lines = self.block_lines(host, result)
+        self.assertEqual(len(lines), 2, lines)
         self.assertEqual(lines[0], BLOCK_LINE)
-        self.assertEqual(len(lines), 2, result.stderr)
+        self.assertTrue(lines[1])
 
     def check(self, jobs, *, allowed, env=None):
         """Run each (host, payload) job at once, then check that each passes or blocks."""
@@ -200,7 +210,7 @@ class HookCase(unittest.TestCase):
                 if allowed:
                     self.assert_passes(result)
                 else:
-                    self.assert_blocks(result)
+                    self.assert_blocks(host, result)
 
     def check_shell(self, cases, *, allowed, cwd=None):
         """Check shell commands; the cases cycle through the hosts, so that a

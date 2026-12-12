@@ -51,3 +51,24 @@ def write_failing_scripts(scripts_dir, script_names, script_exit):
     )
     for script_name in script_names:
         (scripts_dir / script_name).write_text(failing_script)
+
+
+def antigravity_reason(test, result, *, allow_stderr=False):
+    """Check a PreToolUse denial and return its decoded reason."""
+    test.assertEqual(result.returncode, 0, result.stderr)
+    if not allow_stderr:
+        test.assertEqual(result.stderr, "")
+    response = json.loads(result.stdout)
+    test.assertEqual(response, {"decision": "deny", "reason": response["reason"]})
+    test.assertTrue(response["reason"].startswith("BLOCKED: "), response)
+    return response["reason"]
+
+
+def block_reason(test, result, host, *, codex_status=3):
+    """Check a safety or git block on the given host."""
+    if host == "antigravity":
+        return antigravity_reason(test, result)
+    test.assertEqual(result.returncode, codex_status if host == "codex" else 2, result.stderr)
+    test.assertEqual(result.stdout, "")
+    test.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
+    return result.stderr

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --no-project \"scripts/safety_guard.py\" --host antigravity || { rc=$?; if [ \"$rc\" -eq 3 ]; then exit 2; fi; printf 'BLOCKED: core-hooks safety hook failed (exit %s)\\n' \"$rc\" >&2; exit 2; }"
+            "command": "if response=$(uv run --no-project \"scripts/safety_guard.py\" --host antigravity); then printf '%s' \"$response\"; else printf '{\"decision\":\"deny\",\"reason\":\"BLOCKED: core-hooks safety hook failed (exit %s)\"}\\n' \"$?\"; fi"
           }
         ]
       },
@@ -15,11 +15,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --no-project \"scripts/pre_git_hook.py\" --host antigravity || { rc=$?; if [ \"$rc\" -eq 3 ]; then exit 2; fi; printf 'BLOCKED: core-hooks git policy hook failed (exit %s)\\n' \"$rc\" >&2; exit 2; }"
+            "command": "if response=$(uv run --no-project \"scripts/pre_git_hook.py\" --host antigravity); then printf '%s' \"$response\"; else printf '{\"decision\":\"deny\",\"reason\":\"BLOCKED: core-hooks git policy hook failed (exit %s)\"}\\n' \"$?\"; fi"
           },
           {
             "type": "command",
-            "command": "uv run --no-project \"scripts/zsh_traps.py\" --host antigravity || { rc=$?; if [ \"$rc\" -eq 3 ]; then exit 2; fi; printf 'WARNING: core-hooks zsh trap hook failed (exit %s)\\n' \"$rc\" >&2; exit 0; }"
+            "command": "if response=$(uv run --no-project \"scripts/zsh_traps.py\" --host antigravity); then printf '%s' \"$response\"; else printf 'WARNING: core-hooks zsh trap hook failed (exit %s)\\n' \"$?\" >&2; fi"
           }
         ]
       }

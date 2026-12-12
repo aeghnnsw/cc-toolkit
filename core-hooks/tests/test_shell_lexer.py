@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from host_config_support import block_reason
 from safety_guard_support import (
     ENV_REASON,
     ISSUE_867_ALLOWED,
@@ -233,12 +234,12 @@ class CommentContinuationTests(SafetyGuardTestCase):
             tool_name="Bash",
         )
         cases = itertools.product(
-            (("claude", 2), ("codex", 3), ("antigravity", 3)),
+            ("claude", "codex", "antigravity"),
             ("sh -c", "bash -c", "eval", "budget"),
             ("echo hi", "env", "rm -rf ~"),
             ("inside", "after"),
         )
-        for (host, status), program, line, where in cases:
+        for host, program, line, where in cases:
             if program == "budget":
                 # Under the cap, but the inner scans read the 2 KB line 64
                 # times, more than MAX_COMMENT_SCAN.
@@ -252,10 +253,10 @@ class CommentContinuationTests(SafetyGuardTestCase):
                 )
             with self.subTest(host=host, program=program, line=line, where=where):
                 result, logged = self.run_on_host(command, host)
-                self.assertEqual(result.returncode, status, result.stderr)
-                self.assertIn(f"Reason: {shell_lexer.UNREADABLE_REASON}", result.stderr)
-                self.assertNotIn("safety guard failed", result.stderr)
-                self.assertNotIn("unparseable rm command", result.stderr)
+                reason = block_reason(self, result, host)
+                self.assertIn(f"Reason: {shell_lexer.UNREADABLE_REASON}", reason)
+                self.assertNotIn("safety guard failed", reason)
+                self.assertNotIn("unparseable rm command", reason)
                 self.assertFalse(logged)
 
     def comment_scan_reads(self, command):
