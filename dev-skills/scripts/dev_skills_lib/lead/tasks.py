@@ -216,14 +216,20 @@ def preserved(file: dict) -> bool:
 
 def evidence_refusal(state: dict, worker: str | None) -> str | None:
     """T3 can remove the worktree as soon as the lead unpins the worker."""
-    if worker:
-        for item in state.get("items", []):
-            for file in item.get("evidence", []):
-                if thread_key(file["worker"]) is None:
-                    return f"Keep workers pinned. Check the evidence worker for item {item['number']}."
-                if same_thread(worker, file["worker"]) and not preserved(file):
-                    return (f"Keep {file['worker']} pinned for item {item['number']}. "
-                            f"Run task preserve {file['task']} before release.")
+    if not worker:
+        return None
+    if not isinstance(state.get("items"), list):
+        raise Refused("cannot check the waiting items")
+    for item in state["items"]:
+        files = item.get("evidence", [])
+        if not isinstance(files, list):
+            raise Refused("cannot check the decision evidence")
+        for file in files:
+            if thread_key(file["worker"]) is None:
+                return f"Keep workers pinned. Check the evidence worker for item {item['number']}."
+            if same_thread(worker, file["worker"]) and not preserved(file):
+                return (f"Keep {file['worker']} pinned for item {item['number']}. "
+                        f"Run task preserve {file['task']} before release.")
     return None
 
 

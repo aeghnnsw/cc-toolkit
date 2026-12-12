@@ -111,3 +111,19 @@ class DecisionEvidenceTests(LeadStateTestCase):
                               [b"first report", b"second report"])
         self.refused("task", "settled", "audit", reason="item 2 of audit waits on the user")
         self.assertIn("unpin its worker", self.ok("done", "2"))
+
+    def test_a_changed_report_suspends_even_an_unchanged_request_to_settle(self):
+        report = self.audit()
+        self.ok("task", "evidence", "audit", "1", ".scratch/limits.md")
+        self.ok("task", "cancel", "audit")
+        self.ok("task", "preserve", "audit")
+        self.ok("wait", "--settles", "audit")
+        self.ok("report", "--record")
+        report.write_bytes(b"amended report")
+        for command in ("waiting", "show", "report"):
+            output = self.ok(command)
+            self.assertNotIn("Settle the worker thread", output)
+            self.assertIn("Keep the worker pinned", output)
+        self.ok("report", "--record")
+        self.ok("task", "preserve", "audit")
+        self.assertIn("Settle the worker thread", self.ok("report"))

@@ -57,7 +57,8 @@ from dev_skills_lib.lead.state import (
 from dev_skills_lib.lead.tasks import flagged_keys, ready_lines, thread_key
 from dev_skills_lib.lead.tiers import cmd_tiers, step_tiers_lines
 from dev_skills_lib.lead.view import (
-    RULE_STEPS, closeout_lines, compact_lines, failed_start_lines, holds_waiting_list, report_lines, view_lines,
+    RULE_STEPS, closeout_lines, compact_lines, failed_start_lines, holds_waiting_list, report_items, report_lines,
+    view_lines,
     waiting_lines, worktree_warning)
 
 # The step text is in this file of the plugin, one part for each step name and each name of BRIEF_PARTS. Only
@@ -267,7 +268,7 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
             check_owner(state)
             print()
             print("\n".join(report_lines(state, folder)), flush=True)
-            record_report(folder, state)
+            record_report(folder, state, report_items(state))
         return
     if state is None:
         if name == "start":

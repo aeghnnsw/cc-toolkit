@@ -100,8 +100,10 @@ def lead_folders(top: str) -> list[str]:
         if not FOLDER.fullmatch(os.path.basename(folder)):
             continue
         try:
-            if stat.S_ISREG(os.stat(os.path.join(folder, STATE_FILE)).st_mode):
-                found.append(folder)
+            path = os.path.join(folder, STATE_FILE)
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                raise planning_folder.Failed(f"expected a regular lead state file at {path}")
+            found.append(folder)
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as error:
@@ -206,9 +208,9 @@ def unchanged_item(state: dict, item: dict) -> bool:
             and reported["items"].get(str(item["number"])) == item_digest(item))
 
 
-def record_report(folder: str, state: dict) -> None:
+def record_report(folder: str, state: dict, shown: list[dict]) -> None:
     """Record the owner's waiting items under the lead lock. Keep no copy of their text."""
-    items = {str(item["number"]): item_digest(item) for item in state["items"]}
+    items = {str(item["number"]): item_digest(item) for item in shown}
     reported = {"owner": state["owner"], "items": items}
     if reported != state.get("reported") and (items or "reported" in state):
         # A failed history write must leave the list available for the retry.

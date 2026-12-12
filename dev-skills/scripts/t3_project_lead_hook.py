@@ -269,7 +269,7 @@ def stop_check(payload, host, session):
             message = payload.get("last_assistant_message")
             if isinstance(message, str) and lead.holds_waiting_list(state, message):
                 if owner:
-                    lead.record_report(folder, state)
+                    lead.record_report(folder, state, lead.report_items(state))
                 return
             reason = STOP_REASON + "\n\n" + "\n".join(lead.waiting_lines(state))
     except Exception as error:
@@ -448,7 +448,7 @@ def lead_threads(cwd, worker=None):
         state = t3_project_lead.load(folder)
         owner = state.get("owner")
         threads.add(owner.strip() if isinstance(owner, str) else "")
-        if worker is not None:
+        if worker is not None and worker not in threads:
             from dev_skills_lib.lead.tasks import evidence_refusal
 
             refusal = evidence_refusal(state, worker)

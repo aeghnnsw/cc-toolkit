@@ -1097,9 +1097,9 @@ An archive takes a thread off the user's active list, as a settle does. So
 in a recorded session, the hook blocks `t3_thread_organize` with `action`
 `archive` in the cases of
 [Only the user settles the lead thread](#only-the-user-settles-the-lead-thread),
-and fails closed in the same cases. Its first line says that only the user
-archives a lead thread. (Superseded in part for unpin by
-[Decision evidence](#decision-evidence).)
+and fails closed in the same cases. (Superseded in part for the archive
+refusal message and unpin by [Decision evidence](#decision-evidence).)
+Its first line says that only the user archives a lead thread.
 `pin`, `unpin`, `unsettle`, and the other actions
 pass. Lead action 3 of `start`, `finish`, the `report` step, and the skill
 copies say that only the user settles or archives the lead thread.
@@ -1885,6 +1885,8 @@ files into the lead folder. The lead state keeps the copies until `finish`.
 Before unpin, settle or archive, the hook compares decoded thread IDs
 without regard to case. It checks the saved file against its digest and
 the original if still present. If the check fails, keep the worker pinned.
-Do not give the settle to the user. The step script also checks before it
+The refusal names the evidence check. Do not give the settle to the user.
+If a copy goes stale after that request, the waiting list tells the user
+to keep the pin. The step script also checks before it
 directs or records release. The ordinary waiting item rules still apply
 after preservation. Closing the item ends its evidence check.

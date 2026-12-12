@@ -38,7 +38,7 @@ class SettleTests(HookCase):
         self.tree = Path(temp_dir.name).resolve()
         self.lead_state = self.tree / ".scratch" / "20261126-lead-y" / "state.json"
         self.lead_state.parent.mkdir(parents=True)
-        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD}),
+        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD, "items": []}),
                                    encoding="utf-8")
 
     def check_settles(self, inputs, *, allowed, cwd=None, thread=LEAD_THREAD, lines=SETTLE_LINES):
@@ -102,7 +102,7 @@ class SettleTests(HookCase):
         second = self.tree / ".scratch" / "20261126-lead-z" / "state.json"
         second.parent.mkdir()
         second.write_text(json.dumps({"schema": 1, "slug": "z", "owner": OWNER_THREAD}), encoding="utf-8")
-        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD}),
+        self.lead_state.write_text(json.dumps({"schema": 1, "slug": "y", "owner": OWNER_THREAD, "items": []}),
                                    encoding="utf-8")
         self.check_settles(RELEASE, allowed=False, cwd=self.tree, lines=CHECK_LINES)
         self.check_settles(("not a dict", None, {"threadId": WORKER_THREAD},
@@ -112,6 +112,16 @@ class SettleTests(HookCase):
     def test_no_release_when_the_hook_cannot_identify_the_worker(self):
         invalid = [dict(call, threadId="thread%2Fworker") for call in RELEASE]
         self.check_settles([{"action": "unpin"}, *invalid], allowed=False, cwd=self.tree, lines=CHECK_LINES)
+
+    def test_damaged_lead_state_is_not_an_empty_list_of_decisions(self):
+        payload = tool_payload("codex", ORGANIZE["codex"][0], RELEASE[0], self.tree)
+        for fields in ({}, {"items": {}}, {"items": [{"evidence": {}}]}):
+            self.lead_state.write_text(json.dumps({"schema": 1, "owner": OWNER_THREAD, **fields}))
+            with self.subTest(fields=fields):
+                self.assertEqual(self.block_lines("codex", self.run_hook("codex", payload)), CHECK_LINES)
+        self.lead_state.unlink()
+        self.lead_state.mkdir()
+        self.assertEqual(self.block_lines("codex", self.run_hook("codex", payload)), CHECK_LINES)
 
     def check_pinned(self):
         for call in (*RELEASE, {"action": " Unpin ", "threadId": "THREAD%3Aworker-1"}):

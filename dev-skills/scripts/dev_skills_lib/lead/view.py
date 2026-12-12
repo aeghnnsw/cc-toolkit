@@ -82,12 +82,22 @@ def item_text(item: dict, recommend: bool = True) -> str:
     return line
 
 
+def report_items(state: dict) -> list[dict]:
+    """A copy can go stale after the lead asks the user to settle. Digest the instruction the user sees."""
+    items = []
+    for item in state["items"]:
+        if item.get("settles") and evidence_refusal(state, item["link"]):
+            item = dict(item, text="Keep the worker pinned until the lead saves the decision evidence.")
+        items.append(item)
+    return items
+
+
 def waiting_lines(state: dict) -> list[str]:
     """Keep each number as text in a bullet because Markdown renumbers a numbered list."""
     if not state["items"]:
         return ["Waiting on you: nothing."]
     items, typed, unchanged = [], [], []
-    for item in state["items"]:
+    for item in report_items(state):
         if lead_state.unchanged_item(state, item):
             unchanged.append(str(item["number"]))
         elif item.get("answer_in"):
@@ -351,10 +361,7 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     for task in state["tasks"]:
         if task["state"] == SETTLED:
             continue
-        reason = evidence_refusal(state, task["worker"])
-        if reason:
-            lines.append(reason)
-        elif settle_due(state, task):
+        if settle_due(state, task):
             runner = busy_task(state, task["worker"], task) if task["worker"] else None
             if runner is not None:
                 lines.append(f"Run task settled {task['name']}, and keep its worker's thread: "
@@ -364,6 +371,8 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
                              f"{task['name']}: {worker_text(task)}")
             else:
                 lines.append(f"{task['name']} has no worker: run task settled {task['name']}.")
+        elif reason := evidence_refusal(state, task["worker"]):
+            lines.append(reason)
         if task["kind"] == "check" and task["state"] in ACCEPTED:
             target = find_task(state, task["of"])
             if target["state"] not in DONE:
