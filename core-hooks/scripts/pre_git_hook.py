@@ -56,7 +56,7 @@ except BaseException as import_error:
     sys.exit(2)
 
 
-VALID_PREFIXES = ('feat-', 'bugfix-', 'doc-', 'refactor-', 'chore-', 'test-')
+VALID_PREFIXES = ('feat-', 'bugfix-', 'doc-', 'refactor-', 'chore-', 'test-', 't3/')
 
 # Match AI tool attribution forms, not product names: a tool's name alone is
 # descriptive, as in the commit subject "Add a Claude Code hook" (#236).

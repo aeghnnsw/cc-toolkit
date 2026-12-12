@@ -153,6 +153,9 @@ class BranchNameTests(PreGitHookTestCase):
 
     def test_allows_valid_name_in_checkout_and_switch_creation_forms(self):
         for command in [
+            "git checkout -b t3/x",
+            "git switch -c t3/x",
+            "git checkout -B t3/x origin/master",
             "git checkout -B feat-1-x",
             "git checkout -q -b bugfix-2-y",
             "git checkout --orphan=doc-3-z",
@@ -163,6 +166,12 @@ class BranchNameTests(PreGitHookTestCase):
                 self.assertSilent(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
+
+    def test_t3_prefix_requires_a_slash(self):
+        result = run_blocked_hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git switch -c t3-x"}}
+        )
+        self.assertIn("Branch name 't3-x' is invalid", result.stderr)
 
     def test_allows_checkout_and_switch_without_a_branch_creation(self):
         # After `--`, checkout reads paths, not options.
