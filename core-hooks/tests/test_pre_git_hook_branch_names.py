@@ -6,7 +6,7 @@ with options, git global options, quoted names, and a commit-ish.
 """
 import unittest
 
-from pre_git_hook_support import PreGitHookTestCase, run_blocked_hook, run_hook, run_hook_raw
+from pre_git_hook_support import PreGitHookTestCase, run_blocked_hook, run_hook_raw
 
 
 class BranchNameTests(PreGitHookTestCase):
@@ -20,15 +20,10 @@ class BranchNameTests(PreGitHookTestCase):
         self.assertIn("badname", result.stderr)
 
     def test_rename_to_valid_branch_is_allowed(self):
-        # A valid branch name emits the "good practice" advisory (non-empty
-        # JSON, no deny), so run_hook is safe here — the path is not silent.
-        response = run_hook(
-            {
-                "tool_name": "Bash",
-                "tool_input": {"command": "git branch -m old-name feat-42-new"},
-            }
-        )
-        self.assertNotIn("hookSpecificOutput", response)
+        self.assertSilent({
+            "tool_name": "Bash",
+            "tool_input": {"command": "git branch -m old-name feat-42-new"},
+        })
 
     def test_tab_separator_is_still_detected(self):
         result = run_blocked_hook(
@@ -40,8 +35,7 @@ class BranchNameTests(PreGitHookTestCase):
         self.assertIn("badname", result.stderr)
 
     def test_allows_valid_worktree_branch_after_options(self):
-        # An option or a redirection is not the path or the commit-ish, so the
-        # valid name is checked and the naming advisory fires.
+        # An option or a redirection is not the path or the commit-ish.
         for command in [
             "git worktree add -q trees/bugfix-1-x -b bugfix-1-x",
             "git worktree add -f --lock trees/x -b feat-1-x",
@@ -51,10 +45,9 @@ class BranchNameTests(PreGitHookTestCase):
             "git worktree add -q trees/feat-1-x > log.txt 2>&1",
         ]:
             with self.subTest(command=command):
-                response = run_hook(
+                self.assertSilent(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
-                self.assertIn("Branch Naming Convention", response.get("systemMessage", ""))
 
     def test_allows_detached_worktree(self):
         # A detached worktree creates no branch.
@@ -108,10 +101,9 @@ class BranchNameTests(PreGitHookTestCase):
             "git -c user.name=x switch -c doc-1-x",
         ]:
             with self.subTest(command=command):
-                response = run_hook(
+                self.assertSilent(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
-                self.assertIn("Branch Naming Convention", response.get("systemMessage", ""))
 
     def test_allows_read_only_branch_commands_after_git_global_options(self):
         for command in [
@@ -168,10 +160,9 @@ class BranchNameTests(PreGitHookTestCase):
             "git switch -qc chore-5-v",
         ]:
             with self.subTest(command=command):
-                response = run_hook(
+                self.assertSilent(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
-                self.assertIn("Branch Naming Convention", response.get("systemMessage", ""))
 
     def test_allows_checkout_and_switch_without_a_branch_creation(self):
         # After `--`, checkout reads paths, not options.
@@ -224,10 +215,9 @@ class BranchNameTests(PreGitHookTestCase):
             "git branch -M old doc-3-z",
         ]:
             with self.subTest(command=command):
-                response = run_hook(
+                self.assertSilent(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
-                self.assertIn("Branch Naming Convention", response.get("systemMessage", ""))
 
     def test_allows_git_branch_commands_without_a_branch_creation(self):
         # These list, delete, or change upstream or description settings.
@@ -286,10 +276,9 @@ class BranchNameTests(PreGitHookTestCase):
             'git checkout "-b" feat-1-x',
         ]:
             with self.subTest(command=command):
-                response = run_hook(
+                self.assertSilent(
                     {"tool_name": "Bash", "tool_input": {"command": command}}
                 )
-                self.assertIn("Branch Naming Convention", response.get("systemMessage", ""))
 
     def test_allows_worktree_from_a_commit_ish(self):
         # With a commit-ish, git makes a local branch only by copying the name

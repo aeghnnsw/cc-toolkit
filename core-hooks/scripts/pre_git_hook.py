@@ -56,7 +56,7 @@ except BaseException as import_error:
     sys.exit(2)
 
 
-VALID_PREFIXES = ['feat-', 'bugfix-', 'doc-', 'refactor-', 'chore-', 'test-']
+VALID_PREFIXES = ('feat-', 'bugfix-', 'doc-', 'refactor-', 'chore-', 'test-')
 
 # Match AI tool attribution forms, not product names: a tool's name alone is
 # descriptive, as in the commit subject "Add a Claude Code hook" (#236).
@@ -429,27 +429,6 @@ def find_attribution(texts):
     return None
 
 
-def check_branch_names(command):
-    """Return (invalid, saw_valid): the first created branch with no valid
-    prefix, or None, and whether a created branch has a valid prefix.
-
-    Each command is read on its own, so that a listing, a deletion, or an
-    earlier valid creation in a compound command cannot mask an invalid
-    creation (#107).
-    """
-    invalid = None
-    saw_valid = False
-    for segment in command_segments(command):
-        name = extract_branch_name(segment)
-        if not name:
-            continue
-        if any(name.startswith(p) for p in VALID_PREFIXES):
-            saw_valid = True
-        elif invalid is None:
-            invalid = name
-    return invalid, saw_valid
-
-
 def block_bulk_add(command, host):
     """Block a `git add` of the whole working tree."""
     if has_bulk_add(command):
@@ -463,12 +442,10 @@ def block_bulk_add(command, host):
 
 def read_contributions(command):
     """Return (contributions, is_contribution_cmd): each (text, kind) of a
-    contribution command that `command` runs, and whether the attribution
-    rule and the contribution reminder apply.
+    contribution command that `command` runs, and whether to check attribution.
 
-    They apply once the command runs a contribution command. When the text
-    only mentions one, a segment that can hide commands
-    (runs_hidden_commands) also makes them apply.
+    Also check attribution when the text mentions a contribution command
+    and a segment can hide commands.
     """
     contributions = []
     for text in invocations(command):
@@ -536,16 +513,15 @@ def block_unpinned_merge(merges, host):
 
 
 def block_branch_prefix(command, host):
-    """Block a created branch with no valid prefix. Return whether a created
-    branch has a valid prefix."""
-    invalid_branch, saw_valid_branch = check_branch_names(command)
-    if invalid_branch:
-        block(
-            f"Branch name '{invalid_branch}' is invalid. "
-            f"Branch name must start with one of: {', '.join(VALID_PREFIXES)}",
-            host,
-        )
-    return saw_valid_branch
+    """Block the first branch creation with an invalid prefix."""
+    for segment in command_segments(command):
+        name = extract_branch_name(segment)
+        if name and not name.startswith(VALID_PREFIXES):
+            block(
+                f"Branch name '{name}' is invalid. "
+                f"Branch name must start with one of: {', '.join(VALID_PREFIXES)}",
+                host,
+            )
 
 
 def block_plain_grep_escape(command, host):
@@ -562,25 +538,6 @@ def block_plain_grep_escape(command, host):
             )
 
 
-def remind_of_guidelines(contributions, is_contribution_cmd, merges, host):
-    """Remind of the merge strategy and the contribution guidelines, where
-    they apply; see `remind`."""
-    reminders = []
-    if not all(merge.squash for merge in merges):
-        reminders.append(
-            "Merge Strategy: Prefer --squash when merging PRs to keep history clean."
-        )
-    # A merge alone writes no new text in most cases, so it gets no contribution reminder.
-    merges_only = contributions and all(kind == 'pr merge' for _, kind in contributions)
-    if is_contribution_cmd and not merges_only:
-        reminders.append(
-            "Contribution Guidelines: Keep messages concise and accurate. "
-            "Avoid AI attribution in commit messages, issues, or PR descriptions/comments."
-        )
-    if reminders:
-        remind("\n".join(reminders), host)
-
-
 def check_tool_call(host):
     """Read the hook payload on stdin, then block, remind, or allow."""
     input_data = json.loads(sys.stdin.read())
@@ -588,8 +545,6 @@ def check_tool_call(host):
     command = get_shell_command(input_data)
     if command:
         block_bulk_add(command, host)
-        # AI attribution blocks before the reminders below, so that a reminder
-        # exit for `gh pr edit ... && gh pr merge` cannot skip the block.
         contributions, is_contribution_cmd = read_contributions(command)
         texts, pull_request_texts = contribution_texts(
             command, contributions, payload_cwd(input_data)
@@ -598,16 +553,14 @@ def check_tool_call(host):
         block_test_plan(contributions, pull_request_texts, host)
         merges = [read_merge(segment) for segment, kind in contributions if kind == 'pr merge']
         block_unpinned_merge(merges, host)
-        saw_valid_branch = block_branch_prefix(command, host)
+        block_branch_prefix(command, host)
         block_plain_grep_escape(command, host)
-        remind_of_guidelines(contributions, is_contribution_cmd, merges, host)
-        # The praise goes last: it is for the user, and the reminders above
-        # must reach the agent. Antigravity mode drops it, as it drops the
-        # reminders.
-        if saw_valid_branch and host != ANTIGRAVITY:
-            print(json.dumps({
-                "systemMessage": "Branch Naming Convention: Using approved prefix - good practice!"
-            }))
+        # A reminder exits successfully, so all blocks must run first.
+        if not all(merge.squash for merge in merges):
+            remind(
+                "Merge Strategy: Prefer --squash when merging PRs to keep history clean.",
+                host,
+            )
 
     sys.exit(0)
 

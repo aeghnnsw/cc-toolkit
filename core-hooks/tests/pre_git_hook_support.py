@@ -46,11 +46,6 @@ def run_hook_raw(payload):
     return result
 
 
-def run_hook(payload):
-    # Commands the hook ignores produce no stdout; use run_hook_raw for those.
-    return json.loads(run_hook_raw(payload).stdout)
-
-
 def run_blocked_hook(payload):
     result = run_hook_process(payload)
     assert result.returncode == 2, (
@@ -75,14 +70,10 @@ def antigravity_payload(cmd):
 class PreGitHookTestCase(unittest.TestCase):
     """The shared helpers of the git policy hook tests. It has no test."""
 
-    def assertReminds(self, response, title):
-        """Check that the hook allows the command and shows the reminder to the
-        user (`systemMessage`) and to the agent (`additionalContext`)."""
-        output = response["hookSpecificOutput"]
-        self.assertEqual(output["hookEventName"], "PreToolUse")
-        self.assertNotIn("permissionDecision", output)
-        self.assertIn(title, output["additionalContext"])
-        self.assertEqual(response["systemMessage"], output["additionalContext"])
+    def assertSilent(self, payload):
+        result = run_hook_raw(payload)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "")
 
     def run_script(self, data, *arguments):
         return subprocess.run(

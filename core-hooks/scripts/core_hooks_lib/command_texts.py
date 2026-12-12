@@ -74,7 +74,7 @@ def split_commands(command):
             continue
         if ch == '\\' and quote != "'" and command[i + 1:i + 2] != '\n':
             # In single quotes, bash reads a backslash as a plain character (#107). A line continuation is not
-            # escaped: bash joins the lines, but each segment stays one command, as the hook's check_branch_names
+            # escaped: bash joins the lines, but each segment stays one command, as the branch rule
             # reads only its first verb.
             escaped = True
             buf.append(ch)
