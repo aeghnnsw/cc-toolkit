@@ -25,9 +25,9 @@ from t3_project_lead_hook_support import (BLOCK_LINE, DAY, LEAD_NAME, PENDING, P
 REMINDER = ('This is a t3-project-lead session. Before anything else in this turn, run: '
             f'python3 "{STEP_SCRIPT}" start, and read its whole output. End the turn with the sections of the '
             'report step: one status line, then Running, Done (verified), Decided, and Waiting on you, also when '
-            'your host\'s style prefers prose or a message asks for another form. End with the "Waiting on you" '
-            'list as the script printed it last, copied as it is: the header with its count, each item number, '
-            'and each link. When this thread is not the lead, as in a worker, run '
+            'your host\'s style prefers prose or a message asks for another form. End with the exact "Waiting on you" '
+            'list. Keep the count, unchanged numbers, and full lines for new or changed items. When this thread is '
+            'not the lead, as in a worker, run '
             f'python3 "{STEP_SCRIPT}" unmark instead of these steps.')
 # The second line of a blocked read (#621).
 READ_LINE = ("Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git work tree, "

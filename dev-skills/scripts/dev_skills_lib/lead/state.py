@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -195,6 +196,27 @@ def save(folder: str, state: dict) -> None:
     jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
 
 
+def item_digest(item: dict) -> str:
+    return hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
+
+
+def unchanged_item(state: dict, item: dict) -> bool:
+    reported = state.get("reported", {})
+    return (reported.get("owner") == state.get("owner") and reported.get("owner") is not None
+            and reported["items"].get(str(item["number"])) == item_digest(item))
+
+
+def record_report(folder: str, state: dict) -> None:
+    """Record the owner's waiting items under the lead lock. Keep no copy of their text."""
+    items = {str(item["number"]): item_digest(item) for item in state["items"]}
+    reported = {"owner": state["owner"], "items": items}
+    if reported != state.get("reported") and (items or "reported" in state):
+        # A failed history write must leave the list available for the retry.
+        append_event(folder, {"time": utc_now(), "command": "report", "count": len(items)})
+        state["reported"] = reported
+        save(folder, state)
+
+
 def append_event(folder: str, event: dict) -> None:
     with open(os.path.join(folder, EVENTS_FILE), "a", encoding="utf-8") as handle:
         handle.write(json.dumps(event, sort_keys=True) + "\n")
@@ -316,6 +338,7 @@ def cmd_takeover(args) -> str:
         if old == thread:
             return "This thread already owns the lead state; nothing changed."
         state["owner"] = thread
+        state.pop("reported", None)
         session = current_session()
         set_owner_sessions(state, thread, [session] if session else [])
         # The takeover mark: the first start of the new owner prints the takeover due line.

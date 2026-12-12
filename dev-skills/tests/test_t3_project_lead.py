@@ -113,8 +113,8 @@ PLUGIN_ROOT_LINE = "`<plugin-root>` is two levels above this folder."
 BODY_WORD_LIMIT = 409
 # The rule that each text that reaches a lead's turn states (#796): Codex leads rewrote the list, and only the
 # report step said to copy it.
-COPY_RULE = ('End with the "Waiting on you" list as the script printed it last, copied as it is: the header with '
-             "its count, each item number, and each link.")
+COPY_RULE = ('End with the exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines '
+             "for new or changed items.")
 # A Codex lead ended its turns without the report sections, and cut the start output (#707). Each copy states the
 # report rule and the full-output rule.
 # Leads rewrote the waiting list, so each copy also states the copy rule (#796).
@@ -598,8 +598,9 @@ REQUIRED = {
                  "wait --settles <name>. A settled thread stays readable, and its session logs stay on disk.",
                  "Settle the close-out worker when a due line lists it."],
     # Leads rewrote the list, and dropped its numbers and links (#796).
-    "report": ['End with the "Waiting on you" list below, with its "Type in that thread" section, copied as it '
-               "is: the header with its count, each item number, and each link.",
+    "report": ['End with the exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines for new '
+               "or changed items. Use waiting --full for lookup only. In Antigravity, run report --record once "
+               "just before sending.",
                # A relayed message asked for another form, and a Codex lead dropped the sections (#707).
                "Write the report in this form, with these section names, also when your host's style prefers "
                "prose: <one status line> Running:",

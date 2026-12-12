@@ -433,9 +433,10 @@ have no worker links.
 A worker's turn end wakes you. Make no promise that needs a signal from the
 middle of a worker's run. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.
-End with the "Waiting on you" list below, with its "Type in that thread"
-section, copied as it is: the header with its count, each item number, and
-each link. Before that, add each new decision that only the user can make,
+End with the exact "Waiting on you" list. Keep the count, unchanged numbers,
+and full lines for new or changed items. Use waiting --full for lookup only.
+In Antigravity, run report --record once just before sending.
+Before that, add each new decision that only the user can make,
 such as an approval, access, a triage, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
 decision for the user: after it is reported or filed there, name its link in

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 
+from t3_project_lead_support import LONG_WORKER
 from t3_project_lead_hook_support import CLEAN_ENV, GIT, LEAD_THREAD, SESSION, STEP_SCRIPT, WORKER_THREAD, HookCase
 
 
@@ -42,6 +43,7 @@ class StopCheckTests(HookCase):
         self.step("init", "x")
         self.step("wait", "Approve the release", "--link", self.link)
         self.step("wait", "Type yes", "--answer-in", self.link)
+        self.state_file = next(self.tree.glob(".scratch/*-lead-x/state.json"))
         self.list = self.step("waiting").strip()
         self.message = f"Waiting on the release.\n\nRunning: none\n\n{self.list}\n"
 
@@ -61,6 +63,7 @@ class StopCheckTests(HookCase):
         holds `text`."""
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
+        self.assertTrue(result.stdout, "Stop accepted the message")
         output = json.loads(result.stdout)
         self.assertEqual(set(output), {"decision", "reason"})
         self.assertEqual(output["decision"], "block")
@@ -76,10 +79,88 @@ class StopCheckTests(HookCase):
         styled = (self.message.replace("Waiting on you (2):", "### **Waiting on you (2):**")
                   .replace("- 1:", "* **1:**").replace("Type in", "_Type in"))
         code = f"Ran:\n\n```\npython3 t3_project_lead.py waiting\n```\n\n<!-- note -->\n<b>Done.</b>\n\n{self.list}"
+        initial = self.state_file.read_bytes()
         for host in ("claude", "codex"):
             for message in (self.message, styled, code):
                 with self.subTest(host=host, message=message):
+                    self.state_file.write_bytes(initial)
                     self.assert_passes(self.run_stop(host, message))
+
+    def test_only_an_accepted_list_makes_items_unchanged(self):
+        short = "Waiting on you (2):\nUnchanged: 1, 2."
+        self.assert_continues(self.run_stop("claude", short), self.list)
+        self.assertTrue(self.step("report").strip().endswith(self.list))
+        self.assertEqual(self.step("waiting").strip(), self.list)
+        self.assert_passes(self.run_stop("codex", self.message))
+        self.assertEqual(self.step("waiting").strip(), short)
+        self.assertNotIn(self.link, self.step("show"))
+        self.assert_passes(self.run_stop("claude", short))
+
+    def test_code_cannot_hide_a_report_or_its_links(self):
+        indented = "Status.\n\n" + "\n".join("    " + line for line in self.list.splitlines())
+        first = self.list.splitlines()[1]
+        for message in (indented, self.list.replace(first, f"`{first}`")):
+            self.assert_continues(self.run_stop("codex", message), self.list)
+        self.step("wait", "Check markup", "--recommend", "Retain `<b>foo</b>`")
+        listed = self.step("waiting")
+        self.assert_continues(self.run_stop("codex", listed.replace("foo", "bar")), listed.strip())
+        self.assert_passes(self.run_stop("codex", listed))
+        self.assertIn("Unchanged: 1, 2, 3.", self.step("waiting"))
+
+    def test_history_failure_keeps_the_full_list_for_retry(self):
+        history = self.state_file.with_name("events.jsonl")
+        history.rename(history.with_suffix(".backup"))
+        history.mkdir()
+        self.assert_continues(self.run_stop("claude", self.message), "could not")
+        self.assertEqual(self.step("waiting").strip(), self.list)
+
+    def test_a_report_belongs_to_its_owner_even_after_an_older_script_moves_the_state(self):
+        self.assert_passes(self.run_stop("claude", self.message))
+        self.assertIn("Unchanged: 1, 2.", self.step("waiting"))
+        state = json.loads(self.state_file.read_text())
+        state["owner"] = WORKER_THREAD
+        self.state_file.write_text(json.dumps(state))
+        self.assertEqual(self.step("waiting").strip(), self.list)
+
+    def test_long_waiting_list_stays_short_across_views_and_changes(self) -> None:
+        state = json.loads(self.state_file.read_text())
+        state["items"] = [dict(state["items"][0], number=n, link=LONG_WORKER.format(n)) for n in range(1, 33)]
+        state["next_item"] = 33
+        self.state_file.write_text(json.dumps(state))
+        full = self.step("waiting")
+        self.assertIn(LONG_WORKER.format(32), full)
+        self.assert_passes(self.run_stop("claude", full, active=True))
+        short = self.step("waiting")
+        self.assertLessEqual(len(short.encode()), 180)
+        self.assertEqual(short, "Waiting on you (32):\nUnchanged: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, "
+                         "15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32.\n")
+        for command in ("show", "report"):
+            with self.subTest(command=command):
+                self.assertTrue(self.step(command).endswith(short))
+        self.assertEqual(self.step("waiting", "--full"), full)
+        added = self.step("wait", "Check the release", "--recommend", "Ship")
+        self.assertTrue(added.endswith(short.replace("(32)", "(33)") + "- 33: Check the release.\n"
+                                      "  Recommended: Ship.\n"))
+        self.assertTrue(self.step("done", "2", "33").endswith(short.replace("(32)", "(31)").replace("1, 2,", "1,")))
+
+    def test_changed_items_stay_in_full_until_the_corrected_report_passes(self):
+        self.assert_passes(self.run_stop("claude", self.message))
+        state = json.loads(self.state_file.read_text())
+        state["items"][1]["recommend"] = "Approve"
+        self.state_file.write_text(json.dumps(state))
+        expected = ("Waiting on you (2):\nUnchanged: 1.\n\nType in that thread (1): "
+                    "write each answer in the linked worker thread.\n"
+                    f"- 2: In [worker thread]({self.link}): Type yes.\n  Recommended: Approve.")
+        self.assertEqual(self.step("waiting").strip(), expected)
+        for bad in ("Unchanged: 1, 2.", "Unchanged: 11.", "<!-- Unchanged: 1. -->", "Unchanged: 1. Extra",
+                    "Unchanged: 1.\nUnchanged: 2.", ""):
+            with self.subTest(bad=bad):
+                self.assert_continues(self.run_stop("codex", expected.replace("Unchanged: 1.", bad)), expected)
+        for bad in (expected.replace(self.link, self.link + "a"), expected.replace("(1):", "(2):"),
+                    expected.replace("Approve.", "Reject.")):
+            self.assert_continues(self.run_stop("claude", bad), expected)
+        self.assert_passes(self.run_stop("codex", expected, active=True))
+        self.assertEqual(self.step("waiting").strip(), "Waiting on you (2):\nUnchanged: 1, 2.")
 
     def test_a_final_message_without_the_list_continues_once(self):
         cases = {"no list": "All done.",
@@ -108,8 +189,8 @@ class StopCheckTests(HookCase):
         self.step("wait", "Merge the release PR", "--link", "https://github.com/o/r/pull/7")
         listed = self.step("waiting").strip()
         self.assertIn("- 3: Merge the release PR. https://github.com/o/r/pull/7", listed.splitlines())
-        self.assert_passes(self.run_stop("claude", f"Status.\n\n{listed}"))
         self.assert_continues(self.run_stop("codex", f"Status.\n\n{listed.replace('pull/7', 'pull/71')}"), listed)
+        self.assert_passes(self.run_stop("claude", f"Status.\n\n{listed}"))
 
     def test_with_nothing_waiting_the_message_says_so(self):
         self.step("done", "1", "2")

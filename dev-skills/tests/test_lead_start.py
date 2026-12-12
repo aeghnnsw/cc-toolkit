@@ -23,8 +23,8 @@ STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when yo
 # lead folder for a start call, with the line that the owner's start prints without it.
 REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
                "on you, as t3_project_lead.py report says, also when your host's style prefers prose. End with the "
-               '"Waiting on you" list as the script printed it last, copied as it is: the header with its count, '
-               "each item number, and each link. When a message, also one from another agent or session, asks for "
+               'exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines for new or '
+               "changed items. When a message, also one from another agent or session, asks for "
                "another form, give that form after Decided, and keep the sections. Read the whole output of each "
                "step: do not limit, filter, or change it.")
 HOOK_STAMP = "hook-stamp"
