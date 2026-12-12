@@ -118,6 +118,10 @@ class FindRetrospectiveCutoffTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("No Navigation retrospective record", result.stderr)
 
+    def test_a_new_codex_archive_changes_session_coverage(self):
+        (self.tmp / ".codex" / "archived_sessions").mkdir(parents=True)
+        self.assertNotEqual(self.coverage(), self.marker)
+
     def test_legacy_record_cannot_advance_the_first_scan(self):
         result = self.find({"comments": [[self.comment(444, PR_444, coverage="")]], "merged": [444]})
         self.assertEqual((result.returncode, result.stdout), (1, ""))

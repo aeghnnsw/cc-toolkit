@@ -441,6 +441,59 @@ class RetroSessionsTests(unittest.TestCase):
         self.assertEqual((summary["status"], selected, manifest["diagnostics"]), ("ok", [], []))
         self.assertEqual(manifest["counts"]["foreign_records"], 3)
 
+    def codex_session(self, home, name, session_id, cwd, time="2026-01-02T12:00:00Z"):
+        return self.transcript(home, name, [
+            {"type": "session_meta", "payload": {"id": session_id, "cwd": str(cwd)}},
+            {"type": "response_item", "timestamp": time,
+             "payload": {"type": "message", "role": "user", "content": name}}])
+
+    def test_codex_archives_follow_default_homes_and_filters(self):
+        home = Path.home() / ".codex"
+        profile = self.base / "profile"
+        os.environ["CODEX_HOME"] = str(profile)
+        for folder in (home, profile):
+            (folder / "sessions").mkdir(parents=True)
+        first = self.codex_session(home, "archived_sessions/one.jsonl", "one", self.repo)
+        second = self.codex_session(profile, "archived_sessions/two.jsonl", "two", self.repo)
+        self.codex_session(home, "archived_sessions/other.jsonl", "other", self.base / "other")
+        self.codex_session(profile, "archived_sessions/old.jsonl", "old", self.repo, "2026-01-01T00:00:00Z")
+        summary, manifest, selected, _ = self.artifacts(self.run_cli(
+            "--claude-root", str(self.claude), "--after", "2026-01-01T00:00:00Z",
+            "--through", "2026-01-02T12:00:00Z", roots=False))
+        self.assertEqual(summary["status"], "ok")
+        self.assertEqual({source["path"] for source in selected}, {str(first), str(second)})
+        self.assertEqual(manifest["counts"]["foreign_records"], 1)
+        self.assertEqual(manifest["counts"]["outside_window_records"], 1)
+
+        self.output = self.base / "explicit"
+        _, _, selected, _ = self.artifacts(self.run_cli())
+        self.assertEqual(selected, [])
+
+    def test_codex_archive_counts_each_matching_session_once(self):
+        home = Path.home() / ".codex"
+        live = self.codex_session(home, "sessions/2026/one.jsonl", "one", self.repo)
+        self.codex_session(home, "archived_sessions/renamed.jsonl", "one", self.repo)
+        self.codex_session(home, "sessions/2026/two.jsonl", "two", self.base / "other")
+        archived = self.codex_session(home, "archived_sessions/two.jsonl", "two", self.repo)
+        summary, manifest, selected, _ = self.artifacts(self.run_cli(
+            "--claude-root", str(self.claude), "--reader-events", "10", roots=False))
+        paths = [str(live), str(archived)]
+        self.assertEqual([source["path"] for source in selected], paths)
+        self.assertEqual(summary["eligible_events"], 2)
+        self.assertEqual(manifest["reader_groups"], [{"events": 2, "sources": paths}])
+        self.assertEqual(len(list((self.output / "raw").iterdir())), 2)
+
+    def test_codex_archive_recognizes_an_exact_copy_without_a_session_id(self):
+        home = Path.home() / ".codex"
+        live = self.codex_session(home, "sessions/2026/one.jsonl", None, self.repo)
+        archive = home / "archived_sessions"
+        archive.mkdir()
+        (archive / live.name).write_bytes(live.read_bytes())
+        summary, _, selected, _ = self.artifacts(self.run_cli(
+            "--claude-root", str(self.claude), roots=False))
+        self.assertEqual([source["path"] for source in selected], [str(live)])
+        self.assertEqual(summary["eligible_events"], 1)
+
     def test_default_active_and_per_host_explicit_roots_are_deduplicated(self):
         fixture_home = self.base / "home"
         defaults = [fixture_home / ".claude" / "projects", fixture_home / ".codex" / "sessions"]

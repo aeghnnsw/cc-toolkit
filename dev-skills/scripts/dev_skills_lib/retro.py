@@ -31,9 +31,14 @@ def transcript_roots(claude_root=None, codex_root=None, antigravity_root=None):
         if os.environ.get("CLAUDE_CONFIG_DIR"):
             claude_root.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser() / "projects")
     if not codex_root:
-        codex_root = [home / ".codex" / "sessions"]
+        codex_homes = [home / ".codex"]
         if os.environ.get("CODEX_HOME"):
-            codex_root.append(Path(os.environ["CODEX_HOME"]).expanduser() / "sessions")
+            codex_homes.append(Path(os.environ["CODEX_HOME"]).expanduser())
+        codex_root = [folder / "sessions" for folder in codex_homes]
+        for folder in codex_homes:
+            archive = folder / "archived_sessions"
+            if archive.is_dir():
+                codex_root.append(archive)
     if not antigravity_root:
         # Antigravity has a CLI folder and an app folder; a user often has one
         # of them. T3 Code runs Antigravity with a private profile for each
