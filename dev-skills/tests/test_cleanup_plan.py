@@ -1888,6 +1888,22 @@ class NoPlanCases(unittest.TestCase):
         self.assertEqual(sections.returncode, 0, sections.stderr)
         self.assertEqual(sections.stdout, "REMOVE\tconfig-section\tbranch.gone\tno local branch gone\n")
 
+    def test_reports_a_live_check_error_even_when_its_encoding_differs(self):
+        lsof = self.repo.bin / "lsof"
+        lsof.write_text("#!/bin/sh\nprintf 'lsof failed\\n\\303\\251 denied\\n' >&2\nexit 7\n")
+        lsof.chmod(0o755)
+        # The child reads UTF-8 from lsof but writes its diagnostic in Latin-1.
+        env = dict(self.repo.env, PYTHONUTF8="1", PYTHONIOENCODING="latin-1")
+
+        result = self.repo.run(env=env)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertIn("lsof failed", result.stderr)
+        self.assertIn("denied", result.stderr)
+        self.assertIn("Run the plan again outside the sandbox", result.stderr)
+
     def test_fails_without_a_known_default_branch(self):
         self.repo.git("remote", "set-head", "origin", "-d")
 

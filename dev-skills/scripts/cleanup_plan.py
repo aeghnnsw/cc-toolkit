@@ -628,14 +628,14 @@ def default_branch(repo: str, remote: str, given: str | None) -> tuple[str, str]
 
 def live_worktrees(repo: str) -> dict[str, tuple[str, str]]:
     """Return {worktree path: (evidence, window end)} or stop the plan."""
-    result = subprocess.run([sys.executable, LIVE_SCRIPT, "--repo", repo],
-                            capture_output=True, text=True)
+    result = subprocess.run([sys.executable, LIVE_SCRIPT, "--repo", repo], capture_output=True)
     if result.returncode != 0:
-        error = one_line(result.stderr).removesuffix(". Run the check again outside the sandbox")
+        error = one_line(result.stderr.decode(errors="backslashreplace"))
+        error = error.removesuffix(". Run the check again outside the sandbox")
         fail(f"live_worktrees.py exited with status {result.returncode}: {error}. "
              "Run the plan again outside the sandbox")
     found = {}
-    for line in result.stdout.splitlines():
+    for line in result.stdout.decode().splitlines():
         path, _, rest = line.partition("\t")
         evidence, _, end = rest.rpartition("\t")
         found[path] = (evidence, end)
@@ -679,7 +679,8 @@ def config_sections(repo: str,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     epilog=__doc__.rsplit("\n\n", 1)[-1])
     parser.add_argument("--repo", default=".",
                         help="the checkout that the current session runs in (default: .)")
     parser.add_argument("--remote", default="origin", help="the upstream remote (default: origin)")
