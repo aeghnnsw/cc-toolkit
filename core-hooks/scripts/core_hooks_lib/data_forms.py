@@ -193,26 +193,27 @@ def _data_form_program(words):
     return None
 
 
-def _is_shared_segment(segment, before_form):
+def _is_shared_segment(segment, before_form, program):
     """Report whether a segment may share the first line with a form.
 
-    A segment before the form writes no file, so it cannot change how the
-    form's program reads the body: it has no redirection other than a
-    duplication such as `2>&1`, and no `--output` option of `git diff`,
-    `log`, or `show`. For example, `git log ... > .git/config` can set the
-    editor that `git commit -e` runs the body with (#479).
+    Earlier segments may redirect only by duplication such as `2>&1`.
+    Python reads its own program from the body. Other forms also restrict
+    earlier programs and options because a command such as `git log` can
+    write `.git/config` and set the editor that `git commit -e` runs.
     """
     words = _segment_words(segment)
-    if before_form and (
-        any(
+    if before_form:
+        if any(
             kind == "redirection" and not re.fullmatch(r"[0-9]?>&[0-9]", text)
             for kind, text, _ in segment
-        )
-        or any(re.sub(r"[\\'\"]", "", word).startswith("--out") for word in words)
-    ):
-        return False
-    if before_form and words[:1] in (["cd"], ["mkdir"]):
-        return True
+        ):
+            return False
+        if program == "python":
+            return True
+        if any(re.sub(r"[\\'\"]", "", word).startswith("--out") for word in words):
+            return False
+        if words[:1] in (["cd"], ["mkdir"]):
+            return True
     return _git_subcommand(words) in GIT_SEGMENT_SUBCOMMANDS
 
 
@@ -240,7 +241,7 @@ def _data_form(command):
     if program is None or (kind == "substitution" and program in ("cat", "python")):
         return None
     if not all(
-        _is_shared_segment(segment, index < position)
+        _is_shared_segment(segment, index < position, program)
         for index, segment in enumerate(segments)
         if index != position
     ):
