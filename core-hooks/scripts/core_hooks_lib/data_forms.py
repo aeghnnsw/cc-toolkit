@@ -74,9 +74,8 @@ UV_RUN_FLAGS = {
     "--offline", "-q", "--quiet",
 }
 UV_RUN_VALUE_OPTIONS = {"--python", "-p", "--with"}
-# Git subcommands that may share the first line with a form. Without a
-# redirection or `--output`, which `_is_shared_segment` refuses, none of them
-# changes how a later `git commit` reads its message.
+# Before `git commit`, these subcommands cannot change how Git reads its
+# message because `_is_shared_segment` rejects file redirections and `--output`.
 GIT_SEGMENT_SUBCOMMANDS = {"add", "diff", "log", "show", "status"}
 # An allowed form: `lines` are its command lines without the body, `kind` is
 # "heredoc" or "substitution" (`"$(cat <<'EOF'`), and `rest` are the lines
@@ -193,7 +192,7 @@ def _data_form_program(words):
     return None
 
 
-def _is_shared_segment(segment, before_form, program):
+def _is_shared_segment(segment, before_form, form_program):
     """Report whether a segment may share the first line with a form.
 
     Earlier segments may redirect only by duplication such as `2>&1`.
@@ -208,7 +207,7 @@ def _is_shared_segment(segment, before_form, program):
             for kind, text, _ in segment
         ):
             return False
-        if program == "python":
+        if form_program == "python":
             return True
         if any(re.sub(r"[\\'\"]", "", word).startswith("--out") for word in words):
             return False
