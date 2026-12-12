@@ -116,6 +116,7 @@ class HookFileTests(HookCase):
             self.assertRegex(name, r"^[a-z_]+$")
         self.assertEqual(command, '[ -f "scripts/t3_project_lead_hook.py" ] || exit 0; '
                                   'python3 "scripts/t3_project_lead_hook.py" --host antigravity')
+        self.assertEqual(events.get("PreInvocation"), [{"type": "command", "command": command}])
         # Antigravity runs each hook command from the plugin root.
         result = self.run_configured(command, "antigravity", {}, PLUGIN_ROOT)
         self.assert_blocks("antigravity", result)

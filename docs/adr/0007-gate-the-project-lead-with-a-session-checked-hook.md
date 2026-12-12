@@ -1,5 +1,8 @@
 # Gate the project lead with a session-checked plugin hook
 
+> **Superseded in part (2026-12-11, issue #747).** Antigravity also gets
+> the lead reminder. Read [Antigravity reminder](#antigravity-reminder).
+>
 > **Superseded in part (2026-12-11, issue #1013).** Only new and changed
 > waiting items need full lines.
 > Read [Short waiting list at Stop](#short-waiting-list-at-stop).
@@ -73,6 +76,7 @@ the owner thread record a session; read [Lead threads only](#lead-threads-only).
 In a recorded session, it blocks shell commands, file reads,
 and file edits outside the lead's actions, and native subagent calls. It also
 reminds the lead to run `start` on each user message (Claude Code and Codex).
+(Superseded in part. Read [Antigravity reminder](#antigravity-reminder).)
 In every other session it exits at once and changes nothing.
 
 The lead may still read its lead folder and T3 attachments, which hold the
@@ -117,6 +121,20 @@ Consequences:
 - Where the hook cannot decide in a recorded session, such as a command with a
   pipe or a path that it cannot resolve, it blocks the call: it fails closed.
 - Antigravity has no prompt event, so it gets the block but not the reminder.
+  (Superseded. Read [Antigravity reminder](#antigravity-reminder).)
+
+## Antigravity reminder
+
+Antigravity runs [PreInvocation](https://antigravity.google/docs/hooks/#preinvocation)
+before each model call. In a [sandboxed CLI run](https://github.com/aeghnnsw/cc-toolkit/issues/747#issuecomment-7643729842)
+with `agy` 1.5.25, each of two turns in one conversation needed two file
+reads. Both turns had three calls numbered 0, 1 and 2. Injecting a system
+message on call 0 added one message per turn. Only the CLI was tested.
+
+For a recorded `conversationId`, send the lead reminder as a system message
+in `injectSteps` only when `invocationNum` is the integer 0. This avoids a
+second reminder after a tool result. Comparing `lastUserInput` would miss a
+new turn when the user repeats a message. The tool gate stays on PreToolUse.
 
 ## Lead state commands
 

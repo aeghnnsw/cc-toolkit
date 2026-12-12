@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Hold a t3-project-lead session to lead actions.
 
-All three hosts run this hook before a tool call (PreToolUse). Claude Code
-and Codex also run it on each user message (UserPromptSubmit) and at the end
-of each turn (Stop). It reads the host's JSON payload on stdin.
+All hosts send JSON on stdin for PreToolUse. Claude Code and Codex also
+send UserPromptSubmit and Stop. Antigravity sends PreInvocation before
+each model call.
 
     python3 t3_project_lead_hook.py --host claude|codex|antigravity
 
@@ -23,8 +23,8 @@ of each turn (Stop). It reads the host's JSON payload on stdin.
   to a flagged worker. It blocks calls it cannot check. A block sends a JSON
   deny decision to stdout and exits 0 on Antigravity. On Claude Code and
   Codex it sends the reason to stderr and exits 2.
-- A user message gets the lead reminder, a Stop without the waiting list
-  continues the turn once, and an allowed `start` writes the hook stamp.
+- The first model call of a turn gets the lead reminder. A Stop without the
+  waiting list continues the turn once. An allowed `start` writes the hook stamp.
 
 ADRs 0007 and 0008 explain the rules. T3_PROJECT_LEAD_STATE_DIR defaults to
 ${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions.
@@ -208,18 +208,14 @@ def main(argv):
         stamp_start(payload, host)
         return 0
     event = payload.get("hookEventName" if host == ANTIGRAVITY else "hook_event_name")
-    if event == "UserPromptSubmit":
-        if host != ANTIGRAVITY:
-            reminder = ("This is a t3-project-lead session. Before anything else in this turn, run: "
-                        f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the '
-                        "sections of the report step: one status line, then Running, Done (verified), Decided, "
-                        "and Waiting on you, also when your host's style prefers prose or a message asks for "
-                        'another form. End with the exact "Waiting on you" list. Keep the count, unchanged '
-                        "numbers, and full lines for new or changed items. When "
-                        "this thread is not the lead, as in a worker, run "
-                        f'python3 "{sibling_script()}" unmark instead of these steps.')
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                     "additionalContext": reminder}}))
+    if event == "PreInvocation" and host == ANTIGRAVITY:
+        number = payload.get("invocationNum")
+        if type(number) is int and number == 0:
+            print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": reminder()}}]}))
+        return 0
+    if event == "UserPromptSubmit" and host != ANTIGRAVITY:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                 "additionalContext": reminder()}}))
         return 0
     if event == "Stop":
         if host != ANTIGRAVITY:
@@ -237,6 +233,17 @@ def main(argv):
         return block(host, ALLOWED["error"].format(error=f"{type(error).__name__}: {error}"))
     stamp_start(payload, host)
     return 0
+
+
+def reminder():
+    return ("This is a t3-project-lead session. Before anything else in this turn, run: "
+            f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the '
+            "sections of the report step: one status line, then Running, Done (verified), Decided, "
+            "and Waiting on you, also when your host's style prefers prose or a message asks for "
+            'another form. End with the exact "Waiting on you" list. Keep the count, unchanged '
+            "numbers, and full lines for new or changed items. When "
+            "this thread is not the lead, as in a worker, run "
+            f'python3 "{sibling_script()}" unmark instead of these steps.')
 
 
 def stop_check(payload, host, session):

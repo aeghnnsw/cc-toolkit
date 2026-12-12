@@ -436,6 +436,27 @@ class GateTests(HookCase):
                 self.assertEqual(json.loads(result.stdout), {"hookSpecificOutput": {
                     "hookEventName": "UserPromptSubmit", "additionalContext": REMINDER}})
 
+    def test_antigravity_reminds_the_lead_on_the_first_call_of_each_turn(self):
+        payload = {"conversationId": SESSION, "hookEventName": "PreInvocation", "lastUserInput": "Next task."}
+        for steps in ((1, 4, 6), (8, 11, 13)):
+            for number, count in enumerate(steps):
+                with self.subTest(invocation=number, steps=count):
+                    result = self.run_hook("antigravity", dict(payload, invocationNum=number, initialNumSteps=count))
+                    if number:
+                        self.assert_passes(result)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stderr, "")
+                        self.assertEqual(json.loads(result.stdout), {
+                            "injectSteps": [{"systemMessage": {"systemMessage": REMINDER}}]})
+
+    def test_antigravity_skips_the_reminder_without_a_record_or_valid_counter(self):
+        payload = {"conversationId": SESSION, "hookEventName": "PreInvocation"}
+        self.check([("antigravity", event) for event in (
+            payload, dict(payload, conversationId="other", invocationNum=0),
+            dict(payload, invocationNum=False), dict(payload, invocationNum=0.0),
+            dict(payload, invocationNum="0"))], allowed=True)
+
     def test_other_events_pass(self):
         payload = shell_payload("claude", "git status", self.main)
         payload["hook_event_name"] = "PostToolUse"
