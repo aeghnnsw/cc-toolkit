@@ -576,8 +576,7 @@ REQUIRED = {
                  # The close-out brief has the project line, and the lead triages no issue of another
                  # project (#666).
                  # The close-out brief has no budget (#719).
-                 "From t3_project_lead.py brief, use only line 1 for matt-automode, the line about hook blocks, "
-                 "and the project line.",
+                 "From t3_project_lead.py brief, use only the line about hook blocks and the project line.",
                  "An issue that the retrospective files in another project's tracker belongs to that project: "
                  "name its link, and do not triage it or count it as a decision.",
                  f"Write: {NO_GTD_CAPTURE} and the close-out rule below, copied exactly.",
@@ -1093,7 +1092,10 @@ class StepTests(unittest.TestCase):
     def test_the_closeout_names_the_rules_command_of_the_retrospective(self) -> None:
         # The close-out worker runs only the retrospective, without an automode run, so the step names the
         # command that prints its phase rules by its absolute path (#773).
-        match = re.search(r'"Its rules print with: python3 (\S+) rules retro\."', words(step("closeout")))
+        text = words(step("closeout"))
+        self.assertNotIn("line 1 for matt-automode", text)
+        self.assertIn("Do not load the matt-automode skill or run init.", text)
+        match = re.search(r'Read the rules with python3 (.+?) rules retro\."', text)
         self.assertIsNotNone(match)
         (path,) = shlex.split(match.group(1))
         self.assertEqual(Path(path), PLUGIN_ROOT / "scripts" / "matt_automode.py")

@@ -409,8 +409,9 @@ the batch is due. Run t3_project_lead.py start before each close-out.
 While another close-out is running or pr-open, leave the new task planned.
 Start its worker as t3_project_lead.py dispatch says only when a due line
 names the task as ready.
-From t3_project_lead.py brief, use only line 1 for matt-automode, the line
-about hook blocks, and the project line. Write: "Add no GTD capture; report
+Omit line 1 even when you replace the close-out worker.
+From t3_project_lead.py brief, use only the line about hook blocks and the
+project line. Write: "Add no GTD capture; report
 what waits on the user." and the close-out rule below, copied exactly. Then
 write:
 "Run only the Navigation retrospective of matt-automode, once, in place of the
@@ -419,8 +420,8 @@ paths, and merged PRs below. Copy the "Post on PR" line for this batch.
 Add "Put the Session coverage and Reviewed through lines directly below
 the heading. Omit coverage for custom session folders. Publish the record
 before cleanup, even if proposals still need approval."
-Then write: "Its rules print with: python3
-{automode} rules retro." and "Pass each worktree path to
+Then write: "Do not load the matt-automode skill or run init. Read the rules
+with python3 {automode} rules retro." and "Pass each worktree path to
 retro_sessions.py with --worktree." and the cleanup line below, copied
 exactly, and "List the lead thread's tool calls other than T3, GitHub,
 and GTD tools and t3_project_lead.py. Its history with real times is in:"

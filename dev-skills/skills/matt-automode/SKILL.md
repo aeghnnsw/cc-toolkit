@@ -1,6 +1,6 @@
 ---
 name: matt-automode
-version: 1.38.0
+version: 1.38.1
 description: Run the Matt planning-to-merge workflow with code review and a navigation retrospective when the user delegates a task fully to the agent without human checkpoints. Requires Matt Pocock's skills plugin.
 ---
 
@@ -39,16 +39,18 @@ a blocker, and use no other workflow for that skill.
 matt-automode serves a GitHub tracker only. With another tracker, report a
 blocker, and start no phase.
 
-The step script keeps the run state of the automode run, and it prints the
-phase rules and the steps of the current phase. Run each of its commands from
-the checkout where the session started:
+For a navigation retrospective alone, skip `init`. Run
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode.py" rules retro`
+and follow the Navigation retrospective section. Skip the startup steps below.
+
+To read any phase rules without a run, use
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode.py" rules <part>`.
+`rules` alone lists the parts.
+
+For an automode run, use the checkout where the session started:
 
 1. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode.py" init <slug>` once.
 2. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode.py" status` first, after each
    context summary, and when the next action is unclear.
 3. Follow the phase rules and do the steps that `status` prints, and do what
    its `Next:` line says.
-
-To read the phase rules without a run, as when a leader runs only the
-retrospective, run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode.py" rules <part>`,
-such as `rules retro`. `rules` alone lists the parts.
