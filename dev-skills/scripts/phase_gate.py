@@ -9,27 +9,24 @@ The script reads the current repository with `gh api graphql`, and the Git
 work tree of the current folder with `git`, and makes these checks:
 
 1. Ticket: issue N exists in the current repository.
-2. Spec: the ticket's native GitHub parent issue, or else the issue that the
-   "## Parent" section of the ticket body references, exists. When the ticket
-   names no parent, it is its own spec, and the check passes.
-3. Blockers: each native "blocked by" issue, and each issue that the
+2. Blockers: each native "blocked by" issue, and each issue that the
    "## Blocked by" section of the ticket body references, has at least one
    merged pull request that closes it. A line such as
    "None (can start immediately)" names no blocker. A line that starts with
    "None" and also references an issue fails the check.
-4. Worktree: no tracked file differs from HEAD, as
+3. Worktree: no tracked file differs from HEAD, as
    `git status --porcelain --untracked-files=no --ignore-submodules=none`
    lists them. A tracked file that an assume-unchanged or skip-worktree flag
    hides from git status differs when its content differs from the index, or
    when it is missing and has no skip-worktree flag. Untracked and ignored
    files, such as the planning folder, do not count.
-5. Commits: HEAD has no commit that the default branch of origin lacks. The
+4. Commits: HEAD has no commit that the default branch of origin lacks. The
    default branch is the branch that refs/remotes/origin/HEAD names.
 
 The Git checks find code that changed before the gate passed. They run also
 when gh fails.
 
-A body section references an issue as "#123", or as
+The "## Blocked by" section references an issue as "#123", or as
 "https://github.com/OWNER/REPO/issues/123" of the current repository. A
 complete HTML comment, "<!-- ... -->", is not part of a line. A reference to
 another repository, or a line that the script cannot read as an issue
@@ -68,7 +65,6 @@ TICKET = """query($owner: String!, $name: String!, $number: Int!) {
     issue(number: $number) {
       number
       body
-      parent { number repository { nameWithOwner } }
       blockedBy(first: 100) { totalCount nodes { ...Blocker } }
     }
   }
@@ -279,10 +275,6 @@ def gate(ticket: int, results: list[bool]) -> None:
     check(results, True, f"ticket: issue #{ticket} exists in {repo}")
     body = issue["body"] or ""
 
-    parent, body_parent, parent_problems = issue["parent"], None, []
-    if not parent:
-        body_parent, parent_problems = section_parent(body, repo)
-
     native, blocker_problems = {}, []
     blocked = issue["blockedBy"]
     if blocked["totalCount"] > len(blocked["nodes"]):
@@ -298,24 +290,9 @@ def gate(ticket: int, results: list[bool]) -> None:
     body_blockers, problems = references(section(body, "Blocked by"), repo, blockers=True)
     blocker_problems += [f"## Blocked by section: {problem}" for problem in problems]
 
-    # One more query reads the body references that the ticket query lacks.
-    extra = sorted(({body_parent} | set(body_blockers)) - set(native) - {None})
+    extra = sorted(set(body_blockers).difference(native))
     fetched = graphql(issues_query(extra)) if extra else {}
     found = {**{n: fetched.get(f"i{n}") for n in extra}, **native}
-
-    if parent:
-        other = parent["repository"]["nameWithOwner"]
-        label = ("" if other.lower() == repo.lower() else other) + f"#{parent['number']}"
-        check(results, True, f"spec: native parent issue {label} exists")
-    elif body_parent:
-        exists = found[body_parent] is not None
-        check(results, exists, f"spec: parent issue #{body_parent} from the ## Parent section "
-              + ("exists" if exists else f"does not exist in {repo}"))
-    elif parent_problems:
-        for problem in parent_problems:
-            check(results, False, f"spec: ## Parent section: {problem}")
-    else:
-        check(results, True, f"spec: ticket #{ticket} names no parent issue, so it is its own spec")
 
     for problem in blocker_problems:
         check(results, False, f"blockers: {problem}")

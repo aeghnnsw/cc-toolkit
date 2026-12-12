@@ -13,7 +13,7 @@ class AutomodeGithubTests(StepScriptCase):
         """#678: a continuation searched 6 calls for its review record; #704: a worker lost its next step."""
         self.through_tickets(subs=(issue(11, TICKET_BODY), issue(12, TICKET_BODY)))
         start = self.run_script("ticket", "start", "11")
-        self.assertIn(f"PASS: ticket #11 can start coding; all 5 checks passed. Comparison commit: {self.head}.",
+        self.assertIn(f"PASS: ticket #11 can start coding; all 4 checks passed. Comparison commit: {self.head}.",
                       start.stdout)
 
         result = self.run_script("status")
