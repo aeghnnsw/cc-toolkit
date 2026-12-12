@@ -8,7 +8,8 @@ import datetime
 import unittest
 from unittest import mock
 
-from t3_project_lead_support import FINISH_LINE, LEAD, LONG_WORKER, LeadStateTestCase, UTC, WORKER, gh_issue, words
+from t3_project_lead_support import (
+    FINISH_LINE, LEAD, LONG_WORKER, LeadStateTestCase, UTC, WORKER, gh_issue, worker_args, words)
 
 # The byte limit of the start output of a lead state with 10 running or pr-open tasks and 10 waiting items,
 # after the lead steps were shown once.
@@ -47,9 +48,9 @@ class LeadViewTests(LeadStateTestCase):
     def test_the_due_line_of_a_check_names_the_count_of_decisions(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("task", "start", "a", *worker_args("a"))
         self.ok("task", "add", "chk", "Check a", "--kind", "check", "--of", "a")
-        self.ok("task", "start", "chk", WORKER.format("chk"))
+        self.ok("task", "start", "chk", *worker_args("chk"))
         self.ok("task", "verified", "chk", "--decisions", "0", "--no-pr")
         # task verified refuses a running task with no recorded PR, so the line names both ways (#631).
         self.assertIn("- Check chk is verified: run task verified a --decisions <N> when its verdict passes. "
@@ -67,10 +68,10 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("wait", "--task", "b", "--decisions", "1")
         self.ok("task", "settled", "a")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
-        self.ok("task", "start", "close-1", WORKER.format(9))
+        self.ok("task", "start", "close-1", *worker_args(9))
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "c", "Task c", "--batch", "2")
-        self.ok("task", "start", "c", WORKER.format(3))
+        self.ok("task", "start", "c", *worker_args(3))
         view = self.ok("show")
         self.assertNotIn("- a (", view)
         self.assertNotIn("- b (", view)
@@ -84,7 +85,7 @@ class LeadViewTests(LeadStateTestCase):
         # A lead finishes only after the user named the work (#545).
         self.ok("outcome", "Ship it.")
         self.ok("task", "add", "a", "Title of a")
-        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("task", "start", "a", *worker_args("a"))
         # The worker waits on the user while it runs, as the answer step records.
         self.ok("wait", "--task", "a", "--decisions", "1")
         self.ok("task", "pr", "a", "5")
@@ -99,7 +100,7 @@ class LeadViewTests(LeadStateTestCase):
         self.assertIn("Merged PRs in merge order: #5", closeout)
         self.assertIn(f"History: {self.folder() / 'events.jsonl'}", closeout)
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
-        self.ok("task", "start", "close-1", WORKER.format(9))
+        self.ok("task", "start", "close-1", *worker_args(9))
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         view = self.ok("show")
         # Item 1 of a still waits, so its worker keeps its pin, and no due line settles it (#679).
@@ -123,7 +124,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.assertIn(due, self.ok("start"))
         self.ok("task", "add", "discover", "Discover open work")
-        self.ok("task", "start", "discover", WORKER.format(1))
+        self.ok("task", "start", "discover", *worker_args(1))
         self.assertIn(due, self.ok("show"))
         self.ok("task", "verified", "discover", "--decisions", "0", "--no-pr")
         view = self.ok("start")
@@ -145,9 +146,9 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("outcome", "Ship it.")
         self.ok("task", "add", "run", "Running task")
-        self.ok("task", "start", "run", WORKER.format("run"))
+        self.ok("task", "start", "run", *worker_args("run"))
         self.ok("task", "add", "pr", "Task with a PR")
-        self.ok("task", "start", "pr", WORKER.format("pr"))
+        self.ok("task", "start", "pr", *worker_args("pr"))
         self.ok("task", "pr", "pr", "4")
         self.ok("task", "add", "next", "Ready task", "--batch", "1")
         self.ok("wait", "Approve the release?")
@@ -194,7 +195,8 @@ class LeadViewTests(LeadStateTestCase):
             self.ok("task", "add", name, f"Fix #{900 + index}: the lead script prints a short line for each "
                     "running task, and the report step prints the worker links of the running tasks.",
                     "--issue", str(900 + index), *kind)
-            self.ok("task", "start", name, link, "--branch", f"t3/fix-lead-output-{index}")
+            self.ok("task", "start", name, link, "--worktree", f"/wt/{name}",
+                    "--branch", f"t3/fix-lead-output-{index}")
             task_state = "running"
             if index % 2 and not kind:
                 self.ok("task", "pr", name, str(950 + index))
@@ -232,7 +234,7 @@ class LeadViewTests(LeadStateTestCase):
         # A lead ended its turn while each running worker waited on the user; no worker woke it (#706).
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("task", "start", "a", *worker_args("a"))
         self.ok("wait", "--task", "a", "--decisions", "1")
         self.assertNotIn(NO_WAKE, words(self.ok("show")), "a state without an outcome")
         self.ok("outcome", "Ship it.")
@@ -240,7 +242,7 @@ class LeadViewTests(LeadStateTestCase):
         self.assertIn(f"- {NO_WAKE}", words(self.ok("start")))
         self.ok("task", "add", "b", "Task b")
         self.assertNotIn(NO_WAKE, words(self.ok("show")), "a planned task")
-        self.ok("task", "start", "b", WORKER.format("b"))
+        self.ok("task", "start", "b", *worker_args("b"))
         self.ok("task", "pr", "b", "5")
         self.assertNotIn(NO_WAKE, words(self.ok("show")), "a pr-open task that does not wait")
         self.ok("wait", "Approve the live run with the exact commands.", "--answer-in", WORKER.format("b"))
@@ -261,7 +263,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("outcome", "Ship it.")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("task", "start", "a", *worker_args("a"))
         self.ok("wait", "--task", "a", "--decisions", "1")
         self.ok("task", "add", "b", "Task b", "--after", "a")
         self.assertIn(f"- {NO_WAKE}", words(self.ok("start")))
@@ -279,8 +281,8 @@ class LeadViewTests(LeadStateTestCase):
         self.ok_at(0, "init", "demo")
         self.ok_at(0, "task", "add", "a", "Task a")
         self.ok_at(0, "task", "add", "b", "Task b")
-        self.ok_at(0, "task", "start", "a", WORKER.format("a"))
-        self.ok_at(0, "task", "start", "b", WORKER.format("b"))
+        self.ok_at(0, "task", "start", "a", *worker_args("a"))
+        self.ok_at(0, "task", "start", "b", *worker_args("b"))
         self.ok_at(10, "wait", "Approve the run of b.", "--answer-in", WORKER.format("b"))
         self.ok_at(15, "done", "1")
         # Two items of a overlap from minute 30 to 50, and count once: from 20 to 70.
@@ -315,10 +317,10 @@ class LeadViewTests(LeadStateTestCase):
         # a replaces its worker, and d takes the old thread: an item in that thread waits for d only (#723).
         self.ok_at(0, "init", "demo")
         self.ok_at(0, "task", "add", "a", "Task a")
-        self.ok_at(0, "task", "start", "a", WORKER.format(1))
-        self.ok_at(10, "task", "worker", "a", WORKER.format(2))
+        self.ok_at(0, "task", "start", "a", *worker_args(1))
+        self.ok_at(10, "task", "worker", "a", *worker_args(2))
         self.ok_at(20, "task", "add", "d", "Task d")
-        self.ok_at(20, "task", "start", "d", WORKER.format(1))
+        self.ok_at(20, "task", "start", "d", *worker_args(1))
         self.ok_at(30, "wait", "Approve the run of d.", "--answer-in", WORKER.format(1))
         view = self.ok_at(60, "show")
         self.assertIn("\n- a (batch 1) running, 60 min, 0 min of it waiting on the user: Task a.", view)

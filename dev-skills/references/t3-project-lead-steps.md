@@ -147,7 +147,9 @@ Add: "You may start your own subagents. Keep your report short, and leave the
 detail in this thread."
 Then run task start <name> <worker link> --worktree <path> [--branch NAME].
 Take the link and the path from the delegate_task result, or from link and
-worktreePath of t3_thread_read. --branch names the worker's branch, so that
+worktreePath of t3_thread_read.
+Omit --worktree only for a reused thread with a known path.
+--branch names the worker's branch, so that
 start finds its PRs. Without --branch, start reads the current branch of
 the last recorded worktree. It skips the Default Branch of the only remote
 or of origin when there are several. If Git has no HEAD for that remote,
@@ -377,6 +379,11 @@ names. Otherwise report.
 
 ## closeout
 
+For an unsettled task with a missing path, even after verification, run
+task worktree <name> <worker link> --worktree <path>. Use the current
+worker's link and worktreePath from t3_thread_read. The script checks
+the thread with the t3 CLI and the linked worktree with Git. This keeps
+the worker, task state and earlier paths.
 First unpin and settle each worker that a due line lists with
 t3_thread_organize, and run task settled <name>...; never reuse one. When T3
 refuses a settle, give it to the user with wait --settles <name>. A settled

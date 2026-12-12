@@ -286,12 +286,10 @@ def idle_workers(state: dict) -> list[str]:
             if busy_task(state, worker) is None and worker not in given]
 
 
-def add_worktree(task: dict, worktree: str | None) -> None:
+def add_worktree(task: dict, worktree: str) -> None:
     """Keep the current worktree last and retain earlier paths for the close-out."""
     paths = task.get("worktrees") or []
-    if worktree:
-        paths = [path for path in paths if path != worktree] + [worktree]
-    task["worktrees"] = paths
+    task["worktrees"] = [path for path in paths if path != worktree] + [worktree]
 
 
 def trial_end(trial: dict) -> datetime.datetime:
@@ -405,12 +403,6 @@ def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
         return (f"{worker} waits on the user for {waiting_numbers(waiting)}; give {task['name']} to an idle worker "
                 f"or a new thread, or reuse the thread after done {' '.join(str(item['number']) for item in waiting)}")
     return None
-
-
-def thread_worktree(state: dict, worker: str, task: dict) -> str | None:
-    """Return the worktree of a reused thread: the last path of the task that started on it last (#602)."""
-    latest = max(worker_tasks(state, worker, task), key=lambda other: other["started"] or "", default=None)
-    return ((latest.get("worktrees") or [None])[-1]) if latest else None
 
 
 def next_place(state: dict) -> int:

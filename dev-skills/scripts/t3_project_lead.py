@@ -41,7 +41,8 @@ from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.changes import (
     change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_flag, change_task_later,
     change_task_merged, change_task_pause, change_task_pr, change_task_resume, change_task_settled, change_task_start,
-    change_task_start_failed, change_task_verified, change_task_worker, check_decisions, task_flag_usage)
+    change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree, check_decisions,
+    check_worker_checkout, task_flag_usage)
 from dev_skills_lib.lead.items import (
     change_decision_add, change_decision_drop, change_decision_start, change_done, change_rule_add, change_rule_drop,
     change_wait)
@@ -113,10 +114,12 @@ def run_change(args) -> str:
     folder = require_lead()
     if args.label == "task verified":
         check_decisions(args)
-        # task verified gives the time of each task from events.jsonl (#723).
+    if args.label in ("task start", "task worker", "task verified"):
         args.folder = folder
     if args.label == "task flag":
         args.usage = task_flag_usage(folder, args)
+    if args.label == "task worktree":
+        args.checked_path = check_worker_checkout(folder, args)
     key = SEVERAL.get(args.label)
     calls = ([argparse.Namespace(**{**vars(args), key: value}) for value in dict.fromkeys(getattr(args, key))]
              if key else [args])
@@ -300,6 +303,7 @@ CHANGES = {
 }
 TASK_CHANGES = {
     "add": change_task_add, "start": change_task_start, "worker": change_task_worker,
+    "worktree": change_task_worktree,
     "start-failed": change_task_start_failed, "flag": change_task_flag, "pr": change_task_pr,
     "later": change_task_later,
     "merged": change_task_merged,
@@ -373,11 +377,16 @@ def parser() -> argparse.ArgumentParser:
     start.add_argument("name")
     start.add_argument("worker")
     start.add_argument("--branch")
-    start.add_argument("--worktree")
+    path_help = "absolute worktreePath from t3_thread_read, required unless reusing a thread with a known path"
+    start.add_argument("--worktree", help=path_help)
     worker = task.add_parser("worker", help="record a new worker of a running or pr-open task")
     worker.add_argument("name")
     worker.add_argument("worker")
-    worker.add_argument("--worktree")
+    worker.add_argument("--worktree", help=path_help)
+    repair = task.add_parser("worktree", help="add a missing worktree of an unsettled task's current worker")
+    repair.add_argument("name")
+    repair.add_argument("worker", help="recorded worker link")
+    repair.add_argument("--worktree", required=True, help="absolute worktreePath from t3_thread_read")
     flag = task.add_parser("flag", help="record a flag of the worker of a running or pr-open task, and print the "
                                         "flag route of its next worker")
     flag.add_argument("name")

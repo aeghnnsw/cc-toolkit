@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, before_list
+from t3_project_lead_support import LeadStateTestCase, WORKER, before_list, worker_args
 
 # The user's tiers when a worker asked "keep Opus 5.5 or switch to Opus 5" after a flag (#756): Codex is tier 3.
 USER_TIERS = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}],
@@ -118,13 +118,13 @@ class TaskFlagTests(LeadStateTestCase):
         self.assertEqual(route, [f"1. {json.dumps(haiku_2)}{CLAUDE_LINE}", f"2. {json.dumps(sonnet_3)}{CLAUDE_LINE}",
                                  f"3. {json.dumps(codex)}{CODEX_LINE}", "4. The user: run wait --task a."])
         # A model with a context-window suffix is the model of its tier line, and each flagged model stays out.
-        self.ok("task", "worker", "a", WORKER.format(2))
+        self.ok("task", "worker", "a", *worker_args(2))
         route = self.ok("task", "flag", "a", "claudeAgent_3", "Claude-Sonnet-5-5[1m]").strip().splitlines()[2:5]
         self.assertEqual(route, [f"1. {json.dumps(haiku_2)}{CLAUDE_LINE}", f"2. {json.dumps(codex)}{CODEX_LINE}",
                                  "3. The user: run wait --task a."])
         # A worker on no tier line, as on an instance that the user named, takes the tiers in order.
         self.ok("task", "add", "b", "Task b")
-        self.ok("task", "start", "b", WORKER.format(3))
+        self.ok("task", "start", "b", *worker_args(3))
         route = self.ok("task", "flag", "b", "claudeAgent_9", "claude-opus-5-5").strip().splitlines()[2:6]
         self.assertEqual(route, [f"1. {json.dumps(sonnet_3)}{CLAUDE_LINE}", f"2. {json.dumps(haiku_2)}{CLAUDE_LINE}",
                                  f"3. {json.dumps(codex)}{CODEX_LINE}", "4. The user: run wait --task b."])
@@ -136,12 +136,12 @@ class TaskFlagTests(LeadStateTestCase):
         lines = self.ok("task", "flag", "a", "codex", "gpt-6.2-astra").strip().splitlines()
         self.assertEqual(lines[2:4], [f"1. {SONNET_STEP}", "2. The user: run wait --task a."])
         self.ok("task", "add", "b", "Task b")
-        self.ok("task", "start", "b", WORKER.format(5))
+        self.ok("task", "start", "b", *worker_args(5))
         # A worker on Sonnet goes to Codex, and then to the user.
         # The Sonnet step is used for any form of the model, also with a context-window suffix.
         lines = self.ok("task", "flag", "b", "claudeAgent", "Claude-Sonnet-5-5[1m]").strip().splitlines()
         self.assertEqual(lines[2:4], [f"1. {CODEX_STEP}", "2. The user: run wait --task b."])
-        self.ok("task", "worker", "b", WORKER.format(6))
+        self.ok("task", "worker", "b", *worker_args(6))
         lines = self.ok("task", "flag", "b", "Codex_2", "gpt-6.2-astra-mini").strip().splitlines()
         self.assertTrue(lines[1].startswith("Flag route of b: used up, so b waits on the user. Item 1 added: [b]"),
                         lines)
@@ -157,21 +157,21 @@ class TaskFlagTests(LeadStateTestCase):
         gemini, flash = ({"providerInstanceId": "antigravity", "model": model} for model in ("gemini-4-pro",
                                                                                            "gemini-4-flash"))
         self.tiers([[gemini], [flash]])
-        self.ok("task", "worker", "a", WORKER.format(2))
+        self.ok("task", "worker", "a", *worker_args(2))
         self.ok("task", "add", "b", "Task b")
-        self.ok("task", "start", "b", WORKER.format(3))
+        self.ok("task", "start", "b", *worker_args(3))
         host = ", with line 1 in the form of its host."
         self.assertEqual(self.ok("task", "flag", "b", "codex", "gpt-6.2-astra").strip().splitlines()[2:5],
                          [f"1. {json.dumps(gemini)}{host}", f"2. {json.dumps(flash)}{host}",
                           "3. The user: run wait --task b."])
-        self.ok("task", "worker", "b", WORKER.format(4))
+        self.ok("task", "worker", "b", *worker_args(4))
         self.ok("task", "flag", "b", "antigravity", "Gemini-4-Pro")
-        self.ok("task", "worker", "b", WORKER.format(5))
+        self.ok("task", "worker", "b", *worker_args(5))
         self.assertIn("Flag route of b: used up", self.ok("task", "flag", "b", "antigravity", "gemini-4-flash"))
         # A tiers file that cannot be read does not stop the record of a flag.
         self.tiers("claudeAgent_3")
         self.ok("task", "add", "c", "Task c")
-        self.ok("task", "start", "c", WORKER.format(6))
+        self.ok("task", "start", "c", *worker_args(6))
         output = self.ok("task", "flag", "c", "claudeAgent_3", "claude-opus-5-5")
         self.assertIn("2. Sonnet: claude-sonnet-5-5 on a provider instance of driverKind claudeAgent", output)
         self.assertIn("Tiers: the tiers file", output)
@@ -201,7 +201,7 @@ class TaskFlagTests(LeadStateTestCase):
             with self.subTest(form=form):
                 self.refused("task", "start", "b", form, reason=reason)
                 self.refused("task", "worker", "a", form, reason=reason)
-        self.ok("task", "worker", "a", WORKER.format(2))
+        self.ok("task", "worker", "a", *worker_args(2))
         self.refused("task", "worker", "a", WORKER.format(1), reason=reason)
 
     def test_task_flag_refuses_a_task_without_a_running_worker_and_bad_words(self) -> None:
@@ -210,7 +210,7 @@ class TaskFlagTests(LeadStateTestCase):
         self.ok("task", "add", "a", "Task a")
         self.refused("task", "flag", "a", "codex", "gpt-6.2-astra", reason="task flag")
         self.refused("task", "flag", "missing", "codex", "gpt-6.2-astra", reason="missing")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.ok("task", "start", "a", *worker_args(1))
         for instance, model in (("", "m"), ("codex x", "m"), ("codex", " "), ("codex", "a b")):
             with self.subTest(instance=instance, model=model):
                 self.refused("task", "flag", "a", instance, model, reason="one word")

@@ -9,7 +9,7 @@ import json
 import subprocess
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, NO_TIME, WORKER, before_list, words
+from t3_project_lead_support import LeadStateTestCase, NO_TIME, WORKER, before_list, worker_args, words
 
 
 class WorkerTests(LeadStateTestCase):
@@ -80,9 +80,9 @@ class WorkerTests(LeadStateTestCase):
                       words(self.ok("start")))
         # task worker refuses a busy or a settled thread, as task start does.
         self.ok("task", "add", "c", "Task c", "--batch", "2")
-        self.ok("task", "start", "c", WORKER.format("c"))
+        self.ok("task", "start", "c", *worker_args("c"))
         self.ok("task", "add", "d", "Task d", "--batch", "2")
-        self.ok("task", "start", "d", WORKER.format("d"))
+        self.ok("task", "start", "d", *worker_args("d"))
         self.refused("task", "worker", "d", WORKER.format("c"), reason=f"{WORKER.format('c')} is the worker of c, "
                                                                        "which is running")
         self.ok("task", "cancel", "c")
@@ -96,12 +96,12 @@ class WorkerTests(LeadStateTestCase):
         self.ok("init", "demo")
         worker = WORKER.format("d")
         self.ok("task", "add", "d", "Task d")
-        self.ok("task", "start", "d", worker)
+        self.ok("task", "start", "d", worker, "--worktree", "/wt/d")
         self.ok("task", "verified", "d", "--decisions", "0", "--no-pr")
         settle = f"Unpin and settle the worker of d, then run task settled d: [d thread]({worker})"
         self.assertIn(settle, words(self.ok("start")))
         self.ok("task", "add", "e", "Task e", "--batch", "2")
-        self.ok("task", "start", "e", WORKER.format("e"))
+        self.ok("task", "start", "e", *worker_args("e"))
         for args, reason in (
                 (("--settles", "e"), "e is running; settle needs closed-out, cancelled, or verified"),
                 (("--settles", "missing"), "no task named missing"),
@@ -141,7 +141,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name in ("a", "b"):
             self.ok("task", "add", name, f"Task {name}")
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
         self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
         # New decisions of a verified task: the lead pins its worker again, and unsettles it first.
         pin = (" Pin the worker of a again with t3_thread_organize; when it is settled, unsettle it first.")
@@ -168,12 +168,12 @@ class WorkerTests(LeadStateTestCase):
                          f"{WORKER.format('a')} again.")
         # A done item of a running task leaves its worker pinned.
         self.ok("task", "add", "c", "Task c")
-        self.ok("task", "start", "c", WORKER.format("c"))
+        self.ok("task", "start", "c", *worker_args("c"))
         self.ok("wait", "--task", "c", "--decisions", "1")
         self.assertEqual(before_list(self.ok("done", "5")), "Item 5 is done.")
         # A cancel ends the wait: the lead unpinned and settled the worker at the cancel.
         self.ok("task", "add", "d", "Task d")
-        self.ok("task", "start", "d", WORKER.format("d"))
+        self.ok("task", "start", "d", *worker_args("d"))
         self.ok("wait", "--task", "d", "--decisions", "1")
         self.ok("task", "cancel", "d")
         self.ok("task", "settled", "d")
@@ -187,7 +187,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
         self.ok("task", "add", "audit", "Audit the hooks")
         for name in ("explain", "audit"):
-            self.ok("task", "start", name, WORKER.format(name))
+            self.ok("task", "start", name, *worker_args(name))
         self.assertEqual(before_list(self.ok("task", "verified", "explain", "--decisions", "0", "--no-pr")),
                          f"explain is verified. {NO_TIME} Item 1 added: [explain] Talk with the worker in its "
                          f"thread; tell me when you are done. [explain thread]({WORKER.format('explain')}) Keep "
@@ -215,7 +215,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
         self.assertIn("- explain (batch 1) planned: Explain the lead skill. The user talks with its worker.",
                       self.ok("show"))
-        self.ok("task", "start", "explain", WORKER.format("explain"))
+        self.ok("task", "start", "explain", *worker_args("explain"))
         output = before_list(self.ok("task", "verified", "explain", "--decisions", "1", "--no-pr"))
         self.assertIn(f"Item 1 added: [explain] 1 decision. [explain thread]({WORKER.format('explain')}) Item 2 "
                       "added: [explain] Talk with the worker in its thread; tell me when you are done.", output)
@@ -234,7 +234,7 @@ class WorkerTests(LeadStateTestCase):
         for name in ("a", "b", "c"):
             self.ok("task", "add", name, f"Task {name}")
         thread = WORKER.format("w")
-        self.ok("task", "start", "a", thread)
+        self.ok("task", "start", "a", thread, "--worktree", "/wt/w")
         self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
         self.ok("task", "start", "b", thread)
         # b runs on the thread, so the thread is pinned already.
@@ -257,7 +257,7 @@ class WorkerTests(LeadStateTestCase):
         and that task start takes it after done of `numbers` (#868)."""
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "add", "d", "Task d")
-        self.ok("task", "start", "d", WORKER.format("d"))
+        self.ok("task", "start", "d", *worker_args("d"))
         for command, name in (("start", "c"), ("worker", "d")):
             self.refused("task", command, name, thread,
                          reason=f"{thread} waits on the user for {waiting}; give {name} to an idle worker or a new "
@@ -273,7 +273,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("init", "demo")
         thread = WORKER.format("explain")
         self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
-        self.ok("task", "start", "explain", thread)
+        self.ok("task", "start", "explain", thread, "--worktree", "/wt/explain")
         self.ok("task", "verified", "explain", "--decisions", "0", "--no-pr")
         self.reuse_waits(thread, "explain", "item 1", "1")
 
@@ -282,7 +282,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("init", "demo")
         thread = WORKER.format("a")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", thread)
+        self.ok("task", "start", "a", thread, "--worktree", "/wt/a")
         self.ok("task", "verified", "a", "--decisions", "2", "--no-pr")
         self.reuse_waits(thread, "a", "item 1", "1")
 
@@ -290,7 +290,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("init", "demo")
         thread = WORKER.format("a")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", thread)
+        self.ok("task", "start", "a", thread, "--worktree", "/wt/a")
         self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
         self.ok("wait", "Delete the cache: rm -r /data/cache", "--answer-in", thread)
         self.ok("wait", "Restart the server: launchctl kickstart gui/501/demo", "--answer-in", f"[a]({thread})")
@@ -299,9 +299,9 @@ class WorkerTests(LeadStateTestCase):
     def test_a_replaced_worker_is_named_once_to_settle(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format(1))
+        self.ok("task", "start", "a", *worker_args(1))
         # T3 settles a worker that is not pinned when its turn ends (#668).
-        output = self.ok("task", "worker", "a", WORKER.format(2))
+        output = self.ok("task", "worker", "a", *worker_args(2))
         self.assertEqual(output.strip(), "a has a new worker: pin it with t3_thread_organize. Unpin and settle the "
                                          f"replaced worker now: {WORKER.format(1)}")
         self.assertEqual(self.task("a")["worker"], WORKER.format(2))
@@ -313,12 +313,12 @@ class WorkerTests(LeadStateTestCase):
         self.ok("init", "demo")
         for name in ("a", "b", "c"):
             self.ok("task", "add", name, f"Task {name}")
-        self.assertEqual(self.ok("task", "start", "a", WORKER.format("a")).strip(),
+        self.assertEqual(self.ok("task", "start", "a", *worker_args("a")).strip(),
                          "a is running. Pin its worker with t3_thread_organize.")
-        self.ok("task", "start", "b", WORKER.format("b"))
+        self.ok("task", "start", "b", *worker_args("b"))
         # The pin comes before the note of a new thread after a failed start.
         self.ok("task", "start-failed", "c")
-        output = words(self.ok("task", "start", "c", WORKER.format("c")))
+        output = words(self.ok("task", "start", "c", *worker_args("c")))
         self.assertTrue(output.startswith("c is running. Pin its worker with t3_thread_organize. The failed thread "
                                           "start stays open until "), output)
         self.assertEqual(self.ok("task", "verified", "a", "--decisions", "0", "--no-pr").strip(),
@@ -345,7 +345,7 @@ class WorkerTests(LeadStateTestCase):
                              reason="the worktree must be an absolute path of at most 600 characters on one line")
         self.ok("task", "start", "a", WORKER.format(1), "--worktree", "/wt/a1")
         self.assertEqual(self.events()[-1]["worktree"], "/wt/a1")
-        self.ok("task", "worker", "a", WORKER.format(2))
+        self.refused("task", "worker", "a", WORKER.format(2), reason="--worktree")
         self.ok("task", "worker", "a", WORKER.format(3), "--worktree", "/wt/a3")
         self.refused("task", "worker", "a", WORKER.format(4), "--worktree", "wt", reason="an absolute path")
         self.assertEqual(self.task("a")["worktrees"], ["/wt/a1", "/wt/a3"])
@@ -370,7 +370,7 @@ class WorkerTests(LeadStateTestCase):
         self.refused("task", "start-failed", "a", bare, reason=refusal.format(bare))
         # The Markdown link around the T3 link is accepted, and the state holds only the URL.
         link = WORKER.format("a")
-        self.assertEqual(self.ok("task", "start", "a", f"[Fix a]({link})").strip(),
+        self.assertEqual(self.ok("task", "start", "a", f"[Fix a]({link})", "--worktree", "/wt/a").strip(),
                          "a is running. Pin its worker with t3_thread_organize.")
         self.assertEqual((self.task("a")["worker"], self.events()[-1]["worker"]), (link, link))
         self.refused("task", "worker", "a", bare, reason=refusal.format(bare))
@@ -391,7 +391,7 @@ class WorkerTests(LeadStateTestCase):
         # A state from before #669 can hold a bare thread ID, which is no link that T3 opens.
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Fix a")
-        self.ok("task", "start", "a", WORKER.format("a"))
+        self.ok("task", "start", "a", *worker_args("a"))
         self.ok("wait", "--task", "a", "--decisions", "1")
         bare = "thread:delegated-task:abc"
         path = self.folder() / "state.json"

@@ -9,7 +9,7 @@ import json
 import re
 import unittest
 
-from t3_project_lead_support import LEAD, LeadStateTestCase, NO_TIME, SCRIPT, WORKER
+from t3_project_lead_support import LEAD, LeadStateTestCase, NO_TIME, SCRIPT, WORKER, worker_args
 
 
 class LeadCommandLineTests(LeadStateTestCase):
@@ -46,13 +46,13 @@ class LeadCommandLineTests(LeadStateTestCase):
         self.assertEqual([item["number"] for item in json.loads(self.state_text())["items"]], [2])
         self.assertEqual(self.ok("task", "pause", "a", "b").strip(), "a is paused. b is paused.")
         self.ok("task", "resume", "a", "b")
-        self.ok("task", "start", "a", WORKER.format("a"))
-        self.ok("task", "start", "b", WORKER.format("b"))
+        self.ok("task", "start", "a", *worker_args("a"))
+        self.ok("task", "start", "b", *worker_args("b"))
         self.assertEqual(self.ok("task", "verified", "a", "b", "--decisions", "0", "--no-pr").strip(),
                          f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. "
                          f"b is verified. {NO_TIME} Unpin its worker {WORKER.format('b')} with t3_thread_organize. "
                          "c is ready to start: run t3_project_lead.py dispatch for it now.")
-        self.ok("task", "start", "c", WORKER.format("c"))
+        self.ok("task", "start", "c", *worker_args("c"))
         self.ok("task", "verified", "c", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "a", "b")
         self.assertEqual([self.task(name)["state"] for name in ("a", "b", "c")], ["settled", "settled", "verified"])
@@ -67,7 +67,7 @@ class LeadCommandLineTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "add", "b", "Task b")
-        self.ok("task", "start", "b", WORKER.format("b"))
+        self.ok("task", "start", "b", *worker_args("b"))
         self.ok("wait", "First?")
         self.refused("done", "1", "9", reason="no waiting item 9")
         self.refused("task", "pause", "a", "missing", reason="no task named missing")

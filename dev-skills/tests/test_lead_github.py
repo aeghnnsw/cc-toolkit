@@ -10,7 +10,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, gh_issue, words
+from t3_project_lead_support import LeadStateTestCase, WORKER, gh_issue, worker_args, words
 
 # task add checks each --issue with gh (#725): the lead hook blocks the lead's own gh call.
 CHECK_TITLES = ("Check that each title matches the user's request; when one does not, ask the user before you "
@@ -89,11 +89,11 @@ class LeadGitHubTests(LeadStateTestCase):
         self.ok("wait", "Triage #749?")
         self.ok("wait", "Approve it.", "--link", "https://github.com/o/r/issues/751")
         self.ok("task", "add", "grill", "Design the cache")
-        self.ok("task", "start", "grill", WORKER.format("grill"))
+        self.ok("task", "start", "grill", *worker_args("grill"))
         self.ok("wait", "--task", "grill", "--decisions", "1", "--recommend", "Recommended: triage #750")
         # A finished task no longer covers an issue that still needs triage.
         self.ok("task", "add", "old", "Triage #752 and #753")
-        self.ok("task", "start", "old", WORKER.format("old"))
+        self.ok("task", "start", "old", *worker_args("old"))
         self.ok("task", "verified", "old", "--decisions", "0", "--no-pr")
         # "owner/repo#N" and a URL of another repository name an issue of that repository.
         self.ok("task", "add", "port", "Port other/repo#746")
@@ -149,12 +149,12 @@ class LeadGitHubTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("outcome", "Ship it.")
         self.ok("task", "add", "a", "Task a")
-        self.ok("task", "start", "a", WORKER.format("a"), "--branch", "t3/a")
+        self.ok("task", "start", "a", *worker_args("a"), "--branch", "t3/a")
         self.ok("task", "add", "b", "Task b")
-        self.ok("task", "start", "b", WORKER.format("b"), "--branch", "t3/b")
+        self.ok("task", "start", "b", *worker_args("b"), "--branch", "t3/b")
         self.ok("task", "add", "c", "Task c")
-        self.ok("task", "start", "c", WORKER.format("c"))
-        # Without a PR, start prints no PR line. Task c has neither a branch nor a worktree.
+        self.ok("task", "start", "c", *worker_args("c"))
+        # Without a PR, start prints no PR line. Task c has no branch and Git lists no worktree for it.
         calls = self.fake_gh({})
         self.assertNotIn("on GitHub", self.ok("start"))
         self.assertEqual(queried_heads(calls), ["t3/a", "t3/b"])
@@ -171,7 +171,7 @@ class LeadGitHubTests(LeadStateTestCase):
         # A PR that a task records gets no line; a recorded open PR that merged names task merged.
         self.ok("task", "pr", "b", "772")
         self.ok("task", "add", "d", "Task d")
-        self.ok("task", "start", "d", WORKER.format("d"), "--branch", "t3/b")
+        self.ok("task", "start", "d", *worker_args("d"), "--branch", "t3/b")
         self.assertNotIn("PR #772 of", self.ok("start"))
         self.fake_gh({"prs": {"t3/b": [pr(772, "MERGED", "2099-01-01T00:00:00Z")]}})
         lines = [line for line in self.ok("start").splitlines() if "on GitHub" in line]
@@ -219,7 +219,7 @@ class LeadGitHubTests(LeadStateTestCase):
         self.ok("outcome", "Ship it.")
         for name in ("a", "b"):
             self.ok("task", "add", name, f"Task {name}")
-            self.ok("task", "start", name, WORKER.format(name), "--branch", f"t3/{name}")
+            self.ok("task", "start", name, *worker_args(name), "--branch", f"t3/{name}")
         end = "The due lines leave out what GitHub shows; the next start asks again."
         triage = [{"number": 746, "url": "https://github.com/o/r/issues/746"}]
         bad = "gh pr list printed no list of PRs with a number and a state."

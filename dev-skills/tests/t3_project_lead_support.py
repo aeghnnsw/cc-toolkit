@@ -121,6 +121,11 @@ CONTINUE = ("Continue that lead in its own worktree. A lead can continue in thre
             "thread, run start, then takeover.")
 
 
+def worker_args(name: str | int, worktree: str | None = None) -> tuple[str, str, str]:
+    """Return a worker link and its worktree option for task start or task worker."""
+    return WORKER.format(name), "--worktree", worktree if worktree is not None else f"/wt/{name}"
+
+
 def words(text: str) -> str:
     """Return the text on one line, so that line wrapping does not change a match."""
     return " ".join(text.split())
@@ -236,7 +241,7 @@ class LeadStateTestCase(unittest.TestCase):
     def merged_task(self, name: str, pr: str, batch: str = "1", worktree: str | None = None) -> None:
         """Add a task and take it to verified through one merged PR; `worktree` is the path of its worker."""
         self.ok("task", "add", name, f"Title of {name}", "--batch", batch)
-        self.ok("task", "start", name, WORKER.format(name), *(["--worktree", worktree] if worktree else []))
+        self.ok("task", "start", name, *worker_args(name, worktree))
         self.ok("task", "pr", name, pr)
         self.ok("task", "merged", name, pr, "abcdef1")
         self.ok("task", "verified", name, "--decisions", "0")
