@@ -1,5 +1,8 @@
 # Use a native Antigravity plugin layout
 
+> **Superseded in part (2026-12-11, issue #746).** Use a JSON denial and
+> exit 0 to block. Read [PreToolUse decision](#pretooluse-decision).
+
 Antigravity is Google's agent host. Its desktop app, its IDE, and its `agy`
 CLI share one plugin loader. Without a native manifest, `agy plugin install`
 converts a Claude Code plugin, and the result loses parts of it. Converted
@@ -88,7 +91,8 @@ the plugin root. In a PreToolUse hook, exit status 2 with a reason on
 stderr denies the tool call. Exit status 1 and a JSON `deny` decision on
 stdout also deny it. Plain text or Claude Code JSON on stdout denies it
 with a parse error. Empty stdout with exit status 0 allows it. So a hook's
-stdout is empty or Antigravity JSON only.
+stdout is empty or Antigravity JSON only. (These PreToolUse response rules
+are superseded. Read [PreToolUse decision](#pretooluse-decision).)
 
 The Core Hooks policy for Antigravity:
 
@@ -97,9 +101,27 @@ The Core Hooks policy for Antigravity:
   to stderr, and exit 0, as the Codex adapter does
   ([ADR 0001](0001-isolate-host-adapter-discovery.md)).
 - No hook returns an `allow` decision, because `allow` skips the permission
-  checks of Antigravity.
+  checks of Antigravity. (The reason is superseded. Read
+  [PreToolUse decision](#pretooluse-decision).)
 - A PreToolUse hook cannot show a warning without denying the tool call.
   Antigravity has no Notification, SessionEnd, or SubagentStop event.
+
+## PreToolUse decision
+
+Core Hooks and the Dev Skills project lead hook block a tool call with
+exit status 0 and one JSON object on stdout. Set `decision` to `deny` and
+put the explanation in `reason`. The
+[plugin guide](https://antigravity.google/docs/build-plugins/#lifecycle-hooks)
+says that Antigravity ignores nonzero exits. For a pass, keep stdout empty
+and leave the decision to the host. The
+[hook reference](https://antigravity.google/docs/hooks/#pretooluse) now
+distinguishes `allow` from `auto_approve`. We need neither decision.
+
+In a sandboxed run with `agy` 1.5.25, commands wrote marker files after
+hook exits 1 and 2, and after exit 0 with empty stdout. A JSON denial with
+exit 0 stopped the command and showed the reason. Only the CLI was tested.
+See [the measurement](https://github.com/aeghnnsw/cc-toolkit/issues/746#issuecomment-7643018860)
+and [wrapper failures](0001-isolate-host-adapter-discovery.md#antigravity-denials).
 
 ## Registration without a marketplace registry
 
@@ -128,8 +150,8 @@ version.
   host-compatibility rule in the domain documentation requires.
 - Gemini CLI stays out of scope.
 
-The behavior above was measured on 2026-11-20 with the Antigravity app
-2.33.0 and `agy` 1.5.13.
+The original measurements used the Antigravity app 2.33.0 and `agy` 1.5.13
+on 2026-11-20.
 
 See [#425](https://github.com/aeghnnsw/cc-toolkit/issues/425) for the
 Antigravity specification and

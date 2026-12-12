@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 
+from host_config_support import antigravity_reason
 from zsh_traps_support import ZSH, run_hook, run_zsh, zsh_traps
 
 
@@ -159,10 +160,9 @@ class CodeStringTests(unittest.TestCase):
         for command, text in cases.items():
             with self.subTest(command=command, host="antigravity"):
                 result = run_hook(command, host="antigravity")
-                self.assertEqual(result.returncode, zsh_traps.block_status("antigravity"))
-                self.assertEqual(result.stdout, "")
-                self.assertIn(text, result.stderr)
-                self.assertNotIn("orrected command", result.stderr)
+                reason = antigravity_reason(self, result)
+                self.assertIn(text, reason)
+                self.assertNotIn("orrected command", reason)
             for host in (None, "claude", "codex"):
                 with self.subTest(command=command, host=host):
                     result = run_hook(command, host=host)

@@ -5,7 +5,8 @@ import json
 import tempfile
 import unittest
 
-from zsh_traps_support import run_hook, zsh_traps
+from host_config_support import antigravity_reason
+from zsh_traps_support import run_hook
 
 
 class HostOutputTests(unittest.TestCase):
@@ -43,9 +44,8 @@ class HostOutputTests(unittest.TestCase):
                 self.assertEqual(output["permissionDecision"], "deny")
                 self.assertTrue(output["permissionDecisionReason"].endswith(expected))
         result = run_hook(command, host="antigravity")
-        self.assertEqual(result.returncode, zsh_traps.block_status("antigravity"), result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.rstrip("\n").endswith(expected), result.stderr)
+        reason = antigravity_reason(self, result)
+        self.assertTrue(reason.endswith(expected), reason)
 
     def test_hook_gives_only_the_agent_a_warning(self):
         # A warning goes to the agent as additionalContext. It sends no

@@ -1,12 +1,13 @@
-"""The error exit of the core-hooks safety guard and git policy hook.
+"""Blocking responses for Core Hooks.
 
 An error that a hook catches blocks the tool call on each host, with the error
 and the host's way to turn off the plugin. The zsh trap hook names the same
 ways in its own error message.
 """
+import json
 import sys
 
-from hook_payload import ANTIGRAVITY, CODEX, WRAPPED_HOSTS
+from hook_payload import ANTIGRAVITY, CODEX
 
 
 # How to turn off the plugin on each host, so that a bug in the guard does
@@ -21,31 +22,23 @@ TURN_OFF_PLUGIN_STEPS = {
 }
 
 
-def error_status(host):
-    """Return the exit status after a script error on `host`.
-
-    An error that `main()` catches blocks the tool call on every host,
-    because the guard cannot decide. Claude Code blocks on status 2. In
-    Codex and Antigravity mode, the status is 1, and the
-    `hooks/hooks.codex.json` and root `hooks.json` wrappers block with their
-    "hook failed" line.
-    """
-    return 1 if host in WRAPPED_HOSTS else 2
+def exit_blocked(host, reason, *, codex_status=3):
+    """Deny a tool call using the host's PreToolUse protocol."""
+    if host == ANTIGRAVITY:
+        print(json.dumps({"decision": "deny", "reason": reason}))
+        sys.exit(0)
+    print(reason, file=sys.stderr)
+    # The Codex wrapper distinguishes a policy block from a uv failure (exit 2).
+    sys.exit(codex_status if host == CODEX else 2)
 
 
 def exit_after_error(hook, error, host):
-    """Block the tool call after an error of the core-hooks `hook`, such as
-    "safety guard", with a message that names `error` and tells how to turn
-    off the plugin. The hook cannot decide, so it fails closed (#487).
-    """
-    print(
-        f"BLOCKED: The core-hooks {hook} failed, so it cannot check this "
-        f"tool call. Error: {type(error).__name__}: {error}",
-        file=sys.stderr,
-    )
+    """Deny a call that the hook cannot check and explain how to disable it."""
     steps = TURN_OFF_PLUGIN_STEPS.get(host, TURN_OFF_PLUGIN_STEPS[None])
-    print(
+    exit_blocked(
+        host,
+        f"BLOCKED: The core-hooks {hook} failed, so it cannot check this "
+        f"tool call. Error: {type(error).__name__}: {error}\n"
         f"To turn off the core-hooks plugin, {steps}, then start a new session.",
-        file=sys.stderr,
+        codex_status=1,
     )
-    sys.exit(error_status(host))

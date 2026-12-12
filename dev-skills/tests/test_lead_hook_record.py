@@ -424,8 +424,7 @@ class UnmarkTests(HookCase):
                     self.assert_passes(result)
                     self.assertFalse((self.state / SESSION).exists())
                 else:
-                    self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
-                    first, second = result.stderr.splitlines()
+                    first, second = self.block_lines(host, result)
                     self.assertEqual(first, UNMARK_LINE)
                     self.assertTrue(second.startswith(UNMARK_REASON), second)
                     self.assertIn(reason, second)
@@ -463,8 +462,7 @@ class UnmarkTests(HookCase):
                 self.assert_passes(result)
                 self.assertFalse((self.state / SESSION).exists())
             else:
-                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
-                first, second = result.stderr.splitlines()
+                first, second = self.block_lines(host, result)
                 self.assertEqual((first, second.startswith(UNMARK_REASON)), (UNMARK_LINE, True), second)
                 self.assertIn(reason, second)
                 self.assertTrue((self.state / SESSION).is_file())
@@ -502,8 +500,7 @@ class UnmarkTests(HookCase):
             with self.subTest(host=host):
                 result = self.run_hook(host, tool_payload(host, name, tool_input, self.main),
                                        {"T3CODE_THREAD_ID": WORKER_THREAD})
-                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
-                self.assertEqual(result.stderr.splitlines(), [
+                self.assertEqual(self.block_lines(host, result), [
                     UNMARK_LINE, UNMARK_REASON + "the call names a folder other than the session's cwd."])
                 self.assertTrue((self.state / SESSION).is_file())
         same = tool_payload("codex", "exec_command", {"cmd": self.unmark, "workdir": str(self.main)}, self.main)

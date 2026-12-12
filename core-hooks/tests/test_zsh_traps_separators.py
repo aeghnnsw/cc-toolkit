@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from host_config_support import antigravity_reason
 from zsh_traps_support import SEPARATOR_CORRECTIONS, ZSH, run_hook, run_zsh, zsh_traps
 
 
@@ -83,9 +84,8 @@ class SeparatorWordTests(unittest.TestCase):
         self.assertEqual(output["permissionDecision"], "deny")
         self.assertTrue(output["permissionDecisionReason"].endswith(expected))
         result = run_hook(command, host="antigravity")
-        self.assertEqual(result.returncode, zsh_traps.block_status("antigravity"), result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.rstrip("\n").endswith(expected), result.stderr)
+        reason = antigravity_reason(self, result)
+        self.assertTrue(reason.endswith(expected), reason)
 
     def test_current_hosts_quote_a_separator_and_preserve_input(self):
         extra_input = {

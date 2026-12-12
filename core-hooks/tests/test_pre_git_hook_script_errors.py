@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from host_config_support import block_reason
 from pre_git_hook_support import SCRIPT, PreGitHookTestCase, load_hook_module
 
 sys.path.insert(0, str(SCRIPT.parent))
@@ -24,24 +25,16 @@ finally:
 
 
 class ScriptErrorTests(PreGitHookTestCase):
-    """An error of the hook blocks the tool call on every host, because the
-    hook cannot decide (#710). Claude Code runs the hook with no wrapper and
-    blocks only on status 2. The Codex and Antigravity wrappers block on each
-    status other than 0 and 3, with their "hook failed" line."""
+    """A hook that cannot decide must deny the tool call on every host."""
 
     def test_input_that_is_not_json_blocks_on_each_host(self):
-        for arguments, status in (
-            ((), 2),
-            (("--host", "codex"), 1),
-            (("--host", "antigravity"), 1),
-        ):
-            with self.subTest(arguments=arguments):
+        for host in ("claude", "codex", "antigravity"):
+            with self.subTest(host=host):
+                arguments = () if host == "claude" else ("--host", host)
                 result = self.run_script("not json", *arguments)
-                self.assertEqual(result.returncode, status, result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
-                self.assertIn("JSONDecodeError", result.stderr)
-                self.assertIn("To turn off the core-hooks plugin", result.stderr)
+                reason = block_reason(self, result, host, codex_status=1)
+                self.assertIn("JSONDecodeError", reason)
+                self.assertIn("To turn off the core-hooks plugin", reason)
 
     def test_an_error_in_a_check_blocks(self):
         hook = load_hook_module()
@@ -67,15 +60,13 @@ class ScriptErrorTests(PreGitHookTestCase):
         )
         for command in commands:
             data = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
-            for host, status in (("claude", 2), ("codex", 3), ("antigravity", 3)):
+            for host in ("claude", "codex", "antigravity"):
                 with self.subTest(host=host, lines=command.count("\n")):
                     result = self.run_script(data, "--host", host)
-                    self.assertEqual(result.returncode, status, result.stderr)
-                    self.assertEqual(result.stdout, "")
-                    self.assertTrue(result.stderr.startswith("BLOCKED: "), result.stderr)
-                    self.assertIn(f"Reason: {reason}", result.stderr)
-                    self.assertNotIn("hook failed", result.stderr)
-                    self.assertNotIn("To turn off", result.stderr)
+                    message = block_reason(self, result, host)
+                    self.assertIn(f"Reason: {reason}", message)
+                    self.assertNotIn("hook failed", message)
+                    self.assertNotIn("To turn off", message)
         allowed = json.dumps({"tool_name": "Bash", "tool_input": {
             "command": "echo \\\n" + lines * 64 + " end"}})
         for host in ("claude", "codex", "antigravity"):

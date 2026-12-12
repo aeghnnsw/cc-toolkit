@@ -9,6 +9,7 @@ import json
 import sys
 import unittest
 
+from host_config_support import block_reason
 from pre_git_hook_support import (
     SCRIPT,
     SHA,
@@ -114,16 +115,17 @@ class HeredocTests(PreGitHookTestCase):
             ("bash <<'EOF'\n" + lines + "EOF", f"Reason: {reason}"),
             ("cat <<EOF\n" + lines + "EOF\necho hi", f"Reason: {reason}"),
         )
-        for host, status in (("claude", 2), ("codex", 3), ("antigravity", 3)):
+        for host in ("claude", "codex", "antigravity"):
             for command, message in [(command, None) for command in allowed] + list(blocked):
                 with self.subTest(host=host, command=command[:40]):
                     data = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
                     result = self.run_script(data, "--host", host)
                     if message is None:
                         self.assertEqual(result.returncode, 0, result.stderr)
+                        if host == "antigravity":
+                            self.assertEqual(result.stdout, "")
                     else:
-                        self.assertEqual(result.returncode, status, result.stderr)
-                        self.assertIn(message, result.stderr)
+                        self.assertIn(message, block_reason(self, result, host))
 
     def test_reads_a_body_that_a_shell_reads_as_its_script(self):
         # A shell with no `-c` string and no script operand runs each line
