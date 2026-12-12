@@ -846,7 +846,7 @@ def ticket_problems(node: dict, spec: int, repo: str) -> list[str]:
     number, body = node["number"], node.get("body") or ""
     if node["repository"]["nameWithOwner"].lower() != repo.lower():
         return [f"#{number} is in another repository"]
-    headings = {match.group(1).lower() for match in map(phase_gate.HEADING.match, body.splitlines()) if match}
+    headings = {match.group(1).lower() for match in map(phase_gate.HEADING.match, mdparts.unfenced_lines(body)) if match}
     problems = [f"#{number} has no ## {title} section in the ticket body" for title in TICKET_SECTIONS
                 if title.lower() not in headings]
     parent, parent_problems = phase_gate.section_parent(body, repo)

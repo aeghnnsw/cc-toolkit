@@ -2,8 +2,34 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+LIST_ITEM = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?=\S)")
+
+
+def unfenced_lines(text: str) -> Iterator[str]:
+    """Yield Markdown lines outside fenced code blocks."""
+    fence, indent = "", ""
+    for line in text.splitlines():
+        content = line.expandtabs(4)
+        # Leaving a list item also ends an unclosed fence in that item.
+        if content.strip() and not content.startswith(indent):
+            fence, indent = "", ""
+        content = content[len(indent):]
+        if not fence:
+            item = LIST_ITEM.match(content)
+            if item:
+                indent += " " * item.end()
+                content = content[item.end():]
+        mark = FENCE.match(content)
+        if fence:
+            if mark and mark.group(1).startswith(fence) and not content[mark.end():].strip():
+                fence = ""
+        elif mark and (mark.group(1)[0] == "~" or "`" not in content[mark.end():]):
+            fence = mark.group(1)
+        else:
+            yield line
 
 
 def read_parts(path: str, titles: dict[str, str], label: str) -> dict[str, str]:
