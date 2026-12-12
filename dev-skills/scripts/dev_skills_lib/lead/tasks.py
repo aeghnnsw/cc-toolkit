@@ -37,9 +37,6 @@ DECODE_LIMIT = 4
 MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\((.*)\)")
 # An item number at the start of a waiting item's text, such as "Item 36: " (#783).
 ITEM_LABEL = re.compile(r"item\s+\d+\s*:", re.IGNORECASE)
-MERGE_MESSAGE = ('For matt-automode, send "Rebase once if needed. Merge when ready. Then run matt_automode.py status '
-                 'and follow the remaining steps. Continue with any remaining tickets. Run matt_automode.py finish '
-                 'when Next: tells you to."')
 # What the next PR of a merge order runs after its rebase (#660), as matt-automode and CONTRIBUTING say.
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
@@ -476,6 +473,12 @@ def merge_order(state: dict, package: str) -> list[tuple[dict, dict]]:
     prs = [(task, pr) for task in state["tasks"] if task["state"] != CANCELLED for pr in task["prs"]
            if not pr["merged"] and pr.get("package") == package]
     return sorted(prs, key=lambda item: item[1]["place"])
+
+
+def merge_message(number: int) -> str:
+    return (f'For matt-automode, send "Rebase once if needed. Merge PR #{number} when ready. Then run '
+            'matt_automode.py status and follow the remaining steps. Continue with any remaining tickets. '
+            'Run matt_automode.py finish when Next: tells you to."')
 
 
 def order_text(state: dict, package: str) -> str:

@@ -10,8 +10,7 @@ exactly. Each
 level 2 heading starts a part, and the script knows each one by its heading.
 The script replaces each `{relay}` with the path of
 `scripts/approval_relay.py` and each `{automode}` with the path of
-`scripts/matt_automode.py`. It replaces `{merge_message}` with the message for
-the worker that merges a PR. The script does not print this paragraph.
+`scripts/matt_automode.py`. The script does not print this paragraph.
 
 ## start
 
@@ -442,7 +441,9 @@ do not verify or resume it.
 Run task pr with --package <name> for a PR that raises a package version, such
 as a plugin's; then resume only the worker of the first PR that the
 merge-order due line names. The others do not rebase until their turn.
-{merge_message}
+For matt-automode, send "Rebase once if needed. Merge when ready. Then run
+matt_automode.py status and follow the remaining steps. Continue with any
+remaining tickets. Run matt_automode.py finish when Next: tells you to."
 Write the report in this form, with these section names, also when your
 host's style prefers prose:
   <one status line>
