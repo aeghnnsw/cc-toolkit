@@ -16,7 +16,7 @@ from pathlib import Path
 import planning_folder
 from dev_skills_lib import gitx
 from dev_skills_lib.lead import provider_usage
-from dev_skills_lib.lead.github import COMMIT, show_issue
+from dev_skills_lib.lead.github import COMMIT, check_retrospective, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
 from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
@@ -30,7 +30,7 @@ from dev_skills_lib.lead.tasks import (
 from dev_skills_lib.lead.tiers import (
     choices, git_targets, instance_drivers, instance_kind, limited, load_tiers, model_name, own_tier_first, tier_entry,
     without_flagged_models, worker_target)
-from dev_skills_lib.lead.view import failed_start_lines, item_text, read_history, task_times, time_text
+from dev_skills_lib.lead.view import closeout_prs, failed_start_lines, item_text, read_history, task_times, time_text
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
@@ -595,6 +595,10 @@ def change_task_verified(state, args, time):
                       "makes no PR, such as a read-only check, add --no-pr.")
     recommend_lines = worker_recommendations(task, args.recommend, args.decisions)
     notes = check_runs(task)
+    if task["kind"] == "closeout":
+        prs = closeout_prs(state, args.folder, task["batch"])
+        if prs:
+            check_retrospective(task["batch"], prs[-1]["number"])
     event = move(task, VERIFIED, time, decisions=args.decisions)
     if args.no_pr:
         event["no_pr"] = True

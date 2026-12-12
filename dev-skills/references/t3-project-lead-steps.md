@@ -414,7 +414,11 @@ what waits on the user." and the close-out rule below, copied exactly. Then
 write:
 "Run only the Navigation retrospective of matt-automode, once, in place of the
 leader of these runs:", with this thread's link and the worker links, worktree
-paths, and merged PRs below. Then write: "Its rules print with: python3
+paths, and merged PRs below. Copy the "Post on PR" line for this batch.
+Add "Put the Session coverage and Reviewed through lines directly below
+the heading. Omit coverage for custom session folders. Publish the record
+before cleanup, even if proposals still need approval."
+Then write: "Its rules print with: python3
 {automode} rules retro." and "Pass each worktree path to
 retro_sessions.py with --worktree." and the cleanup line below, copied
 exactly, and "List the lead thread's tool calls other than T3, GitHub,
@@ -422,8 +426,11 @@ and GTD tools and t3_project_lead.py. Its history with real times is in:"
 with the history path below. For a batch with a scientific task, add: "Reply
 in one line, with links."
 When it reports, run task verified <name> --decisions <N> --no-pr, as verify
-says; the batch's verified tasks are then closed out. An issue that the
-retrospective files in another project's tracker belongs to that project:
+says; the batch's verified tasks are then closed out. If verification cannot
+find the record, have the worker post or correct it on the named PR and
+retry verification. If the lookup fails, retry the lookup first.
+An issue that the retrospective files in another project's tracker belongs
+to that project:
 name its link, and do not triage it or count it as a decision. When the
 close-out files issues in this project after the user's yes, plan one
 read-only triage task for them, with --issue for each. Settle the close-out

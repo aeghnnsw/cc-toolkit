@@ -62,6 +62,7 @@ LEAD = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(LEAD)
 UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 WORKER = "t3-thread://v2/env/thread-{}"
+BATCH_ONE_RECORD = "## Navigation retrospective for batch 1\n\n**Reviewed through:** 2026-12-11T11:59:50Z"
 # A worker link of the length that delegate_task returns.
 LONG_WORKER = ("t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/thread:delegated-task:command%3Amcp%3A"
                "6d6f89aa-16cf-46c8-a5d9-5de9845182a1%3Adelegate-task%3A27100d68-0ec3-4d93-9dc0-f5434f84{:04d}")
@@ -107,6 +108,14 @@ if args[:3] == ["pr", "list", "--head"] and args[4:] == ["--state", "all", "--js
         sys.exit(answer["error"])
     print(answer if isinstance(answer, str) else json.dumps(answer))
     sys.exit(0)
+if args[:3] == ["api", "--paginate", "--slurp"]:
+    number = args[3].split("/")[-2]
+    if args[3] == "repos/{owner}/{repo}/issues/" + number + "/comments?per_page=100":
+        answer = issues.get("comments", {}).get(number, [[]])
+        if isinstance(answer, dict):
+            sys.exit(answer["error"])
+        print(json.dumps(answer))
+        sys.exit(0)
 number = args[2] if len(args) > 2 else ""
 print(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)",
       file=sys.stderr)
@@ -245,6 +254,9 @@ class LeadStateTestCase(unittest.TestCase):
         self.ok("task", "pr", name, pr)
         self.ok("task", "merged", name, pr, "abcdef1")
         self.ok("task", "verified", name, "--decisions", "0")
+
+    def publish_retro(self, number: int) -> None:
+        self.fake_gh({"comments": {number: [[{"body": BATCH_ONE_RECORD}]]}})
 
     def fake_gh(self, issues: dict) -> Path:
         """Put FAKE_GH first on PATH with the issues that it shows, and return its log of calls (#725)."""

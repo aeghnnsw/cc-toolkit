@@ -1,5 +1,4 @@
-"""The gh calls of t3_project_lead.py: the issue check of task add, and the lookups of start for the PRs of the
-running tasks and for the needs-triage issues."""
+"""GitHub lookups for the project lead."""
 from __future__ import annotations
 
 import json
@@ -54,6 +53,38 @@ def run_gh(*args: str, timeout: int = GH_TIMEOUT):
         return json.loads(result.stdout.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
+
+
+def retro_heading(batch: int) -> str:
+    return f"## Navigation retrospective for batch {batch}"
+
+
+def check_retrospective(batch: int, number: int) -> None:
+    """Check the published record on the last merged PR of this batch."""
+    endpoint = f"repos/{{owner}}/{{repo}}/issues/{number}/comments?per_page=100"
+    try:
+        pages = run_gh("api", "--paginate", "--slurp", endpoint)
+    except GhFailed as failed:
+        raise Refused(f"Cannot check the retrospective on PR #{number}: {failed}") from None
+    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+        raise Refused(f"Cannot read the comments on PR #{number}.")
+    heading = retro_heading(batch)
+    # Custom session folders omit coverage. The batch heading stays the same after worktree cleanup.
+    record = re.compile(re.escape(heading) + r"[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+                        r"(?:\*\*Session coverage:\*\* [0-9a-f]{64}\r?\n)?"
+                        r"\*\*Reviewed through:\*\* (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)[ \t]*(?:\r?\n|$)", re.ASCII)
+    for page in pages:
+        for comment in page:
+            body = comment.get("body") if isinstance(comment, dict) else None
+            match = record.match(body) if isinstance(body, str) else None
+            if match:
+                try:
+                    parse_time(match[1])
+                except ValueError:
+                    continue
+                return
+    raise Refused(f"PR #{number} needs the published retrospective for batch {batch}. "
+                  f"Ask the worker to post or correct the comment starting with '{heading}', then verify again.")
 
 
 def show_issue(number: int) -> str:

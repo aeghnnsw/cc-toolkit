@@ -28,6 +28,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "settled", "fix-503")
         self.ok("task", "add", "closeout-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "closeout-1", *worker_args(2))
+        self.publish_retro(541)
         output = self.ok("task", "verified", "closeout-1", "--decisions", "0", "--no-pr")
         self.assertIn("Batch 1 is closed out: no task.", output)
         self.ok("task", "settled", "closeout-1")
@@ -79,6 +80,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
 
     def test_a_batch_with_no_pr_settles_when_every_task_is_verified(self) -> None:
+        calls = self.fake_gh({})
         self.ok("init", "demo")
         self.ok("task", "add", "research", "Research the cache")
         self.ok("task", "add", "audit", "Audit the hooks")
@@ -88,6 +90,8 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "start", "audit", *worker_args(2))
         self.ok("task", "verified", "audit", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "research")
+        self.assertIn("No batch needs a close-out.", self.ok("closeout"))
+        self.assertFalse(calls.exists())
 
     def test_after_blocks_the_start_until_the_task_is_verified(self) -> None:
         self.ok("init", "demo")
@@ -154,6 +158,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.refused("task", "start", "close-1", WORKER.format(9), reason="batch 1 has no merged PR")
         self.merged_task("b", "7")
         self.ok("task", "start", "close-1", *worker_args(9))
+        self.publish_retro(7)
         self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
         self.refused("task", "add", "late", "Late task", "--batch", "1",
                      reason="the close-out of batch 1 has started; use --batch 2")
@@ -191,6 +196,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.refused("task", "add", "late", "Late task", "--batch", "1",
                      reason="the close-out of batch 1 has started; use --batch 2")
         self.assertIn("Task late added to batch 2.", self.ok("task", "add", "late", "Late task"))
+        self.publish_retro(5)
         self.ok("task", "verified", "co", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "co")
 
@@ -204,6 +210,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "settled", "co")
         self.ok("task", "add", "co-2", "Close out batch 1 again", "--kind", "closeout", "--batch", "1")
         self.ok("task", "start", "co-2", *worker_args(9))
+        self.publish_retro(5)
         self.ok("task", "verified", "co-2", "--decisions", "0", "--no-pr")
         self.assertEqual(self.task("w")["state"], "closed-out")
 

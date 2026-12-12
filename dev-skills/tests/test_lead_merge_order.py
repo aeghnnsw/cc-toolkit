@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest import mock
 
 from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args, words
 
@@ -35,6 +36,27 @@ class MergeOrderTests(LeadStateTestCase):
         self.ok("task", "merged", "a", "3", "abcdef2")
         self.ok("task", "verified", "a", "--decisions", "0")
         self.assertIn("Merged PRs in merge order: #9, #3", self.ok("closeout"))
+
+    def test_close_out_follows_the_recorded_order_when_two_merges_share_a_second(self) -> None:
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", *worker_args(1))
+        self.ok("task", "pr", "a", "3")
+        self.ok("task", "pr", "a", "9")
+        with mock.patch("dev_skills_lib.lead.state.utc_now", return_value="2026-12-11T11:59:00Z"):
+            self.ok("task", "merged", "a", "9", "abcdef1")
+            self.ok("task", "merged", "a", "3", "abcdef2")
+        self.ok("task", "verified", "a", "--decisions", "0")
+        closeout = self.ok("closeout")
+        self.assertIn("Merged PRs in merge order: #9, #3", closeout)
+        self.assertIn("Post on PR #3 with the first line '## Navigation retrospective for batch 1'.", closeout)
+        self.ok("task", "settled", "a")
+        self.ok("task", "add", "close", "Close batch 1", "--kind", "closeout")
+        self.ok("task", "start", "close", *worker_args(2))
+        self.publish_retro(9)
+        self.refused("task", "verified", "close", "--decisions", "0", "--no-pr", reason="PR #3")
+        self.publish_retro(3)
+        self.ok("task", "verified", "close", "--decisions", "0", "--no-pr")
 
     def package_line(self, order: str, first: str, task: str) -> str:
         """Return the due line of the merge order of the package dev-skills (#660), whose first PR `first` is
