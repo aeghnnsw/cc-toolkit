@@ -1,19 +1,19 @@
-"""The provider tiers of t3_project_lead.py: the tiers file of each project and the default file, and the tiers
-lines that tiers, dispatch, and flag print. codex_usage.py, a sibling of the script, imports through the sys.path of
-the script."""
+"""Read, display and select provider targets for t3_project_lead.py."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import random
+import sys
 
-import codex_usage
 from dev_skills_lib import jsonstate
-from dev_skills_lib.lead.state import Refused, outside_work_trees, working_tree_top, worktree_tops
+from dev_skills_lib.lead import provider_usage
+from dev_skills_lib.lead.state import Refused, load, outside_work_trees, require_lead, working_tree_top, worktree_tops
+from dev_skills_lib.lead.tasks import find_task
 
 # The provider tiers (#682): one tiers file for each project under the home folder, and a default file for a
-# project without one. A tier lists delegate_task targets in the user's order; dispatch, flag, and task flag put its
-# Codex targets in order of weekly headroom.
+# project without one. A tier lists delegate_task targets in the user's order.
 TIERS_FOLDER = os.path.join(".config", "cc-toolkit", "t3-project-lead")
 TIERS_FILE = "tiers.json"
 REQUIRED_KEYS = ("providerInstanceId", "model")
@@ -23,12 +23,16 @@ NO_TIERS = ("dispatch starts each worker on your own provider instance and model
 # A lead and its worker on one instance stopped together at a usage limit (#680), so the lead runs outside
 # tier 1. The script cannot read the lead's instance; the lead reads it. A flagged worker restarts as the flag
 # step says, not by this order.
-TIERS_RULE = ("Start the worker of each new task on the first target in tier order that has not hit its usage "
-              "limit, with its providerInstanceId, model, and options. Move a worker at a usage limit to another "
-              "target of its tier that has not hit its usage limit. That target can be another model on the same "
-              "instance. When its tier has no such target, take the first one of the other tiers, in tier order. "
-              "In dispatch, flag, and task flag, the Codex instances of a tier come in order of weekly headroom, "
-              "and an instance at its usage limit says until when: skip each of its targets. "
+TIERS_RULE = ("Run tiers choose for each new task. At a usage limit, run tiers choose --move TASK INSTANCE MODEL. "
+              "This skips that target and tries its tier first, then the other tiers in order. "
+              "It excludes all models flagged on that task across instances. "
+              "Add --skip INSTANCE MODEL for each other target known to be unavailable. "
+              "The script takes the first eligible tier. It ranks instances in that tier by headroom, highest "
+              "first. It uses the lower of the known five-hour and weekly scores. Ties keep file order and "
+              "unscored instances keep their places. Use the first eligible instance. "
+              "The script chooses a model at random only among eligible "
+              "models on that instance in that tier. Use its result. For a flag, use the task flag route. "
+              "Skip every target of an instance at its usage limit. "
               "Your own thread runs outside tier 1: read its "
               "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
@@ -148,15 +152,14 @@ def load_tiers() -> tuple[list | None, list[str]]:
 
 
 def tier_entry(target: dict, usage: dict | None) -> str:
-    """Return a tier target as JSON, followed by the note on its Codex usage when `usage` has one (#694)."""
+    """Return a tier target as JSON, followed by the note on its usage when `usage` has one (#694)."""
     found = (usage or {}).get(target["providerInstanceId"])
-    note = codex_usage.describe(found) if found is not None else ""
+    note = provider_usage.describe(found, target["model"]) if found is not None else ""
     return json.dumps(target) + (f" ({note})" if note else "")
 
 
 def tiers_lines(tiers: list | None, source: list[str], usage: dict | None = None) -> list[str]:
-    """Return the tiers lines that tiers, dispatch, and flag print, after the `source` lines of load_tiers. `usage`
-    gives the Codex usage of each instance that dispatch and flag read, which follows its target."""
+    """Show the tiers and any usage notes after the source of the tiers file."""
     if tiers is None:
         return source
     return (source
@@ -166,23 +169,81 @@ def tiers_lines(tiers: list | None, source: list[str], usage: dict | None = None
 
 
 def step_tiers_lines() -> list[str]:
-    """Return the tiers lines after the dispatch or flag text, with the Codex targets of each tier in order of
-    weekly headroom (#694). The lines on Codex targets without a weekly headroom come first, so a step without a
-    headroom prints the tiers as `tiers` does. A file that cannot be read does not stop the step."""
+    """Print the instance order and usage notes for dispatch and flag."""
     try:
         tiers, source = load_tiers()
     except Refused as error:
         return [f"Tiers: {error}. Until the user fixes it, work as without a tiers file: {NO_TIERS}."]
     if tiers is None:
         return source
-    usage, notes = codex_usage.read_tiers(tiers)
-    ordered = [codex_usage.order(tier, usage) for tier in tiers]
+    usage, notes = provider_usage.read_tiers(tiers)
+    ordered = [provider_usage.order(tier, usage) for tier in tiers]
     return notes + ([""] if notes else []) + tiers_lines(ordered, source, usage)
 
 
+def own_tier_first(tiers: list, key: tuple[str, str]) -> list:
+    """Try the worker's tier first on a usage limit or a flag."""
+    for index, tier in enumerate(tiers):
+        if any(target_key(target) == key for target in tier):
+            return [tier] + tiers[:index] + tiers[index + 1:]
+    return tiers
+
+
+def without_flagged_models(tiers: list, flags: list) -> list:
+    """A flag applies to the model on every instance for the rest of this task."""
+    used = {model_name(flag["model"]) for flag in flags}
+    return [[target for target in tier if model_name(target["model"]) not in used] for tier in tiers]
+
+
+def limited(target: dict, usage: dict) -> bool:
+    found = usage.get(target["providerInstanceId"])
+    return found is not None and (found.at_limit or found.model_limited(target["model"]))
+
+
+def choices(tiers: list, usage: dict, skipped: set):
+    """Yield eligible targets in tier and instance order, drawing models without replacement."""
+    for tier in tiers:
+        for group in provider_usage.ordered_groups(tier, usage):
+            models = [t for t in group if target_key(t) not in skipped and not limited(t, usage)]
+            while models:
+                target = random.choice(models)
+                yield target
+                models.remove(target)
+
+
+def choose_target(tiers: list, args) -> str:
+    skipped = {(instance, model_name(model)) for instance, model in args.skip}
+    if args.move:
+        name, instance, model = args.move
+        key = instance, model_name(model)
+        tiers = own_tier_first(tiers, key)
+        skipped.add(key)
+    if args.instance or args.model:
+        tiers = [[target for target in tier
+                  if (not args.instance or target["providerInstanceId"] == args.instance)
+                  and (not args.model or model_name(target["model"]) == model_name(args.model))]
+                 for tier in tiers]
+        if not any(tiers):
+            return "No matching target in the tiers. Use the user's choice from orchestrator_capabilities."
+    if args.move:
+        task = find_task(load(require_lead()), name)
+        tiers = without_flagged_models(tiers, task.get("flags", []))
+    usage, notes = provider_usage.read_tiers(tiers)
+    for note in notes:
+        print(note, file=sys.stderr)
+    target = next(choices(tiers, usage, skipped), None)
+    if target is not None:
+        return json.dumps(target)
+    return "Wait for a reset. No eligible tier target remains."
+
+
 def cmd_tiers(args) -> str:
-    """Print the tiers of the project. `tiers set` writes the tiers file of the project, and `tiers set --default`
-    the default file (#850); both then print what `tiers` prints."""
+    """Choose one target, or display the configured tiers after an optional update."""
+    if args.action == "choose":
+        tiers, source = load_tiers()
+        if not tiers:
+            return "\n".join(source)
+        return choose_target(tiers, args)
     if args.action == "set":
         try:
             tiers = check_tiers(json.loads(args.tiers))

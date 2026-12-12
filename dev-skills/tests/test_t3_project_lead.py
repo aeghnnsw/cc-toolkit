@@ -374,8 +374,9 @@ REQUIRED = {
                  # another provider.
                  'When the user names a provider instance for a task, such as "codex-1", start its worker on that '
                  "instance: give the providerInstanceId of the instance with that name in "
-                 "orchestrator_capabilities as the delegate_task target. When a tier lists it, give the model and "
-                 "options of its first tier line, or of its tier line with the model that the user names. "
+                 "orchestrator_capabilities as the delegate_task target. With tiers, run tiers choose for each "
+                 "new task. Give --instance INSTANCE or --model MODEL for each choice the user made. Pass the "
+                 "returned target to delegate_task with its options. "
                  "Read the name as a login inside the task only when the user says so.",
                  # A lead wrote the brief of a redone task from memory, and the checks of the earlier worker were
                  # lost.
@@ -472,9 +473,9 @@ REQUIRED = {
              # The move follows the user's provider tiers, and keeps the instance of the same driverKind
              # without a tiers file (#682). No one tested a move of a thread to another driverKind.
              'A usage limit is no flag: a failed worker whose message says "You\'ve hit your ... limit" (Claude '
-             "Code). Find the worker's tier in the tiers lines below. Move the worker to another target of that "
-             "tier that has not hit its usage limit. That target can be another model on the same instance. When "
-             "the tier has no such target, take the first one of the other tiers. Without a tiers file, move the "
+             "Code). With tiers, run tiers choose --move TASK INSTANCE MODEL for the failed target. This excludes "
+             "each model flagged on the task. Move to the "
+             "returned target. It can use another model on the same instance. Without a tiers file, move the "
              "worker to another provider instance of the same driverKind in "
              "orchestrator_capabilities, with the same model. In the same driverKind, move the worker thread: "
              "t3_thread_configure with modelSelection instanceId, model, and options. Then resume it with "
@@ -502,9 +503,10 @@ REQUIRED = {
              # The user's flag route (#756): task flag records each flag and names the next target. With tiers,
              # the tier of the flagged worker comes first (#942).
              "For each flag, run task flag <name> <providerInstanceId> <model> with the instance and model of the "
-             "flagged worker. It prints the flag route. With a tiers file: the other targets of the tier of the "
-             "flagged worker, then the targets of the other tiers in tier order, then the user; the route leaves "
-             "out each target whose model a flag of the task ran on. Without a tiers file: a Codex instance, then "
+             "flagged worker. It prints the flag route. With tiers, try eligible targets in the worker's tier "
+             "first, then the other tiers in order. The route excludes each model flagged on this task across "
+             "all instances. Limited targets follow the eligible targets to show reset times. If only limited "
+             "targets remain, wait for a reset. Without a tiers file: a Codex instance, then "
              "claude-sonnet-5-5 on a Claude Code instance, then the user; the route leaves out each step that a "
              "flag of the task ran on.",
              "When the flagged worker still runs, stop it with task_cancel and the taskId of its delegate_task run.",
@@ -947,9 +949,8 @@ class StepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "dev-skills" / "0.9.1"
             (root / "scripts").mkdir(parents=True)
-            # The script and its modules in dev_skills_lib import the siblings planning_folder.py and
-            # codex_usage.py, and the script reads the step file in references, as an installed copy has them.
-            for script in (SCRIPT, SCRIPT.with_name("planning_folder.py"), SCRIPT.with_name("codex_usage.py")):
+            # An installed copy includes the library, planning_folder.py and the shared steps.
+            for script in (SCRIPT, SCRIPT.with_name("planning_folder.py")):
                 (root / "scripts" / script.name).write_bytes(script.read_bytes())
             shutil.copytree(SCRIPT.with_name("dev_skills_lib"), root / "scripts" / "dev_skills_lib",
                             ignore=shutil.ignore_patterns("__pycache__"))
@@ -1371,10 +1372,11 @@ class TiersTests(unittest.TestCase):
         ]
         self.assertEqual(result.stdout.splitlines()[:3], expected)
         self.assertEqual(self.lead("tiers").stdout, result.stdout)
-        # A worker at a usage limit takes another model or instance of its tier first (#942).
-        self.assertIn("Move a worker at a usage limit to another target of its tier that has not hit its usage "
-                      "limit. That target can be another model on the same instance. When its tier has no such "
-                      "target, take the first one of the other tiers, in tier order.", words(result.stdout))
+        self.assertIn("Run tiers choose for each new task. At a usage limit, run tiers choose --move TASK INSTANCE "
+                      "MODEL. This skips that target and tries its tier first, then the other tiers in order.",
+                      words(result.stdout))
+        self.assertIn("The script chooses a model at random only among eligible models on that instance in that tier.",
+                      words(result.stdout))
         # The lead runs outside tier 1, so that one usage limit cannot stop it and its workers (#680).
         self.assertIn("Your own thread runs outside tier 1: read its instanceId with t3_thread_configure without "
                       "modelSelection. When tier 1 lists it, warn the user", words(result.stdout))

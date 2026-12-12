@@ -365,31 +365,31 @@ no item. It never reuses a settled worker.
 _Avoid_: Subagent
 
 **Provider tier**:
-An ordered group of targets in the tiers file of a project's repository:
-each target is a provider instance with a model and options. One instance
-can be in two targets with different models. A repository without its own
-tiers file uses the user's default tiers file. A project lead starts each
-worker on the first target, in tier order, that has not hit its usage limit,
-unless the user names an instance for the worker's task. A worker at a usage
-limit moves to another target of its tier first. The lead checks that its own
-thread runs outside the first tier, so that one usage limit cannot stop it
-and its workers together. Inside a tier, the targets of the Codex instances
-whose weekly headroom is known are in order of weekly headroom.
+An ordered group of targets in a project's tiers file or the user's default
+tiers file. Each target pairs a provider instance with a model and its
+options. A project lead uses the first eligible tier for a new task. A
+worker at a usage limit tries its own tier first. Within a tier, the script
+orders instances by headroom. It gives each eligible model on the selected
+instance in that tier an equal chance. The user can name an instance, a
+model, or both. The lead runs outside the first tier so one usage limit
+cannot stop the lead and its workers together.
 _Avoid_: Provider pool
 
 **Flag route**:
-The order of targets for the next worker after a flag of a project lead's
-worker: the other targets of the worker's provider tier, then the targets of
-the other tiers in tier order, then the user. A target whose model a flag of
-the task ran on drops out. Without provider tiers: a Codex instance, then
-claude-sonnet-5-5 on a Claude Code instance, then the user, without a step
-that a flag of the task ran on.
+The order of retries after a worker gets a flag. The route tries the
+worker's provider tier first, then the other tiers in order, then the user.
+If a model got a flag on this task, the route skips it on every instance.
+Without provider tiers, it tries a Codex instance, then claude-sonnet-5-5
+on a Claude Code instance, then the user. It skips each step that got a
+flag on this task.
 _Avoid_: Fallback order, retry order
 
-**Weekly headroom**:
-The elapsed part of a provider instance's weekly window minus the used part
-of its usage limit in that window. Positive headroom means the instance has
-used less than an even pace, and its unused part is lost at the reset.
+**Headroom**:
+The percentage of a usage window that has elapsed minus the percentage of
+the limit used, in percentage points. A provider instance uses the lower
+headroom of its five-hour and weekly account windows, or the only known
+value. Negative headroom means usage exceeds an even pace. The instance
+can still have capacity.
 _Avoid_: Remaining quota, usage left
 
 **Brief**:

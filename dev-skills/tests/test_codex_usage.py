@@ -1,10 +1,4 @@
-"""Tests of the Codex usage read in the provider tiers of t3-project-lead.
-
-`dispatch`, `flag`, and the `task flag` route order the Codex targets of each tier by weekly headroom (#694,
-#784). The tests run the lead script with a temporary home folder, a fake T3 settings file, and a
-fake `codex` first on PATH. The fake answers
-`account/rateLimits/read` with the reply file of its Codex home, so no test reads a real login or calls the network.
-"""
+"""Test provider tier selection with temporary homes, T3 settings and fake Codex and Claude commands."""
 
 from __future__ import annotations
 
@@ -23,7 +17,7 @@ from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
-MODULE = PLUGIN_ROOT / "scripts" / "codex_usage.py"
+MODULE = PLUGIN_ROOT / "scripts" / "dev_skills_lib" / "lead" / "provider_usage.py"
 DAY = 24 * 3600
 
 # A fake `codex`: `app-server` records how it started, then answers with the reply file of its Codex home. A reply
@@ -60,6 +54,25 @@ for line in sys.stdin:
                 json.dump(ended, handle)
         print(json.dumps({"id": message["id"], **reply}), flush=True)
 '''
+
+
+FAKE_CLAUDE = r'''#!{python}
+import json, os, sys
+from pathlib import Path
+home = Path(os.environ["CLAUDE_CONFIG_DIR"])
+(home / "started.json").write_text(json.dumps(sys.argv[1:]))
+assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} & os.environ.keys()
+print(json.dumps({"type": "system", "token": "private-value"}))
+print(json.dumps({"type": "assistant", "usage_report": {"rate_limits": {
+    "limits": json.loads((home / "meters.json").read_text())}}}))
+print(json.dumps({"type": "result", "local_command": "usage", "total_cost_usd": 0}))
+'''
+
+
+def meter(kind: str, reading: dict, **scope) -> dict:
+    reset = datetime.datetime.fromtimestamp(reading["resetsAt"], datetime.timezone.utc)
+    return {"kind": kind, "percent": reading["usedPercent"], "resets_at": reset.isoformat().replace("+00:00", "Z"),
+            "scope": scope}
 
 
 def token(expires_in: float) -> str:
@@ -102,6 +115,9 @@ class CodexUsageTests(unittest.TestCase):
         codex = bin_folder / "codex"
         codex.write_text(FAKE_CODEX.replace("{python}", sys.executable), encoding="utf-8")
         codex.chmod(0o755)
+        self.binary = bin_folder / "claude"
+        self.binary.write_text(FAKE_CLAUDE.replace("{python}", sys.executable), encoding="utf-8")
+        self.binary.chmod(0o755)
         self.settings = self.home / "t3" / "userdata" / "settings.json"
         self.records: dict[str, dict] = {}
         self.env = dict(os.environ, HOME=str(self.home), T3CODE_HOME=str(self.home / "t3"),
@@ -125,8 +141,22 @@ class CodexUsageTests(unittest.TestCase):
             if reply is not None:
                 (folder / "reply.json").write_text(json.dumps(reply), encoding="utf-8")
         self.records[instance] = {"driver": driver, "displayName": instance, "enabled": True, "config": config}
+        self.write_settings()
+
+    def write_settings(self) -> None:
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         self.settings.write_text(json.dumps({"providerInstances": self.records}), encoding="utf-8")
+
+    def claude_instance(self, name: str, *meters: dict, **overrides) -> Path:
+        folder = self.home / "claude-homes" / name
+        folder.mkdir(parents=True)
+        (folder / "meters.json").write_text(json.dumps(meters))
+        record = {"driver": "claudeAgent", "usageAccess": "allowed",
+                  "config": {"homePath": str(folder), "binaryPath": str(self.binary)},
+                  "environment": [{"name": "CLAUDE_CODE_PLUGIN_CACHE_DIR", "value": "unused"}]}
+        self.records[name] = dict(record, **overrides)
+        self.write_settings()
+        return folder
 
     def lead(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
@@ -152,7 +182,7 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_a", limits(busy))
         self.instance("codex_b", limits(None, idle))
         self.set_tiers(["codex_a", "codex_b"])
-        # Only dispatch and flag read usage: tiers prints the file as it is.
+        # The plain tiers command prints the file without starting a provider.
         self.assertIn(f"Tier 1: {self.entry('codex_a')}; {self.entry('codex_b')}",
                       self.lead("tiers").stdout.splitlines())
         self.assertFalse((self.codex_home("codex_a") / "started.json").exists())
@@ -168,6 +198,38 @@ class CodexUsageTests(unittest.TestCase):
             self.assertTrue(started["sqlite"])
             self.assertFalse(Path(started["sqlite"]).exists(), started["sqlite"])
 
+    def test_a_five_hour_window_can_stand_alone_or_lower_the_weekly_headroom(self) -> None:
+        hours, busy = window(30, 1 / 24, minutes=300), window(90, 1 / 24, minutes=300)
+        weekly = window(20, 3.5)
+        self.instance("both", limits(weekly, busy))
+        self.instance("week", limits(weekly, hours))
+        self.instance("short", limits(hours))
+        self.set_tiers(["both", "week", "short"])
+        self.assertIn(f"Tier 1: {self.entry('short', f'5-hour headroom 50%: 30% used, resets {when(hours)}')}; "
+                      f"{self.entry('week', f'weekly headroom 30%: 20% used, resets {when(weekly)}')}; "
+                      f"{self.entry('both', f'5-hour headroom -10%: 90% used, resets {when(busy)}')}",
+                      self.step_lines("dispatch"))
+
+    def test_expired_or_invalid_windows_neither_rank_nor_block_an_account(self) -> None:
+        valid = window(20, 3.5)
+        self.instance("stale", limits(window(100, -1), valid))
+        self.instance("invalid", limits(window(True, 3.5), window(120, 0.1, minutes=300)))
+        self.instance("absent", limits(dict(window(20, 3.5), resetsAt=None)))
+        self.set_tiers(["stale", "invalid", "absent"])
+        self.assertIn(f"Tier 1: {self.entry('stale', f'weekly headroom 30%: 20% used, resets {when(valid)}')}; "
+                      f"{self.entry('invalid')}; {self.entry('absent')}", self.step_lines("flag"))
+
+    def test_an_account_at_100_percent_stays_blocked_without_a_score(self) -> None:
+        self.instance("daily", limits(window(100, 0.5, minutes=1440)))
+        self.instance("unknown", limits(dict(window(100, 3.5), resetsAt=None)))
+        self.instance("invalid_time", limits({"usedPercent": 100, "resetsAt": 10**30}))
+        self.claude_instance("session", {"kind": "session", "percent": 100})
+        self.set_tiers(["daily", "unknown", "session", "invalid_time"])
+        result = self.lead("tiers", "choose")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Wait for a reset", result.stdout)
+        self.assertIn("at its usage limit until an unknown time", " ".join(self.step_lines("flag")))
+
     def test_a_tie_in_whole_percent_keeps_the_tier_order(self) -> None:
         first, second = window(30, 3.5), window(30, 3.5)
         self.instance("codex_a", limits(first))
@@ -177,7 +239,56 @@ class CodexUsageTests(unittest.TestCase):
                       f"{self.entry('codex_b', f'weekly headroom 20%: 30% used, resets {when(second)}')}",
                       self.step_lines("dispatch"))
 
-    def test_a_claude_target_keeps_its_place_while_the_codex_targets_change_places(self) -> None:
+    def test_claude_and_codex_accounts_share_the_same_order_and_window_rules(self) -> None:
+        self.env.update(ANTHROPIC_API_KEY="private-value", ANTHROPIC_AUTH_TOKEN="private-value",
+                        CLAUDE_CODE_OAUTH_TOKEN="private-value", CLAUDE_CONFIG_DIR=str(self.home))
+        idle, busy, weekly = window(30, 1 / 24), window(90, 1 / 24), window(20, 3.5)
+        self.claude_instance("both", meter("weekly_all", weekly), meter("session", busy))
+        self.instance("codex", limits(weekly))
+        folder = self.claude_instance("short", meter("session", idle))
+        self.set_tiers(["both", "codex", "short"])
+        best = self.entry("short", f"5-hour headroom 50%: 30% used, resets {when(idle)}")
+        middle = self.entry("codex", f"weekly headroom 30%: 20% used, resets {when(weekly)}")
+        last = self.entry("both", f"5-hour headroom -10%: 90% used, resets {when(busy)}")
+        for step in ("dispatch", "flag"):
+            result = self.lead(step)
+            self.assertNotIn("private-value", result.stdout + result.stderr)
+            self.assertIn(f"Tier 1: {best}; {middle}; {last}", result.stdout.splitlines())
+        self.assertEqual(self.flag_route()[1:4], self.route(self.claude(best), self.codex(middle), self.claude(last)))
+        args = json.loads((folder / "started.json").read_text())
+        self.assertEqual(args[-2:], ["-p", "/usage"])
+        for flag in ("--safe-mode", "--no-session-persistence", "--strict-mcp-config"):
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index("--tools") + 1], "")
+
+    def test_choose_skips_only_the_family_at_a_scoped_claude_limit(self) -> None:
+        self.instance("codex", limits(window(30, 3.5)))
+        self.claude_instance("plan", meter("weekly_all", window(10, 3.5)),
+                             meter("weekly_scoped", window(100, 2), model={"display_name": "Sonnet"}),
+                             {"kind": "weekly_scoped", "percent": 100, "resets_at": None,
+                              "scope": {"model": {"display_name": "Haiku"}}},
+                             meter("weekly_scoped", window(100, -1), model={"display_name": "Opus"}))
+        haiku = dict(target("plan"), model="claude-haiku-5-5")
+        sonnet = dict(target("plan"), model="claude-sonnet-5-5[1m]")
+        opus = dict(target("plan"), model="claude-opus-5-5", options={"effort": "high"})
+        for models, choice in (([sonnet], target("codex")), ([haiku], target("codex")), ([sonnet, opus], opus)):
+            self.assertEqual(self.lead("tiers", "set", "--default", json.dumps([[target("codex"), *models]])).returncode,
+                             0)
+            result = self.lead("tiers", "choose")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), choice)
+
+    def test_denied_usage_and_login_overrides_start_no_provider(self) -> None:
+        self.instance("codex", limits(window(100, 3.5)))
+        self.records["codex"]["usageAccess"] = "denied"
+        homes = [self.codex_home("codex"), self.claude_instance("denied", usageAccess="denied"),
+                 self.claude_instance("unknown", usageAccess=None),
+                 self.claude_instance("override", environment=[{"name": "ANTHROPIC_API_KEY", "value": "private"}])]
+        self.set_tiers(list(self.records))
+        self.step_lines("dispatch")
+        self.assertEqual([home.name for home in homes if (home / "started.json").exists()], [])
+
+    def test_an_unread_claude_target_keeps_its_place_while_the_codex_targets_change_places(self) -> None:
         busy, idle = window(90, 3.5), window(10, 3.5)
         self.instance("codex_a", limits(busy))
         self.instance("claudeAgent_2", driver="claudeAgent")
@@ -195,9 +306,9 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex", limits(hours, weekly))
         self.set_tiers(["codex"])
         lines = self.step_lines("flag")
-        note = f"weekly headroom -14%: 100% used, resets {when(weekly)}; at its usage limit until {when(weekly)}"
+        note = f"5-hour headroom -48%: 100% used, resets {when(hours)}; at its usage limit until {when(weekly)}"
         self.assertIn(f"Tier 1: {self.entry('codex', note)}", lines)
-        self.assertIn("an instance at its usage limit says until when: skip each of its targets.", " ".join(lines))
+        self.assertIn("Skip every target of an instance at its usage limit.", " ".join(lines))
 
     def test_each_failed_read_keeps_the_place_and_names_its_reason(self) -> None:
         idle = window(10, 3.5)
@@ -206,9 +317,9 @@ class CodexUsageTests(unittest.TestCase):
         self.instance("codex_relative", limits(idle), home="codex-homes/relative")
         self.instance("codex_expiring", limits(idle), token_hours=0.5)
         self.instance("codex_nologin", limits(idle), token_hours=None)
-        self.instance("codex_sandboxed", {"exit": "Error: Operation not permitted (os error 1)"})
+        self.instance("codex_sandboxed", {"exit": "private error details"})
         self.instance("codex_apikey", {"error": {"code": -32600,
-                                                 "message": "chatgpt authentication required to read rate limits"}})
+                                                 "message": "private login details"}})
         self.instance("codex_daily", limits(window(10, 0.5, minutes=1440)))
         self.instance("codex_noreset", limits(dict(window(10, 3.5), resetsAt=None)))
         names = ["codex_norecord", "codex_nohome", "codex_relative", "codex_expiring", "codex_nologin",
@@ -230,12 +341,10 @@ class CodexUsageTests(unittest.TestCase):
             "refresh the login. Its place in the tier order stays.",
             f"Codex usage of codex_nologin not read: cannot read the expiry of the access token in "
             f"{home('codex_nologin') / 'auth.json'}. Its place in the tier order stays.",
-            "Codex usage of codex_sandboxed not read: codex app-server ended before it replied: Error: Operation not "
-            f"permitted (os error 1); the lead's commands need write access to {home('codex_sandboxed')} and the "
-            "host chatgpt.com. Its place in the tier order stays.",
-            "Codex usage of codex_apikey not read: error -32600: chatgpt authentication required to read rate "
-            "limits. Its place in the tier order stays.",
-            "Codex usage of codex_daily: no weekly window, so its place in the tier order stays.",
+            "Codex usage of codex_sandboxed not read: codex app-server ended before it replied; the lead's commands "
+            f"need write access to {home('codex_sandboxed')} and the host chatgpt.com. Its place in the tier order stays.",
+            "Codex usage of codex_apikey not read: codex app-server error -32600. Its place in the tier order stays.",
+            "Codex usage of codex_daily: no 5-hour or weekly window, so its place in the tier order stays.",
             "Codex usage of codex_noreset: the weekly window has no reset time, so its place in the tier order "
             "stays.",
         ]
@@ -376,7 +485,7 @@ class CodexUsageTests(unittest.TestCase):
         result = self.lead_in_repo("task", "flag", "a", "claudeAgent_3", "w")
         self.assertEqual(self.ended("codex_a"), [0])
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn(f"the worker of a changed during the Codex usage read, from {worker_link(1)} to "
+        self.assertIn(f"the worker of a changed during the usage read, from {worker_link(1)} to "
                       f"{worker_link(2)}", result.stderr)
         # The new worker carries no flag of the old one: its own flag is the first.
         self.during("codex_a")
@@ -446,17 +555,17 @@ class ReadTimeLimitTests(unittest.TestCase):
     """A read of an app server that does not reply ends at its time limit, and a reply that arrived counts."""
 
     def load(self):
-        spec = importlib.util.spec_from_file_location("codex_usage", MODULE)
-        codex_usage = importlib.util.module_from_spec(spec)
+        spec = importlib.util.spec_from_file_location("provider_usage", MODULE)
+        provider_usage = importlib.util.module_from_spec(spec)
         # A dataclass reads its module from sys.modules while the module loads.
-        sys.modules[spec.name] = codex_usage
+        sys.modules[spec.name] = provider_usage
         self.addCleanup(sys.modules.pop, spec.name, None)
-        spec.loader.exec_module(codex_usage)
-        return codex_usage
+        spec.loader.exec_module(provider_usage)
+        return provider_usage
 
     def test_a_reply_that_arrived_counts_when_the_app_server_stops_slowly(self) -> None:
-        codex_usage = self.load()
-        codex_usage.STOP_LIMIT = 0.5
+        provider_usage = self.load()
+        provider_usage.STOP_LIMIT = 0.5
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / "bin").mkdir()
@@ -474,7 +583,7 @@ class ReadTimeLimitTests(unittest.TestCase):
             env = {"PATH": f"{folder / 'bin'}{os.pathsep}{os.environ['PATH']}", "T3CODE_HOME": str(folder / "t3")}
             with mock.patch.dict(os.environ, env):
                 began = time.monotonic()
-                usage, lines = codex_usage.read_tiers([[target("codex_a")]], time_limit=2.0)
+                usage, lines = provider_usage.read_tiers([[target("codex_a")]], time_limit=2.0)
                 spent = time.monotonic() - began
         self.assertEqual(lines, [])
         self.assertEqual(usage["codex_a"].used, 20)
@@ -482,7 +591,7 @@ class ReadTimeLimitTests(unittest.TestCase):
         self.assertLess(spent, 4)
 
     def test_a_read_without_a_reply_ends_at_its_time_limit(self) -> None:
-        codex_usage = self.load()
+        provider_usage = self.load()
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / "bin").mkdir()
@@ -498,8 +607,8 @@ class ReadTimeLimitTests(unittest.TestCase):
             os.environ["PATH"] = f"{folder / 'bin'}{os.pathsep}{path}"
             try:
                 began = time.monotonic()
-                with self.assertRaises(codex_usage.NotRead) as raised:
-                    codex_usage.read_usage(str(home), time_limit=0.5)
+                with self.assertRaises(provider_usage.NotRead) as raised:
+                    provider_usage.read_usage(str(home), time_limit=0.5)
                 spent = time.monotonic() - began
             finally:
                 os.environ["PATH"] = path

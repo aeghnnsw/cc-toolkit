@@ -1,16 +1,9 @@
-"""Read the weekly usage of the Codex provider instances in a project lead's provider tiers (issue #694).
+"""Read account usage for the provider tiers of t3_project_lead.py.
 
-dev_skills_lib/lead/tiers.py and changes.py, modules of t3_project_lead.py, import this module for `dispatch`,
-`flag`, and `task flag`. For each tier target whose instance has the Codex driver in the T3 settings file, the
-module reads the Codex home of the instance from that file, and the rate limits of its login with
-`account/rateLimits/read` of `codex app-server`. Inside each tier, the Codex targets with a weekly window then come
-in order of weekly headroom: the elapsed part of the weekly window minus the used part of its usage limit. Each
-other target keeps its place, so a Claude instance, whose weekly usage no supported source gives, and a Codex
-instance that the module cannot read stay in the user's order. A tier target without a record in the T3 settings
-file counts as a Codex instance when its ID starts with "codex", as T3 Code names an instance after its driver: its
-line names the missing record.
+Use the configured homes for Codex app-server and Claude Code /usage.
+A read fails independently so other accounts can still be ranked.
 
-The module never refreshes, prints, or stores a login. It reads only the expiry claim of the stored access token,
+The Codex reader checks only the expiry claim of the stored access token,
 and it skips the read when the token expires within an hour: Codex refreshes a token that expires within minutes,
 and a refresh in a sandbox that cannot write the Codex home spends the refresh token, so T3 would lose that login.
 The app server runs with its SQLite folder in a temporary folder that the read removes. In a sandbox that denies
@@ -20,12 +13,12 @@ writes to the Codex home, the app server does not start; the read then fails, an
 from __future__ import annotations
 
 import base64
-import collections
 import dataclasses
 import datetime
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
@@ -33,7 +26,8 @@ import threading
 import time
 
 CODEX_DRIVER = "codex"
-WEEK = 7 * 24 * 3600
+CLAUDE_DRIVER = "claudeAgent"
+FIVE_HOUR_MINUTES = 5 * 60
 WEEK_MINUTES = 7 * 24 * 60
 # A window is the weekly window when its length is within 5% of a week, as the Codex terminal labels it. On the
 # plans that the user measured on 2026-12-03, the weekly window was the primary window.
@@ -54,16 +48,47 @@ class NotRead(Exception):
 
 @dataclasses.dataclass
 class Usage:
-    """The usage of one Codex instance. `headroom` and `used` are whole percents of the weekly window, and
-    `resets` its reset in Unix seconds; without a headroom all three are None, and `no_headroom` says why.
-    `limit_until` is the latest reset of the windows at 100%, `at_limit` whether a window is at 100%."""
+    """The account window with the lowest whole-percent headroom and the latest active limit."""
 
-    headroom: int | None
-    used: int | None
-    resets: int | None
+    headroom: int | None = None
+    used: int | None = None
+    resets: int | None = None
     at_limit: bool = False
     limit_until: int | None = None
-    no_headroom: str = "no weekly window"
+    window: str = ""
+    model_limits: dict[str, int | None] = dataclasses.field(default_factory=dict)
+    no_headroom: str = "no 5-hour or weekly window"
+
+    def model_limited(self, model: str) -> bool:
+        return model_family(model) in self.model_limits
+
+    def add_window(self, minutes: int | None, used: float, reset: int | None, now: float) -> None:
+        if type(used) not in (int, float) or not 0 <= used <= 100:
+            return
+        if reset is not None and (type(reset) is not int or reset <= now):
+            return
+        if type(minutes) is int and reset is not None and reset > now + minutes * 60:
+            return
+        # Any exhausted account window blocks the instance, even when it cannot give a score.
+        if used == 100:
+            self.at_limit = True
+            if reset is not None:
+                self.limit_until = max(self.limit_until or 0, reset)
+        if type(minutes) is not int:
+            return
+        if minutes == FIVE_HOUR_MINUTES:
+            label = "5-hour"
+        elif abs(minutes - WEEK_MINUTES) <= WEEK_TOLERANCE * WEEK_MINUTES:
+            label = "weekly"
+        else:
+            return
+        if reset is None:
+            self.no_headroom = f"the {label} window has no reset time"
+            return
+        elapsed = 1 - (reset - now) / (minutes * 60)
+        score = round(100 * elapsed - used)
+        if self.headroom is None or score < self.headroom:
+            self.headroom, self.used, self.resets, self.window = score, round(used), reset, label
 
 
 def settings_file() -> str:
@@ -131,17 +156,7 @@ def follow(stream, sink: queue.Queue) -> threading.Thread:
     return thread
 
 
-def keep_last(stream, last: collections.deque) -> threading.Thread:
-    """Start a thread that keeps the last lines of `stream` in `last`."""
-    def run() -> None:
-        for line in stream:
-            last.append(line.strip())
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    return thread
-
-
-def reply(lines: queue.Queue, request: int, deadline: float, time_limit: float, home: str, errors) -> dict:
+def reply(lines: queue.Queue, request: int, deadline: float, time_limit: float, home: str) -> dict:
     """Return the result of request `request` from the app server's stdout lines; skip notifications."""
     while True:
         try:
@@ -149,9 +164,7 @@ def reply(lines: queue.Queue, request: int, deadline: float, time_limit: float, 
         except queue.Empty:
             raise NotRead(f"no reply within {time_limit:g} s") from None
         if line is None:
-            time.sleep(0.1)  # Lets the stderr thread take the last lines of the ended server.
-            last = f": {errors[-1]}" if errors else ""
-            raise NotRead(f"codex app-server ended before it replied{last}; {SANDBOX_HINT.format(home=home)}")
+            raise NotRead(f"codex app-server ended before it replied; {SANDBOX_HINT.format(home=home)}")
         try:
             message = json.loads(line)
         except ValueError:
@@ -160,8 +173,9 @@ def reply(lines: queue.Queue, request: int, deadline: float, time_limit: float, 
             continue
         error = message.get("error")
         if error is not None:
-            code, text = (error.get("code"), error.get("message")) if isinstance(error, dict) else (None, error)
-            raise NotRead(f"error {code}: {text}")
+            code = error.get("code") if isinstance(error, dict) else None
+            suffix = f" {code}" if type(code) is int else ""
+            raise NotRead(f"codex app-server error{suffix}")
         result = message.get("result")
         if not isinstance(result, dict):
             raise NotRead("the reply has no result")
@@ -176,11 +190,11 @@ def rate_limits(home: str, time_limit: float, keep=None) -> dict:
         env = dict(os.environ, CODEX_HOME=home, CODEX_SQLITE_HOME=sqlite)
         try:
             server = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, text=True, env=env)
+                                      stderr=subprocess.DEVNULL, text=True, errors="replace", env=env)
         except OSError as error:
             raise NotRead(f"cannot start codex app-server: {error}") from None
-        lines, errors = queue.Queue(), collections.deque(maxlen=3)
-        readers = (follow(server.stdout, lines), keep_last(server.stderr, errors))
+        lines = queue.Queue()
+        reader = follow(server.stdout, lines)
         try:
             deadline = time.monotonic() + time_limit
             requests = ({"id": 1, "method": "initialize",
@@ -196,7 +210,7 @@ def rate_limits(home: str, time_limit: float, keep=None) -> dict:
                 except BrokenPipeError:
                     pass  # The server ended; reply() reads the end of its stdout and names it.
                 if "id" in message:
-                    result = reply(lines, message["id"], deadline, time_limit, home, errors)
+                    result = reply(lines, message["id"], deadline, time_limit, home)
             if keep is not None:
                 keep(result)
             return result
@@ -209,9 +223,8 @@ def rate_limits(home: str, time_limit: float, keep=None) -> dict:
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
-            for reader in readers:
-                reader.join(2)
-            for stream in (server.stdin, server.stdout, server.stderr):
+            reader.join(2)
+            for stream in (server.stdin, server.stdout):
                 try:
                     stream.close()
                 except OSError:
@@ -228,20 +241,9 @@ def usage_of(result: dict, now: float) -> Usage:
                if isinstance(window, dict) and isinstance(window.get("usedPercent"), (int, float))]
     if not windows:
         raise NotRead("the rate limits have no usage window")
-    full = [window for window in windows if window["usedPercent"] >= 100]
-    resets = [window["resetsAt"] for window in full if isinstance(window.get("resetsAt"), int)]
-    usage = Usage(None, None, None, at_limit=bool(full), limit_until=max(resets) if resets else None)
-    weekly = [window for window in windows if isinstance(window.get("windowDurationMins"), int)
-              and abs(window["windowDurationMins"] - WEEK_MINUTES) <= WEEK_TOLERANCE * WEEK_MINUTES]
-    if not weekly:
-        return usage
-    window, reset = weekly[0], weekly[0].get("resetsAt")
-    if not isinstance(reset, int):
-        usage.no_headroom = "the weekly window has no reset time"
-        return usage
-    elapsed = min(1.0, max(0.0, 1 - (reset - now) / WEEK))
-    usage.headroom = round(100 * (elapsed - window["usedPercent"] / 100))
-    usage.used, usage.resets = round(window["usedPercent"]), reset
+    usage = Usage()
+    for window in windows:
+        usage.add_window(window.get("windowDurationMins"), window["usedPercent"], window.get("resetsAt"), now)
     return usage
 
 
@@ -265,39 +267,132 @@ def read_usage(home: str, time_limit: float = TIME_LIMIT, keep=None) -> Usage:
     return found[0]
 
 
+def claude_usage(record: dict, time_limit: float) -> Usage:
+    """Read the structured report of the configured Claude Code login."""
+    environment = record.get("environment", [])
+    if not isinstance(environment, list) or any(
+            not isinstance(item, dict) or item.get("name") != "CLAUDE_CODE_PLUGIN_CACHE_DIR" for item in environment):
+        raise NotRead("unsupported Claude Code environment overrides")
+    config = record.get("config")
+    if not isinstance(config, dict):
+        raise NotRead("missing Claude Code configuration")
+    home = config.get("homePath")
+    binary = config.get("binaryPath")
+    if not isinstance(home, str) or not isinstance(binary, str):
+        raise NotRead("missing homePath or binaryPath")
+    home, binary = os.path.expanduser(home), os.path.expanduser(binary)
+    if not os.path.isabs(home) or not os.path.isdir(home):
+        raise NotRead("invalid Claude Code home")
+    cli = shutil.which("claude")
+    if not cli or not os.path.isabs(binary) or os.path.realpath(binary) != os.path.realpath(cli):
+        raise NotRead("binaryPath does not match claude on PATH")
+    env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR", "USER", "LOGNAME", "SHELL")
+           if key in os.environ}
+    env.update(CLAUDE_CONFIG_DIR=home, DISABLE_AUTOUPDATER="1")
+    args = [binary, "--safe-mode", "--no-session-persistence", "--strict-mcp-config", "--tools", "",
+            "--output-format", "stream-json", "--verbose", "--max-budget-usd", "0.01", "-p", "/usage"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="claude-usage.") as folder:
+            result = subprocess.run(args, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, timeout=time_limit)
+    except subprocess.TimeoutExpired:
+        raise NotRead(f"no reply within {time_limit:g} s") from None
+    if result.returncode:
+        raise NotRead("Claude Code /usage failed")
+    for line in result.stdout.splitlines():
+        try:
+            event = json.loads(line)
+            meters = event["usage_report"]["rate_limits"]["limits"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if isinstance(meters, list):
+            return claude_windows(meters, time.time())
+    raise NotRead("no structured usage report")
+
+
+def claude_windows(meters: list, now: float) -> Usage:
+    usage = Usage()
+    for meter in meters:
+        if not isinstance(meter, dict) or meter.get("kind") not in ("session", "weekly_all", "weekly_scoped"):
+            continue
+        scope = meter.get("scope") if meter.get("scope") is not None else {}
+        if not isinstance(scope, dict):
+            continue
+        stamp = meter.get("resets_at")
+        seconds = None
+        if stamp is not None:
+            if not isinstance(stamp, str):
+                continue
+            try:
+                reset = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                if reset.tzinfo is None:
+                    continue
+                seconds = int(reset.timestamp())
+            except (ValueError, OverflowError, OSError):
+                continue
+        if meter["kind"] == "weekly_scoped":
+            model = scope.get("model")
+            if not isinstance(model, dict) or scope.get("surface"):
+                continue
+            family = model_family(model.get("display_name"))
+            if family and meter.get("percent") == 100:
+                if seconds is None:
+                    usage.model_limits.setdefault(family, None)
+                elif now < seconds <= now + WEEK_MINUTES * 60:
+                    usage.model_limits[family] = max(usage.model_limits.get(family) or 0, seconds)
+        elif not any(scope.values()):
+            minutes = FIVE_HOUR_MINUTES if meter["kind"] == "session" else WEEK_MINUTES
+            usage.add_window(minutes, meter.get("percent"), seconds, now)
+    return usage
+
+
 def utc(seconds: int | None) -> str:
-    if seconds is None:
-        return "an unknown time"
-    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    if seconds is not None:
+        try:
+            return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        except (ValueError, OverflowError, OSError):
+            pass
+    return "an unknown time"
 
 
-def describe(usage: Usage) -> str:
-    """Return the note after a tier target: its weekly headroom, and its usage limit when a window is at 100%."""
+def model_family(model: str) -> str:
+    if not isinstance(model, str):
+        return ""
+    families = re.findall(r"\b(sonnet|opus|haiku|fable)\b", model.casefold())
+    return families[0] if len(families) == 1 else ""
+
+
+def describe(usage: Usage, model: str = "") -> str:
+    """Return the note after a tier target: its headroom, and its usage limit when a window is at 100%."""
     parts = []
     if usage.headroom is not None:
-        parts.append(f"weekly headroom {usage.headroom}%: {usage.used}% used, resets {utc(usage.resets)}")
+        parts.append(f"{usage.window} headroom {usage.headroom}%: {usage.used}% used, resets {utc(usage.resets)}")
     if usage.at_limit:
         parts.append(f"at its usage limit until {utc(usage.limit_until)}")
+    family = model_family(model)
+    if family in usage.model_limits:
+        parts.append(f"at its model limit until {utc(usage.model_limits[family])}")
     return "; ".join(parts)
 
 
+def ordered_groups(tier: list, usage: dict) -> list[list]:
+    """Rank each instance once. Only instances with a score exchange places."""
+    groups: dict = {}
+    for target in tier:
+        groups.setdefault(target["providerInstanceId"], []).append(target)
+    scored = [name for name in groups if name in usage and usage[name].headroom is not None]
+    ranked = iter(sorted(scored, key=lambda name: -usage[name].headroom))
+    known = set(scored)
+    return [groups[next(ranked) if name in known else name] for name in groups]
+
+
 def order(tier: list, usage: dict) -> list:
-    """Return `tier` with its targets that have a weekly headroom in order of headroom, highest first, in the
-    places that they hold. A tie keeps the tier order, and each other target keeps its place."""
-    def headroom(target: dict) -> int | None:
-        found = usage.get(target["providerInstanceId"])
-        return found.headroom if found is not None else None
-    places = [number for number, target in enumerate(tier) if headroom(target) is not None]
-    ranked = sorted((tier[number] for number in places), key=lambda target: -headroom(target))
-    ordered = list(tier)
-    for number, target in zip(places, ranked):
-        ordered[number] = target
-    return ordered
+    """Keep models in file order within each instance for the tier display."""
+    return [target for group in ordered_groups(tier, usage) for target in group]
 
 
 def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
-    """Read the usage of each Codex target of `tiers` in parallel. Return the usage of each instance read, and the
-    lines that name each failed read and each read without a weekly window."""
+    """Read each configured account once in parallel. Return its usage and any diagnostics."""
     path = settings_file()
     ids = [target["providerInstanceId"] for tier in tiers for target in tier]
     try:
@@ -306,29 +401,37 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
         if any(instance.casefold().startswith(CODEX_DRIVER) for instance in ids):
             return {}, [f"Codex usage not read: {error}. The tier order stays."]
         return {}, []
-    homes: dict = {}
+    labels = {CLAUDE_DRIVER: "Claude Code", CODEX_DRIVER: "Codex"}
+    instances = {}
     for instance in ids:
-        try:
-            home = codex_home(instance, records, path)
-        except NotRead as error:
-            home = error
-        if home is not None:
-            homes[instance] = home
-    instances = list(homes)
+        record = records.get(instance)
+        if isinstance(record, dict):
+            driver = record.get("driver")
+            if driver in (CLAUDE_DRIVER, CODEX_DRIVER):
+                instances[instance] = driver
+        elif instance.casefold().startswith(CODEX_DRIVER):
+            instances[instance] = CODEX_DRIVER
     results: dict = {}
 
     def run(instance: str) -> None:
-        home = homes[instance]
+        record = records.get(instance)
 
         def keep(found: Usage) -> None:
             results[instance] = found
 
         try:
-            if isinstance(home, NotRead):
-                raise home
-            results[instance] = read_usage(home, time_limit, keep)
+            # Existing Codex records can omit usageAccess. Claude Code requires an explicit grant.
+            default = "allowed" if instances[instance] == CODEX_DRIVER else None
+            if isinstance(record, dict) and record.get("usageAccess", default) != "allowed":
+                raise NotRead("usage access is not allowed")
+            if instances[instance] == CLAUDE_DRIVER:
+                results[instance] = claude_usage(record, time_limit)
+            else:
+                results[instance] = read_usage(codex_home(instance, records, path), time_limit, keep)
         except NotRead as error:
             results[instance] = error
+        except (OSError, ValueError):
+            results[instance] = NotRead("could not read account usage")
 
     threads = [threading.Thread(target=run, args=(instance,), daemon=True) for instance in instances]
     for thread in threads:
@@ -340,11 +443,12 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
         thread.join(max(0.0, deadline - time.monotonic()))
     usage, lines = {}, []
     for instance in instances:
+        source = labels[instances[instance]]
         found = results.get(instance, NotRead(f"no reply within {time_limit:g} s"))
         if isinstance(found, NotRead):
-            lines.append(f"Codex usage of {instance} not read: {found}. Its place in the tier order stays.")
+            lines.append(f"{source} usage of {instance} not read: {found}. Its place in the tier order stays.")
             continue
         usage[instance] = found
         if found.headroom is None:
-            lines.append(f"Codex usage of {instance}: {found.no_headroom}, so its place in the tier order stays.")
+            lines.append(f"{source} usage of {instance}: {found.no_headroom}, so its place in the tier order stays.")
     return usage, lines

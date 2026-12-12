@@ -199,6 +199,10 @@
 > the merged PRs once for the whole plan, with one `gh pr list` call, in
 > place of one or two calls for each branch. Read
 > [One read of the merged PRs](#one-read-of-the-merged-prs).
+>
+> **Superseded in part (2026-12-11, issue #1011).** Within a tier, the
+> script ranks provider instances by headroom and then chooses a model.
+> Read [Target selection within a tier](#target-selection-within-a-tier).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -1161,7 +1165,9 @@ model is in one target only; read
 `flag` print the tiers after their text. The worker of each new task, and a worker at a usage limit, get
 the first instance in tier order that has not hit its limit. (Superseded by
 #942: a worker at a usage limit takes another target of its tier first; read
-[Two models on one instance](#two-models-on-one-instance).) A move in the
+[Two models on one instance](#two-models-on-one-instance).)
+(For both choices, #1011 supersedes the order within a tier. Read
+[Target selection within a tier](#target-selection-within-a-tier).) A move in the
 same driverKind still uses `t3_thread_configure`. A move to another
 driverKind starts a new worker, as after a flag, because no one tested
 whether T3 moves a thread to another driverKind. A flagged worker still
@@ -1289,7 +1295,9 @@ Codex gives a source: `account/rateLimits/read` of `codex app-server` reads
 the rate limits of the login of one Codex home. The user chose to read Codex
 usage only. Claude Code has no supported source of the weekly usage of each
 instance, and its undocumented usage endpoint can change without notice, so
-the script never calls it.
+the script never calls it. (The Codex restriction and the claim about
+Claude usage sources are superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
 
 `dispatch` and `flag` read the usage of each tier target whose instance has
 the Codex driver in the T3 settings file, `userdata/settings.json` in the
@@ -1305,6 +1313,8 @@ seconds. Only these two steps read usage: `tiers` prints the file as it is.
 (Superseded in part by #784: the Codex step of the `task flag` route reads
 it too; read
 [The Codex step of the flag route](#the-codex-step-of-the-flag-route).)
+(The restriction on which commands read usage is also superseded by #1011.
+Read [Target selection within a tier](#target-selection-within-a-tier).)
 (Superseded in part by #828: the step waits up to about 25 seconds for the
 reads; read
 [The driver of a route target](#the-driver-of-a-route-target).)
@@ -1321,6 +1331,9 @@ and the tiers rule tells the lead to skip it. A Claude target, and a Codex
 target that the script cannot read, keep their places, and one line before
 the tiers names each failed read and its reason. So a step whose reads all
 fail prints the tiers as `tiers` does.
+(The rules in this paragraph on weekly ranking and fixed target positions
+are superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
 
 The script never refreshes, prints, or stores a login. Codex refreshes an
 access token that expires within 5 minutes, and a refresh in a sandbox that
@@ -1372,7 +1385,9 @@ The script reads usage only when it would record the flag and the route
 keeps its Codex step: a refused flag, also from a thread that does not own
 the lead state, or a flag of a Codex worker, starts no app server.
 (Superseded by #942: with a tiers file, the script reads usage when a Codex
-target is left in the route, also after a flag of a Codex worker.) The
+target is left in the route, also after a flag of a Codex worker.)
+(Superseded in part by #1011. The route also checks Claude Code usage.
+Read [Target selection within a tier](#target-selection-within-a-tier).) The
 locked change checks the flag again, and its route uses the tiers that the
 script read, so a tiers file that changes during the read cannot mix two
 files in one route. The instance and model of a flag name the worker that
@@ -1618,24 +1633,36 @@ first such target of the other tiers. The lead learns the limit of a Claude
 Code model from the failed worker, so when the limit covers every model of
 the instance, one more worker fails at once and the lead moves on. Each
 target of a Codex instance whose usage note says that it is at its usage
-limit is skipped.
+limit is skipped. (The move order within a tier and the rule on how the
+lead learns a Claude Code limit are superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
 
 With a tiers file, `task flag` prints the other targets of the tier that
 lists the flagged worker's instance and model, then the targets of the other
-tiers in tier order, then the user. A worker on no tier line, as on an
+tiers in tier order, then the user. (The order of limited targets is
+superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
+A worker on no tier line, as on an
 instance that the user named, takes the tiers in order. The route leaves
 out each target whose model a flag of the task ran on, on any instance,
 because a content flag belongs to the model. Inside each tier, the Codex
 targets come in order of weekly headroom, as in `dispatch`, and the script
-reads the usage only when a Codex target is left. The route offers no target
-that the tiers do not list: a tiers file without a Sonnet or a Codex target
-has fewer flag fallbacks than the Codex and Sonnet steps gave, and the user
+reads the usage only when a Codex target is left. (The order within a tier
+and the usage check are superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
+The route offers no target that the tiers do not list. A tiers file without
+a Sonnet or a Codex target has fewer flag fallbacks than the Codex and
+Sonnet steps gave, and the user
 adds such a target to the tiers. Without a tiers file, or with one that
 cannot be read, the route keeps the Codex step and the Sonnet step. The
 event of a flag names the first target as its instance and model.
+(The event rule is superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
 
 When the user names an instance that two tier lines list, its worker gets
 the first of them, or the tier line with the model that the user names.
+(The first-line rule is superseded by #1011. Read
+[Target selection within a tier](#target-selection-within-a-tier).)
 
 `dev-skills/tests/test_t3_project_lead.py`,
 `dev-skills/tests/test_lead_flag.py`, and
@@ -1736,3 +1763,42 @@ match an older PR of the branch directly. And when more than one merged PR
 has the tip as its head commit, the reason names the newest one.
 
 `dev-skills/tests/test_cleanup_plan.py` checks these rules.
+
+## Target selection within a tier
+
+Some plans have only a five-hour limit. A weekly ranking misses that limit.
+A random choice among all targets would favor instances with more models.
+The script therefore chooses the tier, the instance and the model in that
+order.
+
+`tiers choose` returns one target with its options. For a new task it uses
+the first tier with an eligible target. `--instance` and `--model` apply
+the user's choices. At a usage limit, `--move TASK INSTANCE MODEL` reads
+the task and excludes the failed target and every model flagged on this
+task. It tries the worker's tier first, then the other tiers in order.
+`--skip INSTANCE MODEL` excludes a known unavailable target. If no target
+is free, the lead waits. A change in headroom alone never moves a worker.
+
+The script reads Codex rate limits and the structured Claude Code `/usage`
+report for the configured provider homes. It respects T3 usage access.
+Claude Code runs in safe mode without tools or session persistence. The
+script prints no credentials or raw reports. An account window at 100%
+excludes the whole instance. A model limit at 100% excludes only the
+affected models on that instance.
+
+For each valid five-hour or weekly account window, subtract the percentage
+used from the percentage of time elapsed. Use the lower headroom when both
+apply, because either window can stop the worker. A negative score still
+qualifies. Within each tier, rank instances with known scores from highest
+to lowest. Ties keep file order. Instances with no score keep their places.
+Each instance has one place regardless of how many models it offers.
+
+On the first eligible instance, each eligible model in that tier has the
+same chance. `dispatch` and `flag` show the instance order. `tiers` shows
+the file order. For each model that got a flag on this task, `task flag`
+excludes that model on every instance. It tries the worker's tier first
+and uses the same selection rule. It lists the selected model first for each
+instance. Limited targets follow all eligible targets to show reset times.
+The flag event records the first eligible target, `wait` when only limited
+targets remain, or `user` when flags exclude every target. Without a tiers
+file, the dispatch and flag routes stay the same.
