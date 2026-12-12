@@ -48,6 +48,8 @@ import re
 import subprocess
 import sys
 
+from dev_skills_lib import mdparts
+
 # The default closing PR list has the open and merged PRs, and no closed PR
 # that did not merge. A connection gives at most 100 nodes. The script fails
 # when the blockedBy connection has more nodes than it read. A merged PR among
@@ -204,9 +206,9 @@ def git_checks(results: list[bool]) -> None:
 
 
 def section(body: str, title: str) -> list[str]:
-    """Return the lines under the first body heading named title."""
+    """Return the lines under the first heading named title, ignoring fenced code throughout."""
     lines, inside = [], False
-    for line in body.splitlines():
+    for line in mdparts.unfenced_lines(body):
         heading = HEADING.match(line)
         if heading and inside:
             break

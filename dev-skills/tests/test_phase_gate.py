@@ -157,6 +157,24 @@ class PhaseGateTests(unittest.TestCase):
         self.assertIn("i13: issue(number: 13)", query)
         self.assertNotIn("i11:", query)
 
+    def test_reads_only_blockers_outside_fenced_examples(self):
+        for fence in ("```", "~~~"):
+            with self.subTest(fence=fence):
+                body = (f"{fence}markdown\n## Blocked by\n- #13\n{fence}\n"
+                        "## Blocked by\n"
+                        f"{fence}\n- #13\nExample text\n## Another heading\n{fence}\n"
+                        "- #11\n")
+
+                result = self.gate(issue(12, body))
+
+                self.assert_gate(result, 0, [
+                    "PASS ticket: issue #12 exists in o/r",
+                    "PASS blocker #11: merged PR #20 closes it",
+                    *CLEAN,
+                    "PASS: ticket #12 can start coding; all 4 checks passed",
+                ])
+                self.assertNotIn("i13:", self.gh_calls()[-1][-1])
+
     def test_fails_when_the_ticket_does_not_exist(self):
         self.assert_gate(self.gate(None), 1, [
             "FAIL ticket: issue #12 does not exist in o/r",

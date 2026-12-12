@@ -2,8 +2,23 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def unfenced_lines(text: str) -> Iterator[str]:
+    """Yield Markdown lines outside fenced code blocks."""
+    fence = ""
+    for line in text.splitlines():
+        mark = FENCE.match(line)
+        if fence:
+            if mark and mark.group(1).startswith(fence) and not line[mark.end():].strip():
+                fence = ""
+        elif mark and (mark.group(1)[0] == "~" or "`" not in line[mark.end():]):
+            fence = mark.group(1)
+        else:
+            yield line
 
 
 def read_parts(path: str, titles: dict[str, str], label: str) -> dict[str, str]:
