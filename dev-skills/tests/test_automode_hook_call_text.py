@@ -226,6 +226,7 @@ class CallTextTests(AutomodeHookCase):
         search = "git log --oneline | command grep -n '#1868'"
         view = """gh pr view 1868 --json state,mergeCommit,mergedAt --jq '(.mergeCommit.oid // "none")'"""
         self.shell(f"{search}; {view}; gh issue view 1863 --json state")
+        self.shell(f"command ls test_read_file.py; {view}")
         self.shell(f"{search}; gh pr merge 1868; {view}", code=2)
         self.shell(f"{search}; {view} | command sh", code=2)
 
@@ -236,6 +237,8 @@ class CallTextTests(AutomodeHookCase):
         self.shell(f'C=$(git log -1 --format=%H); echo "$C"; {view}')
         self.shell(f'X="$(git log -1)"; {view}')
         self.shell(f"X=$(git log -1); {issue}")
+        self.shell(f"C=$(git log -1 --format='%H' --grep=gh ); {view}")
+        self.shell(f"echo option=$(git log -1); {view}", code=2)
         self.shell(f"X=$(git log -1; gh pr merge 1867); {view}", code=2)
         self.shell(f"X=$(git log $(gh pr merge 1867)); {view}", code=2)
 
