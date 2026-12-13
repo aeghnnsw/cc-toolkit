@@ -168,6 +168,8 @@ class StopCheckTests(HookCase):
         cases = {"no status": "All done.",
                  "old waiting list": self.step("waiting"),
                  "wrong running count": self.status.replace("0 running", "1 running"),
+                 "old form without waiting on you": self.status.replace(" · 0 waiting on you", ""),
+                 "wrong waiting on you count": self.status.replace("0 waiting on you", "1 waiting on you"),
                  "wrong task count": self.status.replace("0 tasks", "2 tasks"),
                  "wrong waiting count": self.status.replace("2 waiting", "1 waiting"),
                  "wrong new count": self.status.replace("2 new", "1 new"),

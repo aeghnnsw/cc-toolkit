@@ -436,10 +436,10 @@ def file_link(folder: str, name: str, label: str) -> str:
 
 
 def status_line(state: dict, folder: str) -> str:
-    # A task whose worker waits on the user is not running (#1129): the line read "3 running" while no worker ran.
-    held = [worker_waits(state, task) for task in state["tasks"] if task["state"] in ACTIVE]
+    # A task whose worker waits on the user runs no work, so it is not running (#1129).
+    waits = [worker_waits(state, task) for task in state["tasks"] if task["state"] in ACTIVE]
     new = sum(not lead_state.unchanged_item(state, item) for item in report_items(state))
-    return (f"{held.count(False)} running · {held.count(True)} waiting on you · "
+    return (f"{waits.count(False)} running · {waits.count(True)} waiting on you · "
             f"{lead_state.plural(len(state['tasks']), 'task')} · "
             f"{len(state['items'])} waiting · {new} new · {file_link(folder, 'dashboard.md', 'Dashboard')}")
 
