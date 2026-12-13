@@ -106,6 +106,8 @@ issue that gh does not show.
 When task add names an open blocker, do not write in a brief that the
 blocker is done: plan a task for the blocker first and give this task --after
 that task, or add a wait item that names the blocker.
+For external blockers, only report per start action 9. Without --after,
+run task pause NAME until all blockers clear, then task resume NAME.
 Mark each task that commits, fetches, pushes, or otherwise writes shared Git
 state with --writes-git. This includes code changes. The script marks each
 close-out automatically.

@@ -52,7 +52,7 @@ class LeadGitHubTests(LeadStateTestCase):
 
     def test_task_add_names_only_open_native_blockers(self) -> None:
         nodes = [{"number": 12, "state": "OPEN", "title": "Fix cache", "repository": {"nameWithOwner": "o/r"}},
-                 {"number": 13, "state": "CLOSED", "title": "Old fix", "repository": {"nameWithOwner": "o/r"}},
+                 {"number": 13, "state": "CLOSED", "title": "Fix 👩‍💻", "repository": {"nameWithOwner": "o/r"}},
                  {"number": 12, "state": "OPEN", "title": "Port fix", "repository": {"nameWithOwner": "a/b"}}]
         self.fake_gh({7: gh_issue(7, "Release"), "blockers": {"7": {"body": "Private notes", "nodes": nodes}}})
         self.ok("init", "demo")
@@ -80,6 +80,23 @@ class LeadGitHubTests(LeadStateTestCase):
             "Blocked by #12 (OPEN): Fix cache",
             "Blocked by #13 (OPEN): Test cache",
             "Blocked by Other/Repo#13 (OPEN): Update client",
+            CHECK_TITLES])
+
+    def test_bad_blockers_do_not_hide_readable_blockers(self) -> None:
+        native = {"number": 12, "state": "OPEN", "title": "Fix cache", "repository": {"nameWithOwner": "o/r"}}
+        nodes = [{**native, "number": 11, "title": "Bad\ntitle"}, native]
+        refs = {"r0": {"issue": None}, "r1": {"issue": {**native, "number": 14, "title": "Test cache"}}}
+        query = "query=query { " + " ".join(
+            f'r{i}: repository(owner: "o", name: "r") {{ issue(number: {n}) '
+            '{ number state title repository { nameWithOwner } } }' for i, n in enumerate((13, 14))) + " }"
+        self.fake_gh({7: gh_issue(7, "Release"), "blockers": {"7": {"body": "## Blocked by\n#13 #14", "nodes": nodes}},
+                      "query": query, "references": refs})
+        self.ok("init", "demo")
+        self.assertEqual(self.ok("task", "add", "a", "Ship", "--issue", "7").splitlines(), [
+            "Task a added to batch 1. Issue #7: Release (OPEN).",
+            "Blocked by #12 (OPEN): Fix cache",
+            "Blocked by #14 (OPEN): Test cache",
+            "Blockers of #7: not read (invalid or incomplete response)",
             CHECK_TITLES])
 
     def test_task_add_keeps_the_task_when_blockers_cannot_be_read(self) -> None:

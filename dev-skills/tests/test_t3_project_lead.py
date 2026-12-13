@@ -321,6 +321,8 @@ REQUIRED = {
              "and refuses an issue that gh does not show.",
              "When task add names an open blocker, do not write in a brief that the blocker is done: plan a task "
              "for the blocker first and give this task --after that task, or add a wait item that names the blocker.",
+             "For external blockers, only report per start action 9.",
+             "Without --after, run task pause NAME until all blockers clear, then task resume NAME.",
              # The lead has no tool that sets labels (#604).
              "A triage that needs issue text is a read-only task: its worker recommends labels; another "
              "worker sets them.",

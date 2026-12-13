@@ -136,7 +136,14 @@ def check_retrospective(batch: int, number: int) -> None:
                   f"Ask the worker to post or correct the comment starting with '{heading}', then verify again.")
 
 
-def section_blockers(refs: list[tuple[str, int]]) -> list[dict]:
+def blocker_data(query: str, *fields: str) -> dict:
+    answer = run_gh("api", "graphql", *fields, "-f", f"query={query}")
+    if answer.get("errors"):
+        raise GhFailed
+    return answer["data"]
+
+
+def section_blockers(refs: list[tuple[str, int]]) -> list[dict | None]:
     """Read the remaining issues in one call while task add holds the lead lock."""
     if not refs:
         return []
@@ -145,32 +152,26 @@ def section_blockers(refs: list[tuple[str, int]]) -> list[dict]:
         owner, name = repo.split("/")
         fields.append(f"r{i}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ "
                       f"issue(number: {number}) {{ number state title repository {{ nameWithOwner }} }} }}")
-    answer = run_gh("api", "graphql", "-f", "query=query { " + " ".join(fields) + " }")
-    if answer.get("errors"):
-        raise GhFailed
-    return [answer["data"][f"r{i}"]["issue"] for i in range(len(fields))]
+    data = blocker_data("query { " + " ".join(fields) + " }")
+    return [(data.get(f"r{i}") or {}).get("issue") for i in range(len(fields))]
 
 
 def blocker_lines(number: int) -> list[str]:
     """Show open blockers without exposing issue text to the lead."""
     lines = []
     try:
-        answer = run_gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
-                        "-F", f"number={number}", "-f", f"query={BLOCKERS}")
-        if answer.get("errors"):
-            raise GhFailed
-        repository = answer["data"]["repository"]
+        data = blocker_data(BLOCKERS, "-F", "owner={owner}", "-F", "name={repo}", "-F", f"number={number}")
+        repository = data["repository"]
         repo = repository["nameWithOwner"].lower()
         issue = repository["issue"]
         native = issue["blockedBy"]
         seen = set()
-        for node in native["nodes"]:
-            add_blocker(lines, seen, repo, node)
+        complete = collect_blockers(native["nodes"], repo, seen, lines)
         refs, problems = issue_refs(section(issue["body"], "Blocked by"), blockers=True)
         extra = dict.fromkeys(((other or repo).lower(), n) for other, n in refs)
-        for node in section_blockers([key for key in extra if key not in seen]):
-            add_blocker(lines, seen, repo, node)
-        if native["totalCount"] != len(native["nodes"]):
+        nodes = section_blockers([key for key in extra if key not in seen])
+        sections_complete = collect_blockers(nodes, repo, seen, lines)
+        if not complete or not sections_complete or native["totalCount"] != len(native["nodes"]):
             raise ValueError
         if problems:
             lines.append(f"Blockers of #{number}: not read (invalid Blocked by section)")
@@ -181,18 +182,27 @@ def blocker_lines(number: int) -> list[str]:
     return lines
 
 
-def add_blocker(lines: list[str], seen: set, repo: str, node: dict) -> None:
-    other = node["repository"]["nameWithOwner"]
-    title, state, n = node["title"], node["state"], node["number"]
-    if not (isinstance(other, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", other)
-            and type(n) is int and n > 0 and state in ISSUE_STATES
-            and isinstance(title, str) and title.strip() and title.isprintable()):
-        raise ValueError
-    key = (other.lower(), n)
-    if state == "OPEN" and key not in seen:
-        prefix = "" if other.lower() == repo else other
-        lines.append(f"Blocked by {prefix}#{n} (OPEN): {title}")
-    seen.add(key)
+def collect_blockers(nodes: list, repo: str, seen: set, lines: list[str]) -> bool:
+    """Keep readable blockers even when GitHub returns a null or malformed issue."""
+    complete = True
+    for node in nodes:
+        try:
+            other = node["repository"]["nameWithOwner"]
+            state, n = node["state"], node["number"]
+            if not (isinstance(other, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", other)
+                    and type(n) is int and n > 0 and state in ISSUE_STATES):
+                raise ValueError
+            key = (other.lower(), n)
+            if state == "OPEN" and key not in seen:
+                title = node["title"]
+                if not (isinstance(title, str) and title.strip() and title.replace("\u200d", "").isprintable()):
+                    raise ValueError
+                prefix = "" if other.lower() == repo else other
+                lines.append(f"Blocked by {prefix}#{n} (OPEN): {title}")
+            seen.add(key)
+        except (KeyError, TypeError, ValueError):
+            complete = False
+    return complete
 
 
 def show_issue(number: int) -> str:
