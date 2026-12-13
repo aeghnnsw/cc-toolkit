@@ -10,7 +10,7 @@ Usage, from the checkout where the session started:
     python3 "<plugin-root>/scripts/matt_automode.py" pass tickets
     python3 "<plugin-root>/scripts/matt_automode.py" ticket start N [--worktree PATH]
     python3 "<plugin-root>/scripts/matt_automode.py" pass review N --head SHA --record FILE
-    python3 "<plugin-root>/scripts/matt_automode.py" ticket permit N --pr PR
+    python3 "<plugin-root>/scripts/matt_automode.py" ticket permit N --pr PR [--limits FILE]
     python3 "<plugin-root>/scripts/matt_automode.py" ticket stop N --reason TEXT
     python3 "<plugin-root>/scripts/matt_automode.py" finish
     python3 "<plugin-root>/scripts/matt_automode.py" rules [PART ...]
@@ -18,37 +18,8 @@ Usage, from the checkout where the session started:
 Use the installed Dev Skills plugin directory for <plugin-root>. The Claude Code
 automode hook writes a session record only for the step script installed beside it.
 
-The run state is automode.json, with the event history automode-events.jsonl
-and the lock .automode.lock, in the planning folder that planning_folder.py
-makes in the Git working tree of the current folder. The script finds the
-state by a search of .scratch/*/automode.json, so a rename of the folder at
---issue does not lose it. A working tree has at most one open run. The state
-changes only through these commands, one UTC-stamped event for each change.
-It records T3CODE_THREAD_ID as the owner when the variable is set.
-
-- init starts a run. status changes no run state. It prints each phase, the
-  spec and each ticket as GitHub reports them at this call, the gates, the
-  steps and the phase rules of the current position, and a Next: line with
-  the command to run.
-- init and status run the sandbox probes: one write in the Git common folder
-  and one GitHub read. When a probe fails, the view prints a Sandbox: block
-  with each command of the current and later phases that the sandbox blocks.
-- pass grilling, pass spec, and pass tickets record that a judgment phase is
-  complete; the script checks only the structure of the evidence. pass
-  review records the full review of a ticket, phase 5.
-- ticket start runs the checks of phase_gate.py and records the comparison
-  commit. ticket permit checks the PR of a reviewed ticket and stores its
-  merge permit; it merges nothing. ticket stop records why a ticket stops
-  before its merge.
-- finish closes the run when each ticket is done or stopped.
-- rules prints the parts of references/matt-automode-rules.md that it names,
-  by key or by phase number, also without a run; without a part, it lists
-  the parts.
-
-ADR 0015 and ADR 0016 record the run state, the phases, and the gates, with
-their reasons. The first output line names this script, so that an agent can
-run it again. A refusal prints the reason and a Next: line with the command to
-run.
+The script finds the open run in .scratch/*/automode.json. Run status to see the
+next command. A refusal prints the reason and the next step.
 
 Exit status: 0 on success; 1 when the script refuses a command or a check
 fails or cannot be decided, with the reason on stderr; 2 for a usage error.
@@ -69,6 +40,7 @@ import unicodedata
 import phase_gate
 import planning_folder
 from dev_skills_lib import mdparts
+from dev_skills_lib.automode.limits import check_limits
 # Other code reads these names through this script: matt_automode_hook.py reads add_record, load, records, utc_now,
 # and verify_run; dev_skills_lib/automode/merge_check.py reads ROLLUP, PENDING_STATES, rollup_checks, checks_text,
 # SETTINGS_FILE, gate_git, gate_modes, changed_files, permit_for, and verify_check; dev_skills_lib/lead/changes.py
@@ -1065,8 +1037,8 @@ def names_ticket(body: str, number: int, repository: str) -> bool:
     return re.search(rf"(?<![^\s(])(?:(?i:{own}))?#{number}(?!\w)", body) is not None
 
 
-def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
-    """Return the head of PR pr and the merge methods that the repository allows; refuse a merge gate that fails.
+def permit_check(ticket: dict, pr: int, path: str | None) -> tuple[str, list[str], str | None]:
+    """Return the PR head, allowed merge methods and comparison commit for checked limits.
 
     The read fails closed: a fact that the script cannot read refuses.
     """
@@ -1107,20 +1079,22 @@ def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
         if SETTINGS_FILE in changed_files(tree, phase_gate.default_ref(tree), head):
             raise Refused(f"PR #{pr} changes the gate settings file {SETTINGS_FILE}", USER_MERGE)
         methods = [flag for key, flag in MERGE_METHODS if repository[key] is True]
+        limits = check_limits(ticket, pr, head, path, COMMAND)
     except (KeyError, TypeError, AttributeError) as error:
         raise Refused(f"cannot decide: gh gave an answer without the field {error}", again) from None
     except phase_gate.CannotDecide as error:
         raise Refused(f"cannot decide: {error}", again) from None
-    return head, methods
+    return head, methods, limits
 
 
 def cmd_ticket_permit(folder: str, args) -> list[str]:
     number, pr = args.number, args.pr
-    head, methods = permit_check(require_reviewed(load(folder), number), pr)
+    ticket = require_reviewed(load(folder), number)
+    head, methods, limits = permit_check(ticket, pr, args.limits)
     command = f"gh pr merge {pr} --match-head-commit {head}"
     merge = (f"{command} {methods[0]}" if len(methods) == 1 else
              f"{command}, with the merge method that the repository requires ({' or '.join(methods) or 'none'})")
-    record = {"ticket": number, "pr": pr, "head": head, "command": merge}
+    record = {"ticket": number, "pr": pr, "head": head, "command": merge, "limits": limits}
 
     def update(state: dict) -> None:
         require_reviewed(state, number)
@@ -1177,9 +1151,34 @@ def parser() -> argparse.ArgumentParser:
     start = ticket.add_parser("start", help="run the phase 4 gate and start a ticket")
     start.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
     start.add_argument("--worktree", metavar="PATH", help="the worktree that holds the code of the ticket")
-    permit = ticket.add_parser("permit", help="check the merge gates of a ticket and its PR, and store a permit")
+    permit = ticket.add_parser("permit", help="check the merge gates of a ticket and its PR, and store a permit",
+                               formatter_class=argparse.RawDescriptionHelpFormatter, epilog="""\
+Read each test and its inputs at the comparison commit and the full PR head.
+Trace word counts, bytes, lines and line widths to each file or text. Check
+per-file exceptions and changes of scope even when constants stay the same.
+Stop on uncertainty. Record the comparison in a private JSON file for --limits.
+Include each listed file, changed test and test affected by a changed input.
+Use [] only after checking that the test changes no limit. Example:
+
+{"comparison":"<full SHA>", "head":"<full SHA>", "tests":{
+ "test_steps.py":[["brief","words",483,679], ["start","bytes","new",6500]],
+ "test_size.py":[["a.md to b.md","words",1600,1600,"moved"]]}}
+
+Use words, bytes, lines or width. Mark a new limit with "new". Append "added"
+or "moved" for each added or moved steering file entry. Include both paths.
+For each new or higher limit and each such entry, show the list and ask the
+printed question. Wait for the user's yes to the whole list. An issue, work
+brief, review or passing check cannot grant approval. Repeat for a new head.
+For a direct reply, copy the question including its list and the user's whole
+answer from this conversation into "direct" with keys "question" and "answer".
+For an approval relay, follow approval_relay.py --help. After ACCEPT use "relay"
+with "project" (your project ID) and absolute file paths "message" and "page".
+Cite the question directly before the yes. Read all later user messages. Only
+if they leave the yes intact, list their IDs in "unchanged" in order. Honor
+direct-only instructions. Stop and ask again if you cannot verify the yes.""")
     permit.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
     permit.add_argument("--pr", type=int, required=True, metavar="PR", help="the number of the PR of the ticket")
+    permit.add_argument("--limits", metavar="FILE", help="comparison of the effective limits in changed tests")
     stop = ticket.add_parser("stop", help="record that a ticket stops without a merge")
     stop.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
     stop.add_argument("--reason", required=True, metavar="TEXT", help="why the ticket stops, on one line")

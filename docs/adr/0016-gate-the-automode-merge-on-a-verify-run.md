@@ -381,3 +381,18 @@ checks the gates of the merge and stores a permit for the PR and its head
   the ticket.
 - `status` lists the permits, and its gates part gives the mode of both
   gates.
+
+## Limit approval
+
+The [limit approval rule](../../CONTRIBUTING.md#limit-approval) applies in
+every mode. Like the check of the PR head, it has no mode key. Observation
+alone would let the agent merge a change that needs the user's yes.
+
+The agent traces the effective limits at the comparison commit and the PR
+head. The permit checks the changed test paths and common Python limits
+without executing either revision. The agent supplies the comparison for
+other expressions and languages. The agent attests a direct reply in its
+conversation. For a relay, the permit runs the [relay check](0014-relay-the-users-answer-to-any-decision.md)
+and checks that the yes answers the list for this PR and head. The worker
+checks the meaning of later messages. The hook requires the resulting
+permit for that PR and head when the comparison covers changed tests.

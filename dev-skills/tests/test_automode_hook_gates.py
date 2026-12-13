@@ -154,19 +154,6 @@ class VerifyGateTests(AutomodeHookCase):
         self.assertIn(f"Verify: would block the merge of HEAD {head}: no verify run", status)
         self.assertIn(f"PR #5 at {head}: observed (verify)", status)
 
-    def test_docs_and_tests_need_no_verify_run(self):
-        self.start()
-        self.mode("enforce")
-        self.verify_skill()
-        for path in ("README.md", "docs/guide.html", "tests/test_a.py", "src/a_test.go", "web/a.spec.ts"):
-            self.write(path, "x\n")
-        head = self.commit("docs and tests", "README.md", "docs/guide.html", "tests/test_a.py",
-                           "src/a_test.go", "web/a.spec.ts")
-
-        self.merge(head)
-
-        self.assertEqual(self.checks()[-1]["text"], "the changes are docs and tests only")
-
     def test_a_verify_skill_through_a_folder_link_counts(self):
         self.start()
         self.mode("enforce")
@@ -236,7 +223,7 @@ class MergePermitGateTests(AutomodeHookCase):
     # The merge-permit gate (#851).
 
     def add_permit(self, head: str, pr: int = 5, ticket: str = "implementing",
-                   time: str = "2026-12-04T00:00:00Z") -> None:
+                   time: str = "2026-12-04T00:00:00Z", limits: bool = False) -> None:
         """Store a merge permit of ticket #10 in the run state, as ticket permit of the step script does after its
         checks, with the ticket in the state ticket and its phase 5 record at 2026-12-03."""
         (path,) = self.repo.glob(".scratch/*/automode.json")
@@ -247,10 +234,40 @@ class MergePermitGateTests(AutomodeHookCase):
                                         "record": "05_review.md", "checked": "test"}}]
         state.setdefault("permits", []).append({"time": time, "ticket": 10, "pr": pr, "head": head,
                                                 "command": f"gh pr merge {pr} --match-head-commit {head} --squash"})
+        if limits:
+            state["permits"][-1]["limits"] = state["tickets"][0]["comparison"]
         path.write_text(json.dumps(state))
 
     def permit_checks(self) -> list[dict]:
         return [check for check in self.checks() if check["gate"] == "permit"]
+
+    def test_docs_and_tests_need_no_verify_run(self):
+        self.start()
+        self.mode("enforce")
+        self.verify_skill()
+        for path in ("README.md", "docs/guide.html", "tests/test_a.py", "src/a_test.go", "web/a.spec.ts"):
+            self.write(path, "x\n")
+        head = self.commit("docs and tests", "README.md", "docs/guide.html", "tests/test_a.py",
+                           "src/a_test.go", "web/a.spec.ts")
+
+        self.add_permit(head, limits=True)
+        self.merge(head)
+
+        self.assertEqual(self.checks()[-1]["text"], "the changes are docs and tests only")
+
+    def test_changed_test_needs_the_limit_check_even_when_the_permit_gate_is_off(self):
+        self.start()
+        self.on_master(SETTINGS, '{"permit":"off"}\n')
+        self.write("tests/test_limit.py", "WORD_BUDGET = 800\n")
+        head = self.commit("limit", "tests/test_limit.py")
+        self.add_permit(head)
+
+        self.assertIn("limit comparison", self.merge(head, code=2).stderr)
+        self.assertEqual(self.checks()[-1]["gate"], "limits")
+        self.add_permit(head, pr=6, limits=True)
+        self.merge(head, code=2)
+        self.add_permit(head, limits=True)
+        self.merge(head)
 
     def test_a_merge_without_a_permit_is_observed_then_blocked_in_enforce_mode(self):
         self.start()

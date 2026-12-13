@@ -82,9 +82,14 @@ def gate_modes(top: str, default: str) -> tuple[dict[str, str], str]:
 
 def docs_or_test(path: str) -> bool:
     """Return whether a changed file is docs or a test, so that it needs no verify run."""
+    return (path.lower().endswith(DOC_SUFFIXES) or any(part in DOC_FOLDERS for part in path.split("/")[:-1])
+            or test_path(path))
+
+
+def test_path(path: str) -> bool:
     parts = path.split("/")
     name = parts[-1]
-    if name.lower().endswith(DOC_SUFFIXES) or any(part in DOC_FOLDERS | TEST_FOLDERS for part in parts[:-1]):
+    if any(part in TEST_FOLDERS for part in parts[:-1]):
         return True
     stem = name.split(".")[0]
     return (name.startswith("test_") or stem.endswith("_test") or ".test." in name or ".spec." in name

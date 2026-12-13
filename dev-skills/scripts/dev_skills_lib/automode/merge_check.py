@@ -17,6 +17,7 @@ import re
 import subprocess
 
 from dev_skills_lib import shellwords
+from dev_skills_lib.automode.limits import limits_checked
 from dev_skills_lib.automode.call_text import (
     APPENDER_VALUES, APPENDERS, EXPANSION_CODE, GH_NAME, NO_MERGE_TOPS, PR_SAFE, QUOTES, RUN_TOPS, Unreadable,
     call_commands, command_words, data_command, data_reaches_code, event_check, may_name_gh, names_merge, read_call,
@@ -496,6 +497,10 @@ def check_merges(hook, automode, runs: list, session: str, merges) -> int:
             text = automode.checks_text(head, rollup_state, names)
             hook.store_check(automode, folder, session, pr, head, "blocked", "checks", None, text)
             return hook.block(text, CHECKS_WAIT if rollup_state in automode.PENDING_STATES else CHECKS_FIX)
+        if not limits_checked(top, default, state, pr, head):
+            text = f"no limit comparison for this PR at {head}"
+            hook.store_check(automode, folder, session, pr, head, "blocked", "limits", None, text)
+            return hook.block(text, f"run {automode.COMMAND} ticket permit <N> --pr <PR> and use its merge command")
         # The merge-permit gate (#851): the step script stores a merge permit after its checks of the ticket.
         mode = modes["permit"]
         if mode == "off":
