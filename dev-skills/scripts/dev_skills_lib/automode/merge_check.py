@@ -298,7 +298,7 @@ def appender_call(words: list[str | None], text: str) -> None:
 
 
 def command_merge(words: list[str | None], cwd: str | None, command: str, text: str, wrapper: str | None,
-                  risky: bool, unquoted: list[list[str]]):
+                  risky: bool):
     """Check one simple command of a shell call; return its merge or None; raise Unreadable.
 
     risky is whether the words of a data command can reach code.
@@ -317,7 +317,7 @@ def command_merge(words: list[str | None], cwd: str | None, command: str, text: 
     if data_command(words):
         for word in words[1:] if risky else []:
             if word is not None:
-                word_check(word, unquoted)
+                word_check(word, command)
         return None
     if None in words:
         if GH_NAME.search(joined) or names_merge(joined) and GH_NAME.search(text):
@@ -351,7 +351,7 @@ def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> l
     commands = None if EXPANSION_CODE.search(command) else shellwords.command_list(command, cwd)
     if commands is None:
         if not read_call(command):
-            text_check(strip_heredoc(command).translate(QUOTES))
+            text_check(strip_heredoc(command))
         return []
     text = command.translate(QUOTES)
     raw, operators = call_commands(command.rstrip("\n"))
@@ -362,7 +362,7 @@ def shell_merges(command: str, cwd: str | None, wrapper: str | None = None) -> l
     merges, seen = [], 0
     for index, (words, word_cwd) in enumerate(commands):
         seen += sum(len(GH_NAME.findall(word)) for word in words if word is not None)
-        merge = command_merge(words, word_cwd, command, text, wrapper, index < prefix, unquoted)
+        merge = command_merge(words, word_cwd, command, text, wrapper, index < prefix)
         if merge is not None:
             merges.append(merge)
     if seen < len(GH_NAME.findall(text)):

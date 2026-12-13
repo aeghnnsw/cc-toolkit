@@ -402,23 +402,30 @@ def mention_check(top: str | None, sub: str | None, text: str) -> None:
     raise Unreadable(f"the command holds `gh {top}{' ' + sub if sub else ''}`, a form that the hook cannot read")
 
 
-def unreadable_merge(commands: list[list[str]]) -> Unreadable:
-    """Explain a possible merge when the call also names an interpreter."""
-    if len(commands) > 1:
-        for words in commands:
-            name = os.path.basename(words[0])
-            if INTERPRETER.fullmatch(name):
-                return Unreadable(f"the call names gh and a merge and runs `{name}`. "
-                                  f"If the call does not merge, run the `{name}` command in a separate call")
+def unreadable_merge(command: str) -> Unreadable:
+    """Name the interpreter to run separately, ignoring commands quoted as data."""
+    calls, _ = call_commands(heredoc_scan(command) or command)
+    for raw in calls if len(calls) > 1 else []:
+        words = [word.translate(QUOTES) for word in raw]
+        while words and ASSIGNMENT.match(words[0]):
+            words.pop(0)
+        if words[:1] == ["env"] or words[:2] == ["uv", "run"]:
+            words = words[1:] if words[0] == "env" else words[2:]
+            while words and (words[0].startswith("-") or ASSIGNMENT.match(words[0])):
+                words.pop(0)
+        name = os.path.basename(words[0]) if words else ""
+        if INTERPRETER.fullmatch(name):
+            return Unreadable(f"the call runs `{name}` and names gh and a merge. "
+                              f"If the call does not merge, run the `{name}` command in a separate call")
     return Unreadable("the command names gh and a merge in a form that the hook cannot read")
 
 
-def word_check(word: str, commands: list[list[str]] | None = None) -> None:
+def word_check(word: str, command: str = "") -> None:
     """Raise Unreadable when a word that a command other than gh gets names gh in a form that may merge."""
     if not GH_NAME.search(word):
         return
     if names_merge(word):
-        raise unreadable_merge(commands or [])
+        raise unreadable_merge(command)
     for match in GH_NAME.finditer(word):
         tokens = TOKEN.findall(word[match.end():].split("\n", 1)[0])
         mention_check(tokens[0] if tokens else None, tokens[1] if len(tokens) > 1 else None, word)
@@ -453,8 +460,8 @@ def reads_only(words: list[str]) -> bool:
     return words[0] in LOOP_WORDS or "/" not in words[0] and data_command(words)
 
 
-def text_check(text: str) -> None:
-    """Raise Unreadable when text, a command that the hook cannot read as plain words, may merge.
+def text_check(command: str) -> None:
+    """Raise Unreadable when a command that the hook cannot read as plain words may merge.
 
     text has no quotes. For each gh word, the hook reads the command that
     holds it. A gh call that cannot merge passes, also when its words name a
@@ -468,6 +475,7 @@ def text_check(text: str) -> None:
     word, also one that the shell builds from merge-base, as with
     `${_%-base}` (#824).
     """
+    text = command.translate(QUOTES)
     if not GH_NAME.search(text):
         return
     commands = [words for words in map(command_words, re.split(r"[;&|\n()`]", text)) if words]
@@ -501,7 +509,7 @@ def text_check(text: str) -> None:
         for found in GIT_MERGE_BASE.finditer(text):
             blank.update(range(found.start(1), found.end(1)))
     if names_merge("".join(" " if index in blank else char for index, char in enumerate(text))):
-        raise unreadable_merge(commands)
+        raise unreadable_merge(command)
     for words in commands:
         if runs_code(words):
             raise Unreadable(f"`{words[0]}` runs code that the hook cannot read, and the command names gh")

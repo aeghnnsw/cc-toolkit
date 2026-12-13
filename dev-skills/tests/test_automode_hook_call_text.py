@@ -164,7 +164,7 @@ class CallTextTests(AutomodeHookCase):
 
     def test_interpreter_and_merge_text_in_separate_commands(self):
         self.start()
-        note = "cat > $d/request.md <<'EOF'\nmerge lock\nEOF\n"
+        note = "cat > $d/request.md <<'EOF'\nnode foo\nmerge lock\nEOF\n"
         view = "gh issue view 4 --json body --jq .body > $d/issue.md\n"
         pin = "python3 /plugin/skills/lean-tests/scripts/lean_tests.py pin --record --source request=$d/request.md"
         result = self.shell(note + view + pin, code=2)
@@ -179,7 +179,8 @@ class CallTextTests(AutomodeHookCase):
         pattern = 'grep -E "PASS|FAIL|OK|permit|Next|gh pr merge|squash|method"'
         filters = f'grep -v "^$" "$TMPDIR/permit.txt" | {pattern} | head -20'
         search = f'{pattern} "$TMPDIR/permit.txt"'
-        for command in (f'{permit} 2>&1; echo "exit $?"; {filters}', f"{permit}; {search}"):
+        for command in (f'{permit} 2>&1; echo "exit $?"; {filters}', f"{permit}; {search}",
+                        f"env {permit}; {search}", f"uv run --no-project {permit}; {search}"):
             with self.subTest(command=command):
                 result = self.shell(command, code=2)
                 self.assertIn("run the `python3` command in a separate call", result.stderr)
