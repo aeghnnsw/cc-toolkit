@@ -13,9 +13,13 @@ the surrounding code style. Do not reformat unrelated code.
 Wrap ordinary prose in `CLAUDE.md` and `CONTRIBUTING.md` at 78 characters.
 Exempt headings, tables, links, and code examples, including inline commands.
 Root `CLAUDE.md` has a budget of 450 words, counted as `wc -w` counts them,
-and a fixed set of sections. [tests/test_steering_budget.py](tests/test_steering_budget.py)
-checks both. Move detail to `CONTRIBUTING.md` or `docs/agents/`, and leave a
-pointer in `CLAUDE.md`.
+and a fixed set of sections. Move detail to `CONTRIBUTING.md` or
+`docs/agents/`, and leave a pointer in `CLAUDE.md`. Each other steering
+file, as [GLOSSARY.md](GLOSSARY.md) defines it, has at most 1,500 words.
+This includes each host copy of a skill. A file above the limit may not grow
+above its entry in `WORDS`.
+[tests/test_steering_budget.py](tests/test_steering_budget.py) checks these
+rules. When it fails, use the prune mode of `dev-skills:doc-update`.
 Other Markdown files follow their surrounding style.
 [tests/test_prose_width.py](tests/test_prose_width.py) checks this rule and
 prints `file:line:width` for each line to rewrap.
@@ -437,7 +441,8 @@ widths. A text can move to a higher limit without a constant changing.
 
 Show each increase, new limit and added or moved steering file entry.
 Name the file or text, both paths for a move, the unit and both limits.
-Mark a new limit as new. A decrease alone needs no approval.
+Mark a new limit as new. A decrease alone needs no approval. An agent
+never raises a limit or an entry. Only the user raises one.
 
 Ask `Merge #<N> at <SHA>?` for that list. Wait for the user's `yes` in
 the conversation or in a [verified approval relay](docs/adr/0014-relay-the-users-answer-to-any-decision.md).

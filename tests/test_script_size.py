@@ -40,7 +40,7 @@ FIX = ('Move code into the package of its plugin, or delete the comment and docs
        '"Script layout and comments", does not keep. Do not raise an entry.')
 
 
-def size_problems(sizes, entries, limit, unit):
+def size_problems(sizes, entries, limit, unit, slack=SLACK):
     """Return the problems of sizes {path: count} against entries {path: count}, in path order."""
     found = [(path, f'{count} {unit}, above the limit of {limit}') for path, count in sizes.items()
              if count > limit and path not in entries]
@@ -53,7 +53,7 @@ def size_problems(sizes, entries, limit, unit):
         elif count > entry:
             found.append((path, f'{count} {unit}, above its entry {entry}; '
                                 'shrink the file, and do not raise the entry'))
-        elif entry - count >= SLACK:
+        elif entry - count >= slack:
             found.append((path, f'{count} {unit}, {entry - count} below its entry {entry}; lower the entry to {count}'))
     return [f'{path}: {problem}' for path, problem in sorted(found)]
 

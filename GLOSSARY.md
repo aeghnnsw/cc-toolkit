@@ -643,8 +643,8 @@ The set of sources that one reader examines in a **navigation retrospective**.
 **Steering file**:
 A file whose purpose is to tell an agent how to work: `AGENTS.md` and
 `CLAUDE.md` at any level, contributor and coding-standards documents, agent
-documents, and skill and agent definitions. A glossary, code, tests,
-scripts, hooks, and a README are not steering files.
+documents, and skill and agent definitions with their references. A
+glossary, code, tests, scripts, hooks, and a README are not steering files.
 _Avoid_: Memory file
 
 **Proposal issue**:

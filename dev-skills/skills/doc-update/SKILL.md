@@ -1,27 +1,31 @@
 ---
 name: doc-update
-version: 1.2.1
-description: This skill should be used when the user asks to "update the docs", "update documentation", "refresh the README", "the docs are out of date", "update X to reflect Y", "audit this doc", "clean up the documentation", or wants existing documentation brought to current truth and checked for quality. It edits existing docs in place (not issue- or PR-tracked development work), moves change history to a separate CHANGELOG, and audits the result against a documentation quality rubric.
+version: 1.3.0
+description: This skill should be used when the user asks to "update the docs", "update documentation", "refresh the README", "the docs are out of date", "update X to reflect Y", "audit this doc", "clean up the documentation", "prune this steering file", or wants existing documentation brought to current truth and checked for quality. It edits existing docs in place (not issue- or PR-tracked development work), moves change history to a separate CHANGELOG, audits the result against a documentation quality rubric, and prunes steering files that exceed a word limit.
 ---
 
 # Doc Update
 
 ## Overview
 
-Update existing documentation so it reflects only the current, correct state of the project, then audit the result against a quality rubric before finishing. Change history is never narrated inside the docs themselves — it is recorded in the project's changelog, by default a central `CHANGELOG.md`. This keeps documentation clean for both humans and AI agents.
+Update existing documentation so it reflects only the current, correct state of the project, then audit the result against a quality rubric before finishing. Change history is never narrated inside the docs themselves — it is recorded in the project's changelog, by default a central `CHANGELOG.md`.
 
-This skill both **updates** (applies new/changed information and cleans the prose) and **audits** (scores the result against a rubric as a quality gate). The audit runs after the edit so it catches regressions the update itself may introduce.
+The skill updates the docs, then audits the result, so the audit catches regressions that the update introduces.
 
 ## Core principle: living documents
 
 - **Main docs contain only current truth.** State how things are now, in the present tense.
 - **No backward narrative.** Remove "previously…", "used to…", "we changed…", "as of v1 this was…". Such history belongs in the CHANGELOG, not in instructions or concept explanations.
 - **Forward-looking pointers are allowed** because they describe the current state: a one-line deprecation or migration note (`` `oldFn` is deprecated; use `newFn` ``) is current truth an agent needs.
-- **Rationale:** an AI agent retrieving a fragment of a doc may surface the "before" without the "after," then act on the wrong value. Current-truth-only prose removes that failure mode. The rule is not "no temporal information" — it is "no backward narrative; only the current state and where to go next."
+- **Rationale:** an AI agent retrieving a fragment of a doc may surface the "before" without the "after," then act on the wrong value. Current-truth-only prose removes that failure mode.
 
 ## When to use
 
 Use this skill to refresh, correct, or clean up documentation that already exists. Do **not** use it to author brand-new documentation from scratch.
+
+## Prune mode
+
+When the user asks to prune a steering file, or a word limit check of a steering file fails, follow `references/prune.md` in this skill's directory instead of Steps 2–5.
 
 ## Workflow
 
@@ -73,7 +77,7 @@ Record each **substantive** change in the changelog. If the project documents it
 - **Substantive** = a change in meaning, described behavior, instructions, or facts.
 - **Not substantive** = wording, formatting, typo, or reordering — do not log these.
 - **Keep past entries.** Never edit or remove them.
-- Keep entries factual and short. The CHANGELOG is the home for the "before"; the doc keeps only the "after."
+- Keep entries factual and short.
 
 Format (Keep a Changelog style):
 
@@ -102,7 +106,7 @@ Here `<skill-dir>` is this skill's directory. The check prints one finding per l
 
 The phrase lists do not find every backward narrative or vague reference; read for the others. When the check exits 2 or cannot run, report the reason and check the links and paths by reading.
 
-Score the updated doc against the rubric below. Auto-fix any safe residuals found, then run the check and score the doc again, once. **Do not report the task complete** until every dimension passes, or the remaining items are explicitly deferred — either by the user (typically the structural changes from Step 4), or because a dimension fails on a pre-existing content gap beyond this update's scope (e.g., missing edge-case docs that must be authored fresh). Flag such out-of-scope gaps in the report rather than blocking completion.
+Score the updated doc against the rubric below. Auto-fix any safe residuals found, then run the check and score the doc again, once. **Do not report the task complete** until every dimension passes, or the remaining items are explicitly deferred — either by the user (typically the structural changes from Step 4), or because a dimension fails on a pre-existing content gap beyond this update's scope. Flag such out-of-scope gaps in the report rather than blocking completion.
 
 | # | Dimension | Pass check |
 |---|-----------|-----------|
@@ -132,4 +136,3 @@ Summarize, with evidence:
 - **Look before overwriting:** do not delete content whose correctness cannot be assessed; flag it for the user instead.
 - Respect the doc's existing voice, structure, and formatting conventions unless they violate the rubric.
 - Confirm before large deletions or file splits.
-- Never edit or remove past CHANGELOG entries.
