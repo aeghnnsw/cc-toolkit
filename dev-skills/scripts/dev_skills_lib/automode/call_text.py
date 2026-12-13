@@ -23,6 +23,10 @@ SUBSTITUTION = re.compile(r"\$\(|`|[<>]\(")
 TOKEN = re.compile(r"[\w.-]+")
 SEPARATORS = ";&|\n()`"
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# Only unwrap a standalone assignment. Nested substitutions and other shell commands need the full check.
+LOG_ARGUMENT = r"""(?:[-\w./%:=@^~+]+|(?:--[\w-]+=)?(?P<quote>['"])[-\w./%:=@^~+ #]*(?P=quote))"""
+LOG_ASSIGNMENT = re.compile(r'(?P<start>^|[;\n])[ \t]*[A-Za-z_]\w*=("?)\$\('
+                            rf'(?P<log>git[ \t]+log(?:[ \t]+{LOG_ARGUMENT})*)[ \t]*\)\2(?=[ \t]*(?:[;\n]|$))')
 # The form of a commit message or a PR body in a here-document: a head line, then
 # "$(cat <<'EOF'", the body, the line EOF, and `)"` with a tail on the same line.
 TEXT_HEREDOC = re.compile(r"(?P<head>[^\n]*?)\"\$\(cat <<(?P<quote>['\"])(?P<tag>[A-Za-z_]\w*)(?P=quote)\n"
@@ -205,15 +209,17 @@ def literal_read(words: list[str]) -> bool:
         return fmt is not None and not fmt.startswith("-v")
     if len(words) == 1 and re.fullmatch(r'[A-Za-z_]\w*=(?:_date_|"_date_")', words[0]):
         return True
-    return words[:2] == ["command", "ls"] or words[0] in FILTERS or words[0] in {"date", "echo", "ls"}
+    return (words[:2] in (["command", "ls"], ["command", "grep"], ["git", "log"])
+            or words[0] in FILTERS or words[0] in {"date", "echo", "ls"})
 
 
 def read_call(command: str) -> bool:
-    """Recognize literal reads when a builtin or date substitution prevents ordinary command parsing."""
+    """Recognize literal reads when a builtin or command substitution prevents ordinary command parsing."""
     text = command.translate(QUOTES)
     if "_date_" in command or EXPANSION_CODE.search(command) or GH_EVENT.search(text):
         return False
-    calls, _ = call_commands(command.replace("$(date)", "_date_"))
+    unwrapped = LOG_ASSIGNMENT.sub(r"\g<start>\g<log>", command)
+    calls, _ = call_commands(unwrapped.replace("$(date)", "_date_"))
     # The lexer drops comments and redirects. A gh word there still needs the full check.
     seen = sum(len(GH_NAME.findall(word.translate(QUOTES))) for words in calls for word in words)
     return bool(calls) and seen == len(GH_NAME.findall(text)) and all(map(literal_read, calls))
