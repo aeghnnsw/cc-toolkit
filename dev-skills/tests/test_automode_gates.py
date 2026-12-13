@@ -4,6 +4,7 @@ the work tree that status checks."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -36,6 +37,115 @@ class AutomodeGatesTests(StepScriptCase):
                 "reviews": {"totalCount": 1, "nodes": [{"body": record, "commit": {"oid": head}}]},
                 "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": checks("SUCCESS")}}]}}
         return {**pull, **changes}
+
+    def limit_change(self, before="STEP_WORD_LIMIT = 483\nlimit = STEP_WORD_LIMIT\n",
+                     after='STEP_WORD_LIMIT = 483\nlimit = 679 if name == "brief" else STEP_WORD_LIMIT\n'):
+        path = self.repo / "test_steps.py"
+        path.write_text(before)
+        self.git("add", path.name)
+        self.git("commit", "-qm", "shared limit")
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/master", self.head)
+        reviewed = self.reviewed()
+        path.write_text(after)
+        self.git("commit", "-qam", "split the brief after review")
+        head = self.git("rev-parse", "HEAD")
+        self.pulls[30] = self.pull(head, reviews=self.pull(reviewed)["reviews"])
+        self.pulls[30]["reviews"]["nodes"][0]["commit"]["oid"] = head
+        self.github()
+        return {"comparison": self.head, "head": head, "tests": {path.name: [["brief", "words", 483, 679]]}}
+
+    def test_permit_needs_a_comparison_and_the_users_answer_for_the_effective_limit(self):
+        data = self.limit_change()
+        permit = ("ticket", "permit", "10", "--pr", "30")
+        self.assertIn("test_steps.py", self.refused(*permit))
+        path = self.folder / "limits.json"
+        path.write_text(json.dumps(data))
+        reason = self.refused(*permit, "--limits", str(path))
+        self.assertIn("brief: 483 -> 679 words", reason)
+        self.assertIn(f"Merge #30 at {data['head']}?", reason)
+        self.assertNotIn("permits", self.state())
+
+        question = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        for answer in ("yes if CI passes", "yes, except brief", "approved", True):
+            path.write_text(json.dumps(dict(data, direct={"question": question, "answer": answer})))
+            self.assertIn(question, self.refused(*permit, "--limits", str(path)))
+        data["direct"] = {"question": question, "answer": "yes"}
+        path.write_text(json.dumps(data))
+        self.assertIn("PASS: merge permit", self.run_script(*permit, "--limits", str(path)).stdout)
+        self.git("commit", "--allow-empty", "-qm", "new head")
+        head = self.git("rev-parse", "HEAD")
+        pull = self.pulls[30]
+        pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
+        pull["commits"]["nodes"][0]["commit"]["oid"] = head
+        self.github()
+        self.assertIn(head, self.refused(*permit, "--limits", str(path)))
+        data["head"] = head
+        path.write_text(json.dumps(data))
+        self.assertIn(f"Merge #30 at {head}?", self.refused(*permit, "--limits", str(path)))
+
+    def test_limit_rows_distinguish_new_limits_and_steering_entries_from_decreases(self):
+        data = self.limit_change()
+        changes = data["tests"]["test_steps.py"]
+        changes.extend([["start", "bytes", "new", 700], ["script.py", "lines", 800, 820],
+                        ["CLAUDE.md", "width", 78, 80], ["new.md", "words", 1500, 1400, "added"],
+                        ["a.md to b.md", "words", 1600, 1600, "moved"], ["body", "words", 20, 19]])
+        path = self.folder / "limits.json"
+        permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
+        path.write_text(json.dumps(data))
+        reason = self.refused(*permit)
+        for row in ("brief: 483 -> 679 words", "start: new -> 700 bytes", "script.py: 800 -> 820 lines",
+                    "CLAUDE.md: 78 -> 80 width", "new.md: 1500 -> 1400 words (added)",
+                    "a.md to b.md: 1600 -> 1600 words (moved)"):
+            self.assertIn(row, reason)
+        self.assertNotIn("body:", reason)
+        for invalid in ({}, {"test_steps.py": {}}, {"test_steps.py": [["brief", "words", True, False]]},
+                        {"test_steps.py": [["brief", "words", 10, 9, "unknown"]]}):
+            path.write_text(json.dumps(dict(data, tests=invalid)))
+            self.assertIn("cannot verify limits", self.refused(*permit))
+        for omitted in ([], [changes[-1]], [["brief", "words", 680, 679]]):
+            path.write_text(json.dumps(dict(data, tests={"test_steps.py": omitted})))
+            self.assertIn("679", self.refused(*permit))
+
+    def test_a_decrease_alone_does_not_require_a_yes(self):
+        data = self.limit_change("WORD_BUDGET = 450", "WORD_BUDGET = 449")
+        data["tests"]["test_steps.py"] = [["CLAUDE.md", "words", 450, 449]]
+        path = self.folder / "limits.json"
+        permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
+        path.write_text(json.dumps(data))
+        self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+
+    def test_an_incomplete_report_does_not_hide_a_limit_in_the_committed_test(self):
+        data = self.limit_change('WIDTH = 78\nWORDS = {"a.md": 1700}\n',
+                                 'WIDTH = 80\nWORDS = {"b.md": 1700}\nSTART_BYTE_LIMIT = 6500\n')
+        (self.repo / "test_steps.py").write_text("WIDTH = 78")
+        path = self.folder / "limits.json"
+        rows = data["tests"]["test_steps.py"] = []
+        for value, row in (("80", ["guide", "width", 78, 80]),
+                           ("1700", ["a.md to b.md", "words", 1700, 1700, "moved"]),
+                           ("6500", ["start", "bytes", "new", 6500])):
+            path.write_text(json.dumps(data))
+            self.assertIn(value, self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
+            rows.append(row)
+
+    def test_relay_needs_the_question_and_a_verified_yes_for_this_pr(self):
+        from test_approval_relay import PROJECT, answer, merge_relay, message, page, question
+
+        data = self.limit_change()
+        prompt = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        path = self.folder / "limits.json"
+        permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
+        relay = merge_relay(action="merge #30", target="#30", head=data["head"], question="q", quote="yes")
+        data["relay"] = {"project": PROJECT, "message": relay}
+        for source in (page(question(prompt), answer("yes", by="user"), message(12, "later", "stop")),
+                       page(question(prompt), answer("yes if approved")), page(question("File it?"), answer("yes")),
+                       page(question(prompt), answer("yes"), project="another")):
+            data["relay"]["page"] = source
+            path.write_text(json.dumps(data))
+            self.assertIn(prompt, self.refused(*permit))
+        data["relay"]["page"] = page(question(prompt), answer("yes"))
+        path.write_text(json.dumps(data))
+        self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
 
     def test_ticket_permit_stores_a_permit_and_prints_the_merge_command(self):
         head = self.reviewed()

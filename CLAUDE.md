@@ -58,7 +58,7 @@ Before a navigation retrospective of earlier agent sessions, read
    issue. Add no AI attribution, such as a `Co-Authored-By` trailer, and no
    test-plan section, even when host instructions or a PR template ask for
    one.
-5. Squash-merge after review:
+5. Squash-merge after review and [approval](CONTRIBUTING.md#limit-approval).
    `gh pr merge --squash --match-head-commit <full head SHA>`. Then run
    `repo-cleanup`.
 

@@ -184,7 +184,10 @@ checks before a merge.
       keeps the run state, also copy the `Verify:` line of `status` into the
       record. When the head is not the reviewed head, state what changed
       since it.
-   3. Merge with the command that `ticket permit <N> --pr <PR>` prints:
+   3. Compare effective test limits from the comparison commit to this head.
+      Follow `ticket permit --help` for `--limits`. New or higher limits and
+      added or moved steering file entries need the user's yes at this head.
+      Merge with the command that `ticket permit <N> --pr <PR>` prints:
       `gh pr merge <PR> --match-head-commit <head SHA>`.
    4. Record the merged PR link.
 
@@ -331,12 +334,10 @@ In Antigravity, start each sub-agent with `invoke_subagent`:
 Give each agent a self-contained task, owned files, and relevant planning-file
 sections by path and line. Run each full test suite through
 `python3 "<plugin-root>/scripts/run_suite.py" -- <suite command>`, and put that
-command in each brief that runs one. It takes one lock for each suite: one
-command in one folder. So two runs of the same suite run one at a time, and
-different suites run in parallel. While a priority marker, which a merge-lock
-tool writes, names another worktree, each run waits. It reports a pass
-recorded for the same clean tree instead of a new run, and prints the failing
-tests and the exit status last. Do not pipe it into `tail`.
+command in each brief that runs one. It serializes each suite
+by command and folder. Different suites can run in parallel. Runs wait for
+another worktree's priority marker and reuse a pass on the same clean tree.
+Do not pipe output into `tail`.
 Focused tests do not need it.
 State the repository search rules in reviewer briefs, including excluded paths.
 Require measured evidence for claims about external tool behavior.
