@@ -221,6 +221,32 @@ class CallTextTests(AutomodeHookCase):
             with self.subTest(command=command):
                 self.shell(command, code=2)
 
+    def test_merge_field_after_git_log_pipeline(self):
+        self.start()
+        search = "git log --oneline | command grep -n '#1868'"
+        view = """gh pr view 1868 --json state,mergeCommit,mergedAt --jq '(.mergeCommit.oid // "none")'"""
+        self.shell(f"{search}; {view}; gh issue view 1863 --json state")
+        self.shell(f"{search}; gh pr merge 1868; {view}", code=2)
+        self.shell(f"{search}; {view} | command sh", code=2)
+
+    def test_merge_field_after_git_log_assignment(self):
+        self.start()
+        view = """gh pr view 1867 --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "none")'"""
+        issue = """gh issue view 1864 --json body --jq '(.body // "merge")'"""
+        self.shell(f'C=$(git log -1 --format=%H); echo "$C"; {view}')
+        self.shell(f'X="$(git log -1)"; {view}')
+        self.shell(f"X=$(git log -1); {issue}")
+        self.shell(f"X=$(git log -1; gh pr merge 1867); {view}", code=2)
+        self.shell(f"X=$(git log $(gh pr merge 1867)); {view}", code=2)
+
+    def test_worker_heredocs_followed_by_python_stay_blocked(self):
+        self.start()
+        request = ("gh issue view 1844; gh issue view 1845\n"
+                   "cat > request.md <<'EOF'\nDo not merge.\nEOF\n")
+        research = "cat >> research.md <<'EOF'\nChecked gh issue view 1859 (Q8). No conflict.\nEOF\n"
+        self.shell(request + 'python3 "$L" pin --record --source request=request.md', code=2)
+        self.shell(research + 'python3 "$S" pass spec --issue 1859', code=2)
+
     def test_quoted_body_before_a_read_or_body_file(self):
         self.start()
         write = "cat > note.md <<'EOF'\nDo not merge. Check the PR (gh pr merge 5).\nEOF\n"
