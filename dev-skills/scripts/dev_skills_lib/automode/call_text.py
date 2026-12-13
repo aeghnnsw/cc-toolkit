@@ -402,12 +402,23 @@ def mention_check(top: str | None, sub: str | None, text: str) -> None:
     raise Unreadable(f"the command holds `gh {top}{' ' + sub if sub else ''}`, a form that the hook cannot read")
 
 
-def word_check(word: str) -> None:
+def unreadable_merge(commands: list[list[str]]) -> Unreadable:
+    """Explain a possible merge when the call also names an interpreter."""
+    if len(commands) > 1:
+        for words in commands:
+            name = os.path.basename(words[0])
+            if INTERPRETER.fullmatch(name):
+                return Unreadable(f"the call names gh and a merge and runs `{name}`. "
+                                  f"If the call does not merge, run the `{name}` command in a separate call")
+    return Unreadable("the command names gh and a merge in a form that the hook cannot read")
+
+
+def word_check(word: str, commands: list[list[str]] | None = None) -> None:
     """Raise Unreadable when a word that a command other than gh gets names gh in a form that may merge."""
     if not GH_NAME.search(word):
         return
     if names_merge(word):
-        raise Unreadable("the command names gh and a merge in a form that the hook cannot read")
+        raise unreadable_merge(commands or [])
     for match in GH_NAME.finditer(word):
         tokens = TOKEN.findall(word[match.end():].split("\n", 1)[0])
         mention_check(tokens[0] if tokens else None, tokens[1] if len(tokens) > 1 else None, word)
@@ -490,7 +501,7 @@ def text_check(text: str) -> None:
         for found in GIT_MERGE_BASE.finditer(text):
             blank.update(range(found.start(1), found.end(1)))
     if names_merge("".join(" " if index in blank else char for index, char in enumerate(text))):
-        raise Unreadable("the command names gh and a merge in a form that the hook cannot read")
+        raise unreadable_merge(commands)
     for words in commands:
         if runs_code(words):
             raise Unreadable(f"`{words[0]}` runs code that the hook cannot read, and the command names gh")
