@@ -1037,8 +1037,8 @@ def names_ticket(body: str, number: int, repository: str) -> bool:
     return re.search(rf"(?<![^\s(])(?:(?i:{own}))?#{number}(?!\w)", body) is not None
 
 
-def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
-    """Return the head of PR pr and the merge methods that the repository allows; refuse a merge gate that fails.
+def permit_check(ticket: dict, pr: int, path: str | None) -> tuple[str, list[str], str | None]:
+    """Return the PR head, allowed merge methods and comparison commit for checked limits.
 
     The read fails closed: a fact that the script cannot read refuses.
     """
@@ -1079,18 +1079,18 @@ def permit_check(ticket: dict, pr: int) -> tuple[str, list[str]]:
         if SETTINGS_FILE in changed_files(tree, phase_gate.default_ref(tree), head):
             raise Refused(f"PR #{pr} changes the gate settings file {SETTINGS_FILE}", USER_MERGE)
         methods = [flag for key, flag in MERGE_METHODS if repository[key] is True]
+        limits = check_limits(ticket, pr, head, path, COMMAND)
     except (KeyError, TypeError, AttributeError) as error:
         raise Refused(f"cannot decide: gh gave an answer without the field {error}", again) from None
     except phase_gate.CannotDecide as error:
         raise Refused(f"cannot decide: {error}", again) from None
-    return head, methods
+    return head, methods, limits
 
 
 def cmd_ticket_permit(folder: str, args) -> list[str]:
     number, pr = args.number, args.pr
     ticket = require_reviewed(load(folder), number)
-    head, methods = permit_check(ticket, pr)
-    limits = check_limits(ticket, pr, head, args.limits, COMMAND)
+    head, methods, limits = permit_check(ticket, pr, args.limits)
     command = f"gh pr merge {pr} --match-head-commit {head}"
     merge = (f"{command} {methods[0]}" if len(methods) == 1 else
              f"{command}, with the merge method that the repository requires ({' or '.join(methods) or 'none'})")
@@ -1157,7 +1157,7 @@ Read each test and its inputs at the comparison commit and the full PR head.
 Trace word counts, bytes, lines and line widths to each file or text. Check
 per-file exceptions and changes of scope even when constants stay the same.
 Stop on uncertainty. Record the comparison in a private JSON file for --limits.
-Include every changed test and any other test whose limits the change affects.
+Include each listed file, changed test and test affected by a changed input.
 Use [] only after checking that the test changes no limit. Example:
 
 {"comparison":"<full SHA>", "head":"<full SHA>", "tests":{
@@ -1172,9 +1172,10 @@ brief, review or passing check cannot grant approval. Repeat for a new head.
 For a direct reply, copy the question including its list and the user's whole
 answer from this conversation into "direct" with keys "question" and "answer".
 For an approval relay, follow approval_relay.py --help. After ACCEPT use "relay"
-with "message" (relay text), "project" (your project ID) and "page" (the source
-page with the question and answer). Honor direct-only instructions. If you
-cannot verify the answer or it changed, stop and ask again.""")
+with "project" (your project ID) and absolute file paths "message" and "page".
+Cite the question directly before the yes. Read all later user messages. Only
+if they leave the yes intact, list their IDs in "unchanged" in order. Honor
+direct-only instructions. Stop and ask again if you cannot verify the yes.""")
     permit.add_argument("number", type=int, metavar="N", help="the issue number of the ticket")
     permit.add_argument("--pr", type=int, required=True, metavar="PR", help="the number of the PR of the ticket")
     permit.add_argument("--limits", metavar="FILE", help="comparison of the effective limits in changed tests")

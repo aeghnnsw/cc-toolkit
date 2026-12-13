@@ -39,8 +39,8 @@ class AutomodeGatesTests(StepScriptCase):
         return {**pull, **changes}
 
     def limit_change(self, before="STEP_WORD_LIMIT = 483\nlimit = STEP_WORD_LIMIT\n",
-                     after='STEP_WORD_LIMIT = 483\nlimit = 679 if name == "brief" else STEP_WORD_LIMIT\n'):
-        path = self.repo / "test_steps.py"
+                     after='STEP_WORD_LIMIT = 483\nlimit = 679 if name == "brief" else STEP_WORD_LIMIT\n', name="test_steps.py"):
+        path = self.repo / name
         path.write_text(before)
         self.git("add", path.name)
         self.git("commit", "-qm", "shared limit")
@@ -108,7 +108,7 @@ class AutomodeGatesTests(StepScriptCase):
             self.assertIn("679", self.refused(*permit))
 
     def test_a_decrease_alone_does_not_require_a_yes(self):
-        data = self.limit_change("WORD_BUDGET = 450", "WORD_BUDGET = 449")
+        data = self.limit_change("WORD_BUDGET = 450", "BODY_WORD_LIMIT = 449")
         data["tests"]["test_steps.py"] = [["CLAUDE.md", "words", 450, 449]]
         path = self.folder / "limits.json"
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
@@ -128,6 +128,33 @@ class AutomodeGatesTests(StepScriptCase):
             self.assertIn(value, self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
             rows.append(row)
 
+    def test_equal_increases_need_separate_files_in_the_right_units(self):
+        data = self.limit_change('WORDS = {"a.md": 10, "b.md": 10}', 'WORDS = {"a.md": 20, "b.md": 20}')
+        path = self.folder / "limits.json"
+        permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
+        for rows in ([["a.md", "words", 10, 20]], [["a.md", "words", 10, 20], ["b.md", "bytes", 10, 20]]):
+            data["tests"]["test_steps.py"] = rows
+            path.write_text(json.dumps(data))
+            self.assertIn("cannot verify limits", self.refused(*permit))
+
+    def test_an_imported_limit_needs_a_comparison_even_if_the_test_did_not_change(self):
+        (self.repo / "test_steps.py").write_text("from budgets import WORD_BUDGET")
+        self.git("add", "test_steps.py")
+        data = self.limit_change("WORD_BUDGET = 450", "WORD_BUDGET = 2 * 450", name="budgets.py")
+        self.assertIn("budgets.py", self.refused("ticket", "permit", "10", "--pr", "30"))
+        data["tests"]["budgets.py"] = []
+        path = self.folder / "limits.json"
+        path.write_text(json.dumps(data))
+        self.assertIn("900", self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
+
+    def test_reassignment_of_an_assertion_to_an_existing_limit(self):
+        shared = "STEP_WORD_LIMIT = 483\nBRIEF_WORD_LIMIT = 679\nself.assertLessEqual(len(brief.split()), "
+        data = self.limit_change(shared + "STEP_WORD_LIMIT)", shared + "BRIEF_WORD_LIMIT)")
+        path = self.folder / "limits.json"
+        data["tests"]["test_steps.py"] = []
+        path.write_text(json.dumps(data))
+        self.assertIn("679", self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
+
     def test_relay_needs_the_question_and_a_verified_yes_for_this_pr(self):
         from test_approval_relay import PROJECT, answer, merge_relay, message, page, question
 
@@ -136,14 +163,21 @@ class AutomodeGatesTests(StepScriptCase):
         path = self.folder / "limits.json"
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         relay = merge_relay(action="merge #30", target="#30", head=data["head"], question="q", quote="yes")
-        data["relay"] = {"project": PROJECT, "message": relay}
+        saved, source_page = self.folder / "relay.txt", self.folder / "page.json"
+        saved.write_text(relay)
+        data["relay"] = {"project": PROJECT, "message": str(saved), "page": str(source_page)}
+        path.write_text(json.dumps(data))
         for source in (page(question(prompt), answer("yes", by="user"), message(12, "later", "stop")),
                        page(question(prompt), answer("yes if approved")), page(question("File it?"), answer("yes")),
-                       page(question(prompt), answer("yes"), project="another")):
-            data["relay"]["page"] = source
-            path.write_text(json.dumps(data))
+                       page(question(prompt), answer("yes"), project="another"),
+                       page(question(prompt), message(11, "earlier", "no"),
+                            message(12, "other", "Close instead?", "assistant_message"), answer("yes", 13))):
+            source_page.write_text(json.dumps(source))
             self.assertIn(prompt, self.refused(*permit))
-        data["relay"]["page"] = page(question(prompt), answer("yes"))
+        source_page.write_text(json.dumps(page(question(prompt), answer("yes"))))
+        self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+        source_page.write_text(json.dumps(page(question(prompt), answer("yes"), message(12, "later", "Thanks"))))
+        data["relay"]["unchanged"] = ["later"]
         path.write_text(json.dumps(data))
         self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
 

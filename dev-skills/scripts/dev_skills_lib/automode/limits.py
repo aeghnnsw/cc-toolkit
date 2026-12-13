@@ -5,17 +5,37 @@ from __future__ import annotations
 import ast
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
+from typing import NamedTuple
 
-import approval_relay
-import phase_gate
 from dev_skills_lib.automode.gates import DELETED, PR_NUMBER, gate_git, object_ids, test_path, ticket_permits
 from dev_skills_lib.automode.state import IMPLEMENTING, Refused
 
 
 def changed_tests(tree, comparison, head):
-    paths = gate_git(tree, "diff", "--name-only", "-z", "--no-renames", comparison, head, "--")
-    return sorted(path for path in paths.split("\0") if path and test_path(path))
+    diff = ("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff")
+    paths = gate_git(tree, *diff, comparison, head, "--")
+    # A test can import a budget from outside the test tree.
+    helpers = gate_git(tree, *diff, "-G(WORDS?|BYTES?|LINES?|WIDTH|BUDGET|LIMIT)(_|[^A-Z]|$)", comparison, head, "--")
+    return sorted({path for path in paths.split("\0") if path and test_path(path)}
+                  | {path for path in helpers.split("\0") if path})
+
+
+class Change(NamedTuple):
+    text: str
+    unit: str
+    old: int | str
+    new: int
+    entry: str = ""
+
+    def needs_yes(self):
+        return bool(self.entry) or self.old == "new" or self.new > self.old
+
+    def describe(self, test):
+        suffix = f" ({self.entry})" if self.entry else ""
+        return f"{test} / {self.text}: {self.old} -> {self.new} {self.unit}{suffix}"
 
 
 def number(node, names):
@@ -23,10 +43,10 @@ def number(node, names):
         return names.get(node.id)
     if isinstance(node, ast.Constant) and type(node.value) is int:
         return node.value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mult)):
         left, right = number(node.left, names), number(node.right, names)
         if left is not None and right is not None:
-            return left + right
+            return left + right if isinstance(node.op, ast.Add) else left * right
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len"
             and len(node.args) == 1 and isinstance(node.args[0], ast.Call)):
         call = node.args[0]
@@ -36,32 +56,55 @@ def number(node, names):
     return None
 
 
+def unit_of(name):
+    for token, unit in (("WIDTH", "width"), ("WORD", "words"), ("BYTE", "bytes"), ("LINE", "lines")):
+        if token in name.upper():
+            return unit
+    return ""
+
+
 def ceilings(source):
     """Read common Python bounds without importing or running a PR's tests."""
     names, limits = {}, {}
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "assertLessEqual":
-            if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
-                expression = ast.unparse(node.args[0])
-                if any(term in expression for term in (".encode(", ".split(", ".splitlines(")):
-                    limits[expression] = number(node.args[1], names)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "assertLessEqual" and len(node.args) >= 2):
+            subject, bound = node.args[:2]
+        elif isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.LtE):
+            subject, bound = node.left, node.comparators[0]
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+              and node.func.id == "assert_word_limit" and len(node.args) == 4):
+            subject, bound = node.args[1], node.args[3]
+        else:
+            subject = None
+        if subject is not None:
+            expression = ast.unparse(subject)
+            unit = unit_of(ast.unparse(bound)) or unit_of(expression)
+            for method, kind in ((".encode(", "bytes"), (".split(", "words"), (".splitlines(", "lines")):
+                if method in expression:
+                    unit = kind
+            value = number(bound, names)
+            if unit and value is not None:
+                limits[expression, "", unit] = value
         if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
             continue
         name, value = node.targets[0].id, node.value
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
             names[name + ".words"] = len(value.value.split())
         names[name] = number(value, names)
+        unit = unit_of(name)
         if isinstance(value, ast.Dict) and name.endswith(("WORDS", "LINES", "LIMITS", "BUDGETS", "BYTES", "WIDTHS")):
             for key, item in zip(value.keys, value.values):
                 if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                    limits[name, key.value] = number(item, names)
-        if name.upper().endswith(("WORD_LIMIT", "BYTE_LIMIT", "LINE_LIMIT", "WORD_BUDGET", "WIDTH",
-                                  "DOCSTRING_LIMIT")) or name in ("limit", "LIMIT"):
+                    limits[name, key.value, unit] = number(item, names)
+        elif (name in ("limit", "LIMIT", "DOCSTRING_LIMIT") or name.endswith("WIDTH")
+              or unit and name.endswith(("_LIMIT", "_BUDGET", "_WORDS", "_BYTES", "_LINES"))):
             if isinstance(value, ast.IfExp):
-                limits[name, ast.unparse(value.test)] = number(value.body, names)
+                limits[name, ast.unparse(value.test), unit] = number(value.body, names)
                 value = value.orelse
-            limits[name] = number(value, names)
-    return {key: value for key, value in limits.items() if value is not None}
+            if not isinstance(value, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+                limits[name, "", unit] = number(value, names)
+    return limits
 
 
 def check_sources(tree, comparison, head, tests, rows):
@@ -71,15 +114,35 @@ def check_sources(tree, comparison, head, tests, rows):
     for path in paths:
         old, new = (ceilings(gate_git(tree, "cat-file", "blob", oid)) if oid != DELETED else {}
                     for oid in (before[path], after[path]))
+        matched = set()
         for key, value in new.items():
-            previous = old.get(key)
-            if isinstance(key, tuple) and previous is None:
-                previous = old.get(key[0])
+            name, target, unit = key
+            previous = old.get(key, old.get((name, "", unit)))
+            if key in old and value == previous:
+                continue
+            if value is None:
+                raise ValueError(f"unresolved limit for {path} {name} {target}")
             if previous is not None and value <= previous:
                 continue
-            if not any(row[3] == value and (previous is None or row[2] == previous)
-                       and (len(row) == 5 or row[2] == "new" or row[2] < value) for row in rows[path]):
-                raise ValueError(f"missing effective limit for {path} {key}: {'new' if previous is None else previous} -> {value}")
+            if previous is None and not target:
+                removed = [old[k] for k in old.keys() - new.keys() if k[2] == unit and not k[1]]
+                if len(removed) == 1:
+                    previous = removed[0]
+            for row in rows[path]:
+                if row.new != value or unit and row.unit != unit or previous is not None and row.old != previous:
+                    continue
+                if target and name != "limit" and row.text.split(" to ")[-1] != target:
+                    continue
+                # A constant and its use can describe the same limit. Two constants cannot share one row.
+                if name.isidentifier() and name.isupper():
+                    if row in matched:
+                        continue
+                    matched.add(row)
+                if row.needs_yes() or previous is not None and value <= previous:
+                    break
+            else:
+                start = "new" if previous is None else previous
+                raise ValueError(f"missing effective limit for {path} {name} {target}: {start} -> {value} {unit}")
 
 
 def unique(pairs):
@@ -101,9 +164,7 @@ def changes_for(test, rows):
                 or old != "new" and (type(old) is not int or old < 0)
                 or type(new) is not int or new < 0 or entry and entry[0] not in ("added", "moved")):
             raise ValueError(f"invalid limit in {test}: {row!r}")
-        if entry or old == "new" or new > old:
-            suffix = f" ({entry[0]})" if entry else ""
-            yield f"{test} / {text}: {old} -> {new} {unit}{suffix}"
+        yield Change(*row)
 
 
 def approved(data, question, pr, head):
@@ -113,20 +174,30 @@ def approved(data, question, pr, head):
         return False
     relay = data["relay"]
     try:
-        text, page, project = relay["message"], relay["page"], relay["project"]
-        if not isinstance(project, str) or not project.strip() or not isinstance(text, str):
+        message, page, project = Path(relay["message"]), Path(relay["page"]), relay["project"]
+        if not isinstance(project, str) or not project.strip():
             return False
-        approval_relay.check(text, page, project, {"pr": True, "head": head})
-        fields, _ = approval_relay.parse_relay(text)
-        if fields["target"] != f"#{pr}" or fields["quote"] != "yes" or page.get("hasMore") is not False:
+        # Run the public checker so a replaced plugin uses the newest installed relay rules.
+        script = Path(__file__).resolve().parents[2] / "approval_relay.py"
+        result = subprocess.run([sys.executable, str(script), "--relay", str(message.resolve()), "--project",
+                                 project, str(page.resolve())], capture_output=True, timeout=250)
+        if result.returncode:
             return False
-        items = approval_relay.read_page(page, fields["thread"])
-        by_id = {item["itemId"]: item for item in items}
-        asked, reply = by_id[fields["question"]], by_id[fields["item"]]
-        return (asked["text"].strip() == question and reply["text"].strip() == "yes"
-                and not any(item["type"] == "user_message" and item["position"] > reply["position"]
-                            for item in items))
-    except (approval_relay.Refusal, KeyError, TypeError, AttributeError):
+        fields = {key.strip().lower(): value.strip() for key, value in
+                  (line.split(":", 1) for line in message.read_text(encoding="utf-8").splitlines() if ":" in line)}
+        source = json.loads(page.read_text(encoding="utf-8"), object_pairs_hook=unique)
+        if fields["target"] != f"#{pr}" or fields["head"] != head or source.get("hasMore") is not False:
+            return False
+        items = sorted(source["items"], key=lambda item: item["position"])
+        messages = [item for item in items if item["type"] in ("user_message", "assistant_message")]
+        ids = [item["itemId"] for item in messages]
+        index = ids.index(fields["question"])
+        asked, reply = messages[index:index + 2]
+        later = [item for item in messages[index + 2:] if item["type"] == "user_message"]
+        return (reply["itemId"] == fields["item"] and asked["text"].strip() == question
+                and reply["text"].strip() == "yes" and all(item["textTruncated"] is False for item in later)
+                and [item["itemId"] for item in later] == relay.get("unchanged", []))
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, AttributeError):
         return False
 
 
@@ -146,7 +217,8 @@ def check_limits(ticket, pr, head, path, command):
         rows = data["tests"]
         if not isinstance(rows, dict) or not rows or not set(tests).issubset(rows):
             raise ValueError("cover every changed test: " + ", ".join(tests))
-        changes = [change for test in sorted(rows) for change in changes_for(test, rows[test])]
+        rows = {test: list(changes_for(test, rows[test])) for test in sorted(rows)}
+        changes = [row.describe(test) for test in rows for row in rows[test] if row.needs_yes()]
         check_sources(ticket["worktree"], comparison, head, tests, rows)
         if changes:
             question = "\n".join(changes + [f"Merge #{pr} at {head}?"])
@@ -154,7 +226,7 @@ def check_limits(ticket, pr, head, path, command):
                 return comparison
             raise Refused(question, f"ask the user, wait for yes, then run: {again}")
         return comparison
-    except (OSError, SyntaxError, ValueError, TypeError, KeyError, phase_gate.CannotDecide) as error:
+    except (OSError, SyntaxError, ValueError, TypeError, KeyError) as error:
         raise Refused(f"cannot verify limits: {error}", f"check the comparison, then run: {again}") from None
 
 

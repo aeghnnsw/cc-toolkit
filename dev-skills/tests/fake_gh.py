@@ -111,6 +111,12 @@ def main() -> int:
         print(f"GraphQL: Could not resolve to an issue or pull request ({args[2]})",
               file=sys.stderr)
         return 1
+    if len(args) == 2 and args[0] == "api":
+        target = re.fullmatch(r"repos/\{owner\}/\{repo\}/(issues|pulls)/(\d+)", args[1])
+        if target and (pull := data.get("graphql", {}).get("pulls", {}).get(target[2])):
+            value = {"pull_request": {}} if target[1] == "issues" else {"head": {"sha": pull["headRefOid"]}}
+            print(json.dumps({"number": pull["number"], **value}))
+            return 0
     if args[:2] == ["api", "graphql"] and "graphql" in data:
         return graphql(args, data["graphql"])
     print(f"fake gh: unsupported command: {' '.join(args)}", file=sys.stderr)
