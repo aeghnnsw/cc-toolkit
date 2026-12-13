@@ -36,15 +36,82 @@ class LeadGitHubTests(LeadStateTestCase):
         self.assertEqual(output, "Task a added to batch 1. Issue #725: A lead starts a worker (OPEN). Issue #1: An "
                                  f"old issue (CLOSED). {CHECK_TITLES}")
         self.assertEqual(self.task("a")["issues"], [725, 1])
-        self.assertEqual([json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()],
+        requests = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(requests[::2],
                          [["issue", "view", "725", "--json", "number,title,state,url"],
                           ["issue", "view", "1", "--json", "number,title,state,url"]])
+        self.assertEqual([args[:-1] for args in requests[1::2]],
+                         [["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", f"number={n}", "-f"]
+                          for n in (725, 1)])
         # gh shows the issue of the working tree, not of the repository that GH_REPO names.
         self.env["GH_REPO"] = "someone/other-repo"
         self.ok("task", "add", "b", "Fix it", "--issue", "725")
         # No issue, no gh call.
         self.assertEqual(self.ok("task", "add", "c", "Fix it").strip(), "Task c added to batch 1.")
-        self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), 3)
+        self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), 6)
+
+    def test_task_add_names_only_open_native_blockers(self) -> None:
+        nodes = [{"number": 12, "state": "OPEN", "title": "Fix cache", "repository": {"nameWithOwner": "o/r"}},
+                 {"number": 13, "state": "CLOSED", "title": "Fix 👩‍💻", "repository": {"nameWithOwner": "o/r"}},
+                 {"number": 12, "state": "OPEN", "title": "Port fix", "repository": {"nameWithOwner": "a/b"}}]
+        self.fake_gh({7: gh_issue(7, "Release"), "blockers": {"7": {"body": "Private notes", "nodes": nodes}}})
+        self.ok("init", "demo")
+        self.assertEqual(self.ok("task", "add", "a", "Ship", "--issue", "7").splitlines(), [
+            "Task a added to batch 1. Issue #7: Release (OPEN).",
+            "Blocked by #12 (OPEN): Fix cache",
+            "Blocked by a/b#12 (OPEN): Port fix",
+            CHECK_TITLES])
+
+    def test_task_add_combines_native_and_section_blockers(self) -> None:
+        body = ("Private notes #9\n## Blocked by\n- #12 and #13 <!-- #14 -->\n- Other/Repo#13\n"
+                "~~~\n#15\n~~~\n## Notes\n#16")
+        native = {"number": 12, "state": "OPEN", "title": "Fix cache", "repository": {"nameWithOwner": "O/R"}}
+        fields = "issue(number: 13) { number state title repository { nameWithOwner } } }"
+        query = ('query=query { r0: repository(owner: "o", name: "r") { ' + fields +
+                 ' r1: repository(owner: "other", name: "repo") { ' + fields + ' }')
+        refs = {"r0": {"issue": {**native, "number": 13, "title": "Test cache"}},
+                "r1": {"issue": {**native, "number": 13, "title": "Update client",
+                                 "repository": {"nameWithOwner": "Other/Repo"}}}}
+        self.fake_gh({7: gh_issue(7, "Release"), "blockers": {"7": {"body": body, "nodes": [native]}},
+                      "query": query, "references": refs})
+        self.ok("init", "demo")
+        self.assertEqual(self.ok("task", "add", "a", "Ship", "--issue", "7").splitlines(), [
+            "Task a added to batch 1. Issue #7: Release (OPEN).",
+            "Blocked by #12 (OPEN): Fix cache",
+            "Blocked by #13 (OPEN): Test cache",
+            "Blocked by Other/Repo#13 (OPEN): Update client",
+            CHECK_TITLES])
+
+    def test_bad_blockers_do_not_hide_readable_blockers(self) -> None:
+        native = {"number": 12, "state": "OPEN", "title": "Fix cache", "repository": {"nameWithOwner": "o/r"}}
+        nodes = [{**native, "number": 11, "title": "Bad\ntitle"}, native]
+        refs = {"r0": {"issue": None}, "r1": {"issue": {**native, "number": 14, "title": "Test cache"}}}
+        query = "query=query { " + " ".join(
+            f'r{i}: repository(owner: "o", name: "r") {{ issue(number: {n}) '
+            '{ number state title repository { nameWithOwner } } }' for i, n in enumerate((13, 14))) + " }"
+        self.fake_gh({7: gh_issue(7, "Release"), "blockers": {"7": {"body": "## Blocked by\n#13 #14", "nodes": nodes}},
+                      "query": query, "references": refs})
+        self.ok("init", "demo")
+        self.assertEqual(self.ok("task", "add", "a", "Ship", "--issue", "7").splitlines(), [
+            "Task a added to batch 1. Issue #7: Release (OPEN).",
+            "Blocked by #12 (OPEN): Fix cache",
+            "Blocked by #14 (OPEN): Test cache",
+            "Blockers of #7: not read (invalid or incomplete response)",
+            CHECK_TITLES])
+
+    def test_task_add_keeps_the_task_when_blockers_cannot_be_read(self) -> None:
+        self.ok("init", "demo")
+        for name, reply, reason in (
+                ("failed", {"error": "Private notes"}, "gh api graphql failed"),
+                ("bad", {"body": "## Blocked by\nPrivate notes"}, "invalid Blocked by section"),
+                ("partial", {"totalCount": 2}, "invalid or incomplete response")):
+            with self.subTest(name=name):
+                self.fake_gh({7: gh_issue(7, "Release"), "blockers": {"7": reply}})
+                self.assertEqual(self.ok("task", "add", name, "Ship", "--issue", "7").splitlines(), [
+                    f"Task {name} added to batch 1. Issue #7: Release (OPEN).",
+                    f"Blockers of #7: not read ({reason})",
+                    CHECK_TITLES])
+                self.assertEqual(self.task(name)["issues"], [7])
 
     def test_task_add_refuses_an_issue_that_gh_does_not_show(self) -> None:
         # The check fails closed (#725): it takes only the exact form of an issue, and no gh adds no task.
