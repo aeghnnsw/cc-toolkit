@@ -79,7 +79,7 @@ class MergeOrderTests(LeadStateTestCase):
         state["tasks"][0]["prs"][0]["merged"] = "2026-01-01T00:00:00Z"
         (self.folder() / "state.json").write_text(json.dumps(state), encoding="utf-8")
         self.ok("task", "merged", "a", "3", "abcdef2")
-        self.ok("task", "verified", "a", "--decisions", "0")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0")
         self.assertIn("Merged PRs in merge order: #9, #3", self.ok("closeout"))
 
     def test_close_out_follows_the_recorded_order_when_two_merges_share_a_second(self) -> None:
@@ -91,7 +91,7 @@ class MergeOrderTests(LeadStateTestCase):
         with mock.patch("dev_skills_lib.lead.state.utc_now", return_value="2026-12-11T11:59:00Z"):
             self.ok("task", "merged", "a", "9", "abcdef1")
             self.ok("task", "merged", "a", "3", "abcdef2")
-        self.ok("task", "verified", "a", "--decisions", "0")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0")
         closeout = self.ok("closeout")
         self.assertIn("Merged PRs in merge order: #9, #3", closeout)
         self.assertIn("Post on PR #3 with the first line '## Navigation retrospective for batch 1'.", closeout)
@@ -99,9 +99,10 @@ class MergeOrderTests(LeadStateTestCase):
         self.ok("task", "add", "close", "Close batch 1", "--kind", "closeout")
         self.ok("task", "start", "close", *worker_args(2))
         self.publish_retro(9)
-        self.refused("task", "verified", "close", "--decisions", "0", "--no-pr", reason="PR #3")
+        self.refused("task", "verified", "close", "--result", "Passed.",
+                     "--decisions", "0", "--no-pr", reason="PR #3")
         self.publish_retro(3)
-        self.ok("task", "verified", "close", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "close", "--result", "Passed.", "--decisions", "0", "--no-pr")
 
     def package_line(self, order: str, first: str, task: str) -> str:
         """Return the due line of the merge order of the package dev-skills (#660), whose first PR `first` is

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, before_list, worker_args
+from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args
 
 # The user's tiers when a worker asked "keep Opus 5.5 or switch to Opus 5" after a flag (#756): Codex is tier 3.
 USER_TIERS = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}],
@@ -95,8 +95,8 @@ class TaskFlagTests(LeadStateTestCase):
             "2. The user: run wait --task a.", TIER_ROUTE_END.format(name="a")])
         self.ok("task", "worker", "a", WORKER.format(3), "--worktree", "/wt/a3")
         output = self.ok("task", "flag", "a", "codex", "gpt-6.2-astra")
-        self.assertEqual(output.split("\n\n")[1].splitlines()[0], "Waiting on you (1):")
-        self.assertEqual(before_list(output).splitlines(), [
+        self.assertNotIn("Waiting on you", output)
+        self.assertEqual(output.strip().splitlines(), [
             f"a: flag 3 recorded: gpt-6.2-astra on codex, worker {WORKER.format(3)}. Send nothing more to that "
             "thread.",
             "Flag route of a: used up, so a waits on the user. Item 1 added: [a] Each step of the flag route "

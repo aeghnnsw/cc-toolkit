@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-12, issue #1118).** The step script
+> generates a dashboard and history. Chat reports end with one status line
+> and a Dashboard link. Read [Lead dashboard](#lead-dashboard).
+
 > **Superseded in part (2026-12-12, issue #1033).** The lead hook reads
 > the step text before delegation. Read [Worker briefs](#worker-briefs).
 
@@ -201,6 +205,7 @@
 > or pr-open task as one compact line, without its title or worker link, and
 > the `report` step prints the Running lines with the worker links. Read
 > [Compact task lines in start](#compact-task-lines-in-start).
+> The [lead dashboard](#lead-dashboard) supersedes the Running lines.
 >
 > **Superseded in part (2026-12-05, issue #942).** One provider instance can
 > be in two targets with different models. A worker at a usage limit moves
@@ -256,7 +261,9 @@ close-out; read [ADR 0018](0018-let-the-project-lead-own-the-batch-cleanup.md).)
 It stamps each change with the real UTC time, refuses text over 200
 characters, and prints a short view. `start` prints the step text, the UTC time, the view,
 the due lines, and the list of what waits on the user, so that the lead
-copies that list and does not write it from memory. (Superseded in part by
+copies that list and does not write it from memory.
+(Superseded by [Lead dashboard](#lead-dashboard).)
+(Superseded in part by
 #555: `start` prints a compact view; read
 [The compact start view](#the-compact-start-view). Superseded in part by
 #603: `start` prints the fixed lead steps once in each thread; read
@@ -320,6 +327,7 @@ Rejected alternatives:
 - **A `lead.md` view that the script writes.** A second copy of the state can
   differ from the state, and the lead can still edit it by hand. `start` and
   `show` print the view instead.
+  (Superseded in part by [Lead dashboard](#lead-dashboard).)
 - **The Git common folder**, as #511 proposed. Claude Code lets a sandboxed
   command write it, but it is read-only in a sandboxed Codex session.
 - **A per-user state folder**, such as `~/.local/state`, where the hook keeps
@@ -589,7 +597,9 @@ So `start` prints a compact view: the lines before the tasks, the running and
 pr-open tasks (superseded in part by #842: each is one compact line; read
 [Compact task lines in start](#compact-task-lines-in-start)), one line that
 counts the other tasks by state and the
-decisions, the due lines, and the waiting list. All paused tasks share one
+decisions, the due lines, and the waiting list.
+(Superseded in part by [Lead dashboard](#lead-dashboard).)
+All paused tasks share one
 due line. `show` prints the full view. `done`, `task pause`, `task resume`,
 `task verified`, and `task settled` take several arguments; the script makes
 all their changes under one lock with one save, and appends one event for
@@ -1521,7 +1531,9 @@ the section still tells the user to answer in the worker's thread.
 
 The "Waiting on you" header counts every item, also an item of this section.
 It comes first also when only such items wait, so that a lead's final
-message can always hold it. `wait` refuses a text that starts with
+message can always hold it.
+(Superseded in part by [Lead dashboard](#lead-dashboard).)
+`wait` refuses a text that starts with
 `Item <N>:`, because the list prints the item's own number.
 
 ## Tiers for each project
@@ -1593,7 +1605,8 @@ links. The `report` step prints a "Running:" list before the waiting list, one
 line for each running or pr-open task, `- <task> <state>: <worker link>`,
 which is the Running form of the report. `show` keeps the full lines, and the
 waiting list does not change.
-(Superseded in part by [#1013](#short-waiting-list).)
+(Superseded in part by [#1013](#short-waiting-list) and
+[Lead dashboard](#lead-dashboard).)
 The other option, a `start` that prints only
 the lines that changed since the last `start`, would need a `start --full`
 after each context summary.
@@ -1887,10 +1900,13 @@ numbers. Only new and changed items have full lines. The heading for answers
 in a worker thread counts the full lines in that section. One due line
 covers the unchanged items in that group. The lead can look up numbers,
 links and recommendations with `waiting --full`.
+(Superseded for chat and the dashboard by
+[Lead dashboard](#lead-dashboard). The short list remains available for lookup.)
 
 The lead state keeps the owner and a digest per item number from the last
-report. A first report or a takeover shows everything. Reading a
-view cannot hide an item from a later report. The Stop hook calls the
+report. A first report or a takeover shows everything.
+(Superseded by [Lead dashboard](#lead-dashboard).)
+Reading a view cannot hide an item from a later report. The Stop hook calls the
 script to record a matching final message under the lead lock. Antigravity
 does not give its hook the message. There the owner runs `report --record`
 once, immediately before sending. If the turn ends before sending, the
@@ -1913,3 +1929,56 @@ If a copy goes stale after that request, the waiting list tells the user
 to keep the pin. The step script also checks before it
 directs or records release. The ordinary waiting item rules still apply
 after preservation. Closing the item ends its evidence check.
+
+## Lead dashboard
+
+Even a short list grows with the number of waiting items. Copying that list
+and the running tasks into chat on every turn costs tokens and can lose
+numbers, links or recommendations. The step script now generates two
+Markdown views in the lead folder. The user opens them in T3 Code. The
+lead changes only the lead state, through the script. The script never
+reads edits to a view back into `state.json`.
+
+- `dashboard.md` shows all waiting items in full, including their numbers,
+  links, recommendations and where to answer. It includes every running and
+  pr-open task with its worker link, the latest ten verified results and the
+  latest ten decisions.
+- Its History link opens `history.md` with all retained tasks, results and
+  decisions. The event log `events.jsonl` still supplies the times for the
+  retrospective.
+
+The lead records a result when it accepts a task. Each `task verified`
+takes one `--result` per distinct task in argument order. Each result fits on
+one line of at most 200 characters. Schema 1 keeps `result`, `verified_at`
+and `verified_order` as optional task fields. The order breaks ties when
+several tasks pass in the same second. Close-out and settlement change the
+task's update time, so they preserve the original verification order.
+For an older state, use the verification events in log order when available.
+Leave missing times and order unknown. Show when no result was recorded.
+
+The script synchronizes both views under the lead lock after each state
+change. It repairs missing or stale views from the saved state. When a write
+fails, a command can already have saved its change. Report only the error,
+pause lead actions and retry with `start`. Never replay a saved change.
+Existing workers can continue. T3 panel refresh depends on thread activity.
+If an open view looks stale, use **Refresh workspace files**. Only an
+explicit `finish` removes the lead folder and both views.
+
+`start` retains the compact task view and due lines. It ends with the same
+status line as `report`. The lead copies only this line for an ordinary
+report, with any requested answer before it. `wait`, `done` and
+`task verified` append no waiting list. The lead can still use `show`,
+`waiting` and `waiting --full` for lookup.
+
+```text
+4 running · 389 tasks · 8 waiting · 1 new · [Dashboard](/abs/path/dashboard.md)
+```
+
+Running includes pr-open tasks. The total includes every task. Waiting
+counts items, including those the user answers in a worker thread. New
+counts open items added or changed since the last accepted report for this
+owner. The first report and the first report after takeover count all
+waiting items as new. A lookup leaves the record unchanged. The
+[Stop hook](0007-gate-the-project-lead-with-a-session-checked-hook.md#dashboard-at-stop)
+records a matching status. In Antigravity the owner runs `report --record`
+once just before sending. That command prints the status it records.

@@ -18,7 +18,7 @@ class DecisionEvidenceTests(LeadStateTestCase):
     def test_one_copy_blocks_release_even_for_a_decision_outside_the_worker_thread(self):
         self.audit()
         self.ok("task", "evidence", "audit", "1", ".scratch/limits.md")
-        verified = self.ok("task", "verified", "audit", "--no-pr", "--decisions", "0")
+        verified = self.ok("task", "verified", "audit", "--result", "Passed.", "--no-pr", "--decisions", "0")
         self.assertNotIn("Unpin", verified)
         for message in (verified, self.ok("start"), self.ok("show")):
             self.assertIn("task preserve audit", message)
@@ -32,11 +32,13 @@ class DecisionEvidenceTests(LeadStateTestCase):
         report = self.audit()
         report.with_name("scratch.log").write_bytes(b"discard")
         self.ok("task", "evidence", "audit", "1", ".scratch/limits.md")
-        self.ok("task", "verified", "audit", "--no-pr", "--decisions", "0")
+        self.ok("task", "verified", "audit", "--result", "Passed.", "--no-pr", "--decisions", "0")
         output = self.ok("task", "preserve", "audit")
         saved, = self.folder().glob("evidence-*")
         self.assertEqual(saved.read_bytes(), b"first report")
         self.assertIn(str(saved), output)
+        for name in ("dashboard.md", "history.md"):
+            self.assertIn(f"[limits.md]({saved})", (self.folder() / name).read_text())
         self.assertIn(str(saved), self.ok("show"))
         self.assertIn("Unpin and settle the worker of audit", self.ok("start"))
         report.write_bytes(b"final report")
@@ -66,7 +68,7 @@ class DecisionEvidenceTests(LeadStateTestCase):
 
     def test_finishing_a_worker_wait_does_not_release_another_items_evidence(self):
         self.audit()
-        self.ok("task", "verified", "audit", "--no-pr", "--decisions", "1")
+        self.ok("task", "verified", "audit", "--result", "Passed.", "--no-pr", "--decisions", "1")
         self.ok("task", "evidence", "audit", "1", ".scratch/limits.md")
         output = self.ok("done", "2")
         self.assertNotIn("unpin its worker", output)
@@ -75,7 +77,7 @@ class DecisionEvidenceTests(LeadStateTestCase):
 
     def test_an_ordinary_scratch_file_needs_no_copy(self):
         self.audit()
-        output = self.ok("task", "verified", "audit", "--no-pr", "--decisions", "0")
+        output = self.ok("task", "verified", "audit", "--result", "Passed.", "--no-pr", "--decisions", "0")
         self.assertIn("Unpin its worker", output)
         self.ok("task", "settled", "audit")
         self.assertEqual(list(self.folder().glob("evidence-*")), [])
@@ -104,7 +106,7 @@ class DecisionEvidenceTests(LeadStateTestCase):
         report = self.audit()
         report.with_name("other.md").write_bytes(b"second report")
         self.ok("task", "evidence", "audit", "1", ".scratch/limits.md", ".scratch/other.md")
-        verified = self.ok("task", "verified", "audit", "--no-pr", "--decisions", "1")
+        verified = self.ok("task", "verified", "audit", "--result", "Passed.", "--no-pr", "--decisions", "1")
         self.assertIn("task preserve audit", verified)
         self.ok("task", "preserve", "audit")
         self.assertCountEqual([file.read_bytes() for file in self.folder().glob("evidence-*")],
@@ -122,8 +124,11 @@ class DecisionEvidenceTests(LeadStateTestCase):
         report.write_bytes(b"amended report")
         for command in ("waiting", "show", "report"):
             output = self.ok(command)
+            if command == "report":
+                self.assertIn("1 new · [Dashboard]", output)
+                output = (self.folder() / "dashboard.md").read_text()
             self.assertNotIn("Settle the worker thread", output)
             self.assertIn("Keep the worker pinned", output)
         self.ok("report", "--record")
         self.ok("task", "preserve", "audit")
-        self.assertIn("Settle the worker thread", self.ok("report"))
+        self.assertIn("Settle the worker thread", (self.folder() / "dashboard.md").read_text())

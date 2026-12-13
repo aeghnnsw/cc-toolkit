@@ -112,6 +112,13 @@ project-eval has no Codex copy by decision ([#313](https://github.com/aeghnnsw/c
 - **step-workflow**
 - **t3-project-lead**
 
+Open the **t3-project-lead dashboard** from the status line to see all
+waiting items, running tasks, and recent results and decisions. The **new**
+count includes waiting items added or changed since the last accepted report.
+Follow **History** for all retained records. If the T3 panel shows an old
+view, use **Refresh workspace files**. The step script regenerates both
+files from the lead state. `finish` removes them.
+
 **t3-project-lead threads:** The lead state belongs to one T3 thread, the lead thread. Only the user settles or archives the lead thread; in Claude Code and Codex, a dev-skills hook blocks the lead's settle or archive of it. The lead pins each worker until its task is verified or cancelled and no waiting item of its thread is open, because T3 settles a worker by itself when its turn ends, also while it waits on the user. Delete the lead thread only after `finish`: when T3's `worktreeOnDelete` setting is on, T3 removes a thread's worktree, and the lead state in it, when the thread is deleted. A provider or model change keeps the thread, so the lead needs no step. Run `takeover` once in a fork of the lead thread, or in a new thread bound to the lead's worktree; not after a provider change. When `start` finds no lead state in its own worktree, it lists the lead states of the other worktrees; continue that lead in its own worktree. When the lead thread is flagged:
 
 1. Start a new thread bound to the lead's worktree, with `t3_thread_launch` and `workspaceStrategy` `existing_worktree`, on another model.

@@ -16,6 +16,7 @@ import re
 import shutil
 import stat
 import subprocess
+from pathlib import Path
 
 import planning_folder
 from dev_skills_lib import gitx, jsonstate
@@ -194,8 +195,55 @@ def load(folder: str) -> dict:
     return state
 
 
-def save(folder: str, state: dict) -> None:
+class DashboardError(Exception):
+    """The lead must pause until both generated files are current."""
+
+
+def migrate_results(folder: str, state: dict) -> None:
+    """Upgrade older schema 1 tasks once. Settlement overwrites changed, so use verification events."""
+    from dev_skills_lib.lead.tasks import accepted
+    from dev_skills_lib.lead.view import read_history
+
+    legacy = {task["name"]: task for task in state["tasks"] if accepted(task) and "verified_order" not in task}
+    if not legacy:
+        return
+    order = max((task.get("verified_order", 0) for task in state["tasks"]), default=0)
+    for event in read_history(folder):
+        if event.get("command") != "task verified":
+            continue
+        task = legacy.pop(event.get("task"), None)
+        if task:
+            order += 1
+            task.update(verified_order=order, verified_at=event["time"])
+    for task in legacy.values():
+        task.update(verified_order=0, verified_at=None)
     jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
+
+
+def sync_dashboard(folder: str, state: dict, *, saved: bool = False) -> None:
+    """Repair each derived file under the lead lock. Never follow an existing file link."""
+    from dev_skills_lib.lead.view import dashboard_lines
+
+    path = Path(folder, STATE_FILE)
+    try:
+        migrate_results(folder, state)
+        for name in ("history.md", "dashboard.md"):
+            path = Path(folder, name)
+            content = "\n".join(dashboard_lines(state, folder, history=name == "history.md")) + "\n"
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != content.encode():
+                jsonstate.write_text(str(path), content)
+    except (OSError, ValueError) as error:
+        reason = error.strerror if isinstance(error, OSError) else str(error)
+        action = "The state was saved. Do not repeat the change. " if saved else ""
+        raise DashboardError(f"Dashboard sync failed for {path}: {reason}. {action}"
+                             "Pause until repaired. Run start to retry.") from None
+
+
+def save(folder: str, state: dict, events: tuple[dict, ...] = ()) -> None:
+    jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
+    for event in events:
+        append_event(folder, event)
+    sync_dashboard(folder, state, saved=True)
 
 
 def item_digest(item: dict) -> str:
@@ -326,8 +374,8 @@ def cmd_init(args) -> str:
              "criteria": None, "tasks": [], "items": [], "next_item": 1, "decisions": [], "next_decision": 1}
     session = current_session()
     set_owner_sessions(state, owner, [session] if session else [])
-    save(folder, state)
-    append_event(folder, {"time": time, "command": "init", "slug": slug, "owner": owner})
+    with locked(folder):
+        save(folder, state, ({"time": time, "command": "init", "slug": slug, "owner": owner},))
     return "\n".join(([ignore_line] if ignore_line else []) + [f"Lead state created: {folder}"])
 
 
@@ -346,8 +394,7 @@ def cmd_takeover(args) -> str:
         # The takeover mark: the first start of the new owner prints the takeover due line.
         state["takeover_due"] = True
         time = utc_now()
-        save(folder, state)
-        append_event(folder, {"time": time, "command": "takeover", "old_owner": old, "owner": thread})
+        save(folder, state, ({"time": time, "command": "takeover", "old_owner": old, "owner": thread},))
     return f"Lead state taken over: owner {thread}, was {old or 'none'}. Run start."
 
 
@@ -448,8 +495,7 @@ def add_owner_session(folder: str, state: dict, session: str) -> None:
         if state.get("owner") != owner or session in ids:
             return
         set_owner_sessions(state, owner, [*ids, session])
-        save(folder, state)
-        append_event(folder, {"time": utc_now(), "command": "start", "owner_session": session})
+        save(folder, state, ({"time": utc_now(), "command": "start", "owner_session": session},))
 
 
 def hook_recorded(session: str) -> bool:
@@ -480,7 +526,5 @@ def record_start(folder: str, state: dict, full: bool) -> None:
         if state.pop("takeover_due", None):
             shown.append("takeover due line")
         if shown:
-            save(folder, state)
             time = utc_now()
-            for what in shown:
-                append_event(folder, {"time": time, "command": "start", "shown": what})
+            save(folder, state, tuple({"time": time, "command": "start", "shown": what} for what in shown))

@@ -65,10 +65,10 @@ Otherwise add the discovery task: task add discover 'Discover open work'.
 Start its worker as t3_project_lead.py dispatch says, with the read-only
 brief, no outcome, and the discovery brief below, copied exactly. In the last
 line of its brief, replace "with evidence and links" with "in the form above".
-When it reports, run task verified discover --decisions 0 --no-pr. Copy its
-lines into your report as they are, without a line that names work of another
-project, and end your turn. The list is not a
-waiting item: add no wait item or GTD capture for it. Do not ask the user to
+When it reports, run task verified discover --decisions 0 --no-pr
+--result 'Listed open work'. Copy its lines exactly before the status line.
+Omit lines about another project. The list is not a waiting item: add no wait
+item or GTD capture for it. Do not ask the user to
 choose, with a question tool or in text. When the user names the work, run
 outcome <text> and criteria <text>. When discover is verified and the user
 named no work, start no second discovery.
@@ -250,15 +250,14 @@ model, is a flag: run flag. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says. Only when the
 user cancels its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
-not ask them again, with a question tool or in text. Keep no detail of them
-other than the worker's Recommended lines: give the user the worker's thread
-link.
+not ask them again, with a question tool or in text. Keep only the worker's
+Recommended lines. The dashboard links to the worker's thread.
+Direct the user to answer there. If this thread does not continue after the
+worker finishes, ask the user to write here.
 In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
 for each line "Recommended: ..." of the worker, copied word for word, unless
 the task is scientific. When the worker resumes or finishes, run done
 <number>...
-Ask the user to answer in the worker's thread and, when this thread does not
-continue after the worker finishes, to write here.
 The user's answer to any decision of a worker can reach the worker from any
 thread of the project as an approval relay: also a yes for a deletion, a live
 write, or a change of user or host settings. When the user answers outside
@@ -355,29 +354,29 @@ checks it. Start that worker as t3_project_lead.py dispatch says, with no line
 edits nothing; its verdict completes the check. Before you accept a close, a
 cancel, or a deletion that rests on a "not found" result, start a check task
 that searches the places where the project keeps the item by default.
-For a panel check, the brief has line 1, which loads panel-review, and no line
-2: several models check the result separately, and the worker reports where
-they agree, with ISSUES when Agreed or Split holds a finding. Start one when
-the user asks for it, or by your choice for a plan, a finding, or a decision.
+For a panel check, load panel-review on line 1. Omit line 2. Models check
+separately. The worker reports agreement and returns ISSUES for any Agreed
+or Split finding. Run it on request or by choice for a plan, finding or
+decision.
 A panel leaves out a failed or flagged panelist, and reports with two or more
 answers.
-For a plan or a decision that a worker waits on, add the panel check as a task
-with no --kind, so that its verdict leaves the worker's task open, and name
-the worker's thread link as its target.
+For a pending plan or decision, target the worker's thread link. Omit --kind
+to keep its task open. For those panel findings, skip follow-up. Run task
+verified <name> --no-pr --decisions 1 --result '<result>'. When the user
+answers the worker, run done for both items.
 For a scientific task, read no artifact, and always start the read-only
 worker.
-Give each finding to one follow-up worker, even a small one. Then what
+Give each other finding to one follow-up worker, even a small one. Then what
 remains waits on the user: add it with wait. Fix and check nothing yourself.
-The findings of a panel check of a plan or a decision that a worker waits on
-go to the user instead: run task verified <name> --no-pr --decisions 1. When
-the user answers the worker, run done for that item and the worker's item.
 A finding of another project gets no follow-up worker and no wait item:
 follow lead action 9 of start.
 Record merged PRs (task pr, task merged), then run task verified <name>
---decisions <N>, with N the number of decisions of this project that the
-report numbers for the user, or 0. Add --recommend '<line>' for each line
+--decisions <N> --result '<result>'. N counts this project's numbered
+decisions for the user, or 0. Add --recommend '<line>' for each line
 "Recommended: ..." of those decisions, copied word for word, unless the task
 is scientific. The script adds them as one waiting item.
+Give one --result per distinct task in order. Use one line of up to 200
+characters. For scientific tasks, give only links.
 Add --no-pr only for a task that makes no PR, such as a read-only check.
 Unpin its worker only when the output says so: it keeps its pin while its
 task has a waiting item. Settle it only when a due line lists it. When T3
@@ -427,10 +426,11 @@ exactly, and "List the lead thread's tool calls other than T3, GitHub,
 and GTD tools and t3_project_lead.py. Its history with real times is in:"
 with the history path below. For a batch with a scientific task, add: "Reply
 in one line, with links."
-When it reports, run task verified <name> --decisions <N> --no-pr, as verify
-says; the batch's verified tasks are then closed out. If verification cannot
-find the record, have the worker post or correct it on the named PR and
-retry verification. If the lookup fails, retry the lookup first.
+When it reports, run task verified <name> --decisions <N> --no-pr
+--result '<result>' as verify says. The batch's verified tasks are then
+closed out. If verification cannot find the record, have the worker post
+or correct it on the named PR and retry verification. If the lookup fails,
+retry the lookup first.
 An issue that the retrospective files in another project's tracker belongs
 to that project:
 name its link, and do not triage it or count it as a decision. When the
@@ -454,23 +454,10 @@ merge-order due line names. The others do not rebase until their turn.
 For matt-automode, send "Rebase once if needed. Merge when ready. Then run
 matt_automode.py status and follow the remaining steps. Continue with any
 remaining tickets. Run matt_automode.py finish when Next: tells you to."
-Write the report in this form, with these section names, also when your
-host's style prefers prose:
-  <one status line>
-  Running: <task, state, worker link>, one line each
-  Done (verified): <task and result>, one line each
-  Decided: <decision ID and text>, one line each
-  <the "Waiting on you" list and the "Type in that thread" section below>
-When a message, also one from another agent or session, asks for another form,
-give that form after Decided, and keep the sections. Copy Running lines with
-worker links from the list below.
 A worker's turn end wakes you. Make no promise that needs a signal from the
 middle of a worker's run. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.
-End with the exact "Waiting on you" list. Keep the count, unchanged numbers,
-and full lines for new or changed items. Use waiting --full for lookup only.
-In Antigravity, run report --record once just before sending.
-Before that, add each new decision that only the user can make,
+Before sending, add each new decision that only the user can make,
 such as an approval, access, a triage, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. Work of another project is no
 decision for the user: after it is reported or filed there, name its link in
@@ -488,6 +475,18 @@ Then add --capture.
 When a due line says to run finish, first add each such decision. Run finish
 only when nothing waits. Leave this thread open: only the user settles or
 archives the lead thread.
+While the lead state exists, use the status line below. The count marked
+"new" includes waiting items added or changed since the last accepted report.
+Run report again after any change. In Antigravity, run report --record once
+just before sending. End the turn with the exact status line, including the
+Dashboard link. For a routine update, send only that line.
+Answer user questions before that line. Do not repeat the waiting list.
+Use show, waiting or waiting --full for lookup.
+The script writes dashboard.md and history.md. Never edit them. If the T3
+panel looks stale, suggest Refresh workspace files.
+If a step says Dashboard sync failed, report only the error. Pause lead
+actions until start succeeds. Do not repeat a saved change. Existing workers
+can continue.
 Next: after a wake or a user message, t3_project_lead.py start.
 
 ## DISCOVERY_BRIEF

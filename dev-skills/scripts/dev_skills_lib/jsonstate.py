@@ -9,12 +9,16 @@ import tempfile
 
 def write_json(path: str, data: dict) -> None:
     """Replace the JSON file at `path` in one step, through the temporary file .<stem>.<random>.tmp beside it."""
+    write_text(path, json.dumps(data, indent=1) + "\n")
+
+
+def write_text(path: str, content: str) -> None:
+    """Replace a UTF-8 file atomically beside the original."""
     folder, name = os.path.split(path)
     descriptor, temporary = tempfile.mkstemp(dir=folder, prefix=f".{os.path.splitext(name)[0]}.", suffix=".tmp")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=1)
-            handle.write("\n")
+            handle.write(content)
         os.replace(temporary, path)
     except BaseException:
         with contextlib.suppress(OSError):

@@ -1,5 +1,9 @@
 # Gate the project lead with a session-checked plugin hook
 
+> **Superseded in part (2026-12-12, issue #1118).** The Stop hook checks
+> the status line and Dashboard link. Read
+> [Dashboard at Stop](#dashboard-at-stop).
+
 > **Superseded in part (2026-12-12, issue #1045).** A lead can ask for
 > renderer help without a request. Read [Prepare help](#prepare-help).
 >
@@ -458,6 +462,7 @@ Code's app-server; both use the same hook code.
 
 A lead must end each turn with the "Waiting on you" list as the step script
 prints it: the header with its count, each item number, and each link.
+(Superseded by [Dashboard at Stop](#dashboard-at-stop).)
 (Superseded in part by [#1013](#short-waiting-list-at-stop).) The
 Codex leads examined in
 [#796](https://github.com/aeghnnsw/cc-toolkit/issues/796) rewrote 45 of 45
@@ -470,20 +475,24 @@ Code and Codex. It reads the final message from `last_assistant_message`
 and compares it with the waiting list of the current lead state. The
 message passes when it holds the header with its count, and the number and
 the whole link of each item.
+(Superseded by [Dashboard at Stop](#dashboard-at-stop).)
 (Superseded in part by [#1013](#short-waiting-list-at-stop).)
 Only the text that the user reads counts, so a
 line in a code block, an HTML comment, or an HTML element does not. A link
 counts only as a whole link, not as the start of a longer one. Otherwise the
 hook returns
 `{"decision": "block", "reason": ...}`, and the reason holds the exact list
-to copy. Codex adds the reason to the turn as a user message, which its base
+to copy. (Superseded in part by [Dashboard at Stop](#dashboard-at-stop).)
+Codex adds the reason to the turn as a user message, which its base
 instructions rank above a skill.
 
 The hook blocks at most once in a turn: it lets the turn end when
 `stop_hook_active` is true. Codex has no limit on repeated blocks, and
 Claude Code stops after 8. It checks only a thread that owns the lead state,
 by the owner check of `start` (`owns_lead`), so an earlier owner after a
-takeover is not held to the list of the new owner. A working tree without a
+takeover is not held to the list of the new owner.
+(Superseded in part by [Dashboard at Stop](#dashboard-at-stop).)
+A working tree without a
 lead state, as after `finish`, has no list, so the turn ends. Where the
 check cannot decide, as with no final message in the payload or a lead state
 that it cannot read, it blocks once: it fails closed.
@@ -497,13 +506,14 @@ session, costs one more agent turn at each stop, and a hook cannot tell
 whether an item needs the user. Here the hook acts only in a recorded
 session, as the gate does, and exits at once in every other session. It
 costs one more turn only when the list is missing, and its check is
-mechanical.
+mechanical. (Superseded in part by [Dashboard at Stop](#dashboard-at-stop).)
 
 Rejected alternatives:
 
 - **More text only.** The copy rule now also stands in `REPORT_FORM`, the
   reminder, and step 4 of the skill, and each change of an item prints the
-  list. Text did not change a Codex final message in #796.
+  list. (Superseded by [Dashboard at Stop](#dashboard-at-stop).)
+  Text did not change a Codex final message in #796.
 - **Block until the list is there.** A model that rewrites the list again
   would loop: Codex has no limit, and each block costs a turn.
 
@@ -513,7 +523,7 @@ Consequences:
   it, as for every dev-skills hook.
 - Each turn end in each session with dev-skills starts one short process.
 - A lead whose second final message still lacks the list ends its turn
-  without it.
+  without it. (Superseded in part by [Dashboard at Stop](#dashboard-at-stop).)
 
 ## Relay check reads
 
@@ -616,9 +626,31 @@ The Stop check compares the visible end of the message with the list that
 the step script prints. It checks the total, the unchanged numbers, and
 the details of each new or changed item, including links and recommendations.
 This lets the lead omit repeated links without losing a changed decision.
+(Superseded by [Dashboard at Stop](#dashboard-at-stop).)
 
 Only a matching message from a known owner updates the record, including
 a correction after a block. The hook still blocks at most once per turn.
 An uncertain owner still gets the check. See
 [ADR 0008](0008-keep-project-lead-state-in-a-cli.md#short-waiting-list)
 for the record and the Antigravity command.
+
+## Dashboard at Stop
+
+Copying a long waiting list costs tokens and introduces errors. The
+[lead dashboard](0008-keep-project-lead-state-in-a-cli.md#lead-dashboard)
+keeps the details available. The Claude Code and Codex Stop hook now checks
+the exact status line from the step script, including the four counts and
+the Dashboard link. The line must end the message and be visible outside
+code and hidden HTML. The lead can answer the user before that line.
+
+Under the lead lock, the hook checks the current state. A known owner must
+have both dashboard files in sync before the hook records a matching
+report. A missing or incorrect line gets at most one correction with the
+expected line. A matching correction counts. An uncertain owner still gets
+the check but cannot record a report. A different owner or a missing lead
+state after `finish` needs no check.
+
+If synchronization fails, the lead reports only the error and pauses until
+`start` succeeds. The hook can request the error once. It supplies no
+waiting list and records no report. This check helps a cooperative lead
+catch mistakes. It cannot establish that the user opened the dashboard.

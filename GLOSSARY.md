@@ -456,6 +456,12 @@ decisions, and user rules. The project lead changes it only through its step
 script.
 _Avoid_: lead.md, lead notes
 
+**Lead dashboard**:
+The view of a project lead's running and pr-open tasks, all waiting items,
+and the ten latest verified results and decisions. The step script generates
+it from the lead state. The status line links to it. Its history link opens
+all retained tasks, results and decisions.
+
 **User rule**:
 A rule that the user gives a project lead for all later work, such as an
 install of the plugins after each merge. The lead state keeps it with the step
@@ -475,9 +481,10 @@ decision, an approval, access, or the answers to a worker's questions. It keeps
 one number, which is never reused. A worker's item points to the worker's
 thread. Of the worker's decisions, it holds only their count and the
 worker's own Recommended lines, copied word for word: never a question or a
-summary. New or changed items that the user answers in a worker's thread
-have their own section. The list gives only the numbers of unchanged
-items. A waiting item is separate from an agent capture.
+summary. The lead dashboard shows each item in full and says where to
+answer. The status line counts a waiting item as new if the lead added or
+changed it since the last accepted report. A waiting item is separate from
+an agent capture.
 _Avoid_: Open item, pending item
 
 **Approval relay**:

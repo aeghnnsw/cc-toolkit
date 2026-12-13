@@ -23,13 +23,13 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.assertEqual(self.task("fix-503")["state"], "pr-open")
         self.ok("task", "merged", "fix-503", "541", "abcdef2")
         self.assertEqual(self.task("fix-503")["state"], "merged")
-        self.ok("task", "verified", "fix-503", "--decisions", "0")
+        self.ok("task", "verified", "fix-503", "--result", "Passed.", "--decisions", "0")
         # The lead settles the workers of a batch before its close-out (#820).
         self.ok("task", "settled", "fix-503")
         self.ok("task", "add", "closeout-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "closeout-1", *worker_args(2))
         self.publish_retro(541)
-        output = self.ok("task", "verified", "closeout-1", "--decisions", "0", "--no-pr")
+        output = self.ok("task", "verified", "closeout-1", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.assertIn("Batch 1 is closed out: no task.", output)
         self.ok("task", "settled", "closeout-1")
         events = self.events()
@@ -48,7 +48,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")
         self.refused("task", "pr", "a", "5", reason="a is planned; task pr needs running or pr-open")
-        self.refused("task", "verified", "a", "--decisions", "0", reason="a is planned")
+        self.refused("task", "verified", "a", "--result", "Passed.", "--decisions", "0", reason="a is planned")
         self.refused("task", "resume", "a", reason="task resume needs paused")
         self.refused("task", "start", "a", "two words",
                      reason="the worker link must be the link that delegate_task returns, "
@@ -58,15 +58,16 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.refused("task", "start", "a", WORKER.format(1), reason="a is running")
         self.ok("task", "pr", "a", "5")
         self.refused("task", "pr", "a", "5", reason="not a new positive PR number")
-        self.refused("task", "verified", "a", "--decisions", "0",
+        self.refused("task", "verified", "a", "--result", "Passed.", "--decisions", "0",
                      reason="a has an open PR; verify it after task merged")
         self.refused("task", "merged", "a", "6", "abcdef1", reason="not an open PR of a")
         self.refused("task", "merged", "a", "5", "XYZ", reason="a commit is 7 to 40")
         self.refused("task", "settled", "a", reason="settle needs closed-out, cancelled, or verified")
         self.ok("task", "merged", "a", "5", "abcdef1")
-        self.ok("task", "verified", "a", "--decisions", "0")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0")
         self.refused("task", "cancel", "a", reason="a is verified")
-        self.refused("task", "verified", "missing", "--decisions", "0", reason="no task named missing")
+        self.refused("task", "verified", "missing", "--result", "Passed.",
+                     "--decisions", "0", reason="no task named missing")
 
     def test_a_batch_with_a_merged_pr_settles_before_its_close_out(self) -> None:
         # The lead settles the workers of a done batch before its close-out (#820).
@@ -75,7 +76,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "add", "b", "Task b", "--batch", "1")
         self.ok("task", "start", "b", *worker_args("b"))
         self.refused("task", "settled", "a", reason="batch 1 still has open tasks; settle a when they are verified")
-        self.ok("task", "verified", "b", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "b", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "a", "b")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
 
@@ -85,10 +86,10 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "add", "research", "Research the cache")
         self.ok("task", "add", "audit", "Audit the hooks")
         self.ok("task", "start", "research", *worker_args(1))
-        self.ok("task", "verified", "research", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "research", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.refused("task", "settled", "research", reason="batch 1 still has open tasks")
         self.ok("task", "start", "audit", *worker_args(2))
-        self.ok("task", "verified", "audit", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "audit", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "research")
         self.assertIn("No batch needs a close-out.", self.ok("closeout"))
         self.assertFalse(calls.exists())
@@ -101,7 +102,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
                                                                       "verified")
         self.ok("task", "start", "research", *worker_args(1))
         self.refused("task", "start", "impl", WORKER.format(2), reason="waits for research")
-        self.ok("task", "verified", "research", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "research", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "start", "impl", *worker_args(2))
 
     def test_a_task_is_ready_when_the_task_that_it_waits_for_is_verified(self) -> None:
@@ -120,7 +121,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "pr", "a", "5")
         self.ok("task", "merged", "a", "5", "abcdef1")
         # b of the same batch still runs: c is ready now, and d still waits for c.
-        self.assertEqual(self.ok("task", "verified", "a", "--decisions", "0").strip(),
+        self.assertEqual(self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0").strip(),
                          f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. "
                          "c is ready to start: run t3_project_lead.py dispatch for it now.")
         view = self.ok("show")
@@ -139,7 +140,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "pr", "a", "5")
         self.ok("task", "merged", "a", "5", "abcdef1")
         line = "close-1 is ready to start: run t3_project_lead.py closeout for it now."
-        self.assertEqual(self.ok("task", "verified", "a", "--decisions", "0").strip(),
+        self.assertEqual(self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0").strip(),
                          f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. "
                          f"{line}")
         view = self.ok("show")
@@ -154,12 +155,12 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "start", "a", *worker_args(1))
         self.refused("task", "start", "close-1", WORKER.format(9), reason="batch 1 still has tasks")
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.refused("task", "start", "close-1", WORKER.format(9), reason="batch 1 has no merged PR")
         self.merged_task("b", "7")
         self.ok("task", "start", "close-1", *worker_args(9))
         self.publish_retro(7)
-        self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "close-1", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.refused("task", "add", "late", "Late task", "--batch", "1",
                      reason="the close-out of batch 1 has started; use --batch 2")
         self.refused("task", "add", "far", "Far task", "--batch", "3", reason="the batch must be from 1 to 2")
@@ -174,9 +175,10 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.assertEqual(self.task("tickets")["state"], "merged")
         self.ok("task", "pr", "tickets", "12")
         self.assertEqual(self.task("tickets")["state"], "pr-open")
-        self.refused("task", "verified", "tickets", "--decisions", "0", reason="tickets has an open PR")
+        self.refused("task", "verified", "tickets", "--result", "Passed.",
+                     "--decisions", "0", reason="tickets has an open PR")
         self.ok("task", "merged", "tickets", "12", "abcdef2")
-        self.ok("task", "verified", "tickets", "--decisions", "0")
+        self.ok("task", "verified", "tickets", "--result", "Passed.", "--decisions", "0")
 
     def test_a_cancelled_task_does_not_release_a_task_after_it(self) -> None:
         self.ok("init", "demo")
@@ -197,7 +199,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
                      reason="the close-out of batch 1 has started; use --batch 2")
         self.assertIn("Task late added to batch 2.", self.ok("task", "add", "late", "Late task"))
         self.publish_retro(5)
-        self.ok("task", "verified", "co", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "co", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "co")
 
     def test_a_cancelled_close_out_lets_the_batch_add_another(self) -> None:
@@ -211,7 +213,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "add", "co-2", "Close out batch 1 again", "--kind", "closeout", "--batch", "1")
         self.ok("task", "start", "co-2", *worker_args(9))
         self.publish_retro(5)
-        self.ok("task", "verified", "co-2", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "co-2", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.assertEqual(self.task("w")["state"], "closed-out")
 
     def test_names_and_text_are_checked(self) -> None:

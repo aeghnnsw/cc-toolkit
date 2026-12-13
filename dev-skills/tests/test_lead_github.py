@@ -94,7 +94,7 @@ class LeadGitHubTests(LeadStateTestCase):
         # A finished task no longer covers an issue that still needs triage.
         self.ok("task", "add", "old", "Triage #752 and #753")
         self.ok("task", "start", "old", *worker_args("old"))
-        self.ok("task", "verified", "old", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "old", "--result", "Passed.", "--decisions", "0", "--no-pr")
         # "owner/repo#N" and a URL of another repository name an issue of that repository.
         self.ok("task", "add", "port", "Port other/repo#746")
         self.ok("wait", "Read https://github.com/other/repo/issues/746 first.")
@@ -102,7 +102,7 @@ class LeadGitHubTests(LeadStateTestCase):
                "Plan a read-only triage task with --issue for each, or add a wait item that names each issue.")
         output = self.ok("start")
         self.assertIn(due + "\n", output)
-        self.assertLess(output.index(due), output.index("\nWaiting on you ("))
+        self.assertLess(output.index(due), output.index("[Dashboard]("))
         self.assertEqual(json.loads(calls.read_text(encoding="utf-8").splitlines()[-1]),
                          ["issue", "list", "--label", "needs-triage", "--state", "open", "--json", "number,url",
                           "--limit", "1000"])
@@ -135,7 +135,7 @@ class LeadGitHubTests(LeadStateTestCase):
                 self.assertEqual(failed, [f"GitHub lookup failed: {reason} {end}"])
                 self.assertEqual(lines[lines.index(failed[0]) - 1], "Other tasks: none. Decisions: 0. Run show to "
                                  "list them.")
-                self.assertIn("- 1: Approve the release.", lines)
+                self.assertIn("1 waiting · 1 new · [Dashboard]", lines[-1])
 
     def test_start_names_each_pr_of_a_task_branch_that_the_state_does_not_record(self) -> None:
         # A worker merged the PR of a running task, its turn end woke another worker, and the lead reported "no PR is

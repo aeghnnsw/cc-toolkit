@@ -121,7 +121,7 @@ class ChooseTests(LeadStateTestCase):
         self.start_task()
         self.ok("task", "pr", "a", "5")
         self.ok("task", "merged", "a", "5", "abcdef1")
-        self.ok("task", "verified", "a", "--decisions", "0")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0")
         self.ok("task", "settled", "a")
         self.ok("task", "add", "close", "Remove worktrees", "--kind", "closeout")
         self.assertEqual(json.loads(self.ok("tiers", "choose", "--task", "close")), OPUS)

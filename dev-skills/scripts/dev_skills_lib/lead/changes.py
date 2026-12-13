@@ -600,6 +600,9 @@ def change_task_verified(state, args, time):
         if prs:
             check_retrospective(task["batch"], prs[-1]["number"])
     event = move(task, VERIFIED, time, decisions=args.decisions)
+    task["result"] = args.results[name]
+    task["verified_at"] = time
+    task["verified_order"] = max(other.get("verified_order", 0) for other in state["tasks"]) + 1
     if args.no_pr:
         event["no_pr"] = True
     message = f"{task['name']} is verified."
@@ -642,15 +645,18 @@ def change_task_verified(state, args, time):
 
 
 def check_decisions(args) -> None:
-    """Refuse a task verified without a count of the report's decisions, or with one count for several
-    tasks (#567). The script cannot read a report, so the lead gives the count."""
+    """Check the decision count and the results before verifying any task."""
     if args.decisions is None:
         raise Refused("task verified needs --decisions N: the number of decisions that its report numbers "
                       "for the user, or 0")
     if args.decisions < 0:
         raise Refused("the number of decisions is 0 or more")
-    if args.decisions and len(set(args.name)) > 1:
+    names = dict.fromkeys(args.name)
+    if args.decisions and len(names) > 1:
         raise Refused("a count above 0 takes one task name: verify each task with decisions by itself")
+    if len(args.result) != len(names):
+        raise Refused("task verified needs one --result per distinct task, in task order")
+    args.results = {name: text(value, "result") for name, value in zip(names, args.result)}
 
 
 def change_task_settled(state, args, time):

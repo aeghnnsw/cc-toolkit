@@ -51,13 +51,13 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("task", "start", "a", *worker_args("a"))
         self.ok("task", "add", "chk", "Check a", "--kind", "check", "--of", "a")
         self.ok("task", "start", "chk", *worker_args("chk"))
-        self.ok("task", "verified", "chk", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "chk", "--result", "Passed.", "--decisions", "0", "--no-pr")
         # task verified refuses a running task with no recorded PR, so the line names both ways (#631).
-        self.assertIn("- Check chk is verified: run task verified a --decisions <N> when its verdict passes. "
+        self.assertIn("- Check chk is verified: run task verified a --decisions <N> --result <line> when its verdict passes. "
                       "Record its PRs first with task pr and task merged, or add --no-pr when it makes no PR.",
                       words(self.ok("show")))
         self.ok("task", "pr", "a", "5")
-        self.assertIn("- Check chk is verified: run task verified a --decisions <N> when its verdict passes.\n",
+        self.assertIn("- Check chk is verified: run task verified a --decisions <N> --result <line> when its verdict passes.\n",
                       self.ok("show"))
 
     def test_the_view_hides_settled_tasks_and_counts_closed_out_tasks(self) -> None:
@@ -70,7 +70,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "close-1", *worker_args(9))
         self.publish_retro(6)
-        self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "close-1", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "c", "Task c", "--batch", "2")
         self.ok("task", "start", "c", *worker_args(3))
         view = self.ok("show")
@@ -91,7 +91,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("wait", "--task", "a", "--decisions", "1")
         self.ok("task", "pr", "a", "5")
         self.ok("task", "merged", "a", "5", "abcdef1")
-        self.ok("task", "verified", "a", "--decisions", "0")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0")
         view = self.ok("show")
         self.assertIn("- Batch 1: every task is verified; merged PRs #5. Run t3_project_lead.py "
                       "closeout.", view)
@@ -103,7 +103,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         self.ok("task", "start", "close-1", *worker_args(9))
         self.publish_retro(5)
-        self.ok("task", "verified", "close-1", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "close-1", "--result", "Passed.", "--decisions", "0", "--no-pr")
         view = self.ok("show")
         # Item 1 of a still waits, so its worker keeps its pin, and no due line settles it (#679).
         self.assertNotIn("Unpin and settle the worker of a,", view)
@@ -128,7 +128,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("task", "add", "discover", "Discover open work")
         self.ok("task", "start", "discover", *worker_args(1))
         self.assertIn(due, self.ok("show"))
-        self.ok("task", "verified", "discover", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "discover", "--result", "Passed.", "--decisions", "0", "--no-pr")
         view = self.ok("start")
         self.assertIn(done, view)
         self.assertNotIn(due, view)
@@ -164,7 +164,7 @@ class LeadViewTests(LeadStateTestCase):
         self.assertIn("Decisions: 300.", self.ok("start"))
 
     def test_start_prints_a_compact_view_that_does_not_grow(self) -> None:
-        # The start view keeps the running and pr-open tasks, the due lines, and the waiting list, and
+        # The start view keeps the running and pr-open tasks, the due lines, and the status line, and
         # counts the other tasks and the decisions on one line (#555).
         self.ok("init", "demo")
         self.ok("outcome", "Ship it.")
@@ -190,7 +190,8 @@ class LeadViewTests(LeadStateTestCase):
                                r"open\.\n")
         self.assertIn("\nOther tasks: 1 planned, 10 verified. Decisions: 10. Run show to list them.\n", view)
         self.assertIn("\n- next is ready to start: run t3_project_lead.py dispatch for it now.\n", view)
-        self.assertTrue(view.endswith("\n\nWaiting on you (1):\n- 1: Approve the release?"))
+        self.assertEqual(after[-1], f"2 running · 13 tasks · 1 waiting · 1 new · [Dashboard]({self.folder()}/dashboard.md)")
+        self.assertNotIn("Approve the release?", view)
         # A task line, not the bare name: the view also prints the random temporary path (#591).
         self.assertNotRegex(view, r"(?m)^- v\d \(")
         self.assertNotIn("Decision 0", view)
@@ -203,10 +204,10 @@ class LeadViewTests(LeadStateTestCase):
                 self.assertIn(f"- D{index + 1} Decision {index}.", full)
         self.assertIn("- next (batch 1) planned: Ready task.", full)
 
-    def test_start_prints_compact_task_lines_and_report_prints_the_worker_links(self) -> None:
+    def test_start_prints_compact_task_lines_and_dashboard_links_to_workers(self) -> None:
         # Each start printed each running task with its title and worker link, and a long lead session compacted
-        # often (#842). start prints one compact line for each running or pr-open task, report prints the Running
-        # lines with the worker links, and show keeps the full lines.
+        # often (#842). start prints one compact line for each running or pr-open task, the dashboard gives the
+        # worker links, and show keeps the full lines.
         self.fake_gh({900 + index: gh_issue(900 + index, f"Issue {900 + index}") for index in range(10)})
         self.ok("init", "demo")
         self.ok("outcome", "Ship each fix of the batch with CI green.")
@@ -235,23 +236,26 @@ class LeadViewTests(LeadStateTestCase):
         # The size leaves out the two lines that hold the paths of this machine: the script and the lead folder.
         size = sum(len(line.encode()) + 1 for line in lines if not line.startswith(("Steps: ", "Lead state: ")))
         self.assertLessEqual(size, START_BYTE_LIMIT, view)
-        self.assertIn("Running and pr-open tasks (report prints their worker links):", lines)
+        self.assertIn("Running and pr-open tasks (dashboard links to workers):", lines)
         self.assertIn("- fix-0 (batch 1) running, 0 min, 0 min of it waiting on the user. Issues: #900. "
                       "Branch: t3/fix-lead-output-0.", lines)
         self.assertIn("- fix-1 (batch 1) pr-open, 0 min, 0 min of it waiting on the user. Issues: #901. "
                       "PRs: #951 open. Branch: t3/fix-lead-output-1.", lines)
         self.assertIn("- fix-9 (batch 1, check of fix-0) running, 0 min, 0 min of it waiting on the user. Issues: "
                       "#909. Branch: t3/fix-lead-output-9.", lines)
-        report = self.ok("report").splitlines()
+        report = self.ok("report")
+        dashboard = (self.folder() / "dashboard.md").read_text().split("## Running")[1]
         full = self.ok("show")
         for name, (link, task_state, index) in tasks.items():
             with self.subTest(name=name):
                 (line,) = [line for line in lines if line.startswith(f"- {name} (")]
                 self.assertNotIn("t3-thread://", line)
-                self.assertIn(f"- {name} {task_state}: [{name} thread]({link})", report)
+                self.assertNotIn(link, report)
+                self.assertIn(f"[{name} thread]({link})", dashboard)
+                self.assertIn(f") {task_state}: Fix #{900 + index}", dashboard)
                 self.assertIn(f" Branch: t3/fix-lead-output-{index}. Worker: [{name} thread]({link})\n", full)
-        # The Running lines come before the waiting list, which ends the report as before.
-        self.assertLess(report.index("Running:"), report.index("Waiting on you (10):"))
+        self.assertEqual(report.splitlines()[-1],
+                         f"10 running · 10 tasks · 10 waiting · 10 new · [Dashboard]({self.folder()}/dashboard.md)")
 
     def test_a_due_line_names_plan_while_each_worker_waits_on_the_user(self) -> None:
         # A lead ended its turn while each running worker waited on the user; no worker woke it (#706).
@@ -274,7 +278,7 @@ class LeadViewTests(LeadStateTestCase):
         self.assertNotIn(NO_WAKE, words(self.ok("show")), "a running task that does not wait")
         # An item of an earlier task does not hold a new task on its thread: that turn end wakes you. The item comes
         # after the reuse, because task start refuses a thread in which an item waits on the user (#868).
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", WORKER.format("a"))
         self.ok("wait", "--task", "a", "--decisions", "1")
@@ -322,7 +326,8 @@ class LeadViewTests(LeadStateTestCase):
                       self.ok_at(77, "start"))
         self.ok_at(78, "task", "pr", "a", "9")
         self.ok_at(80, "task", "merged", "a", "9", "abcdef1")
-        self.assertTrue(self.ok_at(85, "task", "verified", "a", "--decisions", "0").startswith(
+        self.assertTrue(self.ok_at(85, "task", "verified", "a", "--result", "Passed.",
+                                   "--decisions", "0").startswith(
             "a is verified. Time: 85 min, 50 min of it waiting on the user. Unpin its worker"))
         # The worker of a takes task c, in batch 2 after the merge. Its item counts for c, which runs now, and not
         # for a, which ended.

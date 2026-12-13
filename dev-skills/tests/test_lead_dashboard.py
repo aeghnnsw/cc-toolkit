@@ -1,0 +1,131 @@
+"""Check the generated lead files through the step commands."""
+import json
+import os
+from unittest import mock
+
+from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args
+
+
+class DashboardTests(LeadStateTestCase):
+    def test_changes_publish_full_items_and_report_only_links_the_dashboard(self):
+        self.ok("init", "demo")
+        dashboard = self.folder() / "dashboard.md"
+        history = self.folder() / "history.md"
+        self.assertTrue(dashboard.is_file() and history.is_file())
+        self.ok("task", "add", "ship", "Ship the fix")
+        self.ok("task", "start", "ship", *worker_args("ship"))
+        self.ok("task", "pr", "ship", "42")
+        self.ok("wait", "--task", "ship", "--decisions", "1", "--recommend", "Merge PR #42")
+        self.ok("wait", "Approve release", "--answer-in", WORKER.format("other"))
+        line = f"1 running · 1 task · 2 waiting · 2 new · [Dashboard]({dashboard})"
+        report = self.ok("report", "--record")
+        self.assertEqual(report.splitlines()[-1], line)
+        self.assertNotIn("Merge PR #42", report)
+        self.assertNotIn(WORKER.format("ship"), report)
+        self.assertEqual(self.ok("report").splitlines()[-1], line.replace("2 new", "0 new"))
+        for path in (dashboard, history):
+            view = path.read_text()
+            for value in ("Ship the fix", "pr-open", "#42", "Recommended: Merge PR #42.",
+                          WORKER.format("ship"), WORKER.format("other"), "Type in that thread (1)",
+                          "1: [ship] 1 decision.", "2: In [worker thread]", "Approve release."):
+                self.assertIn(value, view)
+        self.assertIn(f"[History]({history})", dashboard.read_text())
+        self.ok("done", "2")
+        for path in (dashboard, history):
+            self.assertNotIn("Approve release.", path.read_text())
+
+    def test_start_and_report_repair_both_files_without_consuming_new_items(self):
+        self.ok("init", "demo")
+        self.ok("wait", "Sign off", "--recommend", "Ship")
+        dashboard = self.folder() / "dashboard.md"
+        history = self.folder() / "history.md"
+        for command in ("start", "report", "report"):
+            dashboard.write_bytes(b"stale")
+            history.unlink()
+            self.assertIn("1 waiting · 1 new", self.ok(command))
+            for path in (dashboard, history):
+                self.assertIn("Recommended: Ship.", path.read_text())
+
+    def test_failed_sync_pauses_changes_and_reporting_until_repair(self):
+        self.ok("init", "demo")
+        self.ok("wait", "Approve a release")
+        history = self.folder() / "history.md"
+        history.unlink()
+        history.mkdir()
+        for args in (("start",), ("report", "--record"), ("done", "1")):
+            result = self.run_lead(*args)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Dashboard sync failed", result.stderr)
+            self.assertIn("Pause", result.stderr)
+            self.assertNotIn("Approve a release", result.stdout + result.stderr)
+        history.rmdir()
+        self.assertIn("1 waiting · 1 new", self.ok("start"))
+        self.assertIn("Approve a release", history.read_text())
+        self.ok("done", "1")
+        self.ok("finish")
+        self.assertFalse(history.parent.exists())
+
+    def test_latest_ten_use_verification_order_and_history_keeps_every_task(self):
+        self.ok("init", "demo")
+        names = [f"a{i}" for i in range(12)]
+        for name in names:
+            self.ok("task", "add", name, "Investigate")
+            self.ok("task", "start", name, *worker_args(name))
+            self.ok("decision", "add", f"Keep {name}.")
+        results = [part for name in reversed(names) for part in ("--result", f"Found {name}.")]
+        self.ok("task", "verified", *reversed(names), "--decisions", "0", "--no-pr", *results)
+        self.ok("task", "settled", "a11", "a1")
+        self.ok("task", "add", "skip", "Defer")
+        self.ok("task", "cancel", "skip")
+        self.ok("task", "settled", "skip")
+        main = (self.folder() / "dashboard.md").read_text()
+        history = (self.folder() / "history.md").read_text()
+        self.assertEqual((main.count("Found "), main.count("Keep a")), (10, 10))
+        self.assertLess(main.index("Found a0."), main.index("Found a1."))
+        self.assertLess(main.index("Keep a11."), main.index("Keep a10."))
+        self.assertNotIn("Found a11.", main)
+        self.assertNotIn("Keep a0.", main)
+        self.assertIn(WORKER.format("a1"), main)
+        self.assertNotIn("skip", main)
+        self.assertIn("Defer.", history)
+        self.assertEqual((history.count("Found "), history.count("Keep a")), (12, 12))
+
+    def test_legacy_state_recovers_verification_times_without_fabricating_results(self):
+        self.ok("init", "demo")
+        for name in ("earlier", "later"):
+            self.ok("task", "add", name, f"Check {name}")
+            self.ok("task", "start", name, *worker_args(name))
+            self.ok("task", "verified", name, "--no-pr", "--decisions", "0", "--result", "Old result.")
+        self.ok("task", "settled", "earlier")
+        state = json.loads(self.state_text())
+        for task in state["tasks"]:
+            for key in ("verified_order", "verified_at", "result"):
+                del task[key]
+        (self.folder() / "state.json").write_text(json.dumps(state))
+        self.ok("start")
+        main = (self.folder() / "dashboard.md").read_text()
+        self.assertEqual(main.count("Result not recorded."), 2)
+        self.assertLess(main.index("later"), main.index("earlier"))
+        verification = next(event for event in self.events() if event["command"] == "task verified")
+        self.assertEqual(self.task("earlier")["verified_at"], verification["time"])
+        self.assertLess(self.task("earlier")["verified_order"], self.task("later")["verified_order"])
+
+    def test_write_failure_after_save_keeps_the_event_and_repairs_without_replaying(self):
+        self.ok("init", "demo")
+        dashboard = self.folder() / "dashboard.md"
+        replace = os.replace
+
+        def fail_dashboard(source, target):
+            if str(target) == str(dashboard):
+                raise OSError(28, "No space left on device")
+            replace(source, target)
+
+        with mock.patch("os.replace", side_effect=fail_dashboard):
+            failure = self.run_lead("wait", "Check the new build")
+        self.assertEqual(failure.returncode, 1)
+        self.assertIn("Dashboard sync failed", failure.stderr)
+        self.assertIn("state was saved", failure.stderr)
+        self.assertNotIn("Check the new build", failure.stdout + failure.stderr)
+        self.assertEqual(self.events()[-1]["command"], "wait")
+        self.assertIn("1 waiting · 1 new", self.ok("start"))
+        self.assertEqual(dashboard.read_text().count("Check the new build"), 1)
