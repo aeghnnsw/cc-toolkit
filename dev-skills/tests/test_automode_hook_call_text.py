@@ -7,7 +7,7 @@ that may merge, which it blocks, and the calls that it reads as data, which pass
 
 import unittest
 
-from matt_automode_hook_support import AutomodeHookCase
+from matt_automode_hook_support import SCRIPT, AutomodeHookCase
 
 LISTEN = "gh event listen --resource https://github.com/o/r/pull/5"
 
@@ -161,6 +161,35 @@ class CallTextTests(AutomodeHookCase):
                         "git ls-files | xargs grep -l gh"):
             with self.subTest(command=command):
                 self.shell(command)
+
+    def test_interpreter_and_merge_text_in_separate_commands(self):
+        self.start()
+        note = "cat > $d/request.md <<'EOF'\nnode foo\nmerge lock\nEOF\n"
+        view = "gh issue view 4 --json body --jq .body > $d/issue.md\n"
+        pin = "python3 /plugin/skills/lean-tests/scripts/lean_tests.py pin --record --source request=$d/request.md"
+        result = self.shell(note + view + pin, code=2)
+        self.assertIn("run the `python3` command in a separate call", result.stderr)
+        for command in (note + view, note + pin, pin):
+            with self.subTest(command=command):
+                self.shell(command)
+
+    def test_interpreter_before_a_merge_text_filter(self):
+        self.start()
+        permit = 'python3 "/plugin/scripts/matt_automode.py" ticket permit 4 --pr 5 > "$TMPDIR/permit.txt"'
+        pattern = 'grep -E "PASS|FAIL|OK|permit|Next|gh pr merge|squash|method"'
+        filters = f'grep -v "^$" "$TMPDIR/permit.txt" | {pattern} | head -20'
+        search = f'{pattern} "$TMPDIR/permit.txt"'
+        for command in (f'{permit} 2>&1; echo "exit $?"; {filters}', f"{permit}; {search}",
+                        f"env {permit}; {search}", f"uv run --no-project {permit}; {search}"):
+            with self.subTest(command=command):
+                result = self.shell(command, code=2)
+                self.assertIn("run the `python3` command in a separate call", result.stderr)
+        for command in (permit, filters, search):
+            with self.subTest(command=command):
+                self.shell(command)
+        self.write("matt_automode.py", SCRIPT.read_text())
+        self.shell(f"python3 matt_automode.py ticket permit 4 --pr 5; {search}", code=2)
+        self.shell("printf 'gh pr merge 5' > x.py; python3 x.py", code=2)
 
     def test_merge_text_in_a_pipeline(self):
         self.start()
