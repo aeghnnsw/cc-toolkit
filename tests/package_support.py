@@ -45,6 +45,25 @@ def agent_files(root):
     return list(found)
 
 
+def size_problems(sizes, entries, limit, unit, slack):
+    """Return the problems of sizes {path: count} against entries {path: count}, in path order. An entry is a
+    ceiling for a file above the limit; a file at least slack below its entry must lower the entry."""
+    found = [(path, f'{count} {unit}, above the limit of {limit}') for path, count in sizes.items()
+             if count > limit and path not in entries]
+    for path, entry in entries.items():
+        count = sizes.get(path)
+        if count is None:
+            found.append((path, 'no such file; remove the entry'))
+        elif count <= limit:
+            found.append((path, f'{count} {unit}, within the limit of {limit}; remove the entry'))
+        elif count > entry:
+            found.append((path, f'{count} {unit}, above its entry {entry}; '
+                                'shrink the file, and do not raise the entry'))
+        elif entry - count >= slack:
+            found.append((path, f'{count} {unit}, {entry - count} below its entry {entry}; lower the entry to {count}'))
+    return [f'{path}: {problem}' for path, problem in sorted(found)]
+
+
 def frontmatter(text):
     """Return the text between the opening and closing `---` lines, or '' when the file has no header."""
     lines = text.splitlines()

@@ -16,10 +16,10 @@ Root `CLAUDE.md` has a budget of 450 words, counted as `wc -w` counts them,
 and a fixed set of sections. Move detail to `CONTRIBUTING.md` or
 `docs/agents/`, and leave a pointer in `CLAUDE.md`. Each other steering
 file, as [GLOSSARY.md](GLOSSARY.md) defines it, has at most 1,500 words.
-This includes each host copy of a skill. A file above the limit may not grow
-above its entry in `WORDS`.
 [tests/test_steering_budget.py](tests/test_steering_budget.py) checks these
-rules. When it fails, use the prune mode of `dev-skills:doc-update`.
+rules. Its `WORDS` list holds the larger files, with the entry rules of
+[Script size](#script-size) and a slack of 50 words. When it fails, use the
+prune mode of `dev-skills:doc-update`.
 Other Markdown files follow their surrounding style.
 [tests/test_prose_width.py](tests/test_prose_width.py) checks this rule and
 prints `file:line:width` for each line to rewrap.
