@@ -42,7 +42,7 @@ class StopCheckTests(HookCase):
         self.step("wait", "Type yes", "--answer-in", self.link)
         self.state_file = next(self.tree.glob(".scratch/*-lead-x/state.json"))
         self.dashboard = self.state_file.with_name("dashboard.md")
-        self.status = f"0 running · 0 tasks · 2 waiting · 2 new · [Dashboard]({self.dashboard})"
+        self.status = f"0 running · 0 waiting on you · 0 tasks · 2 waiting · 2 new · [Dashboard]({self.dashboard})"
         self.message = f"Waiting on the release.\n\n{self.status}\n"
 
     def run_step(self, *args):

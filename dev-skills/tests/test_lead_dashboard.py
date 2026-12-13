@@ -18,7 +18,7 @@ class DashboardTests(LeadStateTestCase):
         self.ok("task", "pr", "ship", "42")
         self.ok("wait", "--task", "ship", "--decisions", "1", "--recommend", "Merge PR #42")
         self.ok("wait", "Approve release", "--answer-in", WORKER.format("other"))
-        line = f"1 running · 1 task · 2 waiting · 2 new · [Dashboard]({dashboard})"
+        line = f"0 running · 1 waiting on you · 1 task · 2 waiting · 2 new · [Dashboard]({dashboard})"
         report = self.ok("report", "--record")
         self.assertEqual(report.splitlines()[-1], line)
         self.assertNotIn("Merge PR #42", report)
