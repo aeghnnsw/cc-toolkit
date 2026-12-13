@@ -7,12 +7,25 @@ import re
 import subprocess
 
 from dev_skills_lib import gitx
+from dev_skills_lib.issue_refs import issue_refs, section
 from dev_skills_lib.lead.state import ACTIVE, DONE, Refused, parse_time, recommendations, with_period
 
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
 # task add shows each issue with gh, which the lead hook blocks for the lead itself (#725).
 ISSUE_FIELDS = "number,title,state,url"
 ISSUE_STATES = ("OPEN", "CLOSED")
+BLOCKERS = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issue(number: $number) {
+      body
+      blockedBy(first: 100) {
+        totalCount
+        nodes { number state title repository { nameWithOwner } }
+      }
+    }
+  }
+}"""
 ISSUE_URL = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)")
 # gh runs for the working tree, not for a repository that one of these variables names.
 GH_REPOSITORY_VARIABLES = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
@@ -123,8 +136,67 @@ def check_retrospective(batch: int, number: int) -> None:
                   f"Ask the worker to post or correct the comment starting with '{heading}', then verify again.")
 
 
+def section_blockers(refs: list[tuple[str, int]]) -> list[dict]:
+    """Read the remaining issues in one call while task add holds the lead lock."""
+    if not refs:
+        return []
+    fields = []
+    for i, (repo, number) in enumerate(refs):
+        owner, name = repo.split("/")
+        fields.append(f"r{i}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ "
+                      f"issue(number: {number}) {{ number state title repository {{ nameWithOwner }} }} }}")
+    answer = run_gh("api", "graphql", "-f", "query=query { " + " ".join(fields) + " }")
+    if answer.get("errors"):
+        raise GhFailed
+    return [answer["data"][f"r{i}"]["issue"] for i in range(len(fields))]
+
+
+def blocker_lines(number: int) -> list[str]:
+    """Show open blockers without exposing issue text to the lead."""
+    lines = []
+    try:
+        answer = run_gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
+                        "-F", f"number={number}", "-f", f"query={BLOCKERS}")
+        if answer.get("errors"):
+            raise GhFailed
+        repository = answer["data"]["repository"]
+        repo = repository["nameWithOwner"].lower()
+        issue = repository["issue"]
+        native = issue["blockedBy"]
+        seen = set()
+        for node in native["nodes"]:
+            add_blocker(lines, seen, repo, node)
+        refs, problems = issue_refs(section(issue["body"], "Blocked by"), blockers=True)
+        extra = dict.fromkeys(((other or repo).lower(), n) for other, n in refs)
+        for node in section_blockers([key for key in extra if key not in seen]):
+            add_blocker(lines, seen, repo, node)
+        if native["totalCount"] != len(native["nodes"]):
+            raise ValueError
+        if problems:
+            lines.append(f"Blockers of #{number}: not read (invalid Blocked by section)")
+    except GhFailed:
+        lines.append(f"Blockers of #{number}: not read (gh api graphql failed)")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        lines.append(f"Blockers of #{number}: not read (invalid or incomplete response)")
+    return lines
+
+
+def add_blocker(lines: list[str], seen: set, repo: str, node: dict) -> None:
+    other = node["repository"]["nameWithOwner"]
+    title, state, n = node["title"], node["state"], node["number"]
+    if not (isinstance(other, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", other)
+            and type(n) is int and n > 0 and state in ISSUE_STATES
+            and isinstance(title, str) and title.strip() and title.isprintable()):
+        raise ValueError
+    key = (other.lower(), n)
+    if state == "OPEN" and key not in seen:
+        prefix = "" if other.lower() == repo else other
+        lines.append(f"Blocked by {prefix}#{n} (OPEN): {title}")
+    seen.add(key)
+
+
 def show_issue(number: int) -> str:
-    """Return the title and state of issue `number` from gh issue view in the working tree (#725).
+    """Return the checked issue and a best-effort list of its open blockers.
 
     The check fails closed: it takes only a JSON object with the number as an integer, a title on one line, the
     state OPEN or CLOSED, and the URL of issue `number`. So a missing or failed gh, a pull request (gh 2.105.0
@@ -146,7 +218,7 @@ def show_issue(number: int) -> str:
         raise Refused(f"gh issue view {number} printed no issue #{number}: the check takes only a JSON object with "
                       "its number, a title on one line, the state OPEN or CLOSED, and its issue URL. "
                       f"{ISSUE_REFUSAL}")
-    return f"Issue #{number}: {title} ({issue['state']})."
+    return "\n".join([f"Issue #{number}: {title} ({issue['state']}).", *blocker_lines(number)])
 
 
 def named_issues(state: dict, issues: list[dict]) -> set[int]:

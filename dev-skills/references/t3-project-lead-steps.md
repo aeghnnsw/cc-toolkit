@@ -103,6 +103,9 @@ merged then shows it; rule drop <id>. A task name has
 lowercase letters, digits, and hyphens. Give each issue that the user names
 with --issue N: task add shows its title and state with gh, and refuses an
 issue that gh does not show.
+When task add names an open blocker, do not write in a brief that the
+blocker is done: plan a task for the blocker first and give this task --after
+that task, or add a wait item that names the blocker.
 Mark each task that commits, fetches, pushes, or otherwise writes shared Git
 state with --writes-git. This includes code changes. The script marks each
 close-out automatically.

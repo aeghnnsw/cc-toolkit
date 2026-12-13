@@ -319,6 +319,8 @@ REQUIRED = {
              # task add checks each issue with gh, but only when the lead gives it (#725).
              "Give each issue that the user names with --issue N: task add shows its title and state with gh, "
              "and refuses an issue that gh does not show.",
+             "When task add names an open blocker, do not write in a brief that the blocker is done: plan a task "
+             "for the blocker first and give this task --after that task, or add a wait item that names the blocker.",
              # The lead has no tool that sets labels (#604).
              "A triage that needs issue text is a read-only task: its worker recommends labels; another "
              "worker sets them.",

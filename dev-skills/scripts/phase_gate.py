@@ -44,11 +44,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 
-from dev_skills_lib import mdparts
+from dev_skills_lib.issue_refs import HEADING, issue_refs, section
 
 # The default closing PR list has the open and merged PRs, and no closed PR
 # that did not merge. A connection gives at most 100 nodes. The script fails
@@ -71,12 +70,6 @@ TICKET = """query($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }""" + BLOCKER
-HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.*?)[\s#]*$")
-BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
-NONE = re.compile(r"^[*_`\s]*none\b", re.IGNORECASE)
-COMMENT = re.compile(r"<!--.*?-->")
-REFERENCE = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/(\d+)\b"
-                       r"|(?<![\w/#])(?:([\w.-]+/[\w.-]+))?#(\d+)\b")
 
 
 class CannotDecide(Exception):
@@ -205,46 +198,10 @@ def git_checks(results: list[bool]) -> None:
         check(results, False, f"commits: cannot decide: {error}")
 
 
-def section(body: str, title: str) -> list[str]:
-    """Return the lines under the first heading named title, ignoring fenced code throughout."""
-    lines, inside = [], False
-    for line in mdparts.unfenced_lines(body):
-        heading = HEADING.match(line)
-        if heading and inside:
-            break
-        if heading:
-            inside = heading.group(1).lower() == title.lower()
-        elif inside:
-            lines.append(line)
-    return lines
-
-
 def references(lines: list[str], repo: str, *, blockers: bool = False) -> tuple[list[int], list[str]]:
-    """Return the issue numbers that the lines reference, and the problems."""
-    numbers, problems = [], []
-    for line in lines:
-        text = COMMENT.sub(" ", BULLET.sub("", line)).strip()
-        if not text:
-            continue
-        # A part of an HTML comment that spans lines can hide a reference.
-        found = [] if "<!--" in text or "-->" in text else list(REFERENCE.finditer(text))
-        none = NONE.match(text)
-        if not found and not none:
-            problems.append(f"cannot read an issue reference in {text!r}")
-        for match in found:
-            url_repo, kind, url_number, short_repo, short_number = match.groups()
-            other = url_repo or short_repo
-            if blockers and none and kind != "pull":
-                problems.append(f"None conflicts with {match.group(0)}. List each blocker on its own line. "
-                                "If there are no blockers, keep None alone and move the note to another "
-                                "section of the ticket body.")
-            elif other and other.lower() != repo.lower():
-                problems.append(f"{match.group(0)} is in another repository")
-            elif kind == "pull":
-                problems.append(f"{match.group(0)} is a pull request, not an issue")
-            else:
-                numbers.append(int(url_number or short_number))
-    return list(dict.fromkeys(numbers)), problems
+    """The gate accepts only issues in the current repository."""
+    refs, problems = issue_refs(lines, repo, blockers=blockers)
+    return list(dict.fromkeys(n for _, n in refs)), problems
 
 
 def section_parent(body: str, repo: str) -> tuple[int | None, list[str]]:

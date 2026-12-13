@@ -87,6 +87,21 @@ with open(folder / "calls.log", "a", encoding="utf-8") as log:
 issues = json.loads((folder / "issues.json").read_text(encoding="utf-8"))
 if os.environ.get("GH_REPO"):
     sys.exit("GH_REPO names another repository")
+if args[:2] == ["api", "graphql"] and "blockedBy(" in args[-1]:
+    number = next(arg.split("=")[1] for arg in args if arg.startswith("number="))
+    answer = issues.get("blockers", {}).get(number, {})
+    if "error" in answer:
+        sys.exit(answer["error"])
+    nodes = answer.get("nodes", [])
+    native = {"nodes": nodes, "totalCount": answer.get("totalCount", len(nodes))}
+    issue = {"body": answer.get("body", ""), "blockedBy": native}
+    print(json.dumps({"data": {"repository": {"nameWithOwner": "o/r", "issue": issue}}}))
+    sys.exit(0)
+if args[:3] == ["api", "graphql", "-f"]:
+    if args[-1] != issues.get("query"):
+        sys.exit("Unexpected query")
+    print(json.dumps({"data": issues["references"]}))
+    sys.exit(0)
 if args[:2] == ["issue", "view"] and args[3:] == ["--json", "number,title,state,url"] and args[2] in issues:
     answer = issues[args[2]]
     if isinstance(answer, str):

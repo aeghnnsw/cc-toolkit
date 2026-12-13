@@ -127,7 +127,9 @@ def change_task_add(state, args, time):
         # The user talks with the worker after its report (#854); an older state has no mark.
         task["talk"] = event["talk"] = True
     state["tasks"].append(task)
-    message = " ".join([f"Task {name} added to batch {batch}.", *shown] + ([CHECK_TITLES] if shown else []))
+    message = f"Task {name} added to batch {batch}."
+    if shown:
+        message += " " + "\n".join([*shown, CHECK_TITLES])
     return message, event
 
 
