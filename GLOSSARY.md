@@ -680,8 +680,7 @@ _Avoid_: Must-fix finding, critical finding
 
 **Review rule**:
 An instruction in a project's `REVIEW.md` file that tells a code review what to
-flag, at what severity, or what not to report. A rule that a program can decide
-the same way each time belongs in a check instead.
+flag, at what severity, or what not to report.
 
 **Pointer section**:
 A `## Code Review Rules` section of an `AGENTS.md` file that only points to

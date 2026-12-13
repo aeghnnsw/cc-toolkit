@@ -22,8 +22,8 @@ The user accepted these decisions on 2026-12-05, after research:
    `AGENTS.md` gets a pointer section that points to `REVIEW.md`. A test
    shows whether Codex follows the pointer before the skill relies on it.
    [The Codex pointer](#the-codex-pointer) records the test: the skill relies
-   on the pointer on no Codex surface, and the owner chooses the Codex
-   bridge.
+   on the pointer on no Codex surface. The repository owner chooses the
+   Codex bridge: the way that a Codex review gets the rules of `REVIEW.md`.
 3. matt-automode phase 5 reads `REVIEW.md` at the comparison commit, as a
    later change ([#965](https://github.com/aeghnnsw/cc-toolkit/issues/965)).
 
@@ -50,25 +50,29 @@ the string above. On 2026-12-13 both pages agree with the CHANGELOG. The
 support is recent, so this spec names it as a risk.
 
 **`/eval-builder`.** Claude Code 2.1.346 documents and ships a bundled
-[`/eval-builder`](https://code.claude.com/docs/en/eval-builder) command. It
-builds a test set of past pull requests, runs `/code-review` on it, and
-compares the scores before and after a root `REVIEW.md` change. It counts
-toward usage and shows the run count and cost limit before each run. Its
-scores are for the local `/code-review`, not for the managed service or
-Codex.
+[`/eval-builder`](https://code.claude.com/docs/en/eval-builder) command, in
+public beta. It builds a test set of past pull requests that brought in a
+bug, and of healthy ones. It runs `/code-review` on the set and gives two
+scores, Recall and Noise, before and after a root `REVIEW.md` change. The
+docs advise at least 20 pull requests that brought in a bug. It needs a
+Claude subscription and telemetry left on. It counts toward usage, and it
+shows the run count and the cost limit before each run. Its scores are for
+the local `/code-review`, not for the managed service or Codex.
 
 ## Contents of REVIEW.md
 
 `REVIEW.md` is a short file at the repository root. The code owners write it.
 It holds three kinds of content:
 
-- **Judgment rules.** A review rule says what to flag in a change. Each rule
-  needs context or judgment that no program has.
+- **Review rules.** A review rule says what to flag in a change. It needs
+  context or judgment. A rule that a program can decide stays only until it
+  moves to a check, as [One home for each rule](#one-home-for-each-rule)
+  says.
 - **A severity for each rule.** Important, Nit, or Pre-existing, the levels
-  that Claude Code uses. A broken Important rule is a blocking finding in
-  matt-automode after #965. Nit and Pre-existing findings do not block.
-  Codex GitHub review reports only P0 and P1 issues, so a Nit rule does not
-  reach it.
+  that Claude Code uses. Under #965, a broken Important rule is a broken
+  cited rule, which blocks the matt-automode merge, and a Nit or
+  Pre-existing finding does not block. Codex GitHub review reports only P0
+  and P1 issues, so a Nit rule does not reach it.
 - **A "Do not report" list.** It names each check that tools and CI already
   run, so that the review does not repeat them.
 
@@ -103,9 +107,9 @@ A rule lives in a check or in `REVIEW.md`, never in both.
 
 1. A rule that a program can decide the same way each time, and that recurs
    in at least two pull requests, is a candidate for a check.
-2. The skill names the candidate and its pull requests to a person. It
-   writes no check.
-3. After a person approves and a check takes the rule, the rule's line
+2. The skill names the candidate and its pull requests to the code owners.
+   It writes no check.
+3. After a code owner approves and a check takes the rule, the rule's line
    leaves `REVIEW.md`, and the "Do not report" list names the check.
 
 A rule that needs judgment stays in `REVIEW.md`, even when it recurs.
@@ -115,17 +119,19 @@ A rule that needs judgment stays in `REVIEW.md`, even when it recurs.
 1. A pull request proposes the change to `REVIEW.md`.
 2. The rules of the default branch stay in force for that pull request.
    Claude Code does this itself: both reviews read `REVIEW.md` from the
-   default branch. matt-automode does it after #965. Codex reads the
-   checked-out tree (inferred), so a Codex review of the pull request can
-   apply the proposed rules.
-3. The proposal shows the findings of the old and the new file on a set of
-   past pull requests. It lists the rules that the change adds and removes,
-   and the two sets of findings apart.
-   - In Claude Code 2.1.346 or later, the skill uses `/eval-builder` for this
-     step.
-   - On another host, the set is each pull request that motivated the
-     change, and the 3 most recent merged pull requests that touch the paths
-     that the rule covers.
+   default branch. matt-automode does it after #965. Codex does not document
+   which copy it reads, so a Codex review of the pull request can apply the
+   proposed rules. The skill tells the code owners so, and the rules of the
+   default branch decide.
+3. The proposal lists the rules that the change adds and removes. It shows
+   how the old and the new file do on a set of past pull requests:
+   - In Claude Code, when the project has enough past bugs for it, the
+     skill uses `/eval-builder`, and shows its Recall and Noise scores for
+     the old and the new file.
+   - Otherwise, the set is each pull request that motivated the change, and
+     the 3 most recent merged pull requests that touch the paths that the
+     rule covers. The proposal shows the findings of the old and the new
+     file on this set, apart.
 4. A code owner approves the change: `CODEOWNERS` names the owners of
    `REVIEW.md`, and the owner merges.
 
@@ -134,10 +140,11 @@ an `/eval-builder` run or a run of another host, needs the user's yes first,
 with the run count and a cost limit.
 
 **In cc-toolkit.** The repository has no `CODEOWNERS`, and agents open and
-merge the pull requests from the owner's account, so a GitHub code-owner rule
-cannot stop a merge. Step 4 takes the form of the merge question proposal
-in [Related work](#related-work): the agent asks the owner one merge
-question for the pull request, and merges only after the owner's yes.
+merge the pull requests from the repository owner's account, so a GitHub
+code-owner rule cannot stop a merge. Step 4 takes the form of the merge
+question proposal in [Related work](#related-work): the agent asks the
+repository owner one merge question for the pull request, and merges only
+after the owner's yes.
 
 ## The Codex pointer
 
@@ -192,8 +199,8 @@ run gave P2. Codex GitHub review reports only P0 and P1, so on GitHub the
 pointer can decide whether a finding shows. One run of each does not show
 that this difference holds.
 
-The choice of the Codex bridge goes back to the owner, as a decision of
-[Later issues](#later-issues).
+The choice of the Codex bridge goes back to the repository owner, as a
+decision of [Later issues](#later-issues).
 
 ## Scope of the skill
 
@@ -215,7 +222,9 @@ User stories:
    through the bridge that the owner chooses.
 5. As a code owner, I see what the skill will write before it writes it.
 
-Implementation decisions:
+Implementation decisions. This spec makes these choices, and the evidence
+set of [Change flow](#change-flow) step 3. The owner did not decide them,
+and each one is easy to change before the build:
 
 - The skill is `dev-skills:review-guidelines`, with a Claude Code, a Codex,
   and an Antigravity copy.
@@ -255,17 +264,15 @@ says:
 ## Risks
 
 - Local `REVIEW.md` support in Claude Code is recent (2.1.333 to 2.1.346),
-  and its docs page disagreed with the CHANGELOG until at least 2026-12-06.
-  A later release can change it.
+  and its docs changed during this spec. A later release can change it.
 - Codex reads another file. The test shows no effect of the pointer on
   whether the CLI review applies a rule, with one run of each and a
-  code-review plugin installed. Codex GitHub review drops Nit rules and was
-  not tested.
-- Codex reads the checked-out tree (inferred), so a pull request that changes
-  `REVIEW.md` can change the rules of its own Codex review.
+  code-review plugin installed. Codex GitHub review was not tested.
+- A pull request that changes `REVIEW.md` can change the rules of its own
+  Codex review (see [Change flow](#change-flow) step 2).
 - Antigravity was not checked.
-- The matt-automode phase 5 review reads standards files at the head. #965
-  changes this for `REVIEW.md`.
+- The matt-automode phase 5 review reads the steering files at the head.
+  #965 changes this for `REVIEW.md`.
 - `/eval-builder` tunes `REVIEW.md` for Claude Code. A later release can
   overlap more of the skill.
 
@@ -273,27 +280,42 @@ says:
 
 - [#965](https://github.com/aeghnnsw/cc-toolkit/issues/965): matt-automode
   phase 5 reads the root `REVIEW.md` at the comparison commit. A broken
-  Important rule is a broken cited rule and blocks. #964 blocks it.
+  Important rule is a broken cited rule and blocks. #964 blocks #965.
 - The merge question proposal: proposal 1 of a review of dev-skills, which
-  the owner accepted on 2026-12-02. It is not filed as an issue yet. For a
-  pull request that changes a `REVIEW.md` file in cc-toolkit:
-  - the agent asks one question, `Merge #<N> at <SHA>?`, and merges only
-    after the owner's yes or a relayed yes that a script checks;
-  - the review runs against the current rules of the comparison commit and
-    the proposed rules of the head, and shows the added and removed rules and
-    the two sets of findings apart. Only the current rules decide.
+  the repository owner accepted on 2026-12-02. It is not filed as an issue
+  yet, so no link exists. For cc-toolkit, it decides:
+  - Before an agent merges a pull request that changes a `REVIEW.md` file,
+    it asks one question, `Merge #<N> at <SHA>?`, with the line
+    `Recommended: merge #<N> at <SHA>`. It merges only after the owner's
+    yes, or a relayed yes that `approval_relay.py` checks. Outside T3, a
+    merge hook reads the yes from the session transcript, and the hook
+    blocks the merge when it cannot check the yes.
+  - The review of that pull request runs against the current rules of the
+    comparison commit and the proposed rules of the head. It shows the
+    added and removed rules and the two sets of findings apart. Only the
+    current rules decide.
+  - cc-toolkit uses the Claude Code `REVIEW.md` convention: a root file and
+    folder files.
+  - The safety check rule of #708 moves from matt-automode into a
+    `REVIEW.md` file.
 
-  This spec agrees with it: [Change flow](#change-flow) step 3 gives the same
-  two sets of findings, and step 4 takes its form in cc-toolkit. Neither
-  #964 nor this spec implements it.
-- [#1120](https://github.com/aeghnnsw/cc-toolkit/issues/1120): the
-  matt-automode merge permit asks `Merge #<N> at <SHA>?` before it merges a
-  new or higher test limit. The merge question proposal can use the same
-  form.
+  This spec agrees with it. Both keep the current rules in force for the
+  pull request that changes them ([Change flow](#change-flow) step 2). Both
+  show the effect of the new rules before the merge: step 3 on past pull
+  requests, and the proposal on the pull request itself. In cc-toolkit,
+  step 4 takes the form of its merge question. The skill's first version
+  writes only the root file, and it leaves folder files, which the
+  convention allows, as they are. Neither #964 nor this spec implements the
+  proposal.
+- [#1120](https://github.com/aeghnnsw/cc-toolkit/issues/1120): matt-automode
+  phase 6 asks `Merge #<N> at <SHA>?` before an agent merges a new or higher
+  test limit or an added or moved steering file entry
+  ([Limit approval](../../CONTRIBUTING.md#limit-approval)). The merge
+  question proposal can use the same form.
 
 ## Later issues
 
-1. The owner chooses the Codex bridge. Options include a pointer section that
+1. The repository owner chooses the Codex bridge. Options include a pointer section that
    the skill writes but does not rely on, no bridge, or a copy of the rules
    in a `## Code Review Rules` section of `AGENTS.md`, which ends the single
    source.
