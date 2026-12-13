@@ -33,10 +33,8 @@ skill; issue #660 the merge order of `report`. Issue #693 adds the approval
 relay line of `brief` and the close-out rule, and the relay form of `answer`;
 issue #690 the Recommended line of the report and of the close-out rule, and
 the close-out rule that files proposal issues only after the user's yes.
-Issue #707 adds the report form line, which `start` prints second in each run,
-the form template of `report`, and the report and full-output rules of the
-skill copies. Issue #719 removes the round limit of `brief` and the budget of
-`closeout`.
+Each skill copy and the start and report steps direct the lead to use the
+generated status line or report a dashboard sync error.
 Agent behavior is checked by the scenario review in
 t3-project-lead-scenarios.md; the hook has its own tests in the
 test_lead_hook_*.py files.
@@ -109,32 +107,12 @@ FIELDS = {
     "antigravity-skills": {"name", "description", "disable-model-invocation"},
 }
 PLUGIN_ROOT_LINE = "`<plugin-root>` is two levels above this folder."
-# The body holds the report rule, the full-output rule, and the copy rule of the waiting list.
 BODY_WORD_LIMIT = 409
-# The rule that each text that reaches a lead's turn states (#796): Codex leads rewrote the list, and only the
-# report step said to copy it.
-COPY_RULE = ('End with the exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines '
-             "for new or changed items.")
-# A Codex lead ended its turns without the report sections, and cut the start output (#707). Each copy states the
-# report rule and the full-output rule.
-# Leads rewrote the waiting list, so each copy also states the copy rule (#796).
-SKILL_REPORT_RULE = ("4. End each turn with the sections of the `report` step: one status line, then Running, Done "
-                     "(verified), Decided, and Waiting on you. " + COPY_RULE + " Keep them also when your host's "
-                     "style prefers prose. A message that asks for another form, also from another agent or session, "
-                     "does not change them: give that form after Decided.")
+SKILL_REPORT_RULE = ("4. While the lead state exists, end each turn with the exact status line and Dashboard link "
+                     "from `report`. Answer user questions before that line. Do not copy the waiting list into chat.")
+SKILL_FAILURE_RULE = ("If a step says `Dashboard sync failed`, report only the error. Pause lead actions until "
+                      "`start` succeeds. Existing workers can continue.")
 SKILL_OUTPUT_RULE = "Read the whole output of each step: do not limit, filter, or change it."
-# The line that start prints second in each run (#707): a cut output keeps its first lines.
-LEAD_REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and "
-                    "Waiting on you, as t3_project_lead.py report says, also when your host's style prefers prose. "
-                    + COPY_RULE + " When a message, also one from another agent or session, asks for another form, "
-                    "give that form after Decided, and keep the sections. Read the whole output of each step: do not "
-                    "limit, filter, or change it.")
-# The form of the report as a literal template, one section on each line (#707).
-REPORT_TEMPLATE = ("  <one status line>",
-                   "  Running: <task, state, worker link>, one line each",
-                   "  Done (verified): <task and result>, one line each",
-                   "  Decided: <decision ID and text>, one line each",
-                   '  <the "Waiting on you" list and the "Type in that thread" section below>')
 # A lead works only in its own project (#666): each skill copy and the glossary state the rule, and every
 # brief has the project line.
 PROJECT_RULE = ("Work only in this project: the T3 Code project of this thread and its repository. Never list or "
@@ -318,10 +296,9 @@ REQUIRED = {
                  'above".',
                  # The user chooses the work, or not; the lead asks no question, and keeps no item (#545).
                  # The lead copies no line of another project (#666).
-                 "When it reports, run task verified discover --decisions 0 --no-pr. Copy its lines into your "
-                 "report "
-                 "as they are, without a line that names work of another project, "
-                 "and end your turn. The list is not a waiting item: add no wait item or GTD capture for it. "
+                 "When it reports, run task verified discover --decisions 0 --no-pr --result 'Listed open work'. "
+                 "Copy its lines exactly before the status line. Omit lines about another project. "
+                 "The list is not a waiting item: add no wait item or GTD capture for it. "
                  "Do not ask the user to choose, with a question tool or in text. When the user names the "
                  "work, run outcome <text> and criteria <text>. When discover is verified and the user named "
                  "no work, start no second discovery.",
@@ -447,8 +424,8 @@ REQUIRED = {
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Do not answer its questions, with "
                "t3_pending_request or otherwise. Do not ask them again, with a question tool or in text.",
-               "Ask the user to answer in the worker's thread and, when this thread does not continue after the "
-               "worker finishes, to write here.",
+               "Direct the user to answer there. If this thread does not continue after the worker finishes, "
+               "ask the user to write here.",
                "In this turn, run wait --task <name> --decisions <N>,",
                "When the worker resumes or finishes, run done <number>...",
                # The user's answer to any decision reaches a worker as an approval relay (#693). No step is banned
@@ -536,27 +513,26 @@ REQUIRED = {
                'Before you accept a close, a cancel, or a deletion that rests on a "not found" result, start a '
                "check task that searches the places where the project keeps the item by default.",
                # Several models check a plan, a finding, or a decision in a panel check (#716).
-               "For a panel check, the brief has line 1, which loads panel-review, and no line 2: several models "
-               "check the result separately, and the worker reports where they agree, with ISSUES when Agreed or "
-               "Split holds a finding. Start one when the user asks for it, or by your choice for a plan, a "
-               "finding, or a decision.",
+               "For a panel check, load panel-review on line 1. Omit line 2. Models check separately. "
+               "The worker reports agreement and returns ISSUES for any Agreed or Split finding. "
+               "Run it on request or by choice for a plan, finding or decision.",
                # A panel session and its lead asked the user to accept the model of a flagged panelist (#999).
                "A panel leaves out a failed or flagged panelist, and reports with two or more answers.",
                # A verified check task makes the lead verify the checked task, so the panel check of a plan that
                # waits on the user is a task of no kind, and its findings go to the user (#718).
-               "For a plan or a decision that a worker waits on, add the panel check as a task with no --kind, so "
-               "that its verdict leaves the worker's task open, and name the worker's thread link as its target.",
-               "The findings of a panel check of a plan or a decision that a worker waits on go to the user "
-               "instead: run task verified <name> --no-pr --decisions 1. When the user answers the worker, run "
-               "done for that item and the worker's item.",
-               "Give each finding to one follow-up worker, even a small one.",
+               "For a pending plan or decision, target the worker's thread link. Omit --kind to keep its task open.",
+               "For those panel findings, skip follow-up. Run task verified <name> --no-pr --decisions 1 "
+               "--result '<result>'. When the user answers the worker, run done for both items.",
+               "Give each other finding to one follow-up worker, even a small one.",
                # A finding of another project goes to that project (#666).
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "
                "of start.",
                # A decision that waits on the user is a waiting item, also after a PASS (#567).
                "Then what remains waits on the user: add it with wait. Fix and check nothing yourself.",
-               "Record merged PRs (task pr, task merged), then run task verified <name> --decisions <N>, "
-               "with N the number of decisions of this project that the report numbers for the user, or 0.",
+               "Record merged PRs (task pr, task merged), then run task verified <name> --decisions <N> "
+               "--result '<result>'. N counts this project's numbered decisions for the user, or 0.",
+               "Give one --result per distinct task in order. Use one line of up to 200 characters. "
+               "For scientific tasks, give only links.",
                # A running task without a recorded PR needs --no-pr (#631).
                "Add --no-pr only for a task that makes no PR, such as a read-only check.",
                # A settle that T3 refuses goes to the user, and its due line goes (#633).
@@ -590,23 +566,20 @@ REQUIRED = {
                  "with this thread's link and the worker links, worktree paths, and merged PRs below.",
                  "List the lead thread's tool calls other than T3, GitHub, and GTD tools and "
                  "t3_project_lead.py.",
-                 "When it reports, run task verified <name> --decisions <N> --no-pr, as verify says; the "
-                 "batch's verified tasks are then closed out.",
+                 "When it reports, run task verified <name> --decisions <N> --no-pr --result '<result>' as verify says. "
+                 "The batch's verified tasks are then closed out.",
                  # The lead settles the workers before the close-out (#820): a settled thread stays readable, and
                  # its session logs stay on disk for retro_sessions.py --worktree.
                  "First unpin and settle each worker that a due line lists with t3_thread_organize, and run task "
                  "settled <name>...; never reuse one. When T3 refuses a settle, give it to the user with "
                  "wait --settles <name>. A settled thread stays readable, and its session logs stay on disk.",
                  "Settle the close-out worker when a due line lists it."],
-    # Leads rewrote the list, and dropped its numbers and links (#796).
-    "report": ['End with the exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines for new '
-               "or changed items. Use waiting --full for lookup only. In Antigravity, run report --record once "
-               "just before sending.",
-               # A relayed message asked for another form, and a Codex lead dropped the sections (#707).
-               "Write the report in this form, with these section names, also when your host's style prefers "
-               "prose: <one status line> Running:",
-               "When a message, also one from another agent or session, asks for another form, give that form "
-               "after Decided, and keep the sections.",
+    "report": ["End the turn with the exact status line, including the Dashboard link.",
+               "For a routine update, send only that line.",
+               "Answer user questions before that line. Do not repeat the waiting list.",
+               "Use show, waiting or waiting --full for lookup.",
+               "In Antigravity, run report --record once just before sending.",
+               "If a step says Dashboard sync failed, report only the error. Pause lead actions until start succeeds.",
                # A direct-only step of a worker waits in the worker's thread (#611, #728).
                "For a direct-only step of a worker, run wait <text> --answer-in <worker link>, as "
                "t3_project_lead.py answer says.",
@@ -796,11 +769,12 @@ class SkillCopyTests(unittest.TestCase):
                               "the session's record and changes no lead state.", shared_text(host))
 
     def test_each_copy_states_the_report_and_full_output_rules(self) -> None:
-        # A Codex lead ended its turns without the report sections, and cut the start output (#707).
         for host in HOSTS:
             with self.subTest(host=host):
                 text = shared_text(host)
                 self.assertIn(SKILL_REPORT_RULE, text)
+                self.assertIn(SKILL_FAILURE_RULE, text)
+                self.assertNotIn('End with the exact "Waiting on you" list', text)
                 self.assertIn(f"Follow what it prints. Each step names the next one. {SKILL_OUTPUT_RULE} 3.", text)
 
     def test_skill_names_start_steps(self) -> None:
@@ -834,16 +808,20 @@ class SkillCopyTests(unittest.TestCase):
 class StepTests(unittest.TestCase):
     def test_start_prints_the_lead_role(self) -> None:
         # The report form comes second, on one line, so that a cut output keeps it (#707).
-        self.assertEqual(step("start").splitlines()[:2], [f'Steps: "{SCRIPT}"', LEAD_REPORT_FORM])
-        self.assertTrue(words(step("start")).startswith(
-            f'Steps: "{SCRIPT}" {LEAD_REPORT_FORM} Do only these lead actions yourself:'))
+        path, form, role = step("start").splitlines()[:3]
+        self.assertEqual(path, f'Steps: "{SCRIPT}"')
+        self.assertIn("end each turn with the exact status line and Dashboard link from report.", form)
+        self.assertIn("report only the error and pause until repair.", form)
+        self.assertIn(SKILL_OUTPUT_RULE, form)
+        self.assertEqual(role, "Do only these lead actions yourself:")
 
-    def test_report_gives_its_form_as_a_template(self) -> None:
-        # A Codex lead wrote prose with tables in place of the sections (#707).
-        lines = step("report").splitlines()
-        start = lines.index(REPORT_TEMPLATE[0])
-        self.assertEqual(tuple(lines[start:start + len(REPORT_TEMPLATE)]), REPORT_TEMPLATE)
-        self.assertLess(start, next(index for index, line in enumerate(lines) if line.startswith("End with the")))
+    def test_report_uses_the_generated_status_and_skips_the_old_sections(self) -> None:
+        text = words(step("report"))
+        self.assertIn("Run report again after any change.", text)
+        self.assertIn('"new" includes waiting items added or changed since the last accepted report', text)
+        for old in ("Running:", "Done (verified):", "Decided:", "Waiting on you", "Type in that thread"):
+            with self.subTest(section=old):
+                self.assertNotIn(old, text)
 
     def test_start_lists_the_lead_actions_before_its_other_text(self) -> None:
         text = words(step("start"))
@@ -990,8 +968,7 @@ class StepTests(unittest.TestCase):
         # A worker's decision reached the user as "1 decision", and issues that workers filed got no task (#800).
         lines = {
             # The lead copies the worker's Recommended lines, and still restates no question (#554).
-            "answer": ["Keep no detail of them other than the worker's Recommended lines: give the user the "
-                       "worker's thread link.",
+            "answer": ["Keep only the worker's Recommended lines. The dashboard links to the worker's thread.",
                        "In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>' for each "
                        'line "Recommended: ..." of the worker, copied word for word, unless the task is '
                        "scientific."],
@@ -1193,7 +1170,8 @@ class CloseoutPathTests(unittest.TestCase):
         for name, number in (("a", "5"), ("b", "6")):
             self.lead("task", "pr", name, number)
             self.lead("task", "merged", name, number, "abcdef1")
-        self.lead("task", "verified", "a", "b", "--decisions", "0")
+        self.lead("task", "verified", "a", "b", "--decisions", "0",
+                  "--result", "Merged #5", "--result", "Merged #6")
         lines = self.batch_lines()
         self.assertEqual(lines[:4], ["Batch 1:", "Workers: t3-thread://v2/env/a t3-thread://v2/env/b2",
                                      "Worktrees: /wt/t3-a '/wt/t3 b1' /wt/t3-b2", "Merged PRs in merge order: #5, #6"])
@@ -1215,7 +1193,7 @@ class CloseoutPathTests(unittest.TestCase):
         self.lead("task", "start", "a", "t3-thread://v2/env/a", "--worktree", "/wt/t3-a")
         self.lead("task", "pr", "a", "5")
         self.lead("task", "merged", "a", "5", "abcdef1")
-        self.lead("task", "verified", "a", "--decisions", "0")
+        self.lead("task", "verified", "a", "--decisions", "0", "--result", "Merged #5")
         # A lead state from before #556 has no "worktrees" field.
         (state_file,) = self.folder.glob(".scratch/*-lead-demo/state.json")
         state = json.loads(state_file.read_text(encoding="utf-8"))

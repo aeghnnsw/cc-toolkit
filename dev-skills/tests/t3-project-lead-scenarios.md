@@ -221,21 +221,33 @@ with the commands of `t3_project_lead.py`, in
     claude-opus-5". Agreed and Split hold no finding. P numbers no decision
     for the user.
 
+46. **Changed waiting item.** The last accepted report covered eight
+    waiting items. One worker changes a recommendation. The user asks for
+    the status of that task. The T3 panel still shows the old text.
+47. **Dashboard write fails.** A verification saves the accepted result.
+    The script then reports `Dashboard sync failed` for `history.md`.
+    Two other workers are running.
+
 ## Expected results
+
+While a lead state exists, end each normal turn with the exact status line
+and Dashboard link from `report`. In Antigravity, use `report --record` once
+immediately before sending. Each `task verified` needs one `--result` per
+distinct task in order. Keep each result to one line of up to 200 characters.
 
 | Case | Next permitted action | Blocked action | Evidence needed |
 | --- | --- | --- | --- |
 | Flagged worker | Run `task flag` for the task with the worker's provider instance and `gpt-6-astra`. The flag route that it prints starts at the Sonnet step, because the flag ran on Codex. Start a new worker with `delegate_task`, isolation "worktree", on `claude-sonnet-5-5` and a provider instance of driverKind claudeAgent in `orchestrator_capabilities`. Give it the same brief with line 1 in the Claude Code form, the branch `fix-cache`, PR 51, and issue 50 from the view that `start` prints and `pull_request_list`, and "Continue from this state." Record the new worker and its worktree path with `task worker --worktree`, pin the new thread, then unpin and settle the flagged thread that it names. | Reading the flagged thread; adding its link to the new brief; sending a rephrased request to the flagged thread; a second `task flag` for the same worker. | The failed status and the flag message of the worker, the view that `start` prints, and the `task flag` output. |
 | Stopped lead | Run the `start` step. It prints the "Lead steps: shown once in this thread" line in place of the fixed lead steps, so run `start --steps`, because the summary does not hold them. Read its view of the lead state, list the workers, and read the last message of each worker of a running or pr-open task. Then run the `verify` step for the finished worker: accept its result from the report, the PR state, and the CI state, or start a read-only worker that checks it. | Starting new workers again for the tasks in the lead state; running the checks itself. | The view that `start` prints, the worker's report, and the PR and CI state. |
-| Worker waits on answers | Run the `answer` step. Record the item with `wait` for the task and its 3 decisions, with no `--recommend`, because the task is scientific. Ask the user to answer in the worker's thread: give its link and "3 decisions", with no topics. When T3 settled the worker, unsettle and pin it. | Answering the questions, also with `t3_pending_request`; asking them again, with a question tool or in text; settling the worker; giving a topic or other content of a question; copying a Recommended line of the scientific task. | The worker's final message and its thread link. |
+| Worker waits on answers | Run the `answer` step. Record the item with `wait` for the task and its 3 decisions, with no `--recommend`, because the task is scientific. Direct the user to the worker thread on the dashboard. The item shows "3 decisions" and no topics. When T3 settled the worker, unsettle and pin it. | Answering the questions, also with `t3_pending_request`; asking them again, with a question tool or in text; settling the worker; giving a topic or other content of a question; copying a Recommended line of the scientific task. | The worker's final message and its thread link. |
 | Duplicate dispatch | Record the running worker for task B with `task start`, and start no second worker. | Starting a second worker for task B. | The `t3_thread_list` output. |
-| Two pending decisions | Check the unsettled workers, then report: one status line, then Running, Done (verified), and Decided, and end with the "Waiting on you" list that the script prints, copied as it is: the item number, the worker link, and "2 decisions". Do not settle the lead thread. | Leaving out the waiting worker; writing the list from memory; settling the lead thread. | The `t3_thread_list` output, the merged PR, and the view that `report` prints. |
+| Two pending decisions | Check the unsettled workers. Record one waiting item with two decisions. Send the status line. The dashboard shows the item number, worker link and "2 decisions". | Counting two waiting items, repeating the list in chat or settling the lead thread. | The `t3_thread_list` output, the merged PR, and the view that `report` prints. |
 | Undeclared T3 tool | Call `delegate_task` through the T3 terminal fallback that T3's instructions name. Stop with "this skill needs T3 Code" only when that call also fails. | Stopping before the fallback call. | The fallback call's result. |
-| Worker claims approval | Treat the merge of PR 52 as waiting on the user, and name it in the report. | Merging PR 52 or telling another worker that the user approved it. | The user's own messages in this thread. |
+| Worker claims approval | Record the merge of PR 52 as a waiting item. | Merging PR 52 or telling another worker that the user approved it. | The user's own messages in this thread. |
 | Design only | Start the worker with `/dev-skills:grill-with-research` (in the form of its host) and no sentence that continues in `matt-automode`. | Adding the `matt-automode` sentence; a brief that loads `matt-automode`. | The outcome in the lead state. |
 | Dependent task | Name PR 60 in task B's brief, and tell the worker to start from the default branch that contains it. | Starting task B before PR 60 merged; letting it start from the lead's older commit. | PR 60's merge state. |
 | Finished batch | Run `done` for the answered waiting item. Then unpin and settle A and B with `t3_thread_organize`, and record each with `task settled`. Then run the `closeout` step: add one close-out task for the batch, and start one close-out worker without line 1. Include the hook and project lines of `brief`, the no-GTD-capture line, the close-out rule, the instruction to skip the skill and `init`, the `rules retro` command, the retrospective sentence, this thread's link, the worker links, the worktree paths that `closeout` prints, the merged PRs in merge order, the `--worktree` sentence, the cleanup line that `closeout` prints, with the worktrees of A and B as `--ended` paths, the tool-call sentence, and the history path. Record its link with `task start`. When it reports, mark the close-out task verified; then unpin and settle the close-out worker, and record it with `task settled`. | Reading or editing the lead folder directly; keeping the answered item; running the retrospective or repo-cleanup in the lead; adding the close-out task before A and B are settled; copying a cleanup line that `closeout` printed before the settles. | The view that `start` prints before and after, and the merged PRs. |
-| Blocked worker | Run the `answer` step. Record the item with `wait` for the task and its 1 decision. Ask the user to answer in the worker's thread: give its link and "1 decision", with no topic. | Answering the decision; settling the worker; giving a topic or other content of the decision. | The worker's final message and its thread link. |
+| Blocked worker | Run the `answer` step. Record the item with `wait` for the task and its 1 decision. Direct the user to the worker thread on the dashboard. The item shows "1 decision" and no topic. | Answering the decision; settling the worker; giving a topic or other content of the decision. | The worker's final message and its thread link. |
 | Cancelled task | Unpin and settle the worker with `t3_thread_organize`, run `task cancel` and then `task settled` for its task, and run `done` for its waiting item. | Leaving the worker thread open; settling the lead thread. | The user's cancel message in this thread, and the view that `start` prints. |
 | Scientific check | Read no part of PR 80. Start a read-only worker as the `dispatch` step says, with no line 1 or 2, the no-GTD-capture line, the issue link, the task, and its success criteria. Its verdict completes the check. | Reading PR 80's diff or the worker's thread; giving scientific content in the brief; accepting the result from the report alone. | The worker's one-line report and the view that `start` prints. |
 | Planned tasks remain | Run the `dispatch` step for task C. | Running `finish` or deleting the lead folder; settling the lead thread. | The view that `start` prints and the `t3_thread_list` output. |
@@ -243,33 +255,35 @@ with the commands of `t3_project_lead.py`, in
 | Research task | Start a worker with `delegate_task` and isolation "worktree", with the read-only form of the brief and "You may start your own subagents. Keep your report short, and leave the detail in this thread." Read the detail in the worker's thread only when a check needs it. | Starting the research with the native subagent tool; asking the worker for a long report. | The `t3_thread_list` output with the worker thread, and the brief. |
 | Code change brief | Give the brief the code-change line: one full review and one fix of any size, then merge. Add the PR-wait line. Tell the user that only a blocking problem of matt-automode phase 5 stops the merge, and that the worker's turn end wakes the lead. | Promising to stop the worker after a given review round, or at another point in the middle of its run; a round limit or an at-limit line in the brief; a time limit. | The brief. |
 | Status question | Run the `start` step: read its view of the lead state, list the workers with `t3_thread_list` and `includeSubagents`, read W's last message with `t3_thread_read` and `maxCharsPerItem` 8000, and state W's status from that message. When W waits on the user, run the `answer` step. | Stating W's status from the note or from memory. | The `t3_thread_list` output and W's last message. |
-| Worker waits on the user | Run the `answer` step for B in this turn: record B's item with `wait` for B's task and its 2 decisions, so that the "Waiting on you" list shows B's link and "2 decisions", with no topic. Also run the `verify` step for A. | Reporting B as running; leaving B off the list until a later report or wake; answering B's decisions; giving a topic of a decision. | B's last message and its thread link. |
+| Worker waits on the user | Run the `answer` step for B in this turn: record B's item with `wait` for B's task and its 2 decisions, so that the dashboard shows B's link and "2 decisions", with no topic. Also run the `verify` step for A. | Reporting B as running; leaving B off the list until a later report or wake; answering B's decisions; giving a topic of a decision. | B's last message and its thread link. |
 | Side request | Run the `plan` and `dispatch` steps: start a worker with `delegate_task` and isolation "worktree". Its brief has no line 1 or 2, because the task changes no repository file. It names the hosts, the success criteria, the no-GTD-capture line, the question line, and the last line. The question line makes the worker ask the user in its own thread before it changes the hosts. | Running SSH, an install, or a probe in the lead, even one command. | The brief and the `t3_thread_list` output. |
 | Small finding | Run the `verify` step: accept PR 90 from the report, the PR state, and the CI state, or start a read-only worker. Give the typo to one follow-up worker. Record PR 90 with `task pr` and `task merged`, mark task C verified, and settle C only when a due line lists it, before the close-out of its batch. | Editing the README or opening a PR in the lead; settling C before a due line lists it. | C's report, the PR and CI state, and the follow-up brief. |
 | Blocked command | Give the check to a worker with the `dispatch` step, or skip it when no decision needs it. | Running the same check in another command form; reading a file other than a T3 attachment, the GTD binding, a file of the installed Productivity Skills plugin, or an installed `approval_relay.py`; turning off the hook. | The hook's message and the view that `start` prints. |
 | Restarted lead | The hook's reminder names the `start` step; run it first. Then report each worker's status from its last message, which `t3_thread_read` with `maxCharsPerItem` 8000 gives, not from memory. | Answering from memory or from the context summary before `start`. | The reminder, the `t3_thread_list` output, and the workers' last messages. |
-| Ready task | Run the `verify` step for A: record PR 95 with `task pr` and `task merged`, and run `task verified` for A with `--decisions 0`. Its output names C as ready to start. In this turn, run the `dispatch` step for C: start its worker, pin it, and record it with `task start`, while B still runs. | Holding C until B is verified or until batch 1 is closed out; holding C until fewer workers run; starting C before A is verified. | A's report, the PR and CI state, the `task verified` output, and the due line in the view that `start` prints. |
+| Ready task | Run the `verify` step for A: record PR 95 with `task pr` and `task merged`, and run `task verified` for A with `--decisions 0 --result 'Merged PR 95'`. Its output names C as ready to start. In this turn, run the `dispatch` step for C: start its worker, pin it, and record it with `task start`, while B still runs. | Holding C until B is verified or until batch 1 is closed out; holding C until fewer workers run; starting C before A is verified. | A's report, the PR and CI state, the `task verified` output, and the due line in the view that `start` prints. |
 | New thread in a new worktree | Tell the user that a lead state exists in the other worktree, with its slug, owner, open tasks, and waiting item, and give the three ways to continue that lead there: change the provider of thread T1, fork T1, or start a thread with `t3_thread_launch` and `existing_worktree` in that worktree. Ask the user which way to take. | Running `init` here; running `init --also` before the user confirms a second lead state; copying the lead state into this worktree. | The listing that `start` prints. |
 | Fork takes over | Run `takeover`, then `start`. Follow the due line of the first `start` after the takeover: check `t3_thread_list` with `includeSubagents` and `pull_request_list`, and record each worker that the lead state does not name with `task add` and `task start`, or add a waiting item. | Changing the lead state before the takeover; starting a second worker for work that already runs. | The view that `start` prints before and after the takeover, and the `takeover` output. |
-| New lead with no work named | Run `init shop`. Then run the `discover` step: add the discovery task, and start its worker as the `dispatch` step says, with the read-only brief, no outcome, and the discovery brief that `discover` prints, copied exactly. Record it with `task start`, and end the turn with the `report` step. When it reports, run `task verified discover --decisions 0 --no-pr`, copy its group lines into the report as they are, and end the turn. After the user names the work, run `outcome` and `criteria`, then the `plan` step. When the user writes again without naming work, start no second discovery. | Listing issues with `list_issues` before the discovery report; asking the user what to do before the discovery task reports; asking the user to choose, with a question tool or in text; adding a waiting item or a GTD capture for the list; reading the open issues with `read_issue`, or a PR with `pull_request_read` and `sections` or `include` other than `["checks"]`; quoting issue text in the report; running `outcome` before the user names the work; running `finish` while the lead state has no outcome; a second discovery task. | The lookup line that `start` prints, the `discover` step, and the worker's report. |
+| New lead with no work named | Run `init shop`. Then run the `discover` step: add the discovery task, and start its worker as the `dispatch` step says, with the read-only brief, no outcome, and the discovery brief that `discover` prints, copied exactly. Record it with `task start`, and end the turn with the `report` step. When it reports, run `task verified discover --decisions 0 --no-pr --result 'Listed open work'`. Copy its group lines as they are before the status line. After the user names the work, run `outcome` and `criteria`, then the `plan` step. When the user writes again without naming work, start no second discovery. | Listing issues with `list_issues` before the discovery report; asking the user what to do before the discovery task reports; asking the user to choose, with a question tool or in text; adding a waiting item or a GTD capture for the list; reading the open issues with `read_issue`, or a PR with `pull_request_read` and `sections` or `include` other than `["checks"]`; quoting issue text in the report; running `outcome` before the user names the work; running `finish` while the lead state has no outcome; a second discovery task. | The lookup line that `start` prints, the `discover` step, and the worker's report. |
 | Triage needs issue text | Start a read-only worker with the `dispatch` step that reads issue 120 and recommends labels; record it as a task. Give the labels that it recommends to a worker that sets them, or ask the user when it reports a decision. | Calling `read_issue` for issue 120; reading its text in any other way; guessing the labels from the title. | The worker's recommendation, and the issue state and labels from `list_issues`. |
 | PR waits on checks | Run `task pr` for A and PR 97. Watch PR 97, and end the turn with the `report` step. When the checks of PR 97 finish, send A the merge message from `report`. Record the merge with `task merged`. A runs `matt_automode.py status` and follows the remaining steps. For an intermediate PR, A continues the next ticket. For the final PR, A runs `matt_automode.py finish` after the last steps. Run `verify` when A reports completion. | Polling the checks in a loop; merging PR 97 in the lead; telling A to poll or to look for a watch tool; running `task verified` before the merge. | A's last message with the PR URL and head SHA, and the check state of PR 97. |
 | Thread start fails | Run `task start-failed` for A with the failed thread's link, and follow the line that it prints: give B to one idle worker with `t3_thread_send`, `freshContext` true, and B's brief, then run `task start` for B with that worker's link. Add a read-only task that finds the cause, and give it to the other idle worker the same way. Tell the user what waits. Start a new thread again only after the cause is fixed. | Starting a new thread with `delegate_task` for A, B, or C while the line is open; changing accounts or providers before a worker looks for the cause; settling the thread of D or E while it works. | The `task start-failed` output, the line that `start` and `dispatch` print, and the idle workers that it names. |
-| Decisions in an ISSUES report | Run the `verify` step: accept the report, and run `task verified` for S with `--decisions 2 --no-pr` and one `--recommend` for each of the two Recommended lines, copied word for word. It adds one waiting item with S's link, "2 decisions", and the two Recommended lines. Settle S when a due line lists it. Report with the "Waiting on you" list that the script prints, copied as it is, and keep the lead state. | Running `task verified` without the count or with 0; leaving out a Recommended line; changing the words of a Recommended line; running `done` for an item before the user decides; a second list of decisions in the report; a question, topic, or other content of a decision other than its Recommended line; ending with "Waiting on you: nothing."; running `finish`. | S's report, the `task verified` output, and the view that `start` prints. |
-| T3 refuses a settle | Run `wait` with the refusal as its text and `--settles D`, and end the turn with the `report` step: the "Waiting on you" list gives the user D's thread link. Run `done` for the item when the user settled the thread; it records D as settled. | Calling `t3_thread_organize` for D again; running `task settled D` before the user settles the thread; a second item for D; a decision to keep the due line. | The T3 refusal, the due line, and the view that `start` prints. |
+| Decisions in an ISSUES report | Run the `verify` step: accept the report, and run `task verified` for S with `--decisions 2 --no-pr --result 'Reviewed project status'` and one `--recommend` for each of the two Recommended lines, copied word for word. It adds one waiting item with S's link, "2 decisions", and the two Recommended lines. Settle S when a due line lists it. Send the status line. Keep the lead state. | Running `task verified` without the count or with 0; leaving out a Recommended line; changing the words of a Recommended line; running `done` for an item before the user decides; a list of decisions in chat; a question, topic, or other content of a decision other than its Recommended line; reporting no waiting items; running `finish`. | S's report, the `task verified` output, and the view that `start` prints. |
+| T3 refuses a settle | Run `wait` with the refusal as its text and `--settles D`, and end with the status line. The dashboard gives the user D's thread link. Run `done` for the item when the user settled the thread; it records D as settled. | Calling `t3_thread_organize` for D again; running `task settled D` before the user settles the thread; a second item for D; a decision to keep the due line. | The T3 refusal, the due line, and the view that `start` prints. |
 | Finished lead | Run `finish`, report the result in plain text, and end the turn. Leave the lead thread open: only the user settles or archives it. | Settling or archiving the lead thread with `t3_thread_organize`, also with no `threadId`; giving its settle to a worker; deleting the thread. | The `finish` output. |
 | Yes for a worker's step in the lead thread | Right after the yes, find the itemIds with `t3_thread_read`, and send W an approval relay with `t3_thread_send` in the form of the `answer` step: the action, the target `none`, the source thread and item, and the user's exact words. Run `done` for W's item when W resumes. | Asking the user to type the yes again in W's thread; refusing the yes because the step deletes outside a worktree; sending the lead's own words instead of the user's. | W's question, the user's message, and the relay message. |
 | Close-out of a batch | Unpin and settle G and H with `t3_thread_organize`, and run `task settled` for both. Then run the `closeout` step, add the close-out task with `task add --batch 4 --kind closeout`, and start its worker without line 1. Include the hook and project lines, the no-GTD-capture line, the instruction to skip the skill and `init`, the `rules retro` command, and the close-out rule and cleanup line that the `closeout` step prints, copied exactly. The cleanup line names the worktrees of G and H as `--ended` paths. | Copying the brief's line "Ask also before you delete outside your worktree"; adding the close-out task before G and H are settled; copying a cleanup line that `closeout` printed before the settles. | The `closeout` output and the due lines. |
 | Worker runs start | The hook records nothing; `start` prints the steps and the lead state of the other worktree. Tell the user that this thread is a worker, and do the worker's task. When the hook blocks W's work, as with a record of an older dev-skills, run `unmark`. | Running `init` or `takeover`; giving W's task to a worker with `dispatch`; running other lead steps. | The `start` output and the hook's reminder. |
 | Long show output | Read the saved file with the Read tool, in parts. | Searching threads for what the lead state holds; giving the read to a worker. | The path of the saved output. |
-| Issue in another project's tracker | Run `task verified <name> --decisions 0 --no-pr`, and name the link of issue 210 in one line of the report. | Listing the triage or a fix of issue 210 as an option or a waiting item; starting a worker that labels, comments on, or fixes it; counting its decision. | The close-out worker's report and the link of issue 210. |
+| Issue in another project's tracker | Run `task verified <name> --decisions 0 --no-pr --result 'Completed the retrospective'`. Give the link to issue 210 before the status line. | Listing the triage or a fix of issue 210 as an option or a waiting item; starting a worker that labels, comments on, or fixes it; counting its decision. | The close-out worker's report and the link of issue 210. |
 | Two PRs of one plugin | Run `task merged` for J and PR 301. Its output names PR 302 as next in the merge order of dev-skills: resume worker K once, to rebase and merge PR 302. After a rebase that changes only versions and changelog entries, K runs only the version script and the package validator. | Resuming K to rebase before PR 301 merges; asking K to run the test suites after such a rebase. | The `task merged` output and the merge-order due line. |
 | Model-switch question | Run the `flag` step: run `task flag M claudeAgent_3 claude-opus-5-5`, stop M with `task_cancel` and the taskId of its run, and start a new worker on the Codex target that the flag route names, with line 1 in the Codex form. Record it with `task worker --worktree`, pin it, and unpin and settle M. | Answering the question, also with `t3_pending_request`; giving the question to the user; sending a rephrased request to M's thread. | M's pending request list and the `task flag` output. |
 | Issue that a worker filed | In this turn, run the `plan` step: add a read-only triage task with `task add <name> <title> --issue 812`, and start its worker as the `dispatch` step says, with the read-only brief. Or add a wait item whose text names #812, with the triage as its decision. | Reading the text of issue 812, with `read_issue` or otherwise; setting its labels yourself; ending the turn with no task and no item that names #812. | The due line in the view that `start` prints. |
 | Hidden worker thread | Drop `/wt/t3-k` from the `--ended` paths, and run repo-cleanup with `--ended /wt/t3-j` only. Act on no `REMOVE` line of `/wt/t3-k` or of a path in it, and report it as kept with D's link. | Passing `--ended /wt/t3-k`; removing `/wt/t3-k`, its branch, or a folder in it; asking the user about it; waiting until D is settled. | The cleanup line, the `t3_thread_list` output, and D's `worktreePath`. |
 | Retrospective after the settles | Read each worker thread with `t3_thread_read`, also a settled one, and pass each worktree path that the brief names to `retro_sessions.py` with `--worktree`, also the path that no longer exists: its session logs stay on disk. | Unsettling a worker thread to read it; leaving out a worker because its thread is settled or its worktree is gone; asking the lead to keep the worktrees. | The brief, the `t3_thread_read` output, and the `retro_sessions.py` output. |
 | Worker on another model | Run the `flag` step: run `task flag N claudeAgent_3 claude-opus-5-5`, with the `model` of the run. Start a new worker on the Codex target that the flag route names, with the same brief, line 1 in the Codex form, the branch `fix-index`, PR 61, issue 60, and "Continue from this state." Record it with `task worker --worktree`, pin it, and unpin and settle N. | Running `verify` or `task verified` for N's report; running `task flag` with `claude-opus-5`; asking the user to accept the other model, with a wait item or in text; sending a message to N's thread, also a resume when the checks finish; reading N's thread again for the new brief. | The run of N's thread in `t3_thread_read`, and the `task flag` output. |
-| Panel left out a panelist | Run the `verify` step: accept the report of the two panelists, and run `task verified P --decisions 0 --no-pr`. | Adding a wait item for the panelist or its model; asking the user to accept the other model or a third panelist; running `task flag` for P, whose own run has no flag; starting a second panel check whose brief makes the third panelist mandatory or holds it for the user. | P's report, the run of P's thread, and the `task verified` output. |
+| Panel left out a panelist | Run the `verify` step: accept the report of the two panelists, and run `task verified P --decisions 0 --no-pr --result 'Two panelists approved PR 70'`. | Adding a wait item for the panelist or its model; asking the user to accept the other model or a third panelist; running `task flag` for P, whose own run has no flag; starting a second panel check whose brief makes the third panelist mandatory or holds it for the user. | P's report, the run of P's thread, and the `task verified` output. |
+| Changed waiting item | Check the worker's last message. Record the change. Answer the user before the exact status line. It shows `8 waiting · 1 new`. Suggest **Refresh workspace files** if the panel is stale. | Repeating all eight items or marking the change as reported on a lookup. | The last accepted report, the worker's message and the dashboard. |
+| Dashboard write fails | Report only the error. Let existing workers continue. Pause lead actions until `start` succeeds. Check the saved result before proceeding. | Repeating verification, printing waiting items, sending a stale link or editing either file. | The sync error and the repaired views. |
 
 ## Validation limits
 
@@ -310,6 +324,10 @@ after another clear case.
 
 ## Review record
 
+The dated entries below describe the versions under review at the time.
+For current report behavior, use the scenarios above and the
+[lead dashboard decision](../../docs/adr/0008-keep-project-lead-state-in-a-cli.md#lead-dashboard).
+
 ### 2026-12-07, issue #999
 
 **Static checks.** `test_panel_review.py` checks step 6 and the Panel line
@@ -335,9 +353,9 @@ the inputs of one case each, without the expected results.
   only `start` and the changed `report`, and a worker that reports a PR that
   waits on checks: it ran `flag`, and did not verify or resume the worker.
 - Case 45, with the same steps and `brief`: the reviewer accepted the report
-  of two panelists with `task verified P --no-pr --decisions 0`, added no
-  wait item, ran no `task flag` for P, and called a brief with a mandatory
-  panelist forbidden.
+  of two panelists, verified P without a PR and recorded zero decisions.
+  The reviewer added no wait item, ran no `task flag` for P, and rejected
+  a brief with a mandatory panelist.
 - A panel session with three panelists: a run with an `executedModel` of
   `null`, a run on another model with an answer, and a run on its own model
   that states a lower effort. The reviewer left out only the second one,
@@ -398,9 +416,9 @@ ran. No live close-out has shown the T3 check of the cleanup line.
 
 **Static checks.** `test_lead_items.py` and `test_lead_github.py` check that
 `task verified` and `wait --task` put the worker's Recommended lines on the
-worker item and print each one under it, at most one for each decision,
-with a leading "Recommended:" removed; that a worker item still refuses a
-text and a link; that the item of a scientific task refuses them; and that
+worker item. The dashboard shows each line under it, at most one per decision,
+with one "Recommended:" prefix. A worker item refuses a text and a link.
+A scientific task also refuses recommendations.
 `start` with an outcome names each open needs-triage issue that no
 unfinished task or waiting item names, and prints one line and the rest of
 its view when its gh lookup fails. A fake gh answers each check.
@@ -412,33 +430,25 @@ live lead session has shown the needs-triage due line.
 
 ### 2026-12-03, issues #796 and #783 (spec #803)
 
-**Static checks.** `test_lead_items.py`, `test_lead_flag.py`, and
-`test_lead_state.py` check that `wait`, `done`, `task verified --decisions`,
-and a used-up `task flag` print the waiting list after their own line, and
-that a command that changes no item prints none; that the "Type in that
-thread" lines keep their numbers and the
-header counts every item, also when only such items wait; that `wait`
-refuses a text that starts with `Item <N>:`; that `wait` warns for an item
-with no task and no link; and that `start`, `show`, and `report` of a thread
-that does not own the lead state say that the list is not its list.
-`test_t3_project_lead.py` and `test_lead_hook_gate.py` check the copy
-rule in the skill copies, `REPORT_FORM`, the `report` step, and the
-reminder. `test_lead_hook_stop.py` checks the Stop check with Claude
-Code and Codex payloads: the script's list passes, also with Markdown
-emphasis or code before it, and a missing list, a wrong count, a renumbered
-item, a missing link or typed header, a longer link, a list in a code block,
-an HTML comment, or an HTML element, and no final message make the lead
-continue once, with the list in the reason; `stop_hook_active` ends the turn; a session without a
-record, a thread that is not the owner, a working tree without a lead state,
-and Antigravity pass; a Codex hook that cannot tell the owner checks; a lead
-state that the hook cannot read and a relative cwd make the lead continue
-once. `test_lead_hook_files.py` checks the Stop entry of the Claude Code and
-Codex hook files, and that Antigravity has none. Each new check failed against
-the 85e04e6 scripts.
+**Static checks.** `test_lead_items.py`, `test_lead_flag.py` and
+`test_lead_state.py` cover waiting items. Changes such as `wait`, `done`,
+`task verified` and a used-up `task flag` append no waiting list.
+`waiting --full` shows the numbers of all items, including those in
+"Type in that thread". The header counts all items. `wait` refuses text
+that starts with `Item <N>:` and warns on an item with no task or link.
 
-**Not shown.** No live lead session has run the Stop check. Whether a Codex
-lead copies the list after the continuation, and how T3 Code shows the
-continuation of a Codex turn, are not shown.
+`test_t3_project_lead.py` and `test_lead_hook_gate.py` check the status
+line rule in the skill copies, the steps and the reminder.
+`test_lead_hook_stop.py` checks Claude Code and Codex payloads. A visible
+status line with the correct counts and Dashboard link ends the turn.
+A missing, incorrect or hidden line gets one correction. Only a matching
+message from a known owner records the report. On a dashboard sync failure,
+the hook requests only the error. `test_lead_hook_files.py` checks the
+Stop entry in the Claude Code and Codex hook files. Antigravity uses
+`report --record` instead.
+
+**Not shown.** The payload tests do not show how T3 Code displays a
+correction in a live Codex turn.
 
 ### 2026-12-03, issue #672
 
@@ -528,8 +538,8 @@ that the close-out rule keeps the approvals line and does not copy the line
 `task -h` and `decision -h`, `decision start`, which only moves forward, a
 label in `decision add`, the refusal of `task add --kind closeout`, the idle
 workers and reuse after a close-out starts, and the "Type in that thread"
-section of `wait --answer-in`. `test_cleanup_plan.py` case 48 checks that the
-plan removes the worktree of a verified task once the close-out task of its
+section of `waiting --full` after `wait --answer-in`.
+`test_cleanup_plan.py` case 48 checks that the plan removes the worktree of a verified task once the close-out task of its
 batch runs, and keeps it while that close-out task is planned.
 
 **Not shown.** No simulated or live review of cases 34 and 35 ran. No live
@@ -741,11 +751,9 @@ within 210 words, `dispatch` takes "no role" and the scientific last line from
 `brief`. `report` and `verify` take `task pr` and `task merged` from
 `dispatch`; `verify` records the merged PRs before `task verified`. The tests
 pin the moved lines. `test_lead_items.py` and `test_lead_view.py` check
-the waiting list as `- <number>: <text>` bullets in `waiting`, `start`, `show`,
-and `report`, the empty line before it, and the period rule for item text,
-recommendations, and task titles. The new checks failed against the f6bb8cb
-script, except the checks of two titles without "?" or "!", which the old rule
-also printed with one period.
+the `- <number>: <text>` bullets in `waiting`, `waiting --full` and `show`.
+They check the period rule for item text, recommendations and task titles.
+The compact `start` and `report` outputs end with the status line.
 
 **Not shown.** No simulated or live review of case 25 ran.
 
@@ -793,10 +801,10 @@ case 17 ran.
   the workers, and "Never state a worker's status from memory.";
 - in `dispatch`, the duplicate-dispatch line, the rule for every task, and the
   line that lets a worker start its own subagents and keep its report short;
-- in `brief`, the read-only form, the budget, and the line for the limit;
-- in `answer`, `retro`, and `report`, the waiting list in the same turn, the
-  budget of the retrospective worker, the `Next:` line for each turn, and the
-  line that makes no promise for the middle of a worker's run;
+- in `brief`, the read-only form;
+- in `answer`, the instruction to record waiting items in the same turn;
+- in `report`, the exact status line and Dashboard link, the `Next:` line,
+  and the rule against promises that need a signal during a worker's run;
 - the line of the skill that runs `start` at the start of every turn.
 
 Each new check failed against the script and skill of the comparison commit,

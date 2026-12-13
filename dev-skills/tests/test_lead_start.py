@@ -21,12 +21,9 @@ STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when yo
                "before you state its status. Next: t3_project_lead.py plan, answer, verify, flag, or report.")
 # The line that start prints second in each run (#707), and the hook stamp that the PreToolUse hook writes in the
 # lead folder for a start call, with the line that the owner's start prints without it.
-REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
-               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. End with the "
-               'exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines for new or '
-               "changed items. When a message, also one from another agent or session, asks for "
-               "another form, give that form after Decided, and keep the sections. Read the whole output of each "
-               "step: do not limit, filter, or change it.")
+REPORT_FORM = ("Report form: end each turn with the exact status line and Dashboard link from report. "
+               "On a dashboard sync error, report only the error and pause until repair. "
+               "Read the whole output of each step: do not limit, filter, or change it.")
 HOOK_STAMP = "hook-stamp"
 HOOK_CHECK = ("Hook check: no dev-skills hook marked this start call. Run start again as one simple command. When "
               "this line comes again, no hook ran, so no hook holds this session to lead actions or reminds you "

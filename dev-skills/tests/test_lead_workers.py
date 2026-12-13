@@ -9,7 +9,7 @@ import json
 import subprocess
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, NO_TIME, WORKER, before_list, worker_args, words
+from t3_project_lead_support import LeadStateTestCase, NO_TIME, WORKER, worker_args, words
 
 
 class WorkerTests(LeadStateTestCase):
@@ -41,7 +41,7 @@ class WorkerTests(LeadStateTestCase):
         worker = WORKER.format("w")
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "start", "a", worker, "--worktree", "/wt/w")
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "b", "Task b", "--batch", "2")
         self.ok("task", "start", "b", worker)
         view = words(self.ok("start"))
@@ -49,7 +49,7 @@ class WorkerTests(LeadStateTestCase):
                       view)
         self.assertNotIn("settle the worker of a", view)
         self.ok("task", "settled", "a")
-        self.ok("task", "verified", "b", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "b", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.assertIn(f"- Unpin and settle the worker of b, then run task settled b: [b thread]({worker})",
                       words(self.ok("start")))
 
@@ -61,7 +61,7 @@ class WorkerTests(LeadStateTestCase):
         self.merged_task("pr-task", "5")
         self.ok("task", "add", "grill", "Grill the move", "--batch", "1")
         self.ok("task", "start", "grill", thread, "--worktree", "/wt/grill")
-        self.ok("task", "verified", "grill", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "grill", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "move", "Rehearse the move", "--batch", "2")
         self.ok("task", "start", "move", WORKER.format("move"), "--worktree", "/wt/move")
         output = words(self.ok("task", "worker", "move", thread))
@@ -75,7 +75,7 @@ class WorkerTests(LeadStateTestCase):
         self.assertNotIn("worker of grill", view)
         # The close-out of batch 1 still names the worker and worktree of the settled task.
         self.assertIn(f"Workers: {WORKER.format('pr-task')} {thread}", words(self.ok("closeout")))
-        self.ok("task", "verified", "move", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "move", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.assertIn(f"- Unpin and settle the worker of move, then run task settled move: [move thread]({thread})",
                       words(self.ok("start")))
         # task worker refuses a busy or a settled thread, as task start does.
@@ -97,7 +97,7 @@ class WorkerTests(LeadStateTestCase):
         worker = WORKER.format("d")
         self.ok("task", "add", "d", "Task d")
         self.ok("task", "start", "d", worker, "--worktree", "/wt/d")
-        self.ok("task", "verified", "d", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "d", "--result", "Passed.", "--decisions", "0", "--no-pr")
         settle = f"Unpin and settle the worker of d, then run task settled d: [d thread]({worker})"
         self.assertIn(settle, words(self.ok("start")))
         self.ok("task", "add", "e", "Task e", "--batch", "2")
@@ -112,15 +112,16 @@ class WorkerTests(LeadStateTestCase):
             with self.subTest(args=args):
                 self.refused("wait", *args, reason=reason)
         printed = self.ok("wait", "T3 refused the settle.", "--settles", "d")
-        self.assertIn(f"\n\nWaiting on you (1):\n- 1: [d] T3 refused the settle. [d thread]({worker})", printed)
-        output = words(before_list(printed))
+        self.assertIn(f"- 1: [d] T3 refused the settle. [d thread]({worker})", self.ok("waiting"))
+        output = words(printed.strip())
         self.assertEqual(output, f"Item 1 added: [d] T3 refused the settle. [d thread]({worker}) Run done 1 when "
                                  "the user settled the thread; done records d as settled.")
         self.assertEqual(self.task("d")["state"], "verified")
         view = words(self.ok("start"))
         self.assertNotIn(settle, view)
         self.assertNotIn("Run done 1", view)
-        self.assertIn(f"- 1: [d] T3 refused the settle. [d thread]({worker})", view)
+        self.assertIn(f"- 1: [d] T3 refused the settle. [d thread]({worker})",
+                      (self.folder() / "dashboard.md").read_text())
         self.refused("wait", "--settles", "d", reason="item 1 already gives the settle of d to the user")
         # The user settles that thread, so no task reuses it, and a failed start lists it as no idle worker.
         reuse = f"item 1 gives the settle of {worker} to the user; never reuse a worker that the user settles"
@@ -133,7 +134,7 @@ class WorkerTests(LeadStateTestCase):
         self.assertEqual((self.task("d")["state"], self.events()[-1]["settled"]), ("settled", "d"))
         self.assertNotIn(settle, words(self.ok("start")))
         # Without a text, the item names the worker thread.
-        self.ok("task", "verified", "e", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "e", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.assertIn("Item 2 added: [e] Settle the worker thread. ", self.ok("wait", "--settles", "e"))
 
     def test_a_worker_keeps_its_pin_while_an_item_of_its_task_waits(self) -> None:
@@ -142,35 +143,35 @@ class WorkerTests(LeadStateTestCase):
         for name in ("a", "b"):
             self.ok("task", "add", name, f"Task {name}")
             self.ok("task", "start", name, *worker_args(name))
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         # New decisions of a verified task: the lead pins its worker again, and unsettles it first.
         pin = (" Pin the worker of a again with t3_thread_organize; when it is settled, unsettle it first.")
-        self.assertTrue(before_list(self.ok("wait", "--task", "a", "--decisions", "1")).endswith(pin))
+        self.assertTrue(self.ok("wait", "--task", "a", "--decisions", "1").strip().endswith(pin))
         # The worker is pinned already while an item waits.
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "a", "--decisions", "2"))
         # An --answer-in item for the worker waits on the user too.
         self.ok("wait", "Delete the cache: rm -r /data/cache", "--answer-in", WORKER.format("a"))
-        self.ok("task", "verified", "b", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "b", "--result", "Passed.", "--decisions", "0", "--no-pr")
         view = self.ok("show")
         self.assertNotIn("Unpin and settle the worker of a", view)
         self.refused("task", "settled", "a",
                      reason="items 1, 2, 3 of a wait on the user; settle its worker after done 1 2 3")
         self.refused("wait", "--settles", "a", reason="items 1, 2, 3 of a wait on the user")
-        self.assertEqual(before_list(self.ok("done", "1", "3")), "Item 1 is done. Item 3 is done.")
-        self.assertEqual(before_list(self.ok("done", "2")),
+        self.assertEqual(self.ok("done", "1", "3").strip(), "Item 1 is done. Item 3 is done.")
+        self.assertEqual(self.ok("done", "2").strip(),
                          "Item 2 is done. Nothing of a waits on the user: unpin its worker "
                          f"{WORKER.format('a')} with t3_thread_organize.")
         self.ok("task", "settled", "a")
         # A settled task: the lead unsettles and pins its worker, and settles it again when nothing waits.
-        self.assertTrue(before_list(self.ok("wait", "--task", "a", "--decisions", "1")).endswith(pin))
-        self.assertEqual(before_list(self.ok("done", "4")),
+        self.assertTrue(self.ok("wait", "--task", "a", "--decisions", "1").strip().endswith(pin))
+        self.assertEqual(self.ok("done", "4").strip(),
                          "Item 4 is done. Nothing of a waits on the user: unpin and settle its worker "
                          f"{WORKER.format('a')} again.")
         # A done item of a running task leaves its worker pinned.
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", *worker_args("c"))
         self.ok("wait", "--task", "c", "--decisions", "1")
-        self.assertEqual(before_list(self.ok("done", "5")), "Item 5 is done.")
+        self.assertEqual(self.ok("done", "5").strip(), "Item 5 is done.")
         # A cancel ends the wait: the lead unpinned and settled the worker at the cancel.
         self.ok("task", "add", "d", "Task d")
         self.ok("task", "start", "d", *worker_args("d"))
@@ -178,7 +179,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("task", "cancel", "d")
         self.ok("task", "settled", "d")
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "d", "--decisions", "1"))
-        self.assertEqual(before_list(self.ok("done", "6", "7")), "Item 6 is done. Item 7 is done.")
+        self.assertEqual(self.ok("done", "6", "7").strip(), "Item 6 is done. Item 7 is done.")
 
     def test_a_talk_task_keeps_its_worker_pinned_until_the_user_ends_the_talk(self) -> None:
         # The user still talks with the worker of a talk task, such as an explainer, after its report (#854):
@@ -188,13 +189,15 @@ class WorkerTests(LeadStateTestCase):
         self.ok("task", "add", "audit", "Audit the hooks")
         for name in ("explain", "audit"):
             self.ok("task", "start", name, *worker_args(name))
-        self.assertEqual(before_list(self.ok("task", "verified", "explain", "--decisions", "0", "--no-pr")),
+        self.assertEqual(self.ok("task", "verified", "explain", "--result", "Passed.",
+                                 "--decisions", "0", "--no-pr").strip(),
                          f"explain is verified. {NO_TIME} Item 1 added: [explain] Talk with the worker in its "
                          f"thread; tell me when you are done. [explain thread]({WORKER.format('explain')}) Keep "
                          "its worker pinned while item 1 waits on the user: done of the last waiting item tells "
                          "you to unpin it.")
         # A task without --talk keeps its unpin line.
-        self.assertEqual(self.ok("task", "verified", "audit", "--decisions", "0", "--no-pr").strip(),
+        self.assertEqual(self.ok("task", "verified", "audit", "--result", "Passed.",
+                                 "--decisions", "0", "--no-pr").strip(),
                          f"audit is verified. {NO_TIME} Unpin its worker {WORKER.format('audit')} with "
                          "t3_thread_organize.")
         view = self.ok("show")
@@ -204,7 +207,7 @@ class WorkerTests(LeadStateTestCase):
         self.assertIn("- Unpin and settle the worker of audit", view)
         self.refused("task", "settled", "explain",
                      reason="item 1 of explain waits on the user; settle its worker after done 1")
-        self.assertEqual(before_list(self.ok("done", "1")),
+        self.assertEqual(self.ok("done", "1").strip(),
                          "Item 1 is done. Nothing of explain waits on the user: unpin its worker "
                          f"{WORKER.format('explain')} with t3_thread_organize.")
         self.assertIn("- Unpin and settle the worker of explain", self.ok("show"))
@@ -216,15 +219,16 @@ class WorkerTests(LeadStateTestCase):
         self.assertIn("- explain (batch 1) planned: Explain the lead skill. The user talks with its worker.",
                       self.ok("show"))
         self.ok("task", "start", "explain", *worker_args("explain"))
-        output = before_list(self.ok("task", "verified", "explain", "--decisions", "1", "--no-pr"))
+        output = self.ok("task", "verified", "explain", "--result", "Passed.",
+                         "--decisions", "1", "--no-pr").strip()
         self.assertIn(f"Item 1 added: [explain] 1 decision. [explain thread]({WORKER.format('explain')}) Item 2 "
                       "added: [explain] Talk with the worker in its thread; tell me when you are done.", output)
         self.assertNotIn("Unpin", output)
         self.assertTrue(output.endswith("Keep its worker pinned while items 1, 2 wait on the user: done of the last "
                                         "waiting item tells you to unpin it."))
         self.assertEqual([event.get("talk") for event in self.events() if event["command"] == "task add"], [True])
-        self.assertEqual(before_list(self.ok("done", "1")), "Item 1 is done.")
-        self.assertEqual(before_list(self.ok("done", "2")),
+        self.assertEqual(self.ok("done", "1").strip(), "Item 1 is done.")
+        self.assertEqual(self.ok("done", "2").strip(),
                          "Item 2 is done. Nothing of explain waits on the user: unpin its worker "
                          f"{WORKER.format('explain')} with t3_thread_organize.")
 
@@ -235,11 +239,11 @@ class WorkerTests(LeadStateTestCase):
             self.ok("task", "add", name, f"Task {name}")
         thread = WORKER.format("w")
         self.ok("task", "start", "a", thread, "--worktree", "/wt/w")
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "start", "b", thread)
         # b runs on the thread, so the thread is pinned already.
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "a", "--decisions", "1"))
-        output = words(self.ok("task", "verified", "b", "--decisions", "0", "--no-pr"))
+        output = words(self.ok("task", "verified", "b", "--result", "Passed.", "--decisions", "0", "--no-pr"))
         self.assertNotIn("Unpin", output)
         self.assertIn("Keep its worker pinned while item 1 waits on the user: done of the last waiting item tells "
                       "you to unpin it.", output)
@@ -248,7 +252,7 @@ class WorkerTests(LeadStateTestCase):
         # The line of a failed start offers no thread that waits on the user as an idle worker.
         self.ok("task", "start-failed", "c")
         self.assertIn("none: tell the user", words(self.ok("dispatch")))
-        self.assertEqual(before_list(self.ok("done", "1")), "Item 1 is done. Nothing of a waits on the user: unpin its "
+        self.assertEqual(self.ok("done", "1").strip(), "Item 1 is done. Nothing of a waits on the user: unpin its "
                          f"worker {thread} with t3_thread_organize.")
         self.assertIn(f"[idle worker 1]({thread})", self.ok("dispatch"))
 
@@ -274,7 +278,7 @@ class WorkerTests(LeadStateTestCase):
         thread = WORKER.format("explain")
         self.ok("task", "add", "explain", "Explain the lead skill", "--talk")
         self.ok("task", "start", "explain", thread, "--worktree", "/wt/explain")
-        self.ok("task", "verified", "explain", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "explain", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.reuse_waits(thread, "explain", "item 1", "1")
 
     def test_a_worker_thread_is_not_reused_while_decisions_of_its_report_wait(self) -> None:
@@ -283,7 +287,7 @@ class WorkerTests(LeadStateTestCase):
         thread = WORKER.format("a")
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "start", "a", thread, "--worktree", "/wt/a")
-        self.ok("task", "verified", "a", "--decisions", "2", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "2", "--no-pr")
         self.reuse_waits(thread, "a", "item 1", "1")
 
     def test_a_worker_thread_is_not_reused_while_an_answer_in_item_waits_in_it(self) -> None:
@@ -291,7 +295,7 @@ class WorkerTests(LeadStateTestCase):
         thread = WORKER.format("a")
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "start", "a", thread, "--worktree", "/wt/a")
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("wait", "Delete the cache: rm -r /data/cache", "--answer-in", thread)
         self.ok("wait", "Restart the server: launchctl kickstart gui/501/demo", "--answer-in", f"[a]({thread})")
         self.reuse_waits(thread, "a", "items 1, 2", "1 2")
@@ -321,7 +325,8 @@ class WorkerTests(LeadStateTestCase):
         output = words(self.ok("task", "start", "c", *worker_args("c")))
         self.assertTrue(output.startswith("c is running. Pin its worker with t3_thread_organize. The failed thread "
                                           "start stays open until "), output)
-        self.assertEqual(self.ok("task", "verified", "a", "--decisions", "0", "--no-pr").strip(),
+        self.assertEqual(self.ok("task", "verified", "a", "--result", "Passed.",
+                                 "--decisions", "0", "--no-pr").strip(),
                          f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize.")
         self.assertEqual(self.ok("task", "cancel", "b").strip(),
                          f"b is cancelled. Unpin and settle its worker: {WORKER.format('b')}")
@@ -382,7 +387,7 @@ class WorkerTests(LeadStateTestCase):
             "Waiting on you (2):", f"- 1: [a] 1 decision. [a thread]({link})",
             f"- 2: Read the log. [thread]({WORKER.format('x')})"])
         self.ok("task", "cancel", "b")
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("done", "1")
         self.assertIn(f"\n- Unpin and settle the worker of a, then run task settled a: [a thread]({link})\n",
                       self.ok("show"))
@@ -401,7 +406,7 @@ class WorkerTests(LeadStateTestCase):
         view = self.ok("show")
         self.assertIn(f"\n- a (batch 1) running, 0 min, 0 min of it waiting on the user: Fix a. Worker: {bare}\n", view)
         self.assertIn(f"\n- 1: [a] 1 decision. {bare}\n", view)
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("done", "1")
         self.assertIn(f"\n- Unpin and settle the worker of a, then run task settled a: {bare}\n", self.ok("show"))
 

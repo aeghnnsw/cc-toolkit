@@ -142,12 +142,6 @@ def words(text: str) -> str:
     return " ".join(text.split())
 
 
-def before_list(output: str) -> str:
-    """Return what a change command printed before the waiting list that it prints after a change of the waiting
-    items (#796)."""
-    return output.split("\n\nWaiting on you")[0].strip()
-
-
 def gh_issue(number: int, title: str, state: str = "OPEN", kind: str = "issues") -> dict:
     """Return what gh prints for issue `number`, or for a pull request with kind "pull", as FAKE_GH says (#725)."""
     return {"number": number, "title": title, "state": state, "url": f"https://github.com/o/r/{kind}/{number}"}
@@ -255,7 +249,7 @@ class LeadStateTestCase(unittest.TestCase):
         self.ok("task", "start", name, *worker_args(name, worktree))
         self.ok("task", "pr", name, pr)
         self.ok("task", "merged", name, pr, "abcdef1")
-        self.ok("task", "verified", name, "--decisions", "0")
+        self.ok("task", "verified", name, "--result", "Passed.", "--decisions", "0")
 
     def publish_retro(self, number: int) -> None:
         self.fake_gh({"comments": {number: [[{"body": BATCH_ONE_RECORD}]]}})

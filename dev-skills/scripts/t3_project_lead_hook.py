@@ -24,7 +24,7 @@ each model call.
   It blocks calls it cannot check. A block sends JSON to stdout and exits
   0 on Antigravity. On Claude Code and Codex it uses stderr and exits 2.
 - The first model call of a turn gets the lead reminder. A Stop without the
-  waiting list continues the turn once. An allowed `start` writes the hook stamp.
+  dashboard status continues the turn once. An allowed `start` writes the hook stamp.
 
 ADRs 0007 and 0008 explain the rules. T3_PROJECT_LEAD_STATE_DIR defaults to
 ${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions.
@@ -40,12 +40,9 @@ ANTIGRAVITY = "antigravity"
 CODEX = "codex"
 SESSION_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 RECORD_DAYS = 30
-# What the Stop check gives a lead whose final message lacks the waiting list (#796), before the list, and what it
-# gives when it cannot read the list.
-STOP_REASON = ("t3-project-lead: your final message lacks the waiting list as the script prints it. End the turn "
-               "with this exact list. Keep the count, unchanged numbers, and full lines for new or changed items.")
-STOP_ERROR = ("t3-project-lead: the hook could not read the waiting list ({error}). Run python3 \"{script}\" "
-              "waiting, and end the turn with its output, copied as it is.")
+STOP_REASON = "t3-project-lead: end the turn with this exact status line. Keep the counts and the Dashboard link."
+STOP_ERROR = ("t3-project-lead: the hook could not check or record the status ({error}). "
+              'Run python3 "{script}" start. If the problem persists, report the error and pause.')
 BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a worker with "
               "`t3_project_lead.py dispatch`.")
 # The first line of a block that is not BLOCK_LINE: no worker may settle or archive a lead thread (#645,
@@ -241,18 +238,14 @@ def main(argv):
 
 def reminder():
     return ("This is a t3-project-lead session. Before anything else in this turn, run: "
-            f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the '
-            "sections of the report step: one status line, then Running, Done (verified), Decided, "
-            "and Waiting on you, also when your host's style prefers prose or a message asks for "
-            'another form. End with the exact "Waiting on you" list. Keep the count, unchanged '
-            "numbers, and full lines for new or changed items. When "
-            "this thread is not the lead, as in a worker, run "
+            f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the exact status line '
+            "from the report step. Keep the counts and the Dashboard link. If dashboard sync fails, report only "
+            "the error and pause. When this thread is not the lead, as in a worker, run "
             f'python3 "{sibling_script()}" unmark instead of these steps.')
 
 
 def stop_check(payload, host, session):
-    """At the end of a turn of a recorded session, make the lead continue once when the final message lacks the
-    waiting list of the lead state (#796); print nothing otherwise. Where the hook cannot decide, it blocks."""
+    """Request one correction for a missing or incorrect status. Record only a matching report from the owner."""
     import json
 
     cwd = payload_cwd(payload)
@@ -269,11 +262,19 @@ def stop_check(payload, host, session):
             if owner is False:
                 return
             message = payload.get("last_assistant_message")
-            if isinstance(message, str) and lead.holds_waiting_list(state, message):
-                if owner:
-                    lead.record_report(folder, state, lead.report_items(state))
+            if isinstance(message, str) and lead.DashboardError.matches(message, folder):
                 return
-            reason = STOP_REASON + "\n\n" + "\n".join(lead.waiting_lines(state))
+            try:
+                if owner:
+                    lead.sync_dashboard(folder, state)
+                expected = lead.status_line(state, folder)
+                if isinstance(message, str) and lead.holds_status(message, expected):
+                    if owner:
+                        lead.record_report(folder, state, lead.report_items(state))
+                    return
+                reason = STOP_REASON + "\n\n" + expected
+            except lead.DashboardError as error:
+                reason = f"t3-project-lead: report only this error and pause.\n\n{error}"
     except Exception as error:
         reason = STOP_ERROR.format(error=f"{type(error).__name__}: {error}", script=sibling_script())
     if payload.get("stop_hook_active") is not True:

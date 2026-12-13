@@ -1,4 +1,4 @@
-"""Stop checks of the t3-project-lead hook: a lead turn ends with the waiting list of the lead state."""
+"""Stop checks of the t3-project-lead hook: a lead turn ends with the dashboard status."""
 from __future__ import annotations
 
 import json
@@ -27,10 +27,7 @@ def stop_payload(host, message, cwd, session=SESSION, active=False):
 
 
 class StopCheckTests(HookCase):
-    """In a recorded lead session, the hook checks the final message of each Claude Code and Codex turn against the
-    waiting list of the lead state, and makes the lead continue once when the list is missing (#796): Codex leads
-    rewrote 45 of 45 lists. The lead thread owns a lead state in a repository of its own, with an item that has a
-    thread link and an item that the user answers in a worker's thread."""
+    """Check the visible final message of a recorded lead via the host's Stop event."""
 
     def setUp(self):
         super().setUp()
@@ -44,13 +41,17 @@ class StopCheckTests(HookCase):
         self.step("wait", "Approve the release", "--link", self.link)
         self.step("wait", "Type yes", "--answer-in", self.link)
         self.state_file = next(self.tree.glob(".scratch/*-lead-x/state.json"))
-        self.list = self.step("waiting").strip()
-        self.message = f"Waiting on the release.\n\nRunning: none\n\n{self.list}\n"
+        self.dashboard = self.state_file.with_name("dashboard.md")
+        self.status = f"0 running · 0 tasks · 2 waiting · 2 new · [Dashboard]({self.dashboard})"
+        self.message = f"Waiting on the release.\n\n{self.status}\n"
+
+    def run_step(self, *args):
+        return subprocess.run([sys.executable, str(STEP_SCRIPT), *args], cwd=self.tree, capture_output=True,
+                              text=True, check=False, env=dict(CLEAN_ENV, T3CODE_THREAD_ID=LEAD_THREAD,
+                                                               T3_PROJECT_LEAD_STATE_DIR=str(self.state)))
 
     def step(self, *args):
-        result = subprocess.run([sys.executable, str(STEP_SCRIPT), *args], cwd=self.tree, capture_output=True,
-                                text=True, check=False, env=dict(CLEAN_ENV, T3CODE_THREAD_ID=LEAD_THREAD,
-                                                                 T3_PROJECT_LEAD_STATE_DIR=str(self.state)))
+        result = self.run_step(*args)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
@@ -68,59 +69,63 @@ class StopCheckTests(HookCase):
         self.assertEqual(set(output), {"decision", "reason"})
         self.assertEqual(output["decision"], "block")
         self.assertIn(text, output["reason"])
+        for detail in ("Waiting on you", "Approve the release", "Type yes", self.link):
+            self.assertNotIn(detail, output["reason"])
+        return output["reason"]
 
-    def test_the_list_of_the_script_ends_the_turn(self):
-        self.assertEqual(self.list.splitlines(), [
-            "Waiting on you (2):", f"- 1: Approve the release. [thread]({self.link})", "",
-            "Type in that thread (1): write each answer in the linked worker thread.",
-            f"- 2: In [worker thread]({self.link}): Type yes."])
-        # Markdown emphasis, a heading mark, and another bullet do not count, and neither does code or HTML before
-        # the list.
-        styled = (self.message.replace("Waiting on you (2):", "### **Waiting on you (2):**")
-                  .replace("- 1:", "* **1:**").replace("Type in", "_Type in"))
-        code = f"Ran:\n\n```\npython3 t3_project_lead.py waiting\n```\n\n<!-- note -->\n<b>Done.</b>\n\n{self.list}"
+    def test_the_visible_status_ends_the_turn(self):
+        code = f"Ran:\n\n```\npython3 t3_project_lead.py report\n```\n\n<!-- note -->\n<b>Done.</b>\n\n{self.status}"
         initial = self.state_file.read_bytes()
         for host in ("claude", "codex"):
-            for message in (self.message, styled, code):
+            for message in (self.status, self.message, code, f"See <https://example.org/>.\n\n{self.status}"):
                 with self.subTest(host=host, message=message):
                     self.state_file.write_bytes(initial)
                     self.assert_passes(self.run_stop(host, message))
 
-    def test_only_an_accepted_list_makes_items_unchanged(self):
-        short = "Waiting on you (2):\nUnchanged: 1, 2."
-        self.assert_continues(self.run_stop("claude", short), self.list)
-        self.assertTrue(self.step("report").strip().endswith(self.list))
-        self.assertEqual(self.step("waiting").strip(), self.list)
-        self.assert_passes(self.run_stop("codex", self.message))
-        self.assertEqual(self.step("waiting").strip(), short)
-        self.assertNotIn(self.link, self.step("show"))
-        self.assert_passes(self.run_stop("claude", short))
+    def test_stop_repairs_the_dashboard_before_requesting_a_correction(self):
+        self.dashboard.unlink()
+        self.assert_continues(self.run_stop("claude", "Done."), self.status)
+        self.assertIn("Approve the release.", self.dashboard.read_text())
+        self.assertEqual(self.step("report").splitlines()[-1], self.status)
+        self.assert_passes(self.run_stop("codex", self.message, active=True))
+        self.assertEqual(self.step("report").splitlines()[-1], self.status.replace("2 new", "0 new"))
 
-    def test_code_cannot_hide_a_report_or_its_links(self):
-        indented = "Status.\n\n" + "\n".join("    " + line for line in self.list.splitlines())
-        first = self.list.splitlines()[1]
-        for message in (indented, self.list.replace(first, f"`{first}`")):
-            self.assert_continues(self.run_stop("codex", message), self.list)
-        self.step("wait", "Check markup", "--recommend", "Retain `<b>foo</b>`")
-        listed = self.step("waiting")
-        self.assert_continues(self.run_stop("codex", listed.replace("foo", "bar")), listed.strip())
-        self.assert_passes(self.run_stop("codex", listed))
-        self.assertIn("Unchanged: 1, 2, 3.", self.step("waiting"))
+    def test_sync_failure_requests_only_the_error_and_leaves_items_new(self):
+        history = self.dashboard.with_name("history.md")
+        history.unlink()
+        history.mkdir()
+        reason = self.assert_continues(self.run_stop("codex", self.message), "Dashboard sync failed")
+        self.assertIn("pause", reason.lower())
+        self.assertNotIn("[Dashboard]", reason)
+        self.assert_passes(self.run_stop("codex", self.message, active=True))
+        failed = self.run_step("start")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Dashboard sync failed", failed.stderr)
+        error = failed.stderr.strip().removeprefix("t3_project_lead: ")
+        self.assertTrue(reason.endswith(error))
+        self.assert_passes(self.run_stop("codex", error))
+        self.assert_passes(self.run_stop("claude", failed.stderr))
+        saved = error.replace("Pause until", "The state was saved. Do not repeat the change. Pause until")
+        self.assert_passes(self.run_stop("codex", saved))
+        history.rmdir()
+        self.assert_passes(self.run_stop("codex", saved))
+        self.assert_continues(self.run_stop("codex", saved.replace("history.md", "elsewhere.md")), self.status)
+        self.assertEqual(self.step("report").splitlines()[-1], self.status)
 
-    def test_history_failure_keeps_the_full_list_for_retry(self):
+    def test_history_failure_keeps_items_new_for_retry(self):
         history = self.state_file.with_name("events.jsonl")
         history.rename(history.with_suffix(".backup"))
         history.mkdir()
         self.assert_continues(self.run_stop("claude", self.message), "could not")
-        self.assertEqual(self.step("waiting").strip(), self.list)
+        self.assertEqual(self.step("report").splitlines()[-1], self.status)
 
     def test_a_report_belongs_to_its_owner_even_after_an_older_script_moves_the_state(self):
         self.assert_passes(self.run_stop("claude", self.message))
-        self.assertIn("Unchanged: 1, 2.", self.step("waiting"))
+        self.assertEqual(self.step("report").splitlines()[-1], self.status.replace("2 new", "0 new"))
         state = json.loads(self.state_file.read_text())
         state["owner"] = WORKER_THREAD
         self.state_file.write_text(json.dumps(state))
-        self.assertEqual(self.step("waiting").strip(), self.list)
+        self.assertEqual(self.step("report").splitlines()[-1], self.status)
 
     def test_long_waiting_list_stays_short_across_views_and_changes(self) -> None:
         state = json.loads(self.state_file.read_text())
@@ -129,77 +134,75 @@ class StopCheckTests(HookCase):
         self.state_file.write_text(json.dumps(state))
         full = self.step("waiting")
         self.assertIn(LONG_WORKER.format(32), full)
-        self.assert_passes(self.run_stop("claude", full, active=True))
+        status = self.status.replace("2 waiting · 2 new", "32 waiting · 32 new")
+        self.assertEqual(self.step("report").splitlines()[-1], status)
+        self.assert_passes(self.run_stop("claude", status, active=True))
         short = self.step("waiting")
         self.assertLessEqual(len(short.encode()), 180)
         self.assertEqual(short, "Waiting on you (32):\nUnchanged: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, "
                          "15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32.\n")
-        for command in ("show", "report"):
-            with self.subTest(command=command):
-                self.assertTrue(self.step(command).endswith(short))
+        self.assertTrue(self.step("show").endswith(short))
+        self.assertEqual(self.step("report").splitlines()[-1], status.replace("32 new", "0 new"))
+        self.assertIn(LONG_WORKER.format(32), self.dashboard.read_text())
         self.assertEqual(self.step("waiting", "--full"), full)
-        added = self.step("wait", "Check the release", "--recommend", "Ship")
-        self.assertTrue(added.endswith(short.replace("(32)", "(33)") + "- 33: Check the release.\n"
-                                      "  Recommended: Ship.\n"))
-        self.assertTrue(self.step("done", "2", "33").endswith(short.replace("(32)", "(31)").replace("1, 2,", "1,")))
+        self.step("wait", "Check the release", "--recommend", "Ship")
+        self.assertEqual(self.step("report").splitlines()[-1],
+                         status.replace("32 waiting · 32 new", "33 waiting · 1 new"))
+        self.assertIn("- 33: Check the release.\n  Recommended: Ship.", self.dashboard.read_text())
+        self.step("done", "2", "33")
+        self.assertEqual(self.step("waiting"), short.replace("(32)", "(31)").replace("1, 2,", "1,"))
 
-    def test_changed_items_stay_in_full_until_the_corrected_report_passes(self):
+    def test_changed_items_count_as_new_until_the_corrected_report_passes(self):
         self.assert_passes(self.run_stop("claude", self.message))
         state = json.loads(self.state_file.read_text())
         state["items"][1]["recommend"] = "Approve"
         self.state_file.write_text(json.dumps(state))
-        expected = ("Waiting on you (2):\nUnchanged: 1.\n\nType in that thread (1): "
-                    "write each answer in the linked worker thread.\n"
-                    f"- 2: In [worker thread]({self.link}): Type yes.\n  Recommended: Approve.")
-        self.assertEqual(self.step("waiting").strip(), expected)
-        for bad in ("Unchanged: 1, 2.", "Unchanged: 11.", "<!-- Unchanged: 1. -->", "Unchanged: 1. Extra",
-                    "Unchanged: 1.\nUnchanged: 2.", ""):
-            with self.subTest(bad=bad):
-                self.assert_continues(self.run_stop("codex", expected.replace("Unchanged: 1.", bad)), expected)
-        for bad in (expected.replace(self.link, self.link + "a"), expected.replace("(1):", "(2):"),
-                    expected.replace("Approve.", "Reject.")):
-            self.assert_continues(self.run_stop("claude", bad), expected)
+        expected = self.status.replace("2 new", "1 new")
+        self.assert_continues(self.run_stop("codex", self.status.replace("2 new", "0 new")), expected)
+        self.assertIn("Recommended: Approve.", self.dashboard.read_text())
+        self.assertEqual(self.step("report").splitlines()[-1], expected)
         self.assert_passes(self.run_stop("codex", expected, active=True))
-        self.assertEqual(self.step("waiting").strip(), "Waiting on you (2):\nUnchanged: 1, 2.")
+        self.assertEqual(self.step("report").splitlines()[-1], self.status.replace("2 new", "0 new"))
 
-    def test_a_final_message_without_the_list_continues_once(self):
-        cases = {"no list": "All done.",
-                 "rewritten": "**Waiting on you**: approve the release, and type yes in the worker thread.",
-                 "wrong count": self.message.replace("Waiting on you (2):", "Waiting on you (1):"),
-                 "renumbered": self.message.replace("- 2:", "- 1:"),
-                 "no link": self.message.replace(f" [thread]({self.link})", ""),
-                 "no typed header": self.message.replace("Type in that thread (1):", "Also:"),
-                 "a number later in the line": self.message.replace("- 1: Approve", "- Approve 1:"),
-                 # A link counts only as a whole link, so a link that starts with the item's link does not.
-                 "a longer link": self.message.replace(f"({self.link})", f"({self.link}2)"),
-                 # The user cannot read a list in an HTML comment or a closed element, or open its links in code.
-                 "in a code block": f"Status.\n\n```\n{self.list}\n```\n",
-                 "in an open code block": f"Status.\n\n~~~text\n{self.list}\n",
-                 "in an HTML comment": f"Status.\n\n<!--\n{self.list}\n-->\n",
-                 "in an HTML element": f"Status.\n\n<details>\n\n{self.list}\n\n</details>\n",
+    def test_an_incorrect_or_hidden_status_continues_once_without_recording(self):
+        cases = {"no status": "All done.",
+                 "old waiting list": self.step("waiting"),
+                 "wrong running count": self.status.replace("0 running", "1 running"),
+                 "wrong task count": self.status.replace("0 tasks", "2 tasks"),
+                 "wrong waiting count": self.status.replace("2 waiting", "1 waiting"),
+                 "wrong new count": self.status.replace("2 new", "1 new"),
+                 "no link": self.status.split(" · [")[0],
+                 "wrong path": self.status.replace("dashboard.md", "history.md"),
+                 "longer path": self.status.replace("dashboard.md", "dashboard.md.bak"),
+                 "more text": self.message + "All done.",
+                 "inline code": f"`{self.status}`",
+                 "indented code": "Status.\n\n    " + self.status,
+                 "code block": f"Status.\n\n```\n{self.status}\n```\n",
+                 "indented closing fence": f"~~~\n    ~~~\n\n{self.status}",
+                 "open code block": f"Status.\n\n~~~text\n{self.status}\n",
+                 "HTML comment": f"Status.\n\n<!--\n{self.status}\n-->\n",
+                 "open HTML comment": f"Status.\n\n<!--\n{self.status}\n",
+                 "HTML element": f"Status.\n\n<details>\n\n{self.status}\n\n</details>\n",
+                 "nested details": f"<details>Outer<details>Inner</details>\n\n{self.status}",
+                 "unclosed details": f"Status.\n\n<details>\n\n{self.status}\n",
                  "no message": None}
         for host in ("claude", "codex"):
             for case, message in cases.items():
                 with self.subTest(host=host, case=case):
-                    self.assert_continues(self.run_stop(host, message), self.list)
-                    # The host reports a continuation of this turn: the turn ends, so that the check cannot loop.
+                    self.assert_continues(self.run_stop(host, message), self.status)
                     self.assert_passes(self.run_stop(host, message, active=True))
-
-    def test_a_link_that_is_not_a_t3_link_counts_as_a_word(self):
-        self.step("wait", "Merge the release PR", "--link", "https://github.com/o/r/pull/7")
-        listed = self.step("waiting").strip()
-        self.assertIn("- 3: Merge the release PR. https://github.com/o/r/pull/7", listed.splitlines())
-        self.assert_continues(self.run_stop("codex", f"Status.\n\n{listed.replace('pull/7', 'pull/71')}"), listed)
-        self.assert_passes(self.run_stop("claude", f"Status.\n\n{listed}"))
+        self.assertEqual(self.step("report").splitlines()[-1], self.status)
 
     def test_with_nothing_waiting_the_message_says_so(self):
         self.step("done", "1", "2")
-        self.assert_continues(self.run_stop("claude", self.message), "Waiting on you: nothing.")
-        self.assert_passes(self.run_stop("codex", "Status.\n\n**Waiting on you: nothing.**"))
+        expected = self.status.replace("2 waiting · 2 new", "0 waiting · 0 new")
+        self.assert_continues(self.run_stop("claude", self.message), expected)
+        self.assert_passes(self.run_stop("codex", expected))
 
     def test_the_check_acts_only_for_the_lead(self):
         # A session without a record, a thread that the lead state names as no owner, a working tree without a lead
         # state, and Antigravity, whose Stop input has no final message.
+        self.dashboard.unlink()
         shutil.rmtree(self.state)
         self.assert_passes(self.run_stop("claude", "All done."))
         self.record()
@@ -207,17 +210,19 @@ class StopCheckTests(HookCase):
         self.assert_passes(self.run_stop("codex", "All done.", cwd=self.dev))
         self.assert_passes(self.run_stop("antigravity", None))
         # Where the hook cannot tell the owner, as in Codex without T3CODE_THREAD_ID, it checks: it fails closed.
-        self.assert_continues(self.run_stop("codex", "All done.", thread=""), self.list)
+        self.assert_continues(self.run_stop("codex", "All done.", thread=""), self.status)
+        self.assert_passes(self.run_stop("codex", self.message, thread=""))
+        self.assertFalse(self.dashboard.exists())
+        self.assertEqual(self.step("report").splitlines()[-1], self.status)
 
-    def test_a_list_that_the_hook_cannot_read_continues_once(self):
-        state = next(self.tree.glob(".scratch/*-lead-x/state.json"))
-        state.write_text("{not json", encoding="utf-8")
-        waiting = f'python3 "{STEP_SCRIPT}" waiting'
+    def test_unreadable_state_continues_once(self):
+        self.state_file.write_text("{not json", encoding="utf-8")
+        start = f'python3 "{STEP_SCRIPT}" start'
         for host in ("claude", "codex"):
             with self.subTest(host=host):
-                self.assert_continues(self.run_stop(host, self.message), waiting)
+                self.assert_continues(self.run_stop(host, self.message), start)
                 self.assert_passes(self.run_stop(host, self.message, active=True))
-        self.assert_continues(self.run_stop("claude", self.message, cwd="relative/cwd"), waiting)
+        self.assert_continues(self.run_stop("claude", self.message, cwd="relative/cwd"), start)
 
 
 if __name__ == "__main__":

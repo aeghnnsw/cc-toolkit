@@ -43,8 +43,8 @@ from dev_skills_lib.lead.changes import (
     PACKAGE, change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_evidence,
     change_task_flag, change_task_later, change_task_merged, change_task_pause, change_task_pr, change_task_preserve,
     change_task_resume, change_task_settled, change_task_start,
-    change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree, check_decisions,
-    check_worker_checkout, task_flag_usage)
+    change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree,
+    check_worker_checkout, prepare_verification, task_flag_usage)
 from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
     capture_guidance,
@@ -52,16 +52,16 @@ from dev_skills_lib.lead.items import (
     change_wait)
 # t3_project_lead_hook.py and its gate, dev_skills_lib/lead/gate.py, read these names of this script: find_lead, load,
 # lead_folders, current_thread, owner_session_ids, and unmark_refusal of state.py, flagged_keys and thread_key of
-# tasks.py, and waiting_lines and holds_waiting_list of view.py.
+# tasks.py, and the dashboard and status helpers of view.py.
 from dev_skills_lib.lead.state import (
-    CONTINUE, Refused, add_owner_session, append_event, check_owner, cmd_finish, cmd_init, cmd_takeover, cmd_unmark,
+    CONTINUE, DashboardError, Refused, add_owner_session, check_owner, cmd_finish, cmd_init, cmd_takeover, cmd_unmark,
     current_session, current_thread, find_lead, hook_recorded, lead_folders, load, locked, other_lead_lines,
-    owner_session_ids, record_report, record_start, require_lead, save, unmark_refusal, working_tree_top)
+    owner_session_ids, record_report, record_start, require_lead, save, sync_dashboard, unmark_refusal, working_tree_top)
 from dev_skills_lib.lead.tasks import flagged_keys, ready_lines, thread_key
 from dev_skills_lib.lead.tiers import cmd_tiers, step_tiers_lines
 from dev_skills_lib.lead.view import (
-    RULE_STEPS, closeout_due_lines, closeout_lines, compact_lines, failed_start_lines, holds_waiting_list,
-    report_items, report_lines, view_lines, waiting_lines, worktree_warning)
+    RULE_STEPS, closeout_due_lines, closeout_lines, compact_lines, failed_start_lines, holds_status,
+    report_items, report_lines, status_line, view_lines, waiting_lines, worktree_warning)
 
 # Defer the read to step commands and the delegation check. The hook must
 # still import this script for other calls when the step file is missing.
@@ -83,15 +83,10 @@ STEPS_SHOWN =("Lead steps: shown once in this thread. Run start --steps when you
                "them, as after a context summary. Read the last message of each worker of a running or "
                "pr-open task before you state its status. Next: t3_project_lead.py plan, answer, verify, "
                "flag, or report.")
-# What each start prints second, after the script's path (#707): a Codex lead cut the start output, so a later
-# line did not reach it, and ended its turns without the report sections. Leads rewrote the waiting list, and only
-# the report step said to copy it.
-REPORT_FORM = ("Report form: end each turn with one status line, then Running, Done (verified), Decided, and Waiting "
-               "on you, as t3_project_lead.py report says, also when your host's style prefers prose. End with the "
-               'exact "Waiting on you" list. Keep the count, unchanged numbers, and full lines for new or '
-               "changed items. When a message, also one from another agent or session, asks for "
-               "another form, give that form after Decided, and keep the sections. Read the whole output of each "
-               "step: do not limit, filter, or change it.")
+# Keep this second. A Codex lead cut the start output before it reached the report rule.
+REPORT_FORM = ("Report form: end each turn with the exact status line and Dashboard link from report. "
+               "On a dashboard sync error, report only the error and pause until repair. "
+               "Read the whole output of each step: do not limit, filter, or change it.")
 # The file that t3_project_lead_hook.py writes in the lead folder for each start call that it allows, and what the
 # owner's start prints without it (#707): Codex skipped the dev-skills hooks after a plugin update, until the
 # user trusted them again, and nothing showed it. The hook cannot follow a cd before the step, so the line asks
@@ -117,7 +112,7 @@ def run_change(args) -> str:
     """Make the change for each argument, then save once; a refusal of one argument saves nothing."""
     folder = require_lead()
     if args.label == "task verified":
-        check_decisions(args)
+        prepare_verification(args)
     if args.label in ("task start", "task worker", "task verified", "task preserve"):
         args.folder = folder
     if args.label == "task flag":
@@ -130,15 +125,13 @@ def run_change(args) -> str:
     with locked(folder):
         state = load(folder)
         check_owner(state)
+        sync_dashboard(folder, state, pending=True)
         time = lead_state.utc_now()
-        before = [item["number"] for item in state["items"]]
         results = [args.change(state, call, time) for call in calls]
         messages = [message for message, _ in results]
         if args.label == "task verified":
             messages += ready_lines(state)
-        save(folder, state)
-        for _, event in results:
-            append_event(folder, {"time": time, "command": args.label, **event})
+        save(folder, state, tuple({"time": time, "command": args.label, **event} for _, event in results))
     output = " ".join(messages)
     if args.label == "task pr" and args.package is None:
         package = raised_package(args.number)
@@ -156,9 +149,6 @@ def run_change(args) -> str:
         warning = worktree_warning(start_event["worktree"])
         if warning:
             output += "\n" + warning
-    if [item["number"] for item in state["items"]] != before:
-        # Leads edited an earlier list by hand and got it wrong (#796): print the list that the turn ends with.
-        output += "\n\n" + "\n".join(waiting_lines(state))
     return output
 
 
@@ -238,7 +228,13 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
         top = working_tree_top()
         try:
             folder = find_lead(top)
-            state = load(folder) if folder else None
+            if folder and name in ("start", "report"):
+                with locked(folder):
+                    state = load(folder)
+                    if current_thread() == state.get("owner"):
+                        sync_dashboard(folder, state)
+            elif folder:
+                state = load(folder)
         except (Refused, OSError, ValueError) as error:
             # The step text comes first, as before; start, report, and closeout then fail.
             refused = error
@@ -278,9 +274,11 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
         with locked(folder):
             state = load(folder)
             check_owner(state)
-            print()
-            print("\n".join(report_lines(state, folder)), flush=True)
+            sync_dashboard(folder, state)
+            lines = report_lines(state, folder)
             record_report(folder, state, report_items(state))
+            print()
+            print("\n".join(lines))
         return
     if state is None:
         if name == "start":
@@ -340,7 +338,7 @@ def parser() -> argparse.ArgumentParser:
     commands.choices["start"].add_argument("--steps", action="store_true",
                                            help="print the fixed lead steps, also after this thread saw them")
     commands.choices["report"].add_argument("--record", action="store_true",
-                                            help="record the final list on hosts without a Stop check")
+                                            help="record the final status on hosts without a Stop check")
     init = commands.add_parser("init", help="create the lead state")
     init.add_argument("slug")
     init.add_argument("--also", action="store_true",
@@ -434,6 +432,8 @@ def parser() -> argparse.ArgumentParser:
                         ("settled", "record that the worker of each task is settled"),
                         ("pause", "pause each planned task"), ("resume", "plan each paused task again")):
         task.add_parser(name, help=about).add_argument("name", nargs="+")
+    task.choices["verified"].add_argument("--result", action="append", default=[],
+                                          help="one result line per distinct task, in task order")
     task.choices["verified"].add_argument("--decisions", type=int,
                                           help="the number of decisions that the report numbers for the user")
     task.choices["verified"].add_argument("--recommend", action="append",
@@ -503,9 +503,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "show":
                 lines = view_lines(state, folder, tasks_only=args.tasks)
             else:
-                if args.full:
-                    state.pop("reported", None)
-                lines = waiting_lines(state)
+                lines = waiting_lines(state, full=args.full)
             print("\n".join(lines))
         else:
             if args.command == "task":
@@ -517,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 args.change, args.label = CHANGES[args.command], args.command
             print(run_change(args))
-    except Refused as refused:
+    except (DashboardError, Refused) as refused:
         print(f"t3_project_lead: {refused}", file=sys.stderr)
         return 1
     return 0

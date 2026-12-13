@@ -20,7 +20,7 @@ class FailedStartTests(LeadStateTestCase):
         idle, failed = WORKER.format("done"), WORKER.format("a1")
         self.ok("task", "add", "done", "Finished task")
         self.ok("task", "start", "done", idle, "--worktree", "/wt/t3-done")
-        self.ok("task", "verified", "done", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "done", "--result", "Passed.", "--decisions", "0", "--no-pr")
         for name in ("a", "b", "cause"):
             self.ok("task", "add", name, f"Task {name}")
         self.ok("task", "start", "a", failed, "--worktree", "/wt/t3-a1")
@@ -87,7 +87,7 @@ class FailedStartTests(LeadStateTestCase):
         self.ok("init", "demo")
         self.ok("task", "add", "d", "Task d")
         self.ok("task", "start", "d", *worker_args("d"))
-        self.ok("task", "verified", "d", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "d", "--result", "Passed.", "--decisions", "0", "--no-pr")
         settle = f"- Unpin and settle the worker of d, then run task settled d: [d thread]({WORKER.format('d')})"
         self.assertIn(settle, self.ok("start"))
         self.ok("task", "add", "a", "Task a", "--batch", "2")
@@ -111,7 +111,7 @@ class FailedStartTests(LeadStateTestCase):
                      reason=f"{WORKER.format(1)} is the worker of a, which is merged")
         self.ok("task", "add", "e", "Task e", "--batch", "2")
         self.ok("task", "start", "e", *worker_args(4))
-        self.ok("task", "verified", "e", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "e", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "e")
         self.refused("task", "start", "c", WORKER.format(4),
                      reason=f"{WORKER.format(4)} is the settled worker of e; never reuse a settled worker")

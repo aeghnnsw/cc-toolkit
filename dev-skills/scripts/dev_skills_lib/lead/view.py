@@ -1,4 +1,4 @@
-"""The views of t3_project_lead.py: the waiting list and the check of a final message against it, the task lines
+"""The views of t3_project_lead.py: the waiting list, the dashboard and its status, the task lines
 and times, the due lines, and the views of show, start, report, and closeout.
 
 t3_project_lead.py, items.py, and changes.py import this module.
@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import subprocess
+from urllib.parse import quote
 
 from dev_skills_lib import gitx, mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
@@ -41,18 +42,16 @@ SETTLE_FIRST = ("Cleanup line: none until the settles. Settle the workers of {} 
 # What each view of a thread that does not own the lead state prints: a lead that was not the owner reported the
 # owner's list as its own (#796).
 NOT_OWNER = ("This thread is not the owner: it can read the lead state but not change it. It leads nothing, and "
-             "the waiting list below is not its list. To move the lead to this thread, run takeover.")
+             "the dashboard belongs to the owner. To move the lead to this thread, run takeover.")
 # The heading of the waiting items that the user answers in a worker's thread (#611).
 TYPED_HEADER = "Type in that thread ({count}): write each answer in the linked worker thread."
 DISCOVERY_TASK = "discover"
 TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with includeSubagents, and "
                  "pull_request_list. Record each worker with task add and task start, or add a waiting "
                  "item.")
-# What the check of a lead's final message reads past (#796): an HTML comment or HTML element, which the user does
-# not read as text, and the emphasis marks and bullet around a line of the list.
-HIDDEN_HTML = re.compile(r"<!--.*?(?:-->|\Z)|<([A-Za-z][\w-]*)\b[^>]*>.*?</\1\s*>", re.DOTALL)
-BULLET = re.compile(r"^[-+*]\s+")
-NUMBER_MARKS = re.compile(r"^(\d+:)[*_]+(?=\s)")
+# Text inside HTML comments and elements cannot supply a visible report.
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+HIDDEN_TAG = re.compile(r"<(/?)(details|pre|script|style)\b[^>]*>", re.I)
 # A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
 # cannot start wakes no one either.
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
@@ -92,13 +91,13 @@ def report_items(state: dict) -> list[dict]:
     return items
 
 
-def waiting_lines(state: dict) -> list[str]:
+def waiting_lines(state: dict, *, full: bool = False) -> list[str]:
     """Keep each number as text in a bullet because Markdown renumbers a numbered list."""
     if not state["items"]:
         return ["Waiting on you: nothing."]
     items, typed, unchanged = [], [], []
     for item in report_items(state):
-        if lead_state.unchanged_item(state, item):
+        if not full and lead_state.unchanged_item(state, item):
             unchanged.append(str(item["number"]))
         elif item.get("answer_in"):
             typed.append(item)
@@ -116,40 +115,22 @@ def waiting_lines(state: dict) -> list[str]:
     return lines
 
 
-def holds_waiting_list(state: dict, message: str) -> bool:
-    """Match the visible end of the message to the list, including links and recommendations."""
-    def plain(line: str) -> str:
-        line = BULLET.sub("", line.strip().lstrip("#").strip())
-        while len(line) > 1 and line[0] in "*_" and line[-1] == line[0]:
-            line = line[1:-1]
-        return NUMBER_MARKS.sub(r"\1", line.lstrip("*_"))
-
-    expected = [line for line in waiting_lines(state) if line]
-    tail = [line for line in message.splitlines() if line.strip()][-len(expected):]
-    if any(line.expandtabs(4).startswith("    ") for line in tail):
+def holds_status(message: str, expected: str) -> bool:
+    """Require the literal status as the last visible line, outside code and HTML."""
+    text = message.rstrip()
+    if not text or text.splitlines()[-1] != expected:
         return False
-    # Check literal text too. A command can contain HTML inside a code span.
-    if list(map(plain, tail)) != list(map(plain, expected)):
+    visible = HTML_COMMENT.sub("", "\n".join(mdparts.unfenced_lines(text)))
+    if not visible or visible.splitlines()[-1] != expected:
         return False
-    visible = [plain(line) for line in read_text_lines(message) if line.strip()]
-    return visible[-len(expected):] == [plain(HIDDEN_HTML.sub("", line)) for line in expected]
-
-
-def read_text_lines(message: str) -> list[str]:
-    """Return the lines of Markdown `message` that a reader sees as text (#796): no line of a fenced code block,
-    which a closing fence or the end of the message ends, and no HTML comment or HTML element."""
-    lines, fence = [], None
-    for line in message.splitlines():
-        opening = mdparts.FENCE.match(line)
-        if fence is None and opening:
-            fence = opening.group(1)
-        elif fence is not None:
-            closing = line.strip()
-            if closing and set(closing) == {fence[0]} and len(closing) >= len(fence):
-                fence = None
-        else:
-            lines.append(line)
-    return HIDDEN_HTML.sub("", "\n".join(lines)).splitlines()
+    # Nested details can hide the link even after an inner element closes.
+    stack = []
+    for closing, name in HIDDEN_TAG.findall(visible.lower()):
+        if not closing:
+            stack.append(name)
+        elif stack and stack[-1] == name:
+            stack.pop()
+    return not stack
 
 
 def waiting_item_lines(bullet: str, item: dict) -> list[str]:
@@ -399,7 +380,7 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
             target = find_task(state, task["of"])
             if target["state"] not in DONE:
                 line = (f"Check {task['name']} is verified: run task verified {target['name']} --decisions <N> "
-                        "when its verdict passes.")
+                        "--result <line> when its verdict passes.")
                 if target["state"] == RUNNING and not target["prs"]:
                     # task verified refuses a running task with no recorded PR (#631).
                     line += (" Record its PRs first with task pr and task merged, or add --no-pr when it makes "
@@ -450,21 +431,71 @@ def header_lines(state: dict, folder: str, time: str) -> list[str]:
                     f"Criteria: {state['criteria'] or '(none)'}"]
 
 
+def file_link(folder: str, name: str, label: str) -> str:
+    return f"[{label}]({quote(os.path.join(folder, name))})"
+
+
+def status_line(state: dict, folder: str) -> str:
+    running = sum(task["state"] in ACTIVE for task in state["tasks"])
+    new = sum(not lead_state.unchanged_item(state, item) for item in report_items(state))
+    return (f"{running} running · {lead_state.plural(len(state['tasks']), 'task')} · "
+            f"{len(state['items'])} waiting · {new} new · {file_link(folder, 'dashboard.md', 'Dashboard')}")
+
+
 def report_lines(state: dict, folder: str) -> list[str]:
-    """Return what the report step prints after its text: the Running lines with the worker links (#842), and the
-    waiting list, after the line of a thread that does not own the lead state."""
-    running = [f"- {task['name']} {task['state']}: {worker_text(task) if task['worker'] else 'no worker'}"
-               for task in state["tasks"] if task["state"] in ACTIVE]
-    return (([] if is_owner(state) else [NOT_OWNER, ""]) + (["Running:", *running, ""] if running else [])
-            + waiting_lines(state))
+    return ([] if is_owner(state) else [NOT_OWNER, ""]) + [status_line(state, folder)]
 
 
-def end_lines(state: dict, compact: bool = False, more_due: list[str] | None = None) -> list[str]:
-    """Return the due lines, then `more_due`, and the waiting list, which each view prints last."""
+def dashboard_lines(state: dict, folder: str, *, history: bool) -> list[str]:
+    """Show all waiting items, including those already reported."""
+    lines = [f"# {state['slug']} {'history' if history else 'dashboard'}", "",
+             file_link(folder, "dashboard.md", "Dashboard") if history else file_link(folder, "history.md", "History")]
+    for label in ("outcome", "criteria"):
+        if state[label]:
+            lines.extend(["", f"**{label.title()}** {state[label]}"])
+    lines += ["", "## Waiting", ""] + waiting_lines(state, full=True)
+    for item in state["items"]:
+        for file in item.get("evidence", []):
+            label = os.path.basename(file["path"])
+            target = file_link(folder, file["saved"], label) if file.get("saved") else f"{label} (copy pending)"
+            lines += ["", f"Item {item['number']} evidence from {file['task']}: {target}"]
+    tasks = state["tasks"]
+    shown = tasks if history else [task for task in tasks if task["state"] in ACTIVE]
+    lines += ["", "## Tasks" if history else "## Running", ""]
+    for task in shown:
+        line = task_line(task, {})
+        if task["state"] == SETTLED and task["worker"]:
+            line += f" Worker: {worker_text(task)}"
+        lines.append(line)
+    if not shown:
+        lines.append("None.")
+    decisions = state["decisions"][::-1]
+    verified = sorted((task for task in tasks if accepted(task)),
+                      key=lambda task: task.get("verified_order", 0), reverse=True)
+    if not history:
+        verified, decisions = verified[:10], decisions[:10]
+    lines += ["", "## Done (verified)", ""]
+    for task in verified:
+        worker = f" {worker_text(task)}" if task["worker"] else ""
+        result = task.get("result") or "Result not recorded."
+        when = f", {task['verified_at']}" if task.get("verified_at") else ""
+        lines.append(f"- {task['name']} (batch {task['batch']}{when}): {result}{worker}")
+    if not verified:
+        lines.append("None.")
+    lines += ["", "## Decided", ""]
+    lines += [f"- {decision['id']} {decision['text']}" for decision in decisions] or ["None."]
+    if history and state.get("rules"):
+        lines += ["", "## User rules", ""]
+        lines += [f"- {rule['id']} ({rule['when']}) {rule['text']}" for rule in state["rules"]]
+    return lines
+
+
+def end_lines(state: dict, folder: str, compact: bool = False, more_due: list[str] | None = None) -> list[str]:
+    """Return the due lines, then the compact status or the waiting list."""
     due = due_lines(state, compact) + (more_due or [])
     lines = ["Due:", *(f"- {line}" for line in due)] if due else []
     # The empty line ends the list above, so that Markdown does not join the waiting list to it.
-    return lines + [""] + waiting_lines(state)
+    return lines + [""] + ([status_line(state, folder)] if compact else waiting_lines(state))
 
 
 def view_lines(state: dict, folder: str, *, tasks_only: bool = False) -> list[str]:
@@ -490,7 +521,7 @@ def view_lines(state: dict, folder: str, *, tasks_only: bool = False) -> list[st
     if rules:
         lines.append("Rules:")
         lines += [f"- {rule['id']} (at {RULE_STEPS[rule['when']]}) {rule['text']}" for rule in rules]
-    return lines + end_lines(state)
+    return lines + end_lines(state, folder)
 
 
 def compact_lines(state: dict, folder: str) -> list[str]:
@@ -499,7 +530,7 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     lines end with the needs-triage issues that nothing names."""
     time = lead_state.utc_now()
     times = task_times(folder, state, parse_time(time))
-    lines = header_lines(state, folder, time) + ["Running and pr-open tasks (report prints their worker links):"]
+    lines = header_lines(state, folder, time) + ["Running and pr-open tasks (dashboard links to workers):"]
     active = [task for task in state["tasks"] if task["state"] in ACTIVE]
     lines += [task_line(task, times, compact=True) for task in active] or ["- (none)"]
     others = [task["state"] for task in state["tasks"] if task["state"] not in ACTIVE]
@@ -508,7 +539,7 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}."
                  + (f" Rules: {rules}." if rules else "") + " Run show to list them.")
     due, failed = github_lines(state)
-    return lines + failed + end_lines(state, compact=True, more_due=rule_lines(state, "start") + due)
+    return lines + failed + end_lines(state, folder, compact=True, more_due=rule_lines(state, "start") + due)
 
 
 def ended_worktrees(state: dict, top: str) -> list[str]:

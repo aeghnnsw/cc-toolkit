@@ -1,5 +1,9 @@
 # Bind the lead state to its T3 thread, and find it in any worktree
 
+> **Superseded in part (2026-12-12, issue #1118).** A takeover resets
+> the count of new waiting items. Read
+> [Dashboard after takeover](#dashboard-after-takeover).
+
 > **Superseded in part (2026-12-11, issue #1013).** Only the owner can
 > record a report. Read [Report ownership](#report-ownership).
 
@@ -114,7 +118,18 @@ state once after a takeover.
 ## Report ownership
 
 An owner can run `report --record` to record which waiting items the
-user saw. A different thread can read the list. It cannot mark items as
+user saw. (Superseded in part by
+[Dashboard after takeover](#dashboard-after-takeover).)
+A different thread can read the list. It cannot mark items as
 unchanged for the owner. A takeover starts with a full list because the
-new thread can lack the earlier reports. See
+new thread can lack the earlier reports.
+(Superseded by [Dashboard after takeover](#dashboard-after-takeover).) See
 [ADR 0008](0008-keep-project-lead-state-in-a-cli.md#short-waiting-list).
+
+## Dashboard after takeover
+
+The report record tracks which waiting items the status line covered. Only
+the owner can record a report. The new owner can lack the previous thread's
+reports, so its first status counts all waiting items as new. The
+[lead dashboard](0008-keep-project-lead-state-in-a-cli.md#lead-dashboard)
+always shows every waiting item in full.

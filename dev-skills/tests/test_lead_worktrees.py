@@ -36,7 +36,7 @@ class WorkerWorktreeTests(LeadStateTestCase):
         for name in ("a", "b"):
             self.ok("task", "add", name, name)
             self.ok("task", "start", name, worker, "--worktree", f"/wt/{name}")
-            self.ok("task", "verified", name, "--decisions", "0", "--no-pr")
+            self.ok("task", "verified", name, "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", WORKER.format("c"), "--worktree", "/wt/c")
         # A failed append can leave the saved task without its assignment event.
@@ -69,7 +69,7 @@ class WorkerWorktreeTests(LeadStateTestCase):
         self.ok("task", "add", "a", "Task a")
         self.ok("task", "start", "a", WORKER.format(1), "--worktree", "/wt/old")
         self.ok("task", "worker", "a", worker, "--worktree", tree)
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         # A legacy replacement recorded the worker but only kept the former worker's path.
         state = json.loads(self.state_text())
         state["tasks"][0]["worktrees"].pop()
@@ -119,7 +119,7 @@ class WorkerWorktreeTests(LeadStateTestCase):
         self.ok(*repair, tree)
         self.assertEqual(self.task("a")["worktrees"], [tree])
         self.refused(*repair, tree, reason="already records")
-        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "add", "b", "Task b")
         self.ok("task", "start", "b", worker)
         self.assertEqual(self.task("b")["worktrees"], [tree])

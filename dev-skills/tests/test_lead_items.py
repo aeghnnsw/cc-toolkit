@@ -1,6 +1,5 @@
 """Checks of the waiting items, decisions, and user rules of t3_project_lead.py: wait and done, the
-worker items and their Recommended lines, the --answer-in items, the waiting list that each change of
-an item prints, decision, and rule.
+worker items and their Recommended lines, the --answer-in items, the dashboard, decision, and rule.
 """
 
 from __future__ import annotations
@@ -9,7 +8,7 @@ import json
 import shlex
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, OTHER, WORKER, before_list, worker_args, words
+from t3_project_lead_support import LeadStateTestCase, OTHER, WORKER, worker_args, words
 
 LEAD_ID = "4c6f8a2e-1b3d-4f5a-8e7c-9d0b1a2c3e4f"
 LEAD_LINK = f"t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/{LEAD_ID}"
@@ -44,7 +43,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("wait", "Approve the release", thread=owner)
         output = self.ok("wait", "Confirm", "--answer-in", WORKER.format("a"),
                          "--capture", "codex", source, thread=owner)
-        hint = before_list(output)
+        hint = output.strip()
         self.assertIn(f"Source: {source}, item 2", hint)
         self.assertIn(f"read --source '{source}'", hint)
         self.assertIn("pending inbox items and open actions", hint)
@@ -53,7 +52,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.assertEqual(shlex.split(command), ["uv", "run", "--no-project", "--python", ">=3.11", "python",
                                                str(cache / "10/scripts/gtd_sql.py"), "--config", "<binding-copy.json>",
                                                "prepare", "<request.json>", "<operations-json>"])
-        self.assertTrue(output.endswith("\n\n" + self.ok("waiting", thread=owner)))
+        self.assertNotIn("Waiting on you", output)
         self.assertNotIn(str(cache), self.state_text() + str(self.events()))
 
     def test_only_the_owner_can_record_a_report_and_takeover_shows_all_items(self) -> None:
@@ -61,9 +60,9 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("wait", "Approve the release")
         full = self.ok("waiting")
         self.refused("report", "--record", thread=OTHER, reason="cannot change this lead state")
-        self.assertTrue(self.ok("report", "--record").endswith(full))
+        self.assertIn("1 waiting · 1 new · [Dashboard]", self.ok("report", "--record"))
         self.assertEqual(self.ok("waiting"), "Waiting on you (1):\nUnchanged: 1.\n")
-        self.assertTrue(self.ok("start").endswith("Waiting on you (1):\nUnchanged: 1.\n"))
+        self.assertIn("1 waiting · 0 new · [Dashboard]", self.ok("start"))
         self.ok("takeover", thread=OTHER)
         self.assertEqual(self.ok("waiting", thread=OTHER), full)
 
@@ -84,9 +83,10 @@ class WaitingItemTests(LeadStateTestCase):
                    "  Recommended: ready-for-agent.",
                    "- 3: Delete the backup files? https://example.com/x"]
         self.assertEqual(self.ok("waiting").splitlines(), waiting)
-        for command in ("start", "show", "report"):
+        self.assertTrue(self.ok("show").endswith("\n\n" + "\n".join(waiting) + "\n"))
+        for command in ("start", "report"):
             with self.subTest(command=command):
-                self.assertTrue(self.ok(command).endswith("\n\n" + "\n".join(waiting) + "\n"))
+                self.assertIn("2 waiting · 2 new · [Dashboard]", self.ok(command))
         self.refused("wait", "--decisions", "2", reason="give the item's text, or --task")
 
     def test_a_worker_item_holds_no_text_of_the_decisions(self) -> None:
@@ -108,18 +108,22 @@ class WaitingItemTests(LeadStateTestCase):
             self.ok("task", "add", name, f"Title of {name}")
             self.ok("task", "start", name, *worker_args(name))
         line = "Recommended: triage #796 as `ready-for-agent` for proposals 1 and 2."
-        self.refused("task", "verified", "survey", "--decisions", "1", "--no-pr", "--recommend", line,
+        self.refused("task", "verified", "survey", "--result", "Passed.",
+                     "--decisions", "1", "--no-pr", "--recommend", line,
                      "--recommend", "recommended: merge PR #5", reason="a worker item takes at most one --recommend "
                      "for each decision: 2 for 1 decision")
-        self.refused("task", "verified", "survey", "--decisions", "0", "--no-pr", "--recommend", line,
+        self.refused("task", "verified", "survey", "--result", "Passed.",
+                     "--decisions", "0", "--no-pr", "--recommend", line,
                      reason="a worker item takes at most one --recommend for each decision: 1 for 0 decisions")
-        self.refused("task", "verified", "survey", "--decisions", "1", "--no-pr", "--recommend", "Recommended: ",
+        self.refused("task", "verified", "survey", "--result", "Passed.",
+                     "--decisions", "1", "--no-pr", "--recommend", "Recommended: ",
                      reason="the Recommended line is empty")
         # The lead pastes the worker's whole line; the script removes "Recommended:" once, in any case and with
         # Markdown emphasis.
         self.assertIn(f"Item 1 added: [survey] 2 decisions. Recommended: triage #796 as `ready-for-agent` for "
                       f"proposals 1 and 2. Recommended: merge PR #5. [survey thread]({WORKER.format('survey')})",
-                      self.ok("task", "verified", "survey", "--decisions", "2", "--no-pr", "--recommend", line,
+                      self.ok("task", "verified", "survey", "--result", "Passed.",
+                              "--decisions", "2", "--no-pr", "--recommend", line,
                               "--recommend", "recommended: merge PR #5"))
         # A waiting worker's item takes them too, also fewer lines than decisions.
         self.ok("wait", "--task", "grill", "--decisions", "2", "--recommend", "**Recommended:** choose SQLite")
@@ -140,7 +144,7 @@ class WaitingItemTests(LeadStateTestCase):
         # The worker of a scientific task keeps the scientific detail; the lead keeps only its link.
         self.ok("task", "add", "dock", "Dock the ligands", "--scientific")
         self.ok("task", "start", "dock", *worker_args("dock"))
-        for args in (("wait", "--task", "dock"), ("task", "verified", "dock", "--no-pr")):
+        for args in (("wait", "--task", "dock"), ("task", "verified", "dock", "--result", "Passed.", "--no-pr")):
             with self.subTest(args=args):
                 self.refused(*args, "--decisions", "1", "--recommend", "run the docking",
                              reason="dock is scientific: its worker item takes no --recommend")
@@ -159,7 +163,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("wait", "--task", "w", "--decisions", "1")
         self.ok("task", "add", "panel-w", "Panel check of the plan of w")
         self.ok("task", "start", "panel-w", *worker_args("panel-w"))
-        output = words(self.ok("task", "verified", "panel-w", "--no-pr", "--decisions", "1"))
+        output = words(self.ok("task", "verified", "panel-w", "--result", "Passed.", "--no-pr", "--decisions", "1"))
         self.assertIn("Item 2 added", output)
         self.assertIn("Keep its worker pinned while item 2 waits on the user", output)
         self.assertIn(WORKER.format("panel-w"), self.ok("waiting"))
@@ -175,7 +179,8 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("task", "add", "b", "Task b")
         self.ok("task", "start", "a", *worker_args("a"))
         self.ok("task", "start", "b", *worker_args("b"))
-        self.ok("task", "verified", "a", "b", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "a", "b", "--result", "a passed.", "--result", "b passed.",
+                "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "a")
         self.assertIn(f"Item 1 added: [a] 2 decisions. [a thread]({WORKER.format('a')})",
                       self.ok("wait", "--task", "a", "--decisions", "2"))
@@ -196,7 +201,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("wait", "Approve the release")
         link = WORKER.format("w")
         # The item prints the worker link as a Markdown link that T3 opens (#669).
-        output = words(before_list(self.ok("wait", "Remove /wt/x: git worktree remove /wt/x", "--answer-in", link)))
+        output = words(self.ok("wait", "Remove /wt/x: git worktree remove /wt/x", "--answer-in", link).strip())
         self.assertEqual(output, f"Item 2 added: In [worker thread]({link}): Remove /wt/x: git worktree remove "
                                  "/wt/x. Ask the user to type the answer in that thread. Run done 2 when the worker "
                                  "resumes.")
@@ -221,27 +226,26 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("done", "2")
         self.assertEqual(self.ok("waiting").strip(), "Waiting on you: nothing.")
 
-    def test_each_change_of_the_waiting_items_prints_the_list(self) -> None:
-        # Leads edited an earlier list by hand after wait or done, and got the count, the order, or an item wrong
-        # (#796). Each command that adds or removes an item prints the list after its own line.
+    def test_each_change_updates_the_dashboard_without_printing_the_list(self) -> None:
         self.ok("init", "demo")
+        dashboard = self.folder() / "dashboard.md"
         link = WORKER.format("x")
-        self.assertEqual(self.ok("wait", "Approve the release", "--link", link).splitlines(), [
-            f"Item 1 added: Approve the release. [thread]({link})", "",
-            "Waiting on you (1):", f"- 1: Approve the release. [thread]({link})"])
+        self.assertEqual(self.ok("wait", "Approve the release", "--link", link).splitlines(),
+                         [f"Item 1 added: Approve the release. [thread]({link})"])
+        self.assertIn(f"- 1: Approve the release. [thread]({link})", dashboard.read_text())
         self.ok("task", "add", "a", "Fix a")
         self.ok("task", "start", "a", *worker_args("a"))
-        self.assertEqual(self.ok("wait", "--task", "a").splitlines()[1:], [
-            "", "Waiting on you (2):", f"- 1: Approve the release. [thread]({link})",
-            f"- 2: [a] waits on you. [a thread]({WORKER.format('a')})"])
-        typed = self.ok("wait", "Type yes", "--answer-in", WORKER.format("a")).splitlines()
-        self.assertEqual(typed[-3:], ["", "Type in that thread (1): write each answer in the linked worker thread.",
-                                      f"- 3: In [worker thread]({WORKER.format('a')}): Type yes."])
-        self.assertEqual(self.ok("done", "1", "2", "3").splitlines(), [
-            "Item 1 is done. Item 2 is done. Item 3 is done.", "", "Waiting on you: nothing."])
-        verified = self.ok("task", "verified", "a", "--decisions", "2", "--no-pr").splitlines()
-        self.assertEqual(verified[-2:], ["Waiting on you (1):",
-                                         f"- 4: [a] 2 decisions. [a thread]({WORKER.format('a')})"])
+        self.assertNotIn("Waiting on you", self.ok("wait", "--task", "a"))
+        self.assertIn(f"- 2: [a] waits on you. [a thread]({WORKER.format('a')})", dashboard.read_text())
+        typed = self.ok("wait", "Type yes", "--answer-in", WORKER.format("a"))
+        self.assertNotIn("Waiting on you", typed)
+        self.assertIn(f"- 3: In [worker thread]({WORKER.format('a')}): Type yes.", dashboard.read_text())
+        self.assertEqual(self.ok("done", "1", "2", "3").splitlines(),
+                         ["Item 1 is done. Item 2 is done. Item 3 is done."])
+        self.assertIn("Waiting on you: nothing.", dashboard.read_text())
+        verified = self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "2", "--no-pr")
+        self.assertNotIn("Waiting on you", verified)
+        self.assertIn(f"- 4: [a] 2 decisions. [a thread]({WORKER.format('a')})", dashboard.read_text())
         # A command that changes no waiting item prints no list.
         for args in (("decision", "add", "Squash."), ("task", "add", "b", "Fix b"), ("outcome", "Ship it.")):
             with self.subTest(args=args):

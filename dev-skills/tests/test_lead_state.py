@@ -20,7 +20,7 @@ TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with i
                  "item.")
 # What start, show, and report print in a thread that does not own the lead state (#544, #796).
 NOT_OWNER = ("This thread is not the owner: it can read the lead state but not change it. It leads nothing, and "
-             "the waiting list below is not its list. To move the lead to this thread, run takeover.")
+             "the dashboard belongs to the owner. To move the lead to this thread, run takeover.")
 # How a flagged lead recovers.
 RECOVERY = ("Recovery of a flagged lead: start a new thread bound to this worktree with t3_thread_launch and "
             "workspaceStrategy existing_worktree, on another model. In it, run start, then takeover. Do not "
@@ -34,7 +34,7 @@ CHANGE_COMMANDS = (
     ("task", "start", "a", *worker_args(1)), ("task", "worker", "a", *worker_args(2)),
     ("task", "worktree", "a", *worker_args(1)), ("task", "start-failed", "a"),
     ("task", "pr", "a", "5"), ("task", "later", "a", "5"), ("task", "merged", "a", "5", "abcdef1"),
-    ("task", "verified", "a", "--decisions", "0"),
+    ("task", "verified", "a", "--result", "Passed.", "--decisions", "0"),
     ("task", "settled", "a"), ("task", "cancel", "a"), ("task", "pause", "a"), ("task", "resume", "a"),
     ("finish",),
 )
@@ -118,7 +118,8 @@ class LeadStateTests(LeadStateTestCase):
         self.assertIn(f"Owner: {OTHER} {NOT_OWNER}", view)
         self.assertNotIn(TAKEOVER_LINE, view)
         self.assertIn(f"Owner: {OTHER} {NOT_OWNER}", words(self.ok("show")))
-        self.assertEqual(words(self.ok("report")).split(NOT_OWNER)[1].strip(), "Waiting on you: nothing.")
+        self.assertEqual(words(self.ok("report")).split(NOT_OWNER)[1].strip(),
+                         f"0 running · 0 tasks · 0 waiting · 0 new · [Dashboard]({self.folder()}/dashboard.md)")
         self.assertNotIn(NOT_OWNER, words(self.ok("report", thread=OTHER)))
         self.assertEqual(self.events()[-1]["command"], "takeover")
         self.assertIn(f"- {TAKEOVER_LINE}", words(self.ok("start", thread=OTHER)))

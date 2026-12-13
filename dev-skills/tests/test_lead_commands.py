@@ -40,20 +40,20 @@ class LeadCommandLineTests(LeadStateTestCase):
         self.ok("wait", "First?")
         self.ok("wait", "Second?")
         self.ok("wait", "Third?")
-        # One list follows the messages of all the arguments (#796).
-        self.assertEqual(self.ok("done", "1", "3").splitlines(), ["Item 1 is done. Item 3 is done.", "",
-                                                                  "Waiting on you (1):", "- 2: Second?"])
+        self.assertEqual(self.ok("done", "1", "3").splitlines(), ["Item 1 is done. Item 3 is done."])
+        self.assertEqual(self.ok("waiting").splitlines(), ["Waiting on you (1):", "- 2: Second?"])
         self.assertEqual([item["number"] for item in json.loads(self.state_text())["items"]], [2])
         self.assertEqual(self.ok("task", "pause", "a", "b").strip(), "a is paused. b is paused.")
         self.ok("task", "resume", "a", "b")
         self.ok("task", "start", "a", *worker_args("a"))
         self.ok("task", "start", "b", *worker_args("b"))
-        self.assertEqual(self.ok("task", "verified", "a", "b", "--decisions", "0", "--no-pr").strip(),
+        self.assertEqual(self.ok("task", "verified", "a", "b", "--result", "a passed.", "--result", "b passed.",
+                                 "--decisions", "0", "--no-pr").strip(),
                          f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize. "
                          f"b is verified. {NO_TIME} Unpin its worker {WORKER.format('b')} with t3_thread_organize. "
                          "c is ready to start: run t3_project_lead.py dispatch for it now.")
         self.ok("task", "start", "c", *worker_args("c"))
-        self.ok("task", "verified", "c", "--decisions", "0", "--no-pr")
+        self.ok("task", "verified", "c", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "a", "b")
         self.assertEqual([self.task(name)["state"] for name in ("a", "b", "c")], ["settled", "settled", "verified"])
         changes = [(event["command"], event.get("task", event.get("item"))) for event in self.events()
@@ -72,7 +72,8 @@ class LeadCommandLineTests(LeadStateTestCase):
         self.refused("done", "1", "9", reason="no waiting item 9")
         self.refused("task", "pause", "a", "missing", reason="no task named missing")
         self.refused("task", "pause", "a", "b", reason="b is running; task pause needs planned")
-        self.refused("task", "verified", "b", "a", "--decisions", "0", "--no-pr", reason="a is planned")
+        self.refused("task", "verified", "b", "a", "--result", "b passed.", "--result", "a passed.",
+                     "--decisions", "0", "--no-pr", reason="a is planned")
         self.refused("task", "settled", "b", "a", reason="b is running")
         self.assertEqual(self.task("a")["state"], "planned")
 
@@ -90,7 +91,7 @@ class LeadCommandLineTests(LeadStateTestCase):
         self.ok("outcome", "Ship the cache.")
         self.ok("criteria", "Tests pass.")
         self.ok("task", "add", "a", "Task a")
-        self.run_lead("task", "verified", "a", "--decisions", "0")
+        self.run_lead("task", "verified", "a", "--result", "Passed.", "--decisions", "0")
         self.ok("show")
         self.assertEqual([event["command"] for event in self.events()],
                          ["init", "outcome", "criteria", "task add"])
