@@ -644,7 +644,7 @@ def change_task_verified(state, args, time):
     return message, event
 
 
-def check_decisions(args) -> None:
+def prepare_verification(args) -> None:
     """Check the decision count and the results before verifying any task."""
     if args.decisions is None:
         raise Refused("task verified needs --decisions N: the number of decisions that its report numbers "

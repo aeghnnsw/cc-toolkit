@@ -43,8 +43,8 @@ from dev_skills_lib.lead.changes import (
     PACKAGE, change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_evidence,
     change_task_flag, change_task_later, change_task_merged, change_task_pause, change_task_pr, change_task_preserve,
     change_task_resume, change_task_settled, change_task_start,
-    change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree, check_decisions,
-    check_worker_checkout, task_flag_usage)
+    change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree,
+    check_worker_checkout, prepare_verification, task_flag_usage)
 from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
     capture_guidance,
@@ -83,6 +83,7 @@ STEPS_SHOWN =("Lead steps: shown once in this thread. Run start --steps when you
                "them, as after a context summary. Read the last message of each worker of a running or "
                "pr-open task before you state its status. Next: t3_project_lead.py plan, answer, verify, "
                "flag, or report.")
+# Keep this second. A Codex lead cut the start output before it reached the report rule.
 REPORT_FORM = ("Report form: end each turn with the exact status line and Dashboard link from report. "
                "On a dashboard sync error, report only the error and pause until repair. "
                "Read the whole output of each step: do not limit, filter, or change it.")
@@ -111,7 +112,7 @@ def run_change(args) -> str:
     """Make the change for each argument, then save once; a refusal of one argument saves nothing."""
     folder = require_lead()
     if args.label == "task verified":
-        check_decisions(args)
+        prepare_verification(args)
     if args.label in ("task start", "task worker", "task verified", "task preserve"):
         args.folder = folder
     if args.label == "task flag":
@@ -124,7 +125,7 @@ def run_change(args) -> str:
     with locked(folder):
         state = load(folder)
         check_owner(state)
-        sync_dashboard(folder, state)
+        sync_dashboard(folder, state, pending=True)
         time = lead_state.utc_now()
         results = [args.change(state, call, time) for call in calls]
         messages = [message for message, _ in results]

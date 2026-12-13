@@ -262,6 +262,8 @@ def stop_check(payload, host, session):
             if owner is False:
                 return
             message = payload.get("last_assistant_message")
+            if isinstance(message, str) and lead.DashboardError.matches(message, folder):
+                return
             try:
                 if owner:
                     lead.sync_dashboard(folder, state)
@@ -272,8 +274,6 @@ def stop_check(payload, host, session):
                     return
                 reason = STOP_REASON + "\n\n" + expected
             except lead.DashboardError as error:
-                if isinstance(message, str) and message.strip().removeprefix("t3_project_lead: ") == str(error):
-                    return
                 reason = f"t3-project-lead: report only this error and pause.\n\n{error}"
     except Exception as error:
         reason = STOP_ERROR.format(error=f"{type(error).__name__}: {error}", script=sibling_script())

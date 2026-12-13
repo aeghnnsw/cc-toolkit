@@ -1,6 +1,7 @@
 """Check the generated lead files through the step commands."""
 import json
 import os
+from pathlib import Path
 from unittest import mock
 
 from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args
@@ -102,6 +103,10 @@ class DashboardTests(LeadStateTestCase):
             for key in ("verified_order", "verified_at", "result"):
                 del task[key]
         (self.folder() / "state.json").write_text(json.dumps(state))
+        events = self.folder() / "events.jsonl"
+        backup = events.rename(events.with_suffix(".backup"))
+        self.ok("start")
+        backup.replace(events)
         self.ok("start")
         main = (self.folder() / "dashboard.md").read_text()
         self.assertEqual(main.count("Result not recorded."), 2)
@@ -129,3 +134,50 @@ class DashboardTests(LeadStateTestCase):
         self.assertEqual(self.events()[-1]["command"], "wait")
         self.assertIn("1 waiting · 1 new", self.ok("start"))
         self.assertEqual(dashboard.read_text().count("Check the new build"), 1)
+
+    def test_refusal_does_not_save_legacy_migration(self):
+        self.ok("init", "demo")
+        self.merged_task("legacy", "17")
+        state = json.loads(self.state_text())
+        for key in ("verified_order", "verified_at", "result"):
+            del state["tasks"][0][key]
+        (self.folder() / "state.json").write_text(json.dumps(state))
+        self.refused("task", "pause", "legacy", reason="legacy is verified")
+        self.ok("decision", "add", "Keep the fix.")
+        self.assertEqual(self.task("legacy")["verified_order"], 1)
+
+    def test_a_failed_event_append_still_publishes_the_saved_change(self):
+        self.ok("init", "demo")
+        events = self.folder() / "events.jsonl"
+        events.rename(events.with_suffix(".backup"))
+        events.mkdir()
+        failure = self.run_lead("wait", "Review docs")
+        self.assertEqual(failure.returncode, 1)
+        self.assertIn("state was saved", failure.stderr)
+        self.assertIn("events.jsonl", failure.stderr)
+        self.assertNotIn("Review docs", failure.stdout + failure.stderr)
+        for name in ("dashboard.md", "history.md"):
+            self.assertIn("Review docs", (self.folder() / name).read_text())
+
+    def test_record_checks_files_before_marking_items_as_reported(self):
+        self.ok("init", "demo")
+        self.ok("wait", "Sign off")
+        dashboard = self.folder() / "dashboard.md"
+        read = Path.read_bytes
+        reads = 0
+
+        def deny_second_read(path):
+            nonlocal reads
+            if path == dashboard:
+                reads += 1
+                if reads > 1:
+                    raise PermissionError("Cannot read dashboard")
+            return read(path)
+
+        with mock.patch.object(Path, "read_bytes", deny_second_read):
+            result = self.run_lead("report", "--record")
+        if result.returncode:
+            self.assertIn("1 new · [Dashboard]", self.ok("report"))
+        else:
+            self.assertIn("1 new · [Dashboard]", result.stdout)
+            self.assertIn("0 new · [Dashboard]", self.ok("report"))

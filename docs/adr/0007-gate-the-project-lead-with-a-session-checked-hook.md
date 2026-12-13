@@ -13,6 +13,7 @@
 > **Superseded in part (2026-12-11, issue #1013).** Only new and changed
 > waiting items need full lines.
 > Read [Short waiting list at Stop](#short-waiting-list-at-stop).
+> [Dashboard at Stop](#dashboard-at-stop) supersedes this rule.
 >
 > **Superseded in part (2026-11-22, issue #530).** The step script now also
 > keeps the lead state, so it no longer only prints. In a recorded session,
@@ -55,6 +56,7 @@
 > the hook also runs when a Claude Code or Codex turn ends (Stop). When the
 > final message lacks the waiting list, it makes the lead continue once.
 > Read [Stop check](#stop-check).
+> [Dashboard at Stop](#dashboard-at-stop) supersedes the waiting list check.
 >
 > **Superseded in part (2026-12-03, issue #743).** In a recorded session,
 > the lead may also run `--help` of an installed `approval_relay.py` and

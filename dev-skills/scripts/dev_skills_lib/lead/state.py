@@ -198,35 +198,52 @@ def load(folder: str) -> dict:
 class DashboardError(Exception):
     """The lead must pause until both generated files are current."""
 
+    SAVED = "The state was saved. Do not repeat the change. "
+    RETRY = "Pause until repaired. Run start to retry."
 
-def migrate_results(folder: str, state: dict) -> None:
-    """Upgrade older schema 1 tasks once. Settlement overwrites changed, so use verification events."""
+    @classmethod
+    def matches(cls, message: str, folder: str) -> bool:
+        """A failure can clear between the command and Stop. Preserve its saved-state notice."""
+        text = message.strip().removeprefix("t3_project_lead: ")
+        for name in (STATE_FILE, EVENTS_FILE, "history.md", "dashboard.md"):
+            prefix = f"Dashboard sync failed for {os.path.join(folder, name)}: "
+            if text.startswith(prefix) and text.endswith(cls.RETRY):
+                detail = text[len(prefix):-len(cls.RETRY)].removesuffix(cls.SAVED)
+                return bool(re.fullmatch(r"[^\r\n]+\. ", detail))
+        return False
+
+
+def migrate_results(folder: str, state: dict) -> bool:
+    """Recover verification order in memory. Retry missing events when the log returns."""
     from dev_skills_lib.lead.tasks import accepted
     from dev_skills_lib.lead.view import read_history
 
-    legacy = {task["name"]: task for task in state["tasks"] if accepted(task) and "verified_order" not in task}
-    if not legacy:
-        return
-    order = max((task.get("verified_order", 0) for task in state["tasks"]), default=0)
+    tasks = {task["name"]: task for task in state["tasks"] if accepted(task)}
+    if all("verified_order" in task for task in tasks.values()):
+        return False
+    order = 0
+    changed = False
     for event in read_history(folder):
         if event.get("command") != "task verified":
             continue
-        task = legacy.pop(event.get("task"), None)
+        task = tasks.get(event.get("task"))
         if task:
             order += 1
-            task.update(verified_order=order, verified_at=event["time"])
-    for task in legacy.values():
-        task.update(verified_order=0, verified_at=None)
-    jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
+            if task.get("verified_order") != order:
+                task.update(verified_order=order, verified_at=event["time"])
+                changed = True
+    return changed
 
 
-def sync_dashboard(folder: str, state: dict, *, saved: bool = False) -> None:
+def sync_dashboard(folder: str, state: dict, *, saved: bool = False, pending: bool = False) -> None:
     """Repair each derived file under the lead lock. Never follow an existing file link."""
     from dev_skills_lib.lead.view import dashboard_lines
 
     path = Path(folder, STATE_FILE)
     try:
-        migrate_results(folder, state)
+        # A refused command must not persist a migration. Its successful save includes the new fields.
+        if migrate_results(folder, state) and not pending:
+            jsonstate.write_json(str(path), state)
         for name in ("history.md", "dashboard.md"):
             path = Path(folder, name)
             content = "\n".join(dashboard_lines(state, folder, history=name == "history.md")) + "\n"
@@ -234,16 +251,21 @@ def sync_dashboard(folder: str, state: dict, *, saved: bool = False) -> None:
                 jsonstate.write_text(str(path), content)
     except (OSError, ValueError) as error:
         reason = error.strerror if isinstance(error, OSError) else str(error)
-        action = "The state was saved. Do not repeat the change. " if saved else ""
-        raise DashboardError(f"Dashboard sync failed for {path}: {reason}. {action}"
-                             "Pause until repaired. Run start to retry.") from None
+        action = DashboardError.SAVED if saved else ""
+        raise DashboardError(f"Dashboard sync failed for {path}: {reason}. {action}{DashboardError.RETRY}") from None
 
 
 def save(folder: str, state: dict, events: tuple[dict, ...] = ()) -> None:
     jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
-    for event in events:
-        append_event(folder, event)
-    sync_dashboard(folder, state, saved=True)
+    try:
+        for event in events:
+            append_event(folder, event)
+    except OSError as error:
+        path = os.path.join(folder, EVENTS_FILE)
+        raise DashboardError(f"Dashboard sync failed for {path}: {error.strerror}. "
+                             f"{DashboardError.SAVED}{DashboardError.RETRY}") from None
+    finally:
+        sync_dashboard(folder, state, saved=True)
 
 
 def item_digest(item: dict) -> str:
@@ -261,10 +283,14 @@ def record_report(folder: str, state: dict, shown: list[dict]) -> None:
     items = {str(item["number"]): item_digest(item) for item in shown}
     reported = {"owner": state["owner"], "items": items}
     if reported != state.get("reported") and (items or "reported" in state):
-        # A failed history write must leave the list available for the retry.
-        append_event(folder, {"time": utc_now(), "command": "report", "count": len(items)})
-        state["reported"] = reported
-        save(folder, state)
+        # Both callers just synchronized the views. Neither file depends on reported.
+        # A second sync could fail after recording items and hide them from a retry.
+        try:
+            append_event(folder, {"time": utc_now(), "command": "report", "count": len(items)})
+            state["reported"] = reported
+            jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
+        except OSError as error:
+            raise Refused(f"could not record the report: {error}. Run start and retry.") from None
 
 
 def append_event(folder: str, event: dict) -> None:

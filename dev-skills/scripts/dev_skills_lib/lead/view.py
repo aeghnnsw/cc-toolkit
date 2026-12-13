@@ -50,8 +50,8 @@ TAKEOVER_LINE = ("Check for work this state does not name: t3_thread_list with i
                  "pull_request_list. Record each worker with task add and task start, or add a waiting "
                  "item.")
 # Text inside HTML comments and elements cannot supply a visible report.
-HIDDEN_HTML = re.compile(r"<!--.*?(?:-->|\Z)|<(details|pre|script|style)\b[^>]*>.*?(?:</\1\s*>|\Z)"
-                         r"|<([A-Za-z][\w-]*)\b[^>]*>.*?</\2\s*>", re.DOTALL | re.I)
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+HIDDEN_TAG = re.compile(r"<(/?)(details|pre|script|style)\b[^>]*>", re.I)
 # A worker's turn end wakes the lead, but a worker that waits on the user ends no turn (#706). A planned task that
 # cannot start wakes no one either.
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
@@ -117,26 +117,20 @@ def waiting_lines(state: dict, *, full: bool = False) -> list[str]:
 
 def holds_status(message: str, expected: str) -> bool:
     """Require the literal status as the last visible line, outside code and HTML."""
-    lines = message.rstrip().splitlines()
-    visible = read_text_lines(message.rstrip())
-    return bool(lines and visible and lines[-1] == visible[-1] == expected)
-
-
-def read_text_lines(message: str) -> list[str]:
-    """Return the lines of Markdown `message` that a reader sees as text (#796): no line of a fenced code block,
-    which a closing fence or the end of the message ends, and no HTML comment or HTML element."""
-    lines, fence = [], None
-    for line in message.splitlines():
-        opening = mdparts.FENCE.match(line)
-        if fence is None and opening:
-            fence = opening.group(1)
-        elif fence is not None:
-            closing = line.strip()
-            if closing and set(closing) == {fence[0]} and len(closing) >= len(fence):
-                fence = None
-        else:
-            lines.append(line)
-    return HIDDEN_HTML.sub("", "\n".join(lines)).splitlines()
+    text = message.rstrip()
+    if not text or text.splitlines()[-1] != expected:
+        return False
+    visible = HTML_COMMENT.sub("", "\n".join(mdparts.unfenced_lines(text)))
+    if not visible or visible.splitlines()[-1] != expected:
+        return False
+    # Nested details can hide the link even after an inner element closes.
+    stack = []
+    for closing, name in HIDDEN_TAG.findall(visible.lower()):
+        if not closing:
+            stack.append(name)
+        elif stack and stack[-1] == name:
+            stack.pop()
+    return not stack
 
 
 def waiting_item_lines(bullet: str, item: dict) -> list[str]:

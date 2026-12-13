@@ -105,7 +105,11 @@ class StopCheckTests(HookCase):
         self.assertTrue(reason.endswith(error))
         self.assert_passes(self.run_stop("codex", error))
         self.assert_passes(self.run_stop("claude", failed.stderr))
+        saved = error.replace("Pause until", "The state was saved. Do not repeat the change. Pause until")
+        self.assert_passes(self.run_stop("codex", saved))
         history.rmdir()
+        self.assert_passes(self.run_stop("codex", saved))
+        self.assert_continues(self.run_stop("codex", saved.replace("history.md", "elsewhere.md")), self.status)
         self.assertEqual(self.step("report").splitlines()[-1], self.status)
 
     def test_history_failure_keeps_items_new_for_retry(self):
@@ -174,10 +178,12 @@ class StopCheckTests(HookCase):
                  "inline code": f"`{self.status}`",
                  "indented code": "Status.\n\n    " + self.status,
                  "code block": f"Status.\n\n```\n{self.status}\n```\n",
+                 "indented closing fence": f"~~~\n    ~~~\n\n{self.status}",
                  "open code block": f"Status.\n\n~~~text\n{self.status}\n",
                  "HTML comment": f"Status.\n\n<!--\n{self.status}\n-->\n",
                  "open HTML comment": f"Status.\n\n<!--\n{self.status}\n",
                  "HTML element": f"Status.\n\n<details>\n\n{self.status}\n\n</details>\n",
+                 "nested details": f"<details>Outer<details>Inner</details>\n\n{self.status}",
                  "unclosed details": f"Status.\n\n<details>\n\n{self.status}\n",
                  "no message": None}
         for host in ("claude", "codex"):
