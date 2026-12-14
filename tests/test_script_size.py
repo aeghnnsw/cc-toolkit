@@ -12,7 +12,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from package_support import ROOT, validator
+from package_support import ROOT, size_problems, validator
 from test_script_python_floor import plugin_sources, shipped_texts
 
 LIMIT = 800
@@ -38,24 +38,6 @@ DOCSTRING_LINES = {}
 HOOK_SCRIPT = re.compile(r'(?:^|(?<=[\s"\'])|(?<=\}/))scripts/[\w/.-]+\.py\b')
 FIX = ('Move code into the package of its plugin, or delete the comment and docstring text that CONTRIBUTING.md, '
        '"Script layout and comments", does not keep. Do not raise an entry.')
-
-
-def size_problems(sizes, entries, limit, unit):
-    """Return the problems of sizes {path: count} against entries {path: count}, in path order."""
-    found = [(path, f'{count} {unit}, above the limit of {limit}') for path, count in sizes.items()
-             if count > limit and path not in entries]
-    for path, entry in entries.items():
-        count = sizes.get(path)
-        if count is None:
-            found.append((path, 'no such file; remove the entry'))
-        elif count <= limit:
-            found.append((path, f'{count} {unit}, within the limit of {limit}; remove the entry'))
-        elif count > entry:
-            found.append((path, f'{count} {unit}, above its entry {entry}; '
-                                'shrink the file, and do not raise the entry'))
-        elif entry - count >= SLACK:
-            found.append((path, f'{count} {unit}, {entry - count} below its entry {entry}; lower the entry to {count}'))
-    return [f'{path}: {problem}' for path, problem in sorted(found)]
 
 
 def commands(value):
@@ -104,7 +86,7 @@ class ScriptSizeTests(unittest.TestCase):
         texts = shipped_texts(ROOT, plugin_sources(ROOT))
         self.assertTrue(any(path.endswith('.py') for path in texts), 'no shipped Python file found')
         sizes = {path: len(text.splitlines()) for path, text in texts.items()}
-        self.assertEqual(size_problems(sizes, LINES, LIMIT, 'lines'), [], f'LINES: {FIX}')
+        self.assertEqual(size_problems(sizes, LINES, LIMIT, 'lines', SLACK), [], f'LINES: {FIX}')
 
     def test_hook_module_docstrings_stay_within_their_limit(self):
         configs, modules, unknown = hook_modules(ROOT)
@@ -113,14 +95,14 @@ class ScriptSizeTests(unittest.TestCase):
                          'hook_modules the new form')
         texts = shipped_texts(ROOT, plugin_sources(ROOT))
         sizes = {path: docstring_lines(texts[path]) for path in modules if path.endswith('.py') and path in texts}
-        self.assertEqual(size_problems(sizes, DOCSTRING_LINES, DOCSTRING_LIMIT, 'docstring lines'), [],
+        self.assertEqual(size_problems(sizes, DOCSTRING_LINES, DOCSTRING_LIMIT, 'docstring lines', SLACK), [],
                          f'DOCSTRING_LINES: {FIX}')
 
     def test_rules_on_sample_counts(self):
         entries = {'grown.py': 900, 'gone.py': 900, 'small.py': 900, 'low.py': 900, 'near.py': 900, 'same.py': 900}
         sizes = {'ok.py': 800, 'big.py': 801, 'grown.py': 901, 'small.py': 800, 'low.py': 880, 'near.py': 881,
                  'same.py': 900}
-        self.assertEqual(size_problems(sizes, entries, 800, 'lines'), [
+        self.assertEqual(size_problems(sizes, entries, 800, 'lines', SLACK), [
             'big.py: 801 lines, above the limit of 800',
             'gone.py: no such file; remove the entry',
             'grown.py: 901 lines, above its entry 900; shrink the file, and do not raise the entry',
@@ -131,7 +113,7 @@ class ScriptSizeTests(unittest.TestCase):
                  'short.py': docstring_lines('#!/usr/bin/env python3\n"""' + 'Line.\n' * 29 + '"""\n'),
                  'none.py': docstring_lines('VALUE = """' + 'Line.\n' * 40 + '"""\n')}
         self.assertEqual(hooks, {'long.py': 31, 'short.py': 30, 'none.py': 0})
-        self.assertEqual(size_problems(hooks, {}, 30, 'docstring lines'),
+        self.assertEqual(size_problems(hooks, {}, 30, 'docstring lines', SLACK),
                          ['long.py: 31 docstring lines, above the limit of 30'])
         config = {'hooks': {'PreToolUse': [{'hooks': [
             {'command': 'uv run --no-project "${CLAUDE_PLUGIN_ROOT}/scripts/guard.py" --host claude'},
