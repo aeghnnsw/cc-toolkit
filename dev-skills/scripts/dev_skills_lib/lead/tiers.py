@@ -39,8 +39,10 @@ TIERS_RULE = ("Run tiers choose --task TASK for each new task. At a usage limit,
               "instanceId with t3_thread_configure without modelSelection. When tier 1 lists it, warn the user "
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
               "for a task, use only that instance, as dispatch says. "
-              "For tasks marked --writes-git and for close-out, the script skips Codex targets unless the tiers "
-              "file sets canWriteSharedGit to true on that target. This records existing access only.")
+              "For tasks marked --writes-git and for close-out, the script skips each Codex target whose "
+              "canWriteSharedGit is false in the tiers file. Without the key, a Codex target can write shared Git, "
+              "because a worker runs in your runtime mode. When your thread does not run in full-access, set "
+              "canWriteSharedGit to false on each Codex target.")
 
 
 def tiers_folder() -> str:
@@ -244,15 +246,15 @@ def instance_kind(instance: str, drivers: dict | None) -> str | None:
 
 
 def git_targets(tiers: list, drivers: dict | None) -> tuple[list, list[str]]:
-    """Skip Codex targets without confirmed write access to the main checkout's Git state."""
+    """Skip Codex targets that the tiers file marks unable to write the main checkout's Git state (#1133)."""
     notes = []
 
     def eligible(target: dict) -> bool:
         instance = target["providerInstanceId"]
-        if instance_kind(instance, drivers) != provider_usage.CODEX_DRIVER or target.get("canWriteSharedGit"):
+        if instance_kind(instance, drivers) != provider_usage.CODEX_DRIVER or target.get("canWriteSharedGit", True):
             return True
-        notes.append(f"Skip {instance} {target['model']}: Codex needs canWriteSharedGit set to true "
-                     "to write the shared .git folder.")
+        notes.append(f"Skip {instance} {target['model']}: canWriteSharedGit is false, so it cannot write the "
+                     "shared .git folder.")
         return False
 
     return [[target for target in tier if eligible(target)] for tier in tiers], notes
@@ -273,10 +275,7 @@ def choose_target(tiers: list, args) -> str:
                   and (not args.model or model_name(target["model"]) == model_name(args.model))]
                  for tier in tiers]
         if not any(tiers):
-            message = "No matching target in the tiers. Use the user's choice from orchestrator_capabilities"
-            if task.get("writes_git"):
-                return message + " only for a non-Codex driver. For Codex, ask for a marked tier target."
-            return message + "."
+            return "No matching target in the tiers. Use the user's choice from orchestrator_capabilities."
     if args.move:
         tiers = without_flagged_models(tiers, task.get("flags", []))
     if task.get("writes_git"):

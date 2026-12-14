@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-13, issue #1133).** A Codex target can
+> write shared Git state unless its tiers entry sets `canWriteSharedGit` to
+> `false`. Read [Shared Git write access](#shared-git-write-access).
+
 > **Superseded in part (2026-12-12, issue #1118).** The step script
 > generates a dashboard and history. Chat reports end with one status line
 > and a Dashboard link. Read [Lead dashboard](#lead-dashboard).
@@ -1883,6 +1887,7 @@ to remove worktrees, so the script marks it automatically. With tiers,
 the lead runs `tiers choose --task TASK` for each new task. For a marked
 task, the script skips each Codex target unless its `canWriteSharedGit`
 field is the boolean `true`. The field records existing access.
+(The default is superseded by #1133; read the change below.)
 The script omits it from worker requests.
 
 The rule also applies to a user choice, a move at a usage limit, and a
@@ -1891,6 +1896,19 @@ access excludes the user's choice, the lead asks for an eligible target.
 If the tiers file is invalid or unreadable, tasks that write shared Git
 state wait for a correction. The script still records a flag. Other tasks
 and projects without a tiers file keep their existing routes.
+
+Changed on 2026-12-13 for
+[#1133](https://github.com/aeghnnsw/cc-toolkit/issues/1133): a Codex
+target without the `canWriteSharedGit` key can write shared Git state. Only
+an explicit `false` skips it. A `delegate_task` worker inherits the lead's
+runtime mode: in a delegated thread of a full-access lead,
+`t3_thread_configure` reports `runtimeMode: full-access`. Such a Codex
+worker can fetch and push, and the lead can still message it, because the
+worker does not run above the lead's mode. The user now runs the lead in
+full access, and no tiers file held the key. A lead in auto mode sets
+`false` on each Codex target; the tiers rule says so. A Codex instance that
+the user names outside the tiers is also eligible. The script still
+refuses a value that is not a boolean.
 
 ## Short waiting list
 

@@ -476,8 +476,8 @@ def parser() -> argparse.ArgumentParser:
     tiers_set.add_argument(
         "tiers", help='a JSON list of tiers; a tier is a list of targets such as {"providerInstanceId": '
                       '"claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}. '
-                      'Set "canWriteSharedGit": true beside "model" only for a target that can write the shared '
-                      '.git folder.')
+                      'A Codex target can write the shared .git folder unless "canWriteSharedGit": false stands '
+                      'beside "model".')
     return root
 
 
