@@ -73,6 +73,11 @@ class ChooseTests(LeadStateTestCase):
         choice = self.run_lead("tiers", "choose", "--task", "write")
         self.assertEqual(json.loads(choice.stdout), codex)
         self.assertNotIn("Skip", choice.stderr)
+
+    def test_git_task_can_use_a_codex_instance_outside_the_tiers(self):
+        self.ok("tiers", "set", json.dumps([[OPUS]]))
+        self.ok("init", "demo")
+        self.ok("task", "add", "write", "Fetch and commit", "--writes-git")
         unlisted = self.ok("tiers", "choose", "--task", "write", "--instance", "codex_2")
         self.assertEqual(unlisted.strip(), "No matching target in the tiers. Use the user's choice from "
                                            "orchestrator_capabilities.")
@@ -96,8 +101,8 @@ class ChooseTests(LeadStateTestCase):
     def test_git_access_is_per_target_and_stays_out_of_worker_options(self):
         first = {"providerInstanceId": "codex", "model": "one", "canWriteSharedGit": False}
         second = {"providerInstanceId": "codex", "model": "two", "options": {"fastMode": False}}
-        marked = dict(second, canWriteSharedGit=True)
-        self.ok("tiers", "set", json.dumps([[first, marked]]))
+        explicit = dict(second, canWriteSharedGit=True)
+        self.ok("tiers", "set", json.dumps([[first, explicit]]))
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Push", "--writes-git")
         choice = self.run_lead("tiers", "choose", "--task", "a")

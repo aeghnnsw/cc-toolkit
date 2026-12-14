@@ -40,7 +40,7 @@ TIERS_RULE = ("Run tiers choose --task TASK for each new task. At a usage limit,
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
               "for a task, use only that instance, as dispatch says. "
               "For tasks marked --writes-git and for close-out, the script skips each Codex target whose "
-              "canWriteSharedGit is false in the tiers file. Without the key, a Codex target can write shared Git, "
+              "canWriteSharedGit is false in the tiers file. Without the key, a Codex target can write shared Git state, "
               "because a worker runs in your runtime mode. When your thread does not run in full-access, set "
               "canWriteSharedGit to false on each Codex target.")
 
@@ -103,7 +103,7 @@ def check_tiers(tiers) -> list:
                 value = target.get(key)
                 if not isinstance(value, str) or not value or any(char.isspace() for char in value):
                     raise Refused(f"each target of tier {number} needs {key}, one word")
-            if not isinstance(target.get("canWriteSharedGit", False), bool):
+            if not isinstance(target.get("canWriteSharedGit", True), bool):
                 raise Refused(f"tier {number}: canWriteSharedGit must be a boolean")
             options = target.get("options", {})
             if not isinstance(options, dict) or not all(isinstance(value, (str, bool)) for value in options.values()):
