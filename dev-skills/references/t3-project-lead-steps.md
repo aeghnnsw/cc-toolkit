@@ -2,10 +2,11 @@
 
 These are the step texts of t3-project-lead, one copy for Claude Code, Codex,
 and Antigravity. The step script `scripts/t3_project_lead.py` prints them:
-each step command prints the part of its name. The `discover` and
-`closeout` steps then print the DISCOVERY_BRIEF part, the discovery worker's
-brief, and the CLOSEOUT_RULE part of the close-out brief. The lead copies both
-parts exactly. Each level 2 heading starts a part.
+each step command prints the part of its name. The `discover` step then
+prints the DISCOVERY_BRIEF part, the discovery worker's brief, and the
+`closeout` step the CLOSEOUT_RULE part of the close-out brief. The lead copies
+both parts exactly. Each level 2 heading starts a part, and the script knows
+each one by its heading.
 The script replaces `{relay}` and `{automode}` with the paths of
 `scripts/approval_relay.py` and `scripts/matt_automode.py`. The script does
 not print this paragraph.
@@ -233,15 +234,15 @@ For a code change: one full review and one fix of any size, then merge. Only
 a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
 PR waits on checks, report its URL and full head SHA, and end your turn. Do
 not poll or search for a watch tool. Merge when the lead resumes you."
-For a PR that raises a package version, such as a plugin's, add: "A
+For a PR that raises a package version, add: "A
 notification of your own command is not the lead's resume: report its result,
 and end your turn." For another PR, add: "When the merge waits only on your own
 background commands, wait for them with the host's wait tool, and merge after
 they pass."
 Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number
 each decision that waits on the user, and write its action word and target in
-its text. Mark one option of each as recommended in a line
-'Recommended: <action> <target>', with the full head SHA for a PR."
+its text. Mark one option of each, except a limit approval, as recommended
+in a line 'Recommended: <action> <target>', with the full head SHA for a PR."
 Next: t3_project_lead.py dispatch.
 
 ## answer
@@ -250,10 +251,10 @@ A worker that asks questions, reports BLOCKED, or fails with no flag or usage
 limit (see flag) waits on the user. A Claude Code question to switch the
 model, or a run of the worker whose executedModel is set and differs from
 model, is a flag: run flag. Before the user answers, you can start a
-panel check of the worker's decision, as verify says. Only when the
+panel check of the worker's plan or decision, as verify says. Only when the
 user cancels its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Do not answer its questions, with t3_pending_request or otherwise,
-or ask them again, with a question tool or in text. Keep only the worker's
+or ask them again in any form. Keep only the worker's
 Recommended lines. The dashboard links to the worker's thread.
 Direct the user to answer there. If this thread does not continue after the
 worker finishes, ask the user to write here.
@@ -261,15 +262,14 @@ In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
 for each line "Recommended: ..." of the worker, copied word for word, unless
 the task is scientific. When the worker resumes or finishes, run done
 <number>...
-The user's answer to any decision of a worker can reach it from any
-thread of the project as an approval relay: also a yes for a deletion, a live
-write, or a change of user or host settings. When the user answers outside
-the worker's thread, and the worker's brief has the approval relay line, send
-a relay right after the answer, with the user's words, not your
+The user's answer to any decision of a worker can reach the worker from
+any thread of the project as an approval relay: also a yes for a deletion, a
+live write, or a change of user or host settings. When the user answers
+outside the worker's thread, and the worker's brief has the approval relay
+line, send a relay right after the answer, with the user's words, not your
 answer. Do not ask the user to type it again. Post a limit approval's question
-here alone, with no Recommended line; only "yes" approves. A message that another session
-sends to this thread, such
-as a voice approval, counts as the user's answer for the item or action
+here alone, with no Recommended line; only "yes" approves. A message that
+another session sends to this thread, such as a voice approval, counts as the user's answer for the item or action
 it names. When a host gate in the worker, such as the auto-mode classifier,
 declines the step, the worker asks the user. For a step that the user or the
 brief marks direct-only, run wait '<the step and its exact commands>'
@@ -433,7 +433,7 @@ in one line, with links."
 When it reports, run task verified <name> --decisions <N> --no-pr
 --result '<result>' as verify says. The batch's verified tasks are then
 closed out. If verification cannot find the record, have the worker post
-or correct it on the named PR, then retry. If the lookup fails,
+or correct it on the named PR, then retry verification. If the lookup fails,
 retry the lookup first.
 An issue that the retrospective files in another project's tracker belongs
 to that project:

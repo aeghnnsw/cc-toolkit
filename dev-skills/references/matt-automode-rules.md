@@ -2,10 +2,10 @@
 
 These are the phase rules of matt-automode, one copy for Claude Code, Codex,
 and Antigravity (#773). The step script `scripts/matt_automode.py` prints
-them: each view prints the parts of its position before its `Current:` line,
-and `rules <part>` prints any part. Each level 2 heading starts a part. The
-script replaces each `<plugin-root>` with the root of the installed plugin.
-The script does not print this paragraph.
+them: each view prints the parts of its position before `Current:`, and
+`rules <part>` prints any part. The script knows each part by its level 2
+heading, and replaces each `<plugin-root>` with the root of the installed
+plugin. The script does not print this paragraph.
 
 ## Plan and decide
 
@@ -130,8 +130,9 @@ checks before a merge.
    test suite once at the end. Before committing, run
    `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`.
    It lists each added Markdown line with a glossary `_Avoid_` term, except
-   one that its diff hunk only moves. Use the glossary term where the line
-   names its concept. Report helpers imported from other modules. Commit the changes. Phase 5 runs the review.
+   a term that its diff hunk only moves. Use the glossary term where the line
+   names its concept. Report helpers imported from other modules. Commit the
+   changes. Phase 5 runs the review.
    Complete when the ticket's tests pass and edits are committed for review.
 
 ## Phase 5: Review

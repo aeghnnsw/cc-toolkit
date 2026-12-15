@@ -256,10 +256,11 @@ CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in
                 f'{WORKER_APPROVALS}"')
 # Each report marks one recommended option of each decision, so that "go with recommended" names one action and
 # one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words, and
-# the decision text names the action word and target (#693).
+# the decision text names the action word and target (#693). A limit approval takes only the exact yes (#1135).
 REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number each decision that '
-               "waits on the user, and write its action word and target in its text. Mark one option of each as "
-               "recommended in a line 'Recommended: <action> <target>', with the full head SHA for a PR.\"")
+               "waits on the user, and write its action word and target in its text. Mark one option of each, "
+               "except a limit approval, as recommended in a line 'Recommended: <action> <target>', with the full "
+               "head SHA for a PR.\"")
 REQUIRED = {
     "start": ["Do only these lead actions yourself:",
               "Give every other task, even a small fix, check, install, host update, or GitHub write "
@@ -411,7 +412,7 @@ REQUIRED = {
               "the file. After it, report each changed key, from your comparison or the command's report.\"",
               # A worker merged after a notification of its own background command, before the lead's resume. A
               # PR that raises a package version merges in the lead's merge order.
-              "For a PR that raises a package version, such as a plugin's, add: \"A notification of your own "
+              "For a PR that raises a package version, add: \"A notification of your own "
               'command is not the lead\'s resume: report its result, and end your turn." For another PR, add: "When '
               "the merge waits only on your own background commands, wait for them with the host's wait tool, "
               'and merge after they pass."'],
@@ -423,17 +424,18 @@ REQUIRED = {
                "waits on the user. A Claude Code question to switch the model, or a run of the worker whose "
                "executedModel is set and differs from model, is a flag: run flag.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
-               "Before the user answers, you can start a panel check of the worker's decision, as verify says.",
+               "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
+               "says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Do not answer its questions, with "
-               "t3_pending_request or otherwise, or ask them again, with a question tool or in text.",
+               "t3_pending_request or otherwise, or ask them again in any form.",
                "Direct the user to answer there. If this thread does not continue after the worker finishes, "
                "ask the user to write here.",
                "In this turn, run wait --task <name> --decisions <N>,",
                "When the worker resumes or finishes, run done <number>...",
                # The user's answer to any decision reaches a worker as an approval relay (#693). No step is banned
                # (#727): the lead had refused to pass on a yes for a Slurm job, and the user typed it twice.
-               "The user's answer to any decision of a worker can reach it from any thread of the "
+               "The user's answer to any decision of a worker can reach the worker from any thread of the "
                "project as an approval relay: also a yes for a deletion, a live write, or a change of user or "
                "host settings.",
                "When the user answers outside the worker's thread, and the worker's brief has the approval relay "

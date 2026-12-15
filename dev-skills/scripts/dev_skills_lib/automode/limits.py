@@ -218,24 +218,24 @@ def approved(data, question, pr, head):
 
 def check_limits(ticket, pr, head, path, command):
     tree = ticket["worktree"]
-    comparison = limit_base(tree, phase_gate.default_ref(tree), ticket["comparison"], head)
+    base = limit_base(tree, phase_gate.default_ref(tree), ticket["comparison"], head)
     again = f"{command} ticket permit {ticket['number']} --pr {pr} --limits <file>"
     try:
-        tests = changed_tests(tree, comparison, head)
+        tests = changed_tests(tree, base, head)
         if not path:
             if not tests:
                 return None
-            raise Refused(f"compare limits from {comparison} to {head} in " + ", ".join(tests),
+            raise Refused(f"compare limits from {base} to {head} in " + ", ".join(tests),
                           f"read {command} ticket permit --help, then run: {again}")
         data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
-        if data["comparison"] != comparison or data["head"] != head:
-            raise ValueError(f"compare {comparison} to {head} again")
+        if data["comparison"] != base or data["head"] != head:
+            raise ValueError(f"compare {base} to {head} again")
         rows = data["tests"]
         if not isinstance(rows, dict) or not rows or not set(tests).issubset(rows):
             raise ValueError("cover every changed test: " + ", ".join(tests))
         rows = {test: list(changes_for(test, rows[test])) for test in sorted(rows)}
         changes = [row.describe(test) for test in rows for row in rows[test] if row.needs_yes()]
-        check_sources(tree, comparison, head, tests, rows)
+        check_sources(tree, base, head, tests, rows)
         if changes:
             question = "\n".join([FIRST_LINE] + changes + [f"Merge #{pr} at {head}?"])
             if approved(data, question, pr, head):
