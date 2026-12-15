@@ -66,9 +66,12 @@ class AutomodeGatesTests(StepScriptCase):
         self.assertIn(f"Merge #30 at {data['head']}?", reason)
         self.assertNotIn("permits", self.state())
 
-        question = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
-        for answer in ("yes if CI passes", "yes, except brief", "approved", True):
-            path.write_text(json.dumps(dict(data, direct={"question": question, "answer": answer})))
+        listed = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        question = "Reply with exactly: yes\n" + listed
+        self.assertIn(f"matt_automode: {question}\n", reason)
+        for asked, answer in ((question, "yes if CI passes"), (question, "yes, except brief"), (question, "approved"),
+                              (question, True), (question, "Yes"), (question, "go with recommended"), (listed, "yes")):
+            path.write_text(json.dumps(dict(data, direct={"question": asked, "answer": answer})))
             self.assertIn(question, self.refused(*permit, "--limits", str(path)))
         data["direct"] = {"question": question, "answer": "yes"}
         path.write_text(json.dumps(data))
@@ -159,7 +162,7 @@ class AutomodeGatesTests(StepScriptCase):
         from test_approval_relay import PROJECT, answer, merge_relay, message, page, question
 
         data = self.limit_change()
-        prompt = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
         path = self.folder / "limits.json"
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         relay = merge_relay(action="merge #30", target="#30", head=data["head"], question="q", quote="yes")
@@ -169,6 +172,8 @@ class AutomodeGatesTests(StepScriptCase):
         path.write_text(json.dumps(data))
         for source in (page(question(prompt), answer("yes", by="user"), message(12, "later", "stop")),
                        page(question(prompt), answer("yes if approved")), page(question("File it?"), answer("yes")),
+                       page(question(prompt.split("\n", 1)[1]), answer("yes")),
+                       page(question(prompt + "\nRecommended: merge #30"), answer("yes")),
                        page(question(prompt), answer("yes"), project="another"),
                        page(question(prompt), message(11, "earlier", "no"),
                             message(12, "other", "Close instead?", "assistant_message"), answer("yes", 13))):
@@ -180,6 +185,37 @@ class AutomodeGatesTests(StepScriptCase):
         data["relay"]["unchanged"] = ["later"]
         path.write_text(json.dumps(data))
         self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+
+    def test_after_a_rebase_limits_already_on_the_default_branch_are_not_listed_again(self):
+        data = self.limit_change()
+        # Another PR merges a new limit to the default branch; the ticket branch then takes it with a rebase.
+        self.git("checkout", "-q", "--detach", self.head)
+        (self.repo / "test_other.py").write_text("OTHER_WORD_LIMIT = 900\n")
+        self.git("add", "test_other.py")
+        self.git("commit", "-qm", "other PR")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/master", merged)
+        self.git("checkout", "-q", "master")
+        self.git("rebase", "-q", merged)
+        head = self.git("rev-parse", "HEAD")
+        pull = self.pulls[30]
+        pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
+        pull["commits"]["nodes"][0]["commit"]["oid"] = head
+        self.github()
+
+        permit = ("ticket", "permit", "10", "--pr", "30")
+        reason = self.refused(*permit)
+        self.assertIn(f"compare limits from {merged} to {head} in test_steps.py\n", reason)
+        path = self.folder / "limits.json"
+        data.update(comparison=merged, head=head)
+        path.write_text(json.dumps(data))
+        reason = self.refused(*permit, "--limits", str(path))
+        self.assertNotIn("OTHER_WORD_LIMIT", reason)
+        question = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {head}?"
+        data["direct"] = {"question": question, "answer": "yes"}
+        path.write_text(json.dumps(data))
+        self.assertIn("PASS: merge permit", self.run_script(*permit, "--limits", str(path)).stdout)
+        self.assertEqual(self.state()["permits"][0]["limits"], self.head)
 
     def test_ticket_permit_stores_a_permit_and_prints_the_merge_command(self):
         head = self.reviewed()

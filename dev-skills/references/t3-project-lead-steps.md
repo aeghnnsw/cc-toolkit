@@ -2,15 +2,13 @@
 
 These are the step texts of t3-project-lead, one copy for Claude Code, Codex,
 and Antigravity. The step script `scripts/t3_project_lead.py` prints them:
-each step command prints the part of its name. The `discover` step then
-prints the DISCOVERY_BRIEF part, the brief of the discovery worker, and the
-`closeout` step prints the CLOSEOUT_RULE part, the rule on questions,
-approvals, and cleanup of the close-out brief. The lead copies both parts
-exactly. Each
-level 2 heading starts a part, and the script knows each one by its heading.
-The script replaces each `{relay}` with the path of
-`scripts/approval_relay.py` and each `{automode}` with the path of
-`scripts/matt_automode.py`. The script does not print this paragraph.
+each step command prints the part of its name. The `discover` and
+`closeout` steps then print the DISCOVERY_BRIEF part, the discovery worker's
+brief, and the CLOSEOUT_RULE part of the close-out brief. The lead copies both
+parts exactly. Each level 2 heading starts a part.
+The script replaces `{relay}` and `{automode}` with the paths of
+`scripts/approval_relay.py` and `scripts/matt_automode.py`. The script does
+not print this paragraph.
 
 ## start
 
@@ -252,10 +250,10 @@ A worker that asks questions, reports BLOCKED, or fails with no flag or usage
 limit (see flag) waits on the user. A Claude Code question to switch the
 model, or a run of the worker whose executedModel is set and differs from
 model, is a flag: run flag. Before the user answers, you can start a
-panel check of the worker's plan or decision, as verify says. Only when the
+panel check of the worker's decision, as verify says. Only when the
 user cancels its task, unpin and settle it. When T3 settled it, unsettle and
-pin it. Do not answer its questions, with t3_pending_request or otherwise. Do
-not ask them again, with a question tool or in text. Keep only the worker's
+pin it. Do not answer its questions, with t3_pending_request or otherwise,
+or ask them again, with a question tool or in text. Keep only the worker's
 Recommended lines. The dashboard links to the worker's thread.
 Direct the user to answer there. If this thread does not continue after the
 worker finishes, ask the user to write here.
@@ -263,14 +261,15 @@ In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
 for each line "Recommended: ..." of the worker, copied word for word, unless
 the task is scientific. When the worker resumes or finishes, run done
 <number>...
-The user's answer to any decision of a worker can reach the worker from any
+The user's answer to any decision of a worker can reach it from any
 thread of the project as an approval relay: also a yes for a deletion, a live
 write, or a change of user or host settings. When the user answers outside
 the worker's thread, and the worker's brief has the approval relay line, send
-a relay right after the answer. It carries the user's own words, not your
-answer. Do not ask the user to type it again. A message that another session
+a relay right after the answer, with the user's words, not your
+answer. Do not ask the user to type it again. Post a limit approval's question
+here alone, with no Recommended line; only "yes" approves. A message that another session
 sends to this thread, such
-as a voice approval, counts as the user's answer for the item or action that
+as a voice approval, counts as the user's answer for the item or action
 it names. When a host gate in the worker, such as the auto-mode classifier,
 declines the step, the worker asks the user. For a step that the user or the
 brief marks direct-only, run wait '<the step and its exact commands>'
@@ -434,7 +433,7 @@ in one line, with links."
 When it reports, run task verified <name> --decisions <N> --no-pr
 --result '<result>' as verify says. The batch's verified tasks are then
 closed out. If verification cannot find the record, have the worker post
-or correct it on the named PR and retry verification. If the lookup fails,
+or correct it on the named PR, then retry. If the lookup fails,
 retry the lookup first.
 An issue that the retrospective files in another project's tracker belongs
 to that project:
