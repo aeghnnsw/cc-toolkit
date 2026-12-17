@@ -40,9 +40,9 @@ TIERS_RULE = ("Run tiers choose --task TASK for each new task. At a usage limit,
               "that one usage limit can then stop you and your workers. When the user names a provider instance "
               "for a task, use only that instance, as dispatch says. "
               "For tasks marked --writes-git and for close-out, the script skips each Codex target whose "
-              "canWriteSharedGit is false in the tiers file. Without the key, a Codex target can write shared Git state, "
-              "because a worker runs in your runtime mode. When your thread does not run in full-access, set "
-              "canWriteSharedGit to false on each Codex target.")
+              "canWriteSharedGit is false in the tiers file. Without the key, a Codex target can write shared "
+              "Git state, because a worker runs in your runtime mode. When your thread does not run in "
+              "full-access, set canWriteSharedGit to false on each Codex target.")
 
 
 def tiers_folder() -> str:
