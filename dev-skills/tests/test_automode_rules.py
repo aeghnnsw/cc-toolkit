@@ -15,6 +15,14 @@ from matt_automode_support import COMMAND, SCRIPT, SCRIPTS, TICKET_BODY, StepScr
 # prints stay within this word limit, so that each call costs a bounded part of the context.
 RULES_FILE = SCRIPTS.parent / "references" / "matt-automode-rules.md"
 VIEW_WORD_LIMIT = 1500
+# #965: phase 5 reads the root REVIEW.md of the comparison commit, as the managed Code Review of Claude Code reads it
+# from the base branch.
+REVIEW_FILE_RULE = (
+    "When the comparison commit has a root `REVIEW.md`, the Standards reviewer uses only "
+    "`git show <comparison commit>:REVIEW.md`, not the head copy.",
+    "Of that copy's review rules, only a broken Important rule is a broken cited rule.",
+    "When the comparison commit has none, the reviewer reads the files at the head.",
+)
 
 
 def rule_parts() -> dict[str, list[str]]:
@@ -103,6 +111,14 @@ class AutomodeRulesTests(StepScriptCase):
                                         capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(f"unknown part {part}", result.stderr)
+
+    def test_phase_five_reads_review_md_at_the_comparison_commit(self):
+        """#965: a branch that changes REVIEW.md does not change the rules of its own review."""
+        printed = " ".join(" ".join(self.run_script("rules", "5").stdout.splitlines()[1:]).split())
+        blocking_list = printed.index("Only these findings block:")
+        for sentence in REVIEW_FILE_RULE:
+            with self.subTest(sentence=sentence):
+                self.assertGreater(printed.find(sentence), blocking_list)
 
     def test_a_missing_rules_file_does_not_stop_the_view(self):
         plugin = self.tmp / "plugin"

@@ -128,11 +128,10 @@ checks before a merge.
    spec. When the repository
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run
-   `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`.
-   It lists each added Markdown line with a glossary `_Avoid_` term, except
-   a term that its diff hunk only moves. Use the glossary term where the line
-   names its concept. Report helpers imported from other modules. Commit the
-   changes. Phase 5 runs the review.
+   `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`,
+   and use the glossary term in each line that it lists where the line names
+   its concept. Report helpers
+   imported from other modules. Commit the changes. Phase 5 runs the review.
    Complete when the ticket's tests pass and edits are committed for review.
 
 ## Phase 5: Review
@@ -141,12 +140,16 @@ checks before a merge.
    the ticket spec and a recorded comparison commit. Only these findings block:
    a regression that a failing run or a reproducible case shows at the head, a
    missed ticket requirement, a broken cited rule, and shipped text that the
-   change makes false. A problem present at the comparison commit blocks only
-   when the ticket requires its fix. List other findings with a reason in the
-   review record. For a change to a safety check, the review also tries
-   inputs inside the threat model that the check cannot decide, such as a
-   reworded yes, an unknown word, or a link to another repository. Put this
-   task in the brief of the Spec reviewer. This applies to each rule that the
+   change makes false. When the comparison commit has a root `REVIEW.md`, the
+   Standards reviewer uses only `git show <comparison commit>:REVIEW.md`, not
+   the head copy. Of that copy's review rules, only a broken Important rule is
+   a broken cited rule. When the comparison commit has none, the reviewer
+   reads the files at the head. A problem present at the comparison commit
+   blocks only when the ticket requires its fix. List other findings with a
+   reason in the review record. For a change to a safety check, the review
+   also tries inputs inside the threat model that the check cannot decide,
+   such as a reworded yes, an unknown word, or a link to another repository.
+   Put this task in the brief of the Spec reviewer. This applies to each rule that the
    change adds or changes. When the check lets such an input through, it
    fails open: the finding blocks, because it breaks the safety check rule of
    phase 2. The finding names the rule that let the input through, not only
@@ -300,7 +303,7 @@ ticket. Record why independent tickets can continue with their prior gates.
 
 If coding started early, report the ordering failure and stop dependent work.
 Complete the missing phases and treat that code as unreviewed. Later artifacts
-do not make the earlier order compliant.
+do not fix the order.
 
 Wait for each check of the PR head, also when the repository requires none:
 use the host's PR monitoring mechanism, or `gh pr checks` in Antigravity. A
@@ -334,11 +337,8 @@ In Antigravity, start each sub-agent with `invoke_subagent`:
 Give each agent a self-contained task, owned files, and relevant planning-file
 sections by path and line. Run each full test suite through
 `python3 "<plugin-root>/scripts/run_suite.py" -- <suite command>`, and put that
-command in each brief that runs one. It serializes each suite
-by command and folder. Different suites can run in parallel. Runs wait for
-another worktree's priority marker and reuse a pass on the same clean tree.
+command in each brief that runs one.
 Do not pipe output into `tail`.
-Focused tests do not need it.
 State the repository search rules in reviewer briefs, including excluded paths.
 Require measured evidence for claims about external tool behavior.
 
