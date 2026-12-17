@@ -2,11 +2,10 @@
 
 These are the phase rules of matt-automode, one copy for Claude Code, Codex,
 and Antigravity (#773). The step script `scripts/matt_automode.py` prints
-them: each view prints the parts of the current position before its
-`Current:` line, and `matt_automode.py rules <part>` prints any part without
-a run. Each level 2 heading starts a part, and the script knows each one by
-its heading. The script replaces each `<plugin-root>` with the root of the
-installed plugin. The script does not print this paragraph.
+them: each view prints the parts of its position before `Current:`, and
+`rules <part>` prints any part. The script knows each part by its level 2
+heading, and replaces each `<plugin-root>` with the root of the installed
+plugin. The script does not print this paragraph.
 
 ## Plan and decide
 
@@ -130,10 +129,10 @@ checks before a merge.
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run
    `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`.
-   It lists each added Markdown line that uses a glossary `_Avoid_` term,
-   except a term that its diff hunk only moves from a removed line. Use
-   the glossary term where the line names its concept. Report helpers
-   imported from other modules. Commit the changes. Phase 5 runs the review.
+   It lists each added Markdown line with a glossary `_Avoid_` term, except
+   a term that its diff hunk only moves. Use the glossary term where the line
+   names its concept. Report helpers imported from other modules. Commit the
+   changes. Phase 5 runs the review.
    Complete when the ticket's tests pass and edits are committed for review.
 
 ## Phase 5: Review
@@ -184,9 +183,10 @@ checks before a merge.
       keeps the run state, also copy the `Verify:` line of `status` into the
       record. When the head is not the reviewed head, state what changed
       since it.
-   3. Compare effective test limits from the comparison commit to this head.
-      Follow `ticket permit --help` for `--limits`. New or higher limits and
-      added or moved steering file entries need the user's yes at this head.
+   3. Compare effective test limits to this head as `ticket permit --help`
+      says. New or higher limits and added or moved steering file entries
+      need the user's yes at this head. Post the printed question alone, with
+      no `Recommended:` line; "go with recommended" does not approve.
       Merge with the command that `ticket permit <N> --pr <PR>` prints:
       `gh pr merge <PR> --match-head-commit <head SHA>`.
    4. Record the merged PR link.

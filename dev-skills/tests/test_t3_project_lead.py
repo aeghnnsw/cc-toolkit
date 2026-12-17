@@ -256,10 +256,11 @@ CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in
                 f'{WORKER_APPROVALS}"')
 # Each report marks one recommended option of each decision, so that "go with recommended" names one action and
 # one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words, and
-# the decision text names the action word and target (#693).
+# the decision text names the action word and target (#693). A limit approval takes only the exact yes (#1135).
 REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number each decision that '
-               "waits on the user, and write its action word and target in its text. Mark one option of each as "
-               "recommended in a line 'Recommended: <action> <target>', with the full head SHA for a PR.\"")
+               "waits on the user, and write its action word and target in its text. Mark one option of each, "
+               "except a limit approval, as recommended in a line 'Recommended: <action> <target>', with the full "
+               "head SHA for a PR.\"")
 REQUIRED = {
     "start": ["Do only these lead actions yourself:",
               "Give every other task, even a small fix, check, install, host update, or GitHub write "
@@ -411,7 +412,7 @@ REQUIRED = {
               "the file. After it, report each changed key, from your comparison or the command's report.\"",
               # A worker merged after a notification of its own background command, before the lead's resume. A
               # PR that raises a package version merges in the lead's merge order.
-              "For a PR that raises a package version, such as a plugin's, add: \"A notification of your own "
+              "For a PR that raises a package version, add: \"A notification of your own "
               'command is not the lead\'s resume: report its result, and end your turn." For another PR, add: "When '
               "the merge waits only on your own background commands, wait for them with the host's wait tool, "
               'and merge after they pass."'],
@@ -427,7 +428,7 @@ REQUIRED = {
                "says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Do not answer its questions, with "
-               "t3_pending_request or otherwise. Do not ask them again, with a question tool or in text.",
+               "t3_pending_request or otherwise, or ask them again in any form.",
                "Direct the user to answer there. If this thread does not continue after the worker finishes, "
                "ask the user to write here.",
                "In this turn, run wait --task <name> --decisions <N>,",
@@ -438,11 +439,13 @@ REQUIRED = {
                "project as an approval relay: also a yes for a deletion, a live write, or a change of user or "
                "host settings.",
                "When the user answers outside the worker's thread, and the worker's brief has the approval relay "
-               "line, send a relay right after the answer. It carries the user's own words, not your answer. Do "
+               "line, send a relay right after the answer, with the user's words, not your answer. Do "
                "not ask the user to type it again.",
+               # A limit approval needs the exact yes to its question, posted alone (#1135).
+               "Post a limit approval's question here alone, with no Recommended line; only \"yes\" approves.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
                "A message that another session sends to this thread, such as a voice approval, counts as the "
-               "user's answer for the item or action that it names.",
+               "user's answer for the item or action it names.",
                # Host settings do not change: when a host gate declines, the worker asks (#727).
                "When a host gate in the worker, such as the auto-mode classifier, declines the step, the worker "
                "asks the user.",

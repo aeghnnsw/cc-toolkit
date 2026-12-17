@@ -10,8 +10,23 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import phase_gate
 from dev_skills_lib.automode.gates import DELETED, PR_NUMBER, gate_git, object_ids, test_path, ticket_permits
 from dev_skills_lib.automode.state import IMPLEMENTING, Refused
+
+FIRST_LINE = "Reply with exactly: yes"
+
+
+def limit_base(tree, default, comparison, head):
+    """Return the commit to compare limits from: after a rebase, the merge base with the default branch.
+
+    Limits that reached the default branch passed their own PR's approval, so a rebase must not list them again.
+    The base moves only forward from the comparison commit; otherwise the comparison commit stays.
+    """
+    base = gate_git(tree, "merge-base", default, head).strip()
+    if base != comparison and gate_git(tree, "merge-base", comparison, base).strip() == comparison:
+        return base
+    return comparison
 
 
 def changed_tests(tree, comparison, head):
@@ -202,30 +217,31 @@ def approved(data, question, pr, head):
 
 
 def check_limits(ticket, pr, head, path, command):
-    comparison = ticket["comparison"]
+    tree = ticket["worktree"]
+    base = limit_base(tree, phase_gate.default_ref(tree), ticket["comparison"], head)
     again = f"{command} ticket permit {ticket['number']} --pr {pr} --limits <file>"
     try:
-        tests = changed_tests(ticket["worktree"], comparison, head)
+        tests = changed_tests(tree, base, head)
         if not path:
             if not tests:
                 return None
-            raise Refused(f"compare limits from {comparison} to {head} in " + ", ".join(tests),
+            raise Refused(f"compare limits from {base} to {head} in " + ", ".join(tests),
                           f"read {command} ticket permit --help, then run: {again}")
         data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
-        if data["comparison"] != comparison or data["head"] != head:
-            raise ValueError(f"compare {comparison} to {head} again")
+        if data["comparison"] != base or data["head"] != head:
+            raise ValueError(f"compare {base} to {head} again")
         rows = data["tests"]
         if not isinstance(rows, dict) or not rows or not set(tests).issubset(rows):
             raise ValueError("cover every changed test: " + ", ".join(tests))
         rows = {test: list(changes_for(test, rows[test])) for test in sorted(rows)}
         changes = [row.describe(test) for test in rows for row in rows[test] if row.needs_yes()]
-        check_sources(ticket["worktree"], comparison, head, tests, rows)
+        check_sources(tree, base, head, tests, rows)
         if changes:
-            question = "\n".join(changes + [f"Merge #{pr} at {head}?"])
+            question = "\n".join([FIRST_LINE] + changes + [f"Merge #{pr} at {head}?"])
             if approved(data, question, pr, head):
-                return comparison
-            raise Refused(question, f"ask the user, wait for yes, then run: {again}")
-        return comparison
+                return ticket["comparison"]
+            raise Refused(question, f"post the question alone, wait for the reply yes, then run: {again}")
+        return ticket["comparison"]
     except (OSError, SyntaxError, ValueError, TypeError, KeyError) as error:
         raise Refused(f"cannot verify limits: {error}", f"check the comparison, then run: {again}") from None
 
@@ -237,7 +253,7 @@ def limits_checked(tree, default, state, pr, head):
     for ticket in state["tickets"]:
         if ticket["state"] != IMPLEMENTING or os.path.realpath(ticket["worktree"]) != os.path.realpath(tree):
             continue
-        comparisons.add(ticket["comparison"])
+        comparisons.add(limit_base(tree, default, ticket["comparison"], head))
         for permit in ticket_permits(state, ticket):
             if (number and str(permit.get("pr")) == number.group(1) and permit.get("head") == head
                     and permit.get("limits") == ticket["comparison"]):

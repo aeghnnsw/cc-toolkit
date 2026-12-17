@@ -396,3 +396,11 @@ conversation. For a relay, the permit runs the [relay check](0014-relay-the-user
 and checks that the yes answers the list for this PR and head. The worker
 checks the meaning of later messages. The hook requires the resulting
 permit for that PR and head when the comparison covers changed tests.
+
+After a rebase, the comparison starts at the merge base of the head and the
+default branch, when the comparison commit is an ancestor of that merge base
+([#1135](https://github.com/aeghnnsw/cc-toolkit/issues/1135)). Limits that
+reached the default branch passed their own approval, so the user is not
+asked again. The question starts with `Reply with exactly: yes`, and the
+agent posts it alone, with no `Recommended:` line. Only that exact reply
+approves the list.
