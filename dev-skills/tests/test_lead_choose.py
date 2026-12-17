@@ -65,13 +65,31 @@ class ChooseTests(LeadStateTestCase):
         self.assertIn("1. " + json.dumps(SONNET), output)
         self.assertEqual(self.events()[-1]["next"], "claudeAgent_3 claude-sonnet-5-5")
 
-    def test_git_task_skips_unmarked_codex_but_read_only_task_can_use_it(self):
+    def test_git_task_uses_codex_by_default(self):
         codex = {"providerInstanceId": "codex_1", "model": "gpt"}
+        self.ok("tiers", "set", json.dumps([[codex], [OPUS]]))
+        self.ok("init", "demo")
+        self.ok("task", "add", "write", "Fetch and commit", "--writes-git")
+        choice = self.run_lead("tiers", "choose", "--task", "write")
+        self.assertEqual(json.loads(choice.stdout), codex)
+        self.assertNotIn("Skip", choice.stderr)
+
+    def test_git_task_can_use_a_codex_instance_outside_the_tiers(self):
+        self.ok("tiers", "set", json.dumps([[OPUS]]))
+        self.ok("init", "demo")
+        self.ok("task", "add", "write", "Fetch and commit", "--writes-git")
+        unlisted = self.ok("tiers", "choose", "--task", "write", "--instance", "codex_2")
+        self.assertEqual(unlisted.strip(), "No matching target in the tiers. Use the user's choice from "
+                                           "orchestrator_capabilities.")
+
+    def test_git_task_skips_codex_set_to_false_but_read_only_task_can_use_it(self):
+        codex = {"providerInstanceId": "codex_1", "model": "gpt", "canWriteSharedGit": False}
         self.ok("tiers", "set", json.dumps([[codex], [OPUS]]))
         self.ok("init", "demo")
         self.ok("task", "add", "read", "Review the diff")
         self.ok("task", "add", "write", "Fetch and commit", "--writes-git")
-        self.assertEqual(json.loads(self.ok("tiers", "choose", "--task", "read")), codex)
+        self.assertEqual(json.loads(self.ok("tiers", "choose", "--task", "read")), {"providerInstanceId": "codex_1",
+                                                                                     "model": "gpt"})
         choice = self.run_lead("tiers", "choose", "--task", "write")
         self.assertEqual(choice.returncode, 0, choice.stderr)
         self.assertEqual(json.loads(choice.stdout), OPUS)
@@ -83,8 +101,8 @@ class ChooseTests(LeadStateTestCase):
     def test_git_access_is_per_target_and_stays_out_of_worker_options(self):
         first = {"providerInstanceId": "codex", "model": "one", "canWriteSharedGit": False}
         second = {"providerInstanceId": "codex", "model": "two", "options": {"fastMode": False}}
-        marked = dict(second, canWriteSharedGit=True)
-        self.ok("tiers", "set", json.dumps([[first, marked]]))
+        explicit = dict(second, canWriteSharedGit=True)
+        self.ok("tiers", "set", json.dumps([[first, explicit]]))
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Push", "--writes-git")
         choice = self.run_lead("tiers", "choose", "--task", "a")
@@ -97,12 +115,12 @@ class ChooseTests(LeadStateTestCase):
         self.assertIn("canWriteSharedGit must be a boolean", wrong.stderr)
 
     def test_git_retries_skip_a_codex_alias_and_keep_the_workers_tier(self):
-        alias = {"providerInstanceId": "personal", "model": "one"}
+        alias = {"providerInstanceId": "personal", "model": "one", "canWriteSharedGit": False}
         allowed = {"providerInstanceId": "codex_b", "model": "two"}
         settings = self.tmp / "t3" / "userdata" / "settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"providerInstances": {"personal": {"driver": "codex"}}}))
-        self.ok("tiers", "set", json.dumps([[SONNET], [OPUS, alias, dict(allowed, canWriteSharedGit=True)]]))
+        self.ok("tiers", "set", json.dumps([[SONNET], [OPUS, alias, allowed]]))
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Commit", "--writes-git")
         self.ok("task", "start", "a", *worker_args(1))
@@ -111,12 +129,12 @@ class ChooseTests(LeadStateTestCase):
         self.assertIn("Skip personal one", move.stderr)
         route = self.ok("task", "flag", "a", "claudeAgent_3", OPUS["model"])
         self.assertIn("Skip personal one", route)
-        self.assertNotIn(json.dumps(alias), route)
+        self.assertNotIn('"personal"', route)
         self.assertIn("1. " + json.dumps(allowed), route)
         self.assertEqual(self.events()[-1]["next"], "codex_b two")
 
-    def test_closeout_needs_git_access_even_after_a_flag(self):
-        codex = {"providerInstanceId": "codex", "model": "gpt"}
+    def test_closeout_skips_codex_set_to_false_even_after_a_flag(self):
+        codex = {"providerInstanceId": "codex", "model": "gpt", "canWriteSharedGit": False}
         self.ok("tiers", "set", json.dumps([[codex, OPUS]]))
         self.start_task()
         self.ok("task", "pr", "a", "5")
