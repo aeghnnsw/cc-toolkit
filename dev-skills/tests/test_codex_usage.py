@@ -666,15 +666,15 @@ class ReadTimeLimitTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "no reply within 0.5 s")
         self.assertLess(spent, 5)
 
-    def test_the_codex_reads_of_a_step_run_one_after_the_other(self) -> None:
-        # Two app servers at once, one on a shadow home that shares files with ~/.codex, both gave no reply (#1141).
-        provider_usage = self.load()
+    def read_two_codex_targets(self, provider_usage, seconds: list, time_limit: float):
+        """Run read_tiers on `codex` and `codex_2` with a fake read that takes the next of `seconds` for each read.
+        Return the usage, the lines, and the most reads that ran at once."""
         running, most = [], []
 
         def fake_read(home: str, time_limit: float, keep=None):
             running.append(home)
             most.append(len(running))
-            time.sleep(0.3)
+            time.sleep(seconds.pop(0))
             running.remove(home)
             return provider_usage.Usage(headroom=10, used=20, resets=int(time.time() + 3600), window="weekly")
 
@@ -687,11 +687,33 @@ class ReadTimeLimitTests(unittest.TestCase):
                 encoding="utf-8")
             with mock.patch.dict(os.environ, {"T3CODE_HOME": temp}), \
                     mock.patch.object(provider_usage, "read_usage", fake_read):
-                usage, lines = provider_usage.read_tiers([[target("codex"), target("codex_2")]], time_limit=2.0)
+                usage, lines = provider_usage.read_tiers([[target("codex"), target("codex_2")]], time_limit)
+        return usage, lines, max(most)
+
+    def test_the_codex_reads_of_a_step_run_one_after_the_other(self) -> None:
+        # Two app servers at once, one on a shadow home that shares files with ~/.codex, both gave no reply (#1141).
+        usage, lines, most = self.read_two_codex_targets(self.load(), [0.3, 0.3], 2.0)
         self.assertEqual(lines, [])
         self.assertEqual(sorted(usage), ["codex", "codex_2"])
-        self.assertEqual(max(most), 1)
+        self.assertEqual(most, 1)
 
+    def test_each_codex_read_gets_its_time_limit_and_its_stop_margin(self) -> None:
+        provider_usage = self.load()
+        provider_usage.STOP_LIMIT = 0.3
+        # Each read takes longer than its time limit of 0.3 s, but less than its time limit and its stop margin.
+        usage, lines, _ = self.read_two_codex_targets(provider_usage, [0.5, 0.5], 0.3)
+        self.assertEqual(lines, [])
+        self.assertEqual(sorted(usage), ["codex", "codex_2"])
+
+    def test_a_codex_read_that_gets_no_turn_says_that_it_did_not_start(self) -> None:
+        provider_usage = self.load()
+        provider_usage.STOP_LIMIT = 0.1
+        # The first read does not end within the step, so the second read never starts an app server.
+        usage, lines, _ = self.read_two_codex_targets(provider_usage, [1.5, 0.1], 0.2)
+        self.assertEqual(usage, {})
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(sum("no reply within 0.2 s" in line for line in lines), 1)
+        self.assertEqual(sum(provider_usage.NOT_STARTED in line for line in lines), 1)
 
 if __name__ == "__main__":
     unittest.main()
