@@ -231,10 +231,10 @@ git diff HEAD --binary | git hash-object --stdin
 ```
 
 1. Run `python3 "<plugin-root>/scripts/find_retrospective_cutoff.py"` from the
-   checkout root. Pass the `--worktree` paths to the session scan. Keep the
-   Session coverage line from stderr. The script selects the latest matching
-   cutoff on merged PRs for this host, checkout and default session folders.
-   Added worktrees do not change the coverage. It ignores older
+   checkout root. Keep the Session coverage line from stderr. The script
+   selects the latest matching cutoff on merged PRs for this host, checkout
+   and default session folders. Added worktrees do not change the coverage.
+   It ignores older
    records without coverage. On `FAIL` at either check, post no record and
    report the retro as blocked. Set this run's cutoff before reading sessions.
 2. Read repository and worktree sessions after the previous cutoff. Without
@@ -243,6 +243,7 @@ git diff HEAD --binary | git hash-object --stdin
    in step 6. Follow repository guidance if available. Otherwise run
    this command from the checkout root with a new output directory.
    `python3 "<plugin-root>/scripts/retro_sessions.py" --repo . --removed-worktrees --reader-events 3000 --after <cutoff> --output <new-dir>`.
+   Add a `--worktree` option for each added worktree.
    It copies Claude Code, Codex, and Antigravity sessions without changing
    originals. See `--help` for session folders. `--removed-worktrees` includes
    Claude Code and Codex sessions from missing folders beside linked

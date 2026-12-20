@@ -4,8 +4,8 @@
 Run from the checkout root. Copy the Session coverage line from stderr
 directly above the Reviewed through line of the Navigation retrospective
 comment. The identifier covers the host, the checkout and the default
-transcript roots. Added worktrees vary from batch to batch, so --worktree does
-not change it. A record without this pair cannot advance the cutoff.
+transcript roots. Added worktrees vary from run to run, so --worktree does not
+change it. A record without this pair cannot advance the cutoff.
 
 On success stdout gives the cutoff and PR, such as 2026-11-21T05:16:55Z PR #444.
 The UTC timestamp may use Z or +00:00, fractional seconds and backticks.
@@ -65,8 +65,7 @@ def session_coverage() -> str:
         main = checkout_roots(".")[0]
         info = main.stat()
         roots = [[(str(path), path.is_dir()) for path in paths] for paths in transcript_roots()]
-        # The empty list stood for the added worktrees, which no longer count
-        # (#1144); it keeps the digest of each run without --worktree.
+        # Keep [] so that records made without --worktree still match (#1144).
         identity = [socket.gethostname(), str(main), info.st_dev, info.st_ino, roots, []]
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
         sys.exit("FAIL: cannot identify session coverage for this checkout")
