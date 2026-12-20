@@ -36,7 +36,8 @@ WEEK_TOLERANCE = 0.05
 # Each read waits this many seconds for the replies of its app server.
 TIME_LIMIT = 20.0
 # The step waits up to this many seconds more for the app servers to stop, so it waits up to about 25 seconds for
-# its reads; a read whose server stops later ends after the step. Such a read keeps a reply that arrived (#828).
+# one Codex read and 20 seconds more for each other Codex read (#1141); a read whose server stops later ends after
+# the step. Such a read keeps a reply that arrived (#828).
 STOP_LIMIT = 5.0
 # Codex refreshes an access token that expires within 5 minutes; the read keeps well clear of that.
 TOKEN_MARGIN = 3600
@@ -432,6 +433,10 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
         elif instance.casefold().startswith(CODEX_DRIVER):
             instances[instance] = CODEX_DRIVER
     results: dict = {}
+    # The Codex reads run one after the other: two app servers at once, one on a shadow home that shares files with
+    # ~/.codex, both gave no reply within the time limit (#1141). The Claude Code reads stay parallel.
+    codex_turn = threading.Lock()
+    codex_reads = sum(driver == CODEX_DRIVER for driver in instances.values())
 
     def run(instance: str) -> None:
         record = records.get(instance)
@@ -447,7 +452,9 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
             if instances[instance] == CLAUDE_DRIVER:
                 results[instance] = claude_usage(record, time_limit)
             else:
-                results[instance] = read_usage(codex_home(instance, records, path), time_limit, keep)
+                home = codex_home(instance, records, path)
+                with codex_turn:
+                    results[instance] = read_usage(home, time_limit, keep)
         except NotRead as error:
             results[instance] = error
         except (OSError, ValueError):
@@ -456,9 +463,9 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
     threads = [threading.Thread(target=run, args=(instance,), daemon=True) for instance in instances]
     for thread in threads:
         thread.start()
-    # Each read waits for its replies within its time limit; the margin covers the stop of its app server. A reply
-    # that arrived is in `results` before that stop (#828).
-    deadline = time.monotonic() + time_limit + STOP_LIMIT
+    # Each read waits for its replies within its time limit, and the Codex reads take turns; the margin covers the
+    # stop of an app server. A reply that arrived is in `results` before that stop (#828).
+    deadline = time.monotonic() + time_limit * max(1, codex_reads) + STOP_LIMIT
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
     usage, lines = {}, []

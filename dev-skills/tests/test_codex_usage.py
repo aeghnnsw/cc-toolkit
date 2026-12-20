@@ -666,6 +666,32 @@ class ReadTimeLimitTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "no reply within 0.5 s")
         self.assertLess(spent, 5)
 
+    def test_the_codex_reads_of_a_step_run_one_after_the_other(self) -> None:
+        # Two app servers at once, one on a shadow home that shares files with ~/.codex, both gave no reply (#1141).
+        provider_usage = self.load()
+        running, most = [], []
+
+        def fake_read(home: str, time_limit: float, keep=None):
+            running.append(home)
+            most.append(len(running))
+            time.sleep(0.3)
+            running.remove(home)
+            return provider_usage.Usage(headroom=10, used=20, resets=int(time.time() + 3600), window="weekly")
+
+        with tempfile.TemporaryDirectory() as temp:
+            settings = Path(temp) / "userdata" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text(json.dumps({"providerInstances": {
+                "codex": {"driver": "codex", "config": {"homePath": str(Path(temp) / "codex")}},
+                "codex_2": {"driver": "codex", "config": {"shadowHomePath": str(Path(temp) / "codex-2")}}}}),
+                encoding="utf-8")
+            with mock.patch.dict(os.environ, {"T3CODE_HOME": temp}), \
+                    mock.patch.object(provider_usage, "read_usage", fake_read):
+                usage, lines = provider_usage.read_tiers([[target("codex"), target("codex_2")]], time_limit=2.0)
+        self.assertEqual(lines, [])
+        self.assertEqual(sorted(usage), ["codex", "codex_2"])
+        self.assertEqual(max(most), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
