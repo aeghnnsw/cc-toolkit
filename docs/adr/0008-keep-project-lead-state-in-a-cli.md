@@ -1142,6 +1142,13 @@ the version script and the package validator, not the test suites. `task
 later` moves a PR that cannot merge now to the end of the order, and `task pr
 --package` adds a recorded PR to it.
 
+A PR whose task waited on the user stayed first in the order, and the green
+PRs behind it waited for days
+([#1145](https://github.com/aeghnnsw/cc-toolkit/issues/1145)). Now the due
+line names the first PR whose task has no waiting item, and says that each
+PR before it waits on the user. The recorded order does not
+change. When every PR waits on the user, the line names the first PR.
+
 `dev-skills/tests/test_lead_hook_settle.py`,
 `dev-skills/tests/test_t3_project_lead.py`,
 `dev-skills/tests/test_lead_state.py`,

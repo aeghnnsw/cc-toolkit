@@ -483,7 +483,12 @@ def merge_message(number: int) -> str:
 
 def order_text(state: dict, package: str) -> str:
     """Return the merge order of `package`, such as "#5 (a), #7 (b)"."""
-    return ", ".join(f"#{pr['number']} ({task['name']})" for task, pr in merge_order(state, package))
+    return prs_text(merge_order(state, package))
+
+
+def prs_text(prs: list[tuple[dict, dict]]) -> str:
+    """Return the PRs, with their tasks, such as "#5 (a), #7 (b)"."""
+    return ", ".join(f"#{pr['number']} ({task['name']})" for task, pr in prs)
 
 
 def rule_lines(state: dict, when: str) -> list[str]:

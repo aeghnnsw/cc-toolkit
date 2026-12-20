@@ -6,6 +6,7 @@ t3_project_lead.py, items.py, and changes.py import this module.
 from __future__ import annotations
 
 import datetime
+import itertools
 import json
 import os
 import re
@@ -23,8 +24,8 @@ from dev_skills_lib.lead.state import (
 from dev_skills_lib.lead.tasks import (
     REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start,
     closeout_task, evidence_refusal, find_task, idle_workers, merge_message,
-    merge_order, merged_prs, needs_closeout, open_failed_starts, order_text, ready_lines, rule_lines,
-    settle_due, settles_due, thread_link, trial_end, worker_text, worker_waits)
+    merge_order, merged_prs, needs_closeout, open_failed_starts, order_text, prs_text, ready_lines, rule_lines,
+    settle_due, settles_due, thread_link, trial_end, waiting_items, worker_text, worker_waits)
 
 # What the closeout step prints last: the cleanup line of the close-out brief, which the lead copies exactly
 # (#820). The cleanup plan sees only top-level T3 threads through the t3 CLI, so the close-out worker keeps each
@@ -356,8 +357,18 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     for package in packages:
         order = merge_order(state, package)
         if len(order) > 1:
-            first, first_pr = order[0]
-            lines.append(f"Merge order of {package}: {order_text(state, package)}. Resume only the worker of "
+            # Skip each PR whose task waits on the user (#1145): its worker cannot merge, and the PRs behind it
+            # wait.
+            skipped = list(itertools.takewhile(lambda entry: waiting_items(state, entry[0]), order))
+            if len(skipped) == len(order):
+                skipped = []
+            first, first_pr = order[len(skipped)]
+            waits = ""
+            if skipped:
+                names = prs_text(skipped)
+                waits = (f"{names} waits on the user, so it merges later. " if len(skipped) == 1
+                         else f"{names} wait on the user, so they merge later. ")
+            lines.append(f"Merge order of {package}: {order_text(state, package)}. {waits}Resume only the worker of "
                          f"#{first_pr['number']}, {worker_text(first)}, to merge; the others do not rebase until "
                          f"their turn. {REBASE_CHECKS} {merge_message(first_pr['number'])} For a PR that cannot "
                          "merge now, run task later <name> <number>.")

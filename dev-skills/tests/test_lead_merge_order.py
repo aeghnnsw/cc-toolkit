@@ -104,10 +104,14 @@ class MergeOrderTests(LeadStateTestCase):
         self.publish_retro(3)
         self.ok("task", "verified", "close", "--result", "Passed.", "--decisions", "0", "--no-pr")
 
-    def package_line(self, order: str, first: str, task: str) -> str:
+    def package_line(self, order: str, first: str, task: str, skipped: str = "") -> str:
         """Return the due line of the merge order of the package dev-skills (#660), whose first PR `first` is
-        of `task`."""
-        return (f"- Merge order of dev-skills: {order}. Resume only the worker of {first}, "
+        of `task`; `skipped` names the PRs before it whose tasks wait on the user (#1145)."""
+        waits = ""
+        if skipped:
+            waits = (f"{skipped} waits on the user, so it merges later. " if "," not in skipped
+                     else f"{skipped} wait on the user, so they merge later. ")
+        return (f"- Merge order of dev-skills: {order}. {waits}Resume only the worker of {first}, "
                 f"[{task} thread]({WORKER.format(task)}), to merge; the others do not rebase until their turn. "
                 f"{REBASE_CHECKS} {MERGE_MESSAGE.format(' PR ' + first)} For a PR that cannot merge now, "
                 "run task later <name> <number>.")
@@ -173,6 +177,22 @@ class MergeOrderTests(LeadStateTestCase):
         self.refused("task", "later", "missing", "5", reason="no task named missing")
         self.assertIn("Next in the merge order of dev-skills: #9 (c).", self.ok("task", "merged", "b", "7", "abcdef1"))
         self.refused("task", "later", "b", "7", reason="PR #7 is not an open PR of b")
+
+    def test_the_due_line_skips_a_pr_whose_task_waits_on_the_user(self) -> None:
+        # In batch 31, PR #1132 was green for three days behind PRs whose tasks waited on the user (#1145).
+        self.ok("init", "demo")
+        for name, number in (("a", "5"), ("b", "7"), ("c", "9")):
+            self.ok("task", "add", name, f"Task {name}")
+            self.ok("task", "start", name, *worker_args(name))
+            self.ok("task", "pr", name, number, "--package", "dev-skills")
+        order = "#5 (a), #7 (b), #9 (c)"
+        self.ok("wait", "--task", "a", "--decisions", "1")
+        self.assertIn(f"\n{self.package_line(order, '#7', 'b', skipped='#5 (a)')}\n", self.ok("show"))
+        self.ok("wait", "--task", "b", "--decisions", "1")
+        self.assertIn(f"\n{self.package_line(order, '#9', 'c', skipped='#5 (a), #7 (b)')}\n", self.ok("show"))
+        # When every PR waits on the user, the line names the first one, as before.
+        self.ok("wait", "--task", "c", "--decisions", "1")
+        self.assertIn(f"\n{self.package_line(order, '#5', 'a')}\n", self.ok("show"))
 
     def test_a_pr_of_a_cancelled_task_has_no_place_in_the_merge_order(self) -> None:
         self.ok("init", "demo")

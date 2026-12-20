@@ -452,8 +452,8 @@ resume the worker when the checks finish. A worker with a run whose
 executedModel is set and differs from model is flagged: run flag for it, and
 do not verify or resume it.
 Run task pr with --package <name> for a PR that raises a package version, such
-as a plugin's; then resume only the worker of the first PR that the
-merge-order due line names. The others do not rebase until their turn.
+as a plugin's; then resume only the worker that the merge-order due line
+tells you to resume. The others do not rebase until their turn.
 For matt-automode, send "Rebase once if needed. Merge when ready. Then run
 matt_automode.py status and follow the remaining steps. Continue with any
 remaining tickets. Run matt_automode.py finish when Next: tells you to."
