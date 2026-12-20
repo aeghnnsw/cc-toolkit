@@ -762,6 +762,97 @@ class SettledTaskLogCases(PlanTestCase):
 
 
 @NEEDS_LSOF_AND_GIT
+class IgnoredLogCases(PlanTestCase):
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        (repo.path / ".git" / "info" / "exclude").write_text("*.log\nlogs/\nLogs/\n!public/logs/\n*.pyc\n.venv/\n")
+        cls.settled = repo.worktree("settled")
+        repo.squash_merge("settled", 140)
+        (cls.settled / "logs").mkdir()
+        (cls.settled / "logs" / "only.log").touch()
+        repo.session_log(cls.settled)
+        lead_state(repo.folder(repo.path, "20261220-lead-main"),
+                   {"name": "fix", "state": "settled", "worktrees": [cls.settled]})
+        cls.output = repo.worktree("output")
+        repo.squash_merge("output", 144)
+        (cls.output / "build").mkdir()
+        (cls.output / "build" / "run.log").touch()
+        cls.report = repo.worktree("report")
+        repo.squash_merge("report", 141)
+        folder = cls.report / "app" / "logs" / "run"
+        folder.mkdir(parents=True)
+        (folder / "stdout.txt").touch()
+        cls.cache = repo.worktree("cache")
+        repo.squash_merge("cache", 142)
+        (cls.cache / "logs").mkdir()
+        for folder in (cls.cache / ".venv", cls.cache / "public" / "logs"):
+            folder.mkdir(parents=True)
+            (folder / "cache.pyc").touch()
+        cls.unreadable = repo.worktree("unreadable")
+        repo.squash_merge("unreadable", 143)
+        folder = cls.unreadable / "logs"
+        folder.mkdir()
+        (folder / "only.log").touch()
+        folder.chmod(0)
+        cls.addClassCleanup(folder.chmod, 0o755)
+        cls.tracked = repo.worktree("tracked")
+        folder = cls.tracked / "logs"
+        folder.mkdir()
+        (folder / ".gitkeep").touch()
+        repo.git("add", "-f", "logs/.gitkeep", cwd=cls.tracked)
+        repo.git("commit", "-qm", "Track placeholder", cwd=cls.tracked)
+        repo.squash_merge("tracked", 145)
+        (folder / "stdout.txt").touch()
+        cls.nested = repo.worktree("nested")
+        repo.squash_merge("nested", 146)
+        nested = cls.nested / ".venv" / "nested"
+        repo.git("init", "-q", str(nested))
+        (nested / "only.log").touch()
+        cls.mixed = repo.worktree("mixed")
+        repo.squash_merge("mixed", 147)
+        (cls.mixed / "app" / "Logs").mkdir(parents=True)
+        (cls.mixed / "app" / "Logs" / "stderr.txt").touch()
+        current = repo.worktree("here")
+        cls.planning = [repo.folder(root, "148-run") for root in (repo.path, current)]
+        repo.issue(148, "CLOSED", "COMPLETED")
+        for folder in cls.planning:
+            (folder / "only.log").touch()
+        repo.env["GIT_LITERAL_PATHSPECS"] = "1"
+        cls.plan = repo.plan("--ended", str(cls.settled), cwd=current)
+
+    def test_ended_keeps_the_only_ignored_log_of_a_settled_task(self):
+        self.assertEqual(self.line("worktree", self.settled), ("KEEP", "holds ignored log files"))
+        self.assert_kept_with_branches(self.settled)
+
+    def test_an_ignored_log_outside_logs_folders_keeps_its_worktree(self):
+        self.assert_kept_with_branches(self.output, "holds ignored log files")
+
+    def test_a_file_under_an_ignored_logs_folder_keeps_its_worktree(self):
+        self.assert_kept_with_branches(self.report, "holds ignored log files")
+
+    def test_tracked_siblings_and_case_do_not_hide_an_ignored_logs_folder(self):
+        for path in (self.tracked, self.mixed):
+            with self.subTest(path=path):
+                self.assert_kept_with_branches(path, "holds ignored log files")
+
+    def test_git_listing_only_an_ignored_directory_keeps_its_worktree(self):
+        self.assert_kept_with_branches(self.nested, "cannot check for ignored log files")
+
+    def test_ignored_logs_keep_completed_planning_folders_in_main_and_current_checkouts(self):
+        for folder in self.planning:
+            with self.subTest(folder=folder):
+                self.assertEqual(self.line("folder", folder), ("KEEP", "holds ignored log files"))
+
+    def test_an_empty_logs_folder_and_ignored_caches_keep_no_worktree(self):
+        self.assert_removed_with_branches(self.cache, "merged PR #142")
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "root reads every folder")
+    def test_an_unreadable_ignored_folder_keeps_its_worktree(self):
+        self.assert_kept_with_branches(self.unreadable, "cannot check for ignored log files")
+
+
+@NEEDS_LSOF_AND_GIT
 class EndedCases(PlanTestCase):
     """R1-10 to R1-12: the caller states with --ended that each session in a worktree has ended (#819).
 

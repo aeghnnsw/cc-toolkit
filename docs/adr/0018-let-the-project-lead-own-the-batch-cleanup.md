@@ -1,5 +1,8 @@
 # Let the project lead own the batch cleanup
 
+> **Superseded in part (2026-12-20, issue #1154).** A settled worktree
+> with ignored logs stays. Read [Ignored logs](#ignored-logs).
+
 [ADR 0008](0008-keep-project-lead-state-in-a-cli.md) put batch rules of
 t3-project-lead into repo-cleanup: session logs do not keep the worktree of
 an accepted task
@@ -56,7 +59,8 @@ plan's REMOVE lines. Decisions 3 and 4 change t3-project-lead
 worktrees of its batch, because their tasks are not `settled` while it runs.
 A later close-out or a standalone run removes them. (Superseded by #820 on
 2026-12-04: decisions 3 and 4 are in place, so a close-out removes the
-worktrees of the batch's settled tasks.)
+worktrees of the batch's settled tasks. Superseded in part by
+[Ignored logs](#ignored-logs).)
 
 Rejected alternatives:
 
@@ -96,9 +100,19 @@ worktree that such a thread uses, and nothing in it, and reports the
 worktree as kept. The close-out rule acts on the plan's REMOVE lines other
 than those. The main checkout is left out: a thread in it would otherwise
 keep every worktree and folder under it. The worker asks the user nothing,
-and a later run removes the worktree after the thread is settled. Asking first was rejected: one close-out waited about 7
+and a later run removes the worktree after the thread is settled.
+(Superseded in part by [Ignored logs](#ignored-logs).)
+Asking first was rejected: one close-out waited about 7
 hours for such answers (#639).
 
 The `closeout` step prints the list only when no task of the batch has a
 settle due, and `task add --kind closeout` refuses until then: a list made
 before the settles leaves out the batch's worktrees.
+
+## Ignored logs
+
+`--ended` still dismisses evidence of an active session. It cannot show
+that another copy of a log exists. The plan keeps a worktree with ignored
+log files even after the thread settles. The same check protects planning
+folders the plan can remove independently. The close-out reports the
+`KEEP` line. See [ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md#d6-ignored-logs).

@@ -87,9 +87,9 @@ REVIEW_BOUND = (
     "Close all blocking findings in one fix, commit, and pass the affected checks.",
     "The fix has no size limit.",
     "Run no second full review and no focused check of the fix.",
-    "Stop the ticket without a merge only for a blocking problem that the run cannot settle: a "
-    "design or scope choice that the ticket and the spec do not settle, a needed approval or "
-    "access, or a test or CI failure that the fix does not close.",
+    "Recheck the brief's small-fix conditions before the PR. Stop the ticket without merging only for "
+    "unresolved design or scope, missing approval or access, a test or CI failure the fix leaves open, "
+    "or a failed small-fix condition. Stop immediately if a small fix exceeds its stated size.",
     "In that case, keep the work, run `ticket stop`, report the problem to the user, and continue "
     "independent tickets. Otherwise, go to phase 6 and merge.",
 )

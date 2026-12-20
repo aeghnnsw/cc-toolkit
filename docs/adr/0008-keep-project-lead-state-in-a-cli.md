@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-20, issue #1154).** The lead can also
+> answer a question about making a small fix or opening its PR. Read
+> [Small fixes](#small-fixes).
+
 > **Superseded in part (2026-12-20, issue #1153).** The lead can answer a
 > question about a covered launch with the routine grant ID. The dashboard
 > also uses the project's routine records. Closing a grant takes a second
@@ -1715,7 +1719,8 @@ So in a recorded session, the hook blocks the question tools:
 text and ends its turn. The hook also blocks `t3_pending_request` unless its
 `action` is `list` or `read`, so that the lead answers no worker's question;
 the block names the `answer` step. (Superseded in part by
-[Routine grants](#routine-grants).) Codex 0.170.0 runs PreToolUse for
+[Routine grants](#routine-grants) and [Small fixes](#small-fixes).)
+Codex 0.170.0 runs PreToolUse for
 `request_user_input` in every mode
 (`codex-rs/core/src/tools/registry.rs`). Antigravity has no known hook
 payload for its question tool, so there only the step text holds the rule.
@@ -2116,3 +2121,11 @@ If that save fails, it restores the ledger before releasing the lock.
 The dashboard uses these files because two lead states can reserve work
 in the same project. See
 [ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md).
+
+## Small fixes
+
+The worker has the evidence to judge the fix. The lead can point the
+worker to the [brief rule](0021-let-workers-proceed-within-a-routine-allowance.md#d5-small-fixes)
+with `t3_thread_send` only when the worker confirms all four conditions.
+It records no judgment or waiting item for a
+qualifying fix. It cannot approve a merge, a limit or a deletion.

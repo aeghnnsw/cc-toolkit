@@ -79,7 +79,7 @@ settings changes, plugin installs or merges. Existing hook blocks,
 still apply. Under the [cooperative agent threat model](0019-limit-the-safety-guard-to-mistakes-of-a-cooperative-agent.md),
 the script checks the reservation. The worker checks each command.
 
-## D4. Questions about a covered launch
+## D4. Questions about covered work
 
 The [rule on worker questions](0008-keep-project-lead-state-in-a-cli.md#routine-grants)
 has one exception for routine launches. If the worker asks about a launch
@@ -99,3 +99,50 @@ reports visible.
 dashboard shows grants, use and outcomes. The history lists the ledger
 entries. A routine notice adds no waiting item, agent capture or GTD
 decision. The status line counts waiting items as before.
+
+If a worker asks whether it may make a small fix or open its PR, the lead
+can point to the rule below if the worker confirms all four conditions.
+It adds no waiting item. Neither answer authorizes a merge, a limit
+increase or a deletion. Only the user can answer a direct question
+after a host refusal.
+
+## D5. Small fixes
+
+The worker making the fix has the code and test results. The lead plans
+from the outcome, specifies the expected size in the brief and reads no
+diff. A read-only worker reports an in-scope fix as a finding with file
+and line. The lead counts no decision for it and assigns one follow-up
+worker. A worker allowed to edit makes the fix itself.
+
+Before editing and again before opening the PR, the worker checks that
+the fix meets all four conditions.
+
+1. The outcome, success criteria or a task issue covers it.
+2. One revert undoes it. It changes no data, settings or live system
+   outside the repository.
+3. It fits the brief's estimate, such as one assertion.
+4. The cause is known and a test demonstrates the fix.
+
+The worker reports both judgments in one line. It needs no grant or
+opening decision. If any condition fails or is unclear during either
+check or during the work, the worker stops immediately. It reports one
+numbered decision and opens no PR. This is a phase 5 stop even if a
+review fix would otherwise have no
+size limit. Review, CI, limit approval and the merge permit still apply
+to each qualifying PR.
+
+## D6. Ignored logs
+
+A worker always asks before deleting the only copy of data, even within
+its worktree and the agreed scope. Each such deletion needs a separate
+numbered decision with the exact command.
+
+Git can remove a clean worktree that holds ignored files. The
+[cleanup plan](0018-let-the-project-lead-own-the-batch-cleanup.md#ignored-logs)
+keeps an otherwise removable worktree or planning folder if it contains
+an ignored `*.log` file or a file under an ignored `logs/` directory.
+The check ignores case because Git can match a directory such as
+`Logs/` against that rule. An incomplete listing cannot prove that no
+logs remain. A failed check keeps the item. Other caches alone do not
+keep it. The close-out reports the reason. The user can remove the
+worktree later or authorize that action separately.

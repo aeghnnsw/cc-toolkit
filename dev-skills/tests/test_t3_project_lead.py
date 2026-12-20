@@ -204,19 +204,27 @@ RELAY_RULE = (f"The user's answer in an approval relay counts when python3 {shle
               "accepts it; its --help says how.")
 # A worker waited 85 minutes for a yes to a cleanup command that the project's AGENTS.md names; the project's
 # instructions stand in for that yes, as for a file or folder that the task made in the temporary folder.
-CLEANUP_EXCEPTION = ("You need no yes for such a command when the project's AGENTS.md or CLAUDE.md names it word "
-                     "for word, or to delete a file or folder that your task made in the temporary folder.")
+CLEANUP_EXCEPTION = ("Exempt commands quoted verbatim in project AGENTS.md or CLAUDE.md and deletion of items "
+                     "your task made in the temporary folder.")
+ONLY_COPY = ("Always ask before deleting the only copy of data, including logs anywhere in scope or in your "
+             "worktree. Give each such deletion its own numbered decision with the exact command.")
+SMALL_FIX = (
+    "Read-only workers report small in-scope fixes as unnumbered findings with file and line. "
+    "If edits are allowed, check each small fix before editing and again before its PR. "
+    "Check scope (outcome, criteria or task issue), reversibility (one revert, no data, settings or live "
+    "changes outside the repository), size (within this brief's estimate) and confidence (known cause and a "
+    "test showing the fix). Report both judgments in one line. "
+    "If any condition fails or is unclear, even as the fix grows, stop immediately. "
+    "Report one numbered decision and open no PR. Otherwise fix it and open its PR without asking. Keep all merge gates."
+)
 # A worker ran a paid live check twice on a yes for one run, and decided by itself how far the yes reached.
 # matt-automode has the same sentence.
 APPROVAL_SCOPE = ("An approval covers only the actions and the number of runs that it names. Before you repeat a "
                   "paid or live action, ask again, or ask for a run count and a cost limit in the first question, "
                   "unless a routine grant in this brief covers it.")
 # A worker offered the user an option that it expected to fail, because the brief named it.
-OPTIONS_RULE = ("Number only options you expect to work. List expected failures separately without numbers and "
-                "explain why.")
-# A user's yes to a numbered message that named no exact command for a run outside the sandbox, or for a restart,
-# did not satisfy the auto-mode classifier, and the worker asked again (#789). The sentence follows the exception,
-# so that "such a command" there still means a deletion or a settings change.
+OPTIONS_RULE = "Number only viable options. Explain expected failures separately."
+# A yes without the exact command did not satisfy the auto-mode classifier for sandbox reruns or restarts.
 OWN_DECISION = ("Put each run outside the sandbox or process restart that needs a yes in its own numbered decision, "
                 "with its exact command.")
 # Workers with the same brief read OWN_DECISION in opposite ways for tests that the sandbox blocks: one asked the
@@ -227,18 +235,17 @@ TEST_RERUN_RULE = ("When the sandbox blocks the project's tests, you need no yes
 ROUTINE_SANDBOX = "A launch that a routine grant in this brief covers needs no yes to run outside the sandbox."
 GRANT_EXCLUSIONS = ("No grant covers live writes, publishing, shared data changes, settings, installs, merges or "
                     "deletions.")
-WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
-                    'Then end your turn to wait for the reply. Ask also before you delete outside your '
-                    'worktree or change user or host settings, and name the exact commands. '
-                    f'{CLEANUP_EXCEPTION} {OWN_DECISION} {TEST_RERUN_RULE} '
+WORKER_QUESTIONS = ('"Ask the user here in plain text without question tools. End your turn for the reply. '
+                    'Ask also before you delete outside your worktree or change user or host settings. '
+                    'Give exact commands. '
+                    f'{CLEANUP_EXCEPTION} {ONLY_COPY} {OWN_DECISION} {TEST_RERUN_RULE} '
                     f'{ROUTINE_SANDBOX} Other launches outside the sandbox need approval. '
                     f'{GRANT_EXCLUSIONS} Ask before uncovered paid or live launches. '
                     f'{RELAY_RULE} {BRIEF_APPROVALS} {APPROVAL_SCOPE} '
-                    f'{OPTIONS_RULE}"')
+                    f'{OPTIONS_RULE} {SMALL_FIX}"')
 # A worker searched for a module only in a folder that did not exist, and the lead accepted a close on that
 # result.
-NOT_FOUND_LINE = ('"When you report that something does not exist, name each place that you searched, and show '
-                  'that each place exists."')
+NOT_FOUND_LINE = '"For missing items, name every place searched and show that each place exists."'
 # The close-out worker deletes merged work without asking (#639): a close-out that asked about 34 merged
 # items waited 7 hours for the user. It acts only on the plan's REMOVE lines: the plan keeps the worktrees of the
 # batch's verified tasks while their tasks are not settled, because such a worker can still wait on the user (#744).
@@ -250,24 +257,20 @@ NOT_FOUND_LINE = ('"When you report that something does not exist, name each pla
 # does: a yes to a message without the exact command did not satisfy the auto-mode classifier (#789).
 # Its decisions carry a Recommended line, as those of a worker report do: the #690 evidence came from
 # close-outs (#693).
-CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
-                "tool. Then end your turn to wait for the reply. In repo-cleanup, act on the plan's REMOVE lines "
-                "without asking, other than those that the cleanup line keeps. Remove nothing that the plan keeps, "
-                "and report each KEEP line. Ask also before "
-                "you change user or host settings, "
-                f"and name the exact commands. {OWN_DECISION} {RELAY_RULE} File each proposal issue, and add "
-                "evidence to an "
-                "existing issue as a comment, only after the user's yes. Give each decision that waits on the "
-                "user its action word and target in its text, and a line 'Recommended: <action> <target>', with "
-                "the full head SHA for a PR. "
+CLEANUP_RULE = ('Close-out rule: "Ask here in plain text without question tools. End your turn for the reply. '
+                "In repo-cleanup, report each KEEP line and preserve its item. "
+                f"{ONLY_COPY} Otherwise act on REMOVE without asking, except where the cleanup line says to keep. "
+                "Ask before changing user or host settings. Give exact commands. "
+                f"{OWN_DECISION} {RELAY_RULE} Get the user's yes before filing proposals or commenting with evidence "
+                "on existing issues. Give each decision its action and target and a line "
+                "'Recommended: <action> <target>' with the full PR head SHA. "
                 f'{WORKER_APPROVALS}"')
 # Each report marks one recommended option of each decision, so that "go with recommended" names one action and
 # one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words, and
 # the decision text names the action word and target (#693). A plain reply approves a limit approval (#1138).
-REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number each decision that '
-               "waits on the user, and write its action word and target in its text. Mark one option of each, "
-               "except a limit approval, as recommended in a line 'Recommended: <action> <target>', with the full "
-               "head SHA for a PR.\"")
+REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number user decisions. '
+               "Give each action and target. Except for limit approvals, mark one option each with "
+               "'Recommended: <action> <target>'. Include each PR's full head SHA.\"")
 REQUIRED = {
     "start": ["Do only these lead actions yourself:",
               "Give every other task, even a small fix, check, install, host update, or GitHub write "
@@ -314,6 +317,8 @@ REQUIRED = {
                  DISCOVERY_COLLECT, REPORT_FORM],
     "plan": ["Use this step when the lead state has an outcome; without one, run t3_project_lead.py "
              "discover first.",
+             "For out-of-scope work or an open design, add one waiting item or delegate grill-with-research. "
+             "Start no implementation until the user answers.",
              "A task is one brief for one worker; it can cover several issues.",
              "Give a task that needs another task's result, or edits the same files, --after "
              "that task.",
@@ -342,6 +347,9 @@ REQUIRED = {
              "decision start <N>, once, when the user gives the first decision number. Give a decision "
              "without a label such as D7: the script prints its ID; cite that ID."],
     "dispatch": [START_RULE,
+                 "Specify each small fix's expected size, such as one assertion. "
+                 "Delegate in-scope read-only findings to a worker who checks each fix. "
+                 "Never judge the fix yourself.",
                  "A due line names each task that is ready to start.",
                  "Start no second worker for work that already runs",
                  'Start each worker with delegate_task, isolation "worktree", and no role.',
@@ -386,52 +394,43 @@ REQUIRED = {
                  # named such a file. A pin record is outside every worktree, so dispatch still names it. The rule is
                  # with the other rules on an earlier task, which keeps brief inside its word limit.
                  "Name each earlier pin record of the task's issue. Cite earlier worktree files only if committed "
-                 "on a pushed branch or the default branch. repo-cleanup removes settled worktrees."],
+                 "on a pushed branch or the default branch. repo-cleanup can remove settled worktrees."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
               HOOK_BLOCK_LINE,
               "When grilling must lead to implementation, end line 1 with:",
               'Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."',
-              "For a read-only task (audit, research, or check), write no line 1, keep line 2, and "
-              "name what the worker must not change.",
-              # A panel check is the one read-only task that loads a skill (#716). A lead made one panelist
-              # mandatory in the brief of a panel check and held it for an answer of the user (#999).
-              "Only a panel check (see verify) has line 1 in a read-only brief: it loads panel-review. Make no "
-              "panelist mandatory, and hold none for the user's answer: a panel leaves out a failed or flagged "
-              "panelist, and reports with two or more answers.",
-              "For a code change: one full review and one fix of any size, then merge. Only "
-              "a blocking problem of matt-automode phase 5 stops the merge.",
+              "Read-only tasks name forbidden changes. Keep line 2 except for verification. "
+              "Omit line 1 except for panel-review "
+              "(see verify). Require no specific panelist. Omit failed or flagged panelists without asking. "
+              "Report with two or more answers.",
+              "Code changes get one full review and one fix of any size. Merge unless matt-automode phase 5 blocks.",
               f"Every brief also says: {NO_GTD_CAPTURE} and {WORKER_QUESTIONS} and {NOT_FOUND_LINE}",
               REPORT_LINE,
               f"Add: {PR_WAIT_WORKER}",
               # A lead guessed the access path to a production database, and the worker offered a path that the
               # project does not document.
-              'For live reads or writes (production databases or servers), supply no access path. Add: "Before '
-              "asking, find the project's documented access path and cite its source (glossary, ADRs, AGENTS.md "
-              'or CLAUDE.md). If undocumented, ask for the path in one question before offering options."',
-              # A plugin install update rewrote a user settings file, and no saved copy showed what changed.
-              # Install workers also took a snapshot of each file whose changed keys the update script reports
-              # (#876). The worker decides before the run, so the snapshot stays unless the command's help names
-              # the report, and the worker passes on the command's report.
-              "For commands that can write user or host settings, including plugin installs or updates, name each "
-              'file explicitly. Add: "Before running, save each file\'s hash and key names unless command help '
-              "says it reports that file's changed keys. Report each changed key afterward from your comparison "
-              'or the command\'s report."',
-              # A worker merged after a notification of its own background command, before the lead's resume. A
-              # PR that raises a package version merges in the lead's merge order.
-              "For a PR that raises a package version, add: \"A notification of your own "
-              'command is not the lead\'s resume: report its result, and end your turn." For another PR, add: "When '
-              "the merge waits only on your own background commands, wait for them with the host's wait tool, "
-              'and merge after they pass."'],
-    # A covered launch can resume by grant ID. The user answers every other question.
+              'For production databases or servers, omit access paths. Add: "Find and cite the project\'s '
+              'access path (glossary, ADRs, AGENTS.md or CLAUDE.md). If undocumented, ask for it before offering '
+              'options."',
+              # A plugin update must account for each changed key, even when the command omits its own report.
+              'For user or host settings writes (including plugin installs and updates), name each file. '
+              'Add: "Save each file\'s hash and key names first unless command help says it reports that file\'s '
+              'changed keys. Report each changed key from your comparison or that report."',
+              # A command notification once triggered an early merge outside the lead's merge order.
+              'For package version raises add: "A notification of your own command is not the lead\'s resume. '
+              'Report its result and end your turn." Otherwise add: "If only your background commands delay '
+              'merging, use the host\'s wait tool and merge when they pass."'],
+    # Only the user can approve a merge, limit or deletion.
     # T3 settles a waiting worker unless it is pinned (#668).
     # A usage limit is no flag, and the flag step handles it (#680).
     # T3 Code moved a flagged session to another model with no question, and the run ended as completed (#999).
     "answer": ["Run flag for a Claude Code question to switch models or any run whose executedModel is set and "
                "differs from model. Reschedule capacity blocks.",
-               "For launch questions, check routine show and the worker's notices. Only if its open grant still "
-               "covers the launch, resume via t3_thread_send with the grant ID. Add no waiting item for it. "
-               "Never use a grant for a host refusal, direct-only step, merge, limit approval or approval relay.",
+               "Check routine show and notices before citing an open grant ID for a covered launch. "
+               "For a small fix or opening its PR, cite the brief rule only when the worker confirms all four conditions. "
+               "Resume either via t3_thread_send without waiting items. Neither covers host refusals, direct-only "
+               "steps, merges, limit approvals, deletions or approval relays.",
                "Other questions, BLOCKED reports and failures without a flag or usage limit wait on the user.",
                "Before task cancel, record usage as verify says.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
@@ -538,7 +537,7 @@ REQUIRED = {
                "For a pending plan or decision, target the worker's thread link. Omit --kind to keep its task open.",
                "For those panel findings, skip follow-up. Run task verified <name> --no-pr --decisions 1 "
                "--result '<result>'. When the user answers the worker, run done for both items.",
-               "Give each other finding to one follow-up worker, even a small one.",
+               "Give each other finding to one follow-up worker. Exclude small in-scope findings from --decisions.",
                # A finding of another project goes to that project (#666).
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "
                "of start.",
@@ -610,8 +609,9 @@ REQUIRED = {
                # A lead added a waiting item that asked the user to accept the model of a flagged panelist (#999).
                "Add no waiting item for that work or a child thread that was flagged or ran on another model, "
                "including an omitted panelist.",
-               "Covered launches, routine notices, capacity and duplicate checks need no decision, waiting item "
-               "or GTD capture. Report allowance errors once per turn before the status line. Add no item.",
+               "Qualifying small fixes, covered launches, routine notices, capacity and duplicate checks need no "
+               "decision, waiting item or GTD capture. Report allowance errors once per turn before the status "
+               "line. Add no item.",
                "The discovery list is not a waiting item. Write no other list of decisions for the user.",
                # A lead named a wrong cause for the time of a task (#723).
                "When you say where the time of a task went, cite the times that show and task verified print, "
