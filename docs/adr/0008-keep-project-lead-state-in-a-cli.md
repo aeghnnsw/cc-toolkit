@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-20, issue #1048).** The usage reader resolves
+> a left-out home as T3 does, and a Codex shadow home holds the login. Read
+> [Provider homes with T3 defaults](#provider-homes-with-t3-defaults).
+
 > **Superseded in part (2026-12-13, issue #1133).** A Codex target can
 > write shared Git state unless its tiers entry sets `canWriteSharedGit` to
 > `false`. Read
@@ -1885,8 +1889,10 @@ T3 leaves out each instance setting at its default value, so the script
 resolves the homes as T3 does (#1048). The Codex home is `shadowHomePath`,
 which holds the login of the instance, else `homePath`, else `~/.codex`.
 Without `homePath`, Claude Code runs without `CLAUDE_CONFIG_DIR`, so it uses
-its default home and login. Without `binaryPath`, it runs `claude` on PATH.
-A path that is not absolute is not read, and the line names its field.
+its default home and login. Without `binaryPath`, or with T3's default
+value `claude`, it runs `claude` on PATH.
+A path that is not absolute, a value that is not a path, and a `config` that
+is not an object are not read, and the line names the field.
 
 A five-hour or weekly window without a reset time at 0% has not started. It
 starts at the next use, so it scores as a window that starts now: headroom

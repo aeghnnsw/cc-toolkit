@@ -1,6 +1,7 @@
 """Read account usage for the provider tiers of t3_project_lead.py.
 
-Use the configured homes for Codex app-server and Claude Code /usage.
+Use the homes of the T3 instance records for Codex app-server and Claude Code /usage; T3 leaves out each setting at
+its default value, so a left-out home is the default home (#1048).
 A read fails independently so other accounts can still be ranked.
 
 The Codex reader checks only the expiry claim of the stored access token,
@@ -117,21 +118,26 @@ def settings_records(path: str) -> dict:
     return records
 
 
-def config_path(record: dict, field: str) -> str | None:
-    """Return the path of `field` in the config of a T3 instance record, or None when T3 left it out or empty."""
-    config = record.get("config")
-    value = config.get(field) if isinstance(config, dict) else None
-    if value is None or (isinstance(value, str) and not value.strip()):
+def config_path(record: dict, field: str, where: str = "") -> str | None:
+    """Return the absolute path of `field` in the config of a T3 instance record, with ~ expanded, or None when T3
+    left it out or empty. Raise NotRead, with the field and its value, when it cannot be used."""
+    config = record.get("config", {})
+    if not isinstance(config, dict):
+        raise NotRead(f"the config{where} is not an object")
+    value = config.get(field)
+    if value is None or value == "":
         return None
     if not isinstance(value, str):
-        raise NotRead(f"the {field} of the instance is no path")
-    return value.strip()
+        raise NotRead(f"the {field} {json.dumps(value)}{where} is not a path")
+    if not os.path.isabs(os.path.expanduser(value)):
+        raise NotRead(f"the {field} {value}{where} is not an absolute path")
+    return os.path.normpath(os.path.expanduser(value))
 
 
 def codex_home(instance: str, records: dict, path: str) -> str | None:
     """Return the Codex home of tier target `instance`, or None when it is no Codex instance. Raise NotRead when
     it is one but has no usable home. As T3 does, use the shadow home, which holds the login of the instance, then
-    homePath, then ~/.codex (#1048)."""
+    homePath, then ~/.codex."""
     record = records.get(instance)
     if not isinstance(record, dict):
         if instance.casefold().startswith(CODEX_DRIVER):
@@ -139,15 +145,9 @@ def codex_home(instance: str, records: dict, path: str) -> str | None:
         return None
     if record.get("driver") != CODEX_DRIVER:
         return None
-    field, home = "default home", "~/.codex"
-    for name in ("shadowHomePath", "homePath"):
-        value = config_path(record, name)
-        if value is not None:
-            field, home = name, value
-            break
-    if not os.path.isabs(os.path.expanduser(home)):
-        raise NotRead(f"the {field} {home} of {instance} in {path} is not an absolute path")
-    return os.path.normpath(os.path.expanduser(home))
+    where = f" of {instance} in {path}"
+    return (config_path(record, "shadowHomePath", where) or config_path(record, "homePath", where)
+            or os.path.join(os.path.expanduser("~"), ".codex"))
 
 
 def token_seconds_left(home: str) -> float | None:
@@ -292,17 +292,16 @@ def claude_usage(record: dict, time_limit: float) -> Usage:
             not isinstance(item, dict) or item.get("name") != "CLAUDE_CODE_PLUGIN_CACHE_DIR" for item in environment):
         raise NotRead("unsupported Claude Code environment overrides")
     # As T3 does, a left-out homePath leaves CLAUDE_CONFIG_DIR unset, so Claude Code uses its default home and
-    # login, and a left-out binaryPath runs claude on PATH (#1048).
-    home, binary = config_path(record, "homePath"), config_path(record, "binaryPath")
+    # login, and a left-out binaryPath, or T3's default value claude, runs claude on PATH.
     cli = shutil.which("claude")
     if not cli:
         raise NotRead("no claude on PATH")
-    if home is not None:
-        home = os.path.expanduser(home)
-        if not os.path.isabs(home) or not os.path.isdir(home):
-            raise NotRead("invalid Claude Code home")
-    binary = cli if binary is None else os.path.expanduser(binary)
-    if not os.path.isabs(binary) or os.path.realpath(binary) != os.path.realpath(cli):
+    home = config_path(record, "homePath")
+    if home is not None and not os.path.isdir(home):
+        raise NotRead(f"the homePath {home} is not a folder")
+    default = isinstance(record.get("config"), dict) and record["config"].get("binaryPath") == "claude"
+    binary = cli if default else config_path(record, "binaryPath") or cli
+    if os.path.realpath(binary) != os.path.realpath(cli):
         raise NotRead("binaryPath does not match claude on PATH")
     env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR", "USER", "LOGNAME", "SHELL")
            if key in os.environ}
