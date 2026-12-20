@@ -99,16 +99,20 @@ class FindRetrospectiveCutoffTests(unittest.TestCase):
                 self.assertEqual(result.stderr.strip(), self.marker)
         self.assertEqual(self.find(data, other).stdout, "2026-11-21T05:16:55Z PR #444\n")
 
-    def test_an_extra_removed_worktree_needs_its_own_coverage(self):
-        extra = self.tmp / "private-removed"
-        data = {"comments": [[self.comment(444, PR_444)]], "merged": [393, 444]}
-        first = self.find(data, self.repo, "--worktree", extra)
+    def test_a_record_matches_when_only_the_added_worktrees_differ(self):
+        # Issue #1144: a leader passes the worktrees of its own batch, and
+        # repo-cleanup removes them before the next batch.
+        first = self.find({"comments": [[]]}, self.repo, "--worktree", self.tmp / "private-batch-1")
         self.assertEqual((first.returncode, first.stdout), (1, ""))
-        self.assertIn("No Navigation retrospective record", first.stderr)
-        self.assertNotIn(extra.name, first.stderr)
-        data["comments"][0].append(self.comment(393, PR_393, first.stderr.splitlines()[0]))
-        result = self.find(data, self.repo, "--worktree", extra)
-        self.assertEqual(result.stdout, "2026-11-09T00:22:55.226Z PR #393\n", result.stderr)
+        self.assertNotIn("private-batch-1", first.stderr)
+        data = {"comments": [[self.comment(444, PR_444, first.stderr.splitlines()[0])]], "merged": [444]}
+        for options in (["--worktree", self.tmp / "private-batch-2a", "--worktree", self.tmp / "private-batch-2b"],
+                        []):
+            with self.subTest(options=options):
+                result = self.find(data, self.repo, *options)
+                self.assertEqual((result.returncode, result.stdout), (0, "2026-11-21T05:16:55Z PR #444\n"),
+                                 result.stderr)
+                self.assertEqual(result.stderr.strip(), self.marker)
 
     def test_a_new_session_folder_cannot_inherit_a_cutoff(self):
         past = self.comment(444, PR_444)

@@ -21,8 +21,10 @@ git diff HEAD --binary | git hash-object --stdin
 
    It prints the cutoff and its PR, such as `2026-11-21T05:16:55Z PR #444`.
    Keep the **Session coverage** line from stderr. Its digest identifies
-   the local checkout, extra worktrees and default session folders. Pass the
-   same `--worktree` paths to both cutoff checks and the session scan.
+   the host, the local checkout and default session folders. Added
+   worktrees do not change it, so a record still matches when the
+   `--worktree` paths of the next scan differ. Pass the `--worktree` paths
+   to the session scan.
    Worktrees that Git lists share the same main checkout and coverage.
    The script ignores records
    without this line or with a different identifier. Exit 1 means either
