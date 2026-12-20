@@ -1,5 +1,12 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-20, issue #1153).** The lead can answer a
+> question about a covered launch with the routine grant ID. The dashboard
+> also uses the project's routine records. Closing a grant takes a second
+> lock for the project ledger. Read
+> [Routine grants](#routine-grants) and
+> [ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md).
+
 > **Superseded in part (2026-12-20, issue #1149).** The status line labels
 > the blocked tasks "blocked on you" and the waiting items "decisions for
 > you". Read [Status line labels](#status-line-labels).
@@ -620,7 +627,9 @@ All paused tasks share one
 due line. `show` prints the full view. `done`, `task pause`, `task resume`,
 `task verified`, and `task settled` take several arguments; the script makes
 all their changes under one lock with one save, and appends one event for
-each argument. When it refuses one argument, it saves nothing. (Superseded in
+each argument. (Superseded in part for a task with a grant by
+[Routine grants](#routine-grants).) When it refuses one argument, it
+saves nothing. (Superseded in
 part by #567: with a count of decisions above 0, `task verified` takes one
 task name; read [Decisions of a finished worker](#decisions-of-a-finished-worker).)
 
@@ -1705,7 +1714,8 @@ So in a recorded session, the hook blocks the question tools:
 `request_user_input_async` of Codex. The lead lists its questions in plain
 text and ends its turn. The hook also blocks `t3_pending_request` unless its
 `action` is `list` or `read`, so that the lead answers no worker's question;
-the block names the `answer` step. Codex 0.170.0 runs PreToolUse for
+the block names the `answer` step. (Superseded in part by
+[Routine grants](#routine-grants).) Codex 0.170.0 runs PreToolUse for
 `request_user_input` in every mode
 (`codex-rs/core/src/tools/registry.rs`). Antigravity has no known hook
 payload for its question tool, so there only the step text holds the rule.
@@ -2022,8 +2032,9 @@ Even a short list grows with the number of waiting items. Copying that list
 and the running tasks into chat on every turn costs tokens and can lose
 numbers, links or recommendations. The step script now generates two
 Markdown views in the lead folder. The user opens them in T3 Code. The
-lead changes only the lead state, through the script. The script never
-reads edits to a view back into `state.json`.
+lead changes only the lead state, through the script. (Superseded in part
+by [Routine grants](#routine-grants).) The script never reads edits to a
+view back into `state.json`.
 
 - `dashboard.md` shows all waiting items in full, including their numbers,
   links, recommendations and where to answer. It includes every running and
@@ -2089,3 +2100,19 @@ can also be an approval, access, or an answer to a worker's question; each
 is a decision of the user, so one label covers them. The term "waiting
 item" and the `wait` and `waiting` commands keep their names: only the text
 that the user reads changes.
+
+## Routine grants
+
+If a worker asks to start a launch that its open routine grant covers,
+the lead resumes the worker with the grant ID. The user already chose the
+allowance, so the lead adds no waiting item. The hook still restricts
+`t3_pending_request` to `list` and `read`. A host refusal still requires
+the worker to ask the user directly.
+
+The step script also writes the project's routine allowance and ledger.
+It validates every transition before charging unreported grants. It
+holds the project lock inside the lead lock through one lead state save.
+If that save fails, it restores the ledger before releasing the lock.
+The dashboard uses these files because two lead states can reserve work
+in the same project. See
+[ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md).

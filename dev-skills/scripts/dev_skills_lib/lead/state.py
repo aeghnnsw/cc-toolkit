@@ -235,8 +235,9 @@ def migrate_results(folder: str, state: dict) -> bool:
     return changed
 
 
-def sync_dashboard(folder: str, state: dict, *, saved: bool = False, pending: bool = False) -> None:
+def sync_dashboard(folder: str, state: dict, *, saved: bool = False, pending: bool = False) -> str | None:
     """Repair each derived file under the lead lock. Never follow an existing file link."""
+    from dev_skills_lib.lead import routine
     from dev_skills_lib.lead.view import dashboard_lines
 
     path = Path(folder, STATE_FILE)
@@ -244,11 +245,13 @@ def sync_dashboard(folder: str, state: dict, *, saved: bool = False, pending: bo
         # A refused command must not persist a migration. Its successful save includes the new fields.
         if migrate_results(folder, state) and not pending:
             jsonstate.write_json(str(path), state)
+        reservations = routine.snapshot(folder)
         for name in ("history.md", "dashboard.md"):
             path = Path(folder, name)
-            content = "\n".join(dashboard_lines(state, folder, history=name == "history.md")) + "\n"
+            content = "\n".join(dashboard_lines(state, folder, reservations, history=name == "history.md")) + "\n"
             if path.is_symlink() or not path.is_file() or path.read_bytes() != content.encode():
                 jsonstate.write_text(str(path), content)
+        return reservations.warning
     except (OSError, ValueError) as error:
         reason = error.strerror if isinstance(error, OSError) else str(error)
         action = DashboardError.SAVED if saved else ""
