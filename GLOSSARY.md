@@ -71,8 +71,9 @@ branch changes.
 
 **Merge order**:
 The order in which the open pull requests of one package, such as a plugin,
-merge, one at a time. Only the first one rebases; the others wait for their
-turn. So a merge does not make each of them rebase and start CI again.
+merge, one at a time. Only the first one whose task does not wait on the user
+rebases; the others wait for their turn. So a merge does not make each of them
+rebase and start CI again.
 _Avoid_: Merge queue
 
 **Superseded note**:

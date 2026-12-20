@@ -1145,8 +1145,8 @@ later` moves a PR that cannot merge now to the end of the order, and `task pr
 A PR whose task waited on the user stayed first in the order, and the green
 PRs behind it waited for days
 ([#1145](https://github.com/aeghnnsw/cc-toolkit/issues/1145)). Now the due
-line skips each PR whose task has a waiting item, says that it waits on the
-user, and names the first PR whose task has none. The recorded order does not
+line names the first PR whose task has no waiting item, and says that each
+PR before it waits on the user. The recorded order does not
 change. When every PR waits on the user, the line names the first PR.
 
 `dev-skills/tests/test_lead_hook_settle.py`,

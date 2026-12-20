@@ -611,7 +611,7 @@ REQUIRED = {
                "run flag for it, and do not verify or resume it.",
                # The open PRs of one package merge one at a time, so the others do not rebase (#660).
                "Run task pr with --package <name> for a PR that raises a package version, such as a plugin's; "
-               "then resume only the worker of the first PR that the merge-order due line names. The others do "
+               "then resume only the worker that the merge-order due line tells you to resume. The others do "
                "not rebase until their turn.",
                # Only the user settles the lead thread (#645).
                "When a due line says to run finish, first add each such decision. Run finish only when "
