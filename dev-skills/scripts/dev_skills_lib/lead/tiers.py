@@ -61,11 +61,11 @@ def project_tiers_file(key: str) -> str:
     return os.path.join(tiers_folder(), "projects", f"{os.path.basename(key)}-{digest}", TIERS_FILE)
 
 
-def project_key() -> str:
-    """Return the key of the project of the current folder (#850): the real path of the main checkout of its
+def project_key(top: str | None = None) -> str:
+    """Return the key of the project at top or the current folder: the real path of the main checkout of its
     repository, which Git lists first, so that the main checkout and each worktree have one key. Outside Git, the
     real path of the folder. Raise OSError when Git cannot name the main checkout."""
-    top = working_tree_top()
+    top = top or working_tree_top()
     if outside_work_trees(top):
         return os.path.realpath(top)
     trees = worktree_tops(top)

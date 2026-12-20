@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from dev_skills_lib import gitx, mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
-from dev_skills_lib.lead import state as lead_state
+from dev_skills_lib.lead import routine, state as lead_state
 from dev_skills_lib.lead.github import github_lines, retro_heading
 from dev_skills_lib.lead.state import (
     ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED, RUNNING, SETTLED,
@@ -461,7 +461,7 @@ def report_lines(state: dict, folder: str) -> list[str]:
     return ([] if is_owner(state) else [NOT_OWNER, ""]) + [status_line(state, folder)]
 
 
-def dashboard_lines(state: dict, folder: str, *, history: bool) -> list[str]:
+def dashboard_lines(state: dict, folder: str, reservations, *, history: bool) -> list[str]:
     """Show all waiting items, including those already reported."""
     lines = [f"# {state['slug']} {'history' if history else 'dashboard'}", "",
              file_link(folder, "dashboard.md", "Dashboard") if history else file_link(folder, "history.md", "History")]
@@ -484,6 +484,7 @@ def dashboard_lines(state: dict, folder: str, *, history: bool) -> list[str]:
         lines.append(line)
     if not shown:
         lines.append("None.")
+    lines += routine.dashboard(reservations, state, history)
     decisions = state["decisions"][::-1]
     verified = sorted((task for task in tasks if accepted(task)),
                       key=lambda task: task.get("verified_order", 0), reverse=True)

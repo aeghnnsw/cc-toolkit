@@ -417,6 +417,28 @@ criteria. A task can cover several issues and pull requests. A close-out, a
 read-only check of another task's result, and the discovery task are tasks too.
 _Avoid_: Job
 
+**Routine allowance**:
+The user's file for one project that names the kinds of work and targets
+that workers can use without asking. It sets the amounts for each launch,
+the number of retries and the number of launches that can overlap.
+_Avoid_: Routine limit, routine budget, standing approval for routine work, routine policy
+
+**Routine grant**:
+The share of a routine allowance that the project lead reserves for one
+task and copies into the worker's brief.
+_Avoid_: Routine permit
+
+**Routine launch**:
+One start of a command or one submission that a routine grant covers.
+Each retry counts as another launch.
+_Avoid_: Routine job, routine run
+
+**Routine notice**:
+A line in the worker's thread at the start or end of a routine launch.
+It asks for no answer. The lead dashboard and its history show the grant
+and the use that the worker reports.
+_Avoid_: Routine waiting item, routine agent capture
+
 **Discovery task**:
 A read-only task that collects the open issues, pull requests, unsettled T3
 Code threads, and worktrees or branches with uncommitted or unpushed changes
@@ -459,9 +481,10 @@ _Avoid_: lead.md, lead notes
 
 **Lead dashboard**:
 The view of a project lead's running and pr-open tasks, all waiting items,
-and the ten latest verified results and decisions. The step script generates
-it from the lead state. The status line links to it. Its history link opens
-all retained tasks, results and decisions.
+the ten latest verified results and decisions, and the project's routine
+grants and their use. The step script generates it from the lead state and
+the project's routine records. The status line links to it. Its history
+link opens all retained tasks, results, decisions and routine records.
 
 **User rule**:
 A rule that the user gives a project lead for all later work, such as an

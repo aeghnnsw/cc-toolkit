@@ -313,23 +313,24 @@ SHA and ends its turn; the delegating agent waits and resumes it to merge.
 Fix failures on the PR branch. Give each failure one fix of any size, and run
 no review of the fix. When the fix does not close the failure, stop the ticket
 as in phase 5.
-For a rebase, give the agent a resolution rule per conflicted file and the
-required final versions; recheck versions that Git merged without conflict.
+For a rebase, specify final versions and each conflicted file's resolution
+rule. Recheck versions Git merged automatically.
 When the repository has a script that sets the next free versions, the rule
 for versions is to run it. When CI runs the suites on the PR, and the
 resolution of the rebase changes no file other than versions and changelog
 entries, rerun locally only the version and changelog checks, such as a
 package validator, and let CI run the suites on the new head. Rerun a suite
-locally only when the resolution changes another file. If a required human
-review cannot be supplied, continue independent tickets, then report the
-blocker and keep the work. Respect branch protection.
+locally only when the resolution changes another file. If required human
+review is unavailable, continue independent tickets. Then report the blocker
+and retain the work. Respect branch protection.
 
 When a task needs several approvals, ask for all of them in one numbered
 message as soon as their facts are known. While you wait, run the steps that
 need no approval.
 An approval covers only the actions and the number of runs that it names.
 Before you repeat a paid or live action, ask again, or ask for a run count
-and a cost limit in the first question.
+and a cost limit in the first question, unless a routine grant in this brief
+covers it.
 
 ## Sub-agent briefs
 

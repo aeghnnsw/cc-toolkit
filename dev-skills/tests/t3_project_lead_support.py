@@ -171,7 +171,7 @@ class LeadStateTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = self.tmp / "repo"
         (self.repo / "sub").mkdir(parents=True)
-        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"),
+        self.env = dict(os.environ, HOME=str(self.tmp), GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CEILING_DIRECTORIES=str(self.tmp),
                         T3CODE_THREAD_ID=OWNER, T3_PROJECT_LEAD_STATE_DIR=str(self.tmp / "sessions"),
                         # dispatch and flag read the Codex usage of the T3 settings file: a T3 folder of the test

@@ -25,6 +25,15 @@ class BriefTests(HookCase):
         self.assertIn(steps.TEST_RERUN_RULE, lines)
         self.assertNotIn(steps.OWN_DECISION, lines)
 
+    def test_brief_without_a_grant_still_needs_the_routine_rules(self):
+        self.record()
+        self.assert_passes(self.delegate(READ_ONLY))
+        for rule in (steps.ROUTINE_SANDBOX, steps.GRANT_EXCLUSIONS):
+            with self.subTest(rule=rule):
+                lines = self.block_lines("codex", self.delegate(READ_ONLY.replace(rule, "")))
+                self.assertIn("Copy these missing instructions:", lines[-2])
+                self.assertEqual(lines[-1], rule)
+
     def test_skill_starts_and_report_variants(self):
         self.record()
         ordinary = READ_ONLY.replace("Audit this change. Edit nothing.", "Fix the example.")

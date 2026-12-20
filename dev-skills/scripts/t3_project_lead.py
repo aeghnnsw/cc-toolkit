@@ -2,7 +2,7 @@
 """Print the steps of the t3-project-lead skill, and keep the lead state.
 
 Usage: t3_project_lead.py <step> | init <slug> | show [--tasks] | waiting | <change> ... |
-       takeover | unmark | finish | tiers;
+       takeover | unmark | finish | tiers | routine;
 -h lists each command, and `task -h`, `decision -h`, and `rule -h` list their actions.
 
 The skill runs `start`, and each step names the next one. The first line of a step gives the script's path, so that
@@ -38,13 +38,13 @@ import sys
 import planning_folder
 from dev_skills_lib import mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
-from dev_skills_lib.lead import state as lead_state
+from dev_skills_lib.lead import routine, state as lead_state
 from dev_skills_lib.lead.changes import (
     PACKAGE, change_criteria, change_outcome, change_task_add, change_task_cancel, change_task_evidence,
     change_task_flag, change_task_later, change_task_merged, change_task_pause, change_task_pr, change_task_preserve,
     change_task_resume, change_task_settled, change_task_start,
     change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree,
-    check_worker_checkout, prepare_verification, task_flag_usage)
+    charge_unreported, check_worker_checkout, prepare_verification, task_flag_usage)
 from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
     capture_guidance,
@@ -128,6 +128,8 @@ def run_change(args) -> str:
         sync_dashboard(folder, state, pending=True)
         time = lead_state.utc_now()
         results = [args.change(state, call, time) for call in calls]
+        if args.label in ("task verified", "task cancel"):
+            results = charge_unreported(state, results, time)
         messages = [message for message, _ in results]
         if args.label == "task verified":
             messages += ready_lines(state)
@@ -223,7 +225,7 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
     print(f'Steps: "{__file__}"')
     if name == "start":
         print(REPORT_FORM)
-    top = folder = state = refused = None
+    top = folder = state = refused = warning = None
     if not record and name in ("start", "dispatch", "report", "closeout"):
         top = working_tree_top()
         try:
@@ -232,7 +234,7 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
                 with locked(folder):
                     state = load(folder)
                     if current_thread() == state.get("owner"):
-                        sync_dashboard(folder, state)
+                        warning = sync_dashboard(folder, state)
             elif folder:
                 state = load(folder)
         except (Refused, OSError, ValueError) as error:
@@ -240,6 +242,8 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
             refused = error
     full = name != "start" or steps or refused is not None or steps_due(state)
     print(texts[name] if full else STEPS_SHOWN)
+    if warning:
+        print(warning)
     if name in BRIEF_PARTS:
         print()
         print(texts[BRIEF_PARTS[name]])
@@ -247,7 +251,7 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
         # dispatch adds the failed start line (#602); a lead state that it cannot read is for start. Both add
         # the user's provider tiers.
         failed = failed_start_lines(state) if state is not None else []
-        for lines in (failed, step_tiers_lines()):
+        for lines in (failed, step_tiers_lines(), [routine.show()] if name == "dispatch" else []):
             if lines:
                 print()
                 print("\n".join(lines))
@@ -274,7 +278,9 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
         with locked(folder):
             state = load(folder)
             check_owner(state)
-            sync_dashboard(folder, state)
+            warning = sync_dashboard(folder, state)
+            if warning:
+                print(warning)
             lines = report_lines(state, folder)
             record_report(folder, state, report_items(state))
             print()
@@ -478,6 +484,34 @@ def parser() -> argparse.ArgumentParser:
                       '"claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}. '
                       'A Codex target can write the shared .git folder unless "canWriteSharedGit": false stands '
                       'beside "model".')
+
+    actions = commands.add_parser("routine", help="show or reserve the project routine allowance",
+                                  description="Only the lead sets the allowance. Run routine set --help first."
+                                  ).add_subparsers(dest="action", required=True)
+    actions.add_parser("show", help="show the allowance and open grants")
+    setting = actions.add_parser("set", help="replace the allowance only after the user agrees to each amount",
+                                 description="Only after the user's own words for each raise, directly or by "
+                                             "checked relay. Copy your lead link from t3_thread_read.")
+    setting.add_argument("allowance", help='JSON object with kinds (research, validation or confirmation), '
+                         'targets (e.g. {"local": {}} or {"cpu": {"how": "sbatch -p cpu"}}), perLaunch '
+                         '(wallMinutes, cpuCores, gpus, storageGB, paidUSD, each omitted amount is zero), '
+                         'retries and concurrent. The user chooses all amounts.')
+    setting.add_argument("--lead", required=True, help="owner thread link")
+    setting.add_argument("--quote", required=True, help="the user's exact words")
+    grant = actions.add_parser("grant", help="reserve one place and print the grant for a task's brief")
+    grant.add_argument("task")
+    grant.add_argument("--target", required=True)
+    grant.add_argument("--kind", choices=routine.KINDS, required=True)
+    grant.add_argument("--key", required=True, help="stable identifier for the work and its inputs across tasks")
+    grant.add_argument("--launches", type=int, help="total including retries, default one plus allowed retries")
+    grant.add_argument("--amounts", help="perLaunch JSON, omitted meters count as zero. Omit this option for "
+                                          "the full per-launch amounts.")
+    use = actions.add_parser("use", help="close a grant with actual totals. Omit all totals to charge it in full.")
+    use.add_argument("task")
+    use.add_argument("--launches", type=int)
+    for meter in routine.USAGE:
+        use.add_argument("--" + meter)
+    use.add_argument("--outcome", required=True)
     return root
 
 
@@ -495,6 +529,8 @@ def main(argv: list[str] | None = None) -> int:
             print(cmd_takeover(args))
         elif args.command == "unmark":
             print(cmd_unmark(args))
+        elif args.command == "routine" and args.action == "show":
+            print(routine.show())
         elif args.command == "tiers":
             print(cmd_tiers(args))
         elif args.command in ("show", "waiting"):
@@ -506,7 +542,9 @@ def main(argv: list[str] | None = None) -> int:
                 lines = waiting_lines(state, full=args.full)
             print("\n".join(lines))
         else:
-            if args.command == "task":
+            if args.command == "routine":
+                args.change, args.label = routine.change, f"routine {args.action}"
+            elif args.command == "task":
                 args.change, args.label = TASK_CHANGES[args.action], f"task {args.action}"
             elif args.command == "decision":
                 args.change, args.label = DECISION_CHANGES[args.action], f"decision {args.action}"

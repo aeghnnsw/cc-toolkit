@@ -65,7 +65,7 @@ BRIEF_PARTS = ("DISCOVERY_BRIEF", "CLOSEOUT_RULE")
 # unmark removes a wrong lead record of the hook (#612). tiers keeps the user's provider tiers, outside the lead
 # state (#682). rule keeps the user rules (#786).
 STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "outcome", "criteria", "wait", "done",
-                  "task", "decision", "rule", "tiers")
+                  "task", "decision", "rule", "tiers", "routine")
 # A folder outside every Git work tree, so that no step finds a lead state. It is also the home folder of the
 # steps, so that no step prints the user's real tiers file (#682).
 NO_STATE = tempfile.TemporaryDirectory()
@@ -209,10 +209,11 @@ CLEANUP_EXCEPTION = ("You need no yes for such a command when the project's AGEN
 # A worker ran a paid live check twice on a yes for one run, and decided by itself how far the yes reached.
 # matt-automode has the same sentence.
 APPROVAL_SCOPE = ("An approval covers only the actions and the number of runs that it names. Before you repeat a "
-                  "paid or live action, ask again, or ask for a run count and a cost limit in the first question.")
+                  "paid or live action, ask again, or ask for a run count and a cost limit in the first question, "
+                  "unless a routine grant in this brief covers it.")
 # A worker offered the user an option that it expected to fail, because the brief named it.
-OPTIONS_RULE = ("Number only the options that you expect to work. Name an option that you expect to fail, with the "
-                "reason, outside the numbered options.")
+OPTIONS_RULE = ("Number only options you expect to work. List expected failures separately without numbers and "
+                "explain why.")
 # A user's yes to a numbered message that named no exact command for a run outside the sandbox, or for a restart,
 # did not satisfy the auto-mode classifier, and the worker asked again (#789). The sentence follows the exception,
 # so that "such a command" there still means a deletion or a settings change.
@@ -223,11 +224,17 @@ OWN_DECISION = ("Put each run outside the sandbox or process restart that needs 
 # needs no yes. The sentence names no file of one project, because the brief serves every project.
 TEST_RERUN_RULE = ("When the sandbox blocks the project's tests, you need no yes to run them again outside the "
                    "sandbox.")
+ROUTINE_SANDBOX = "A launch that a routine grant in this brief covers needs no yes to run outside the sandbox."
+GRANT_EXCLUSIONS = ("No grant covers live writes, publishing, shared data changes, settings, installs, merges or "
+                    "deletions.")
 WORKER_QUESTIONS = ('"Ask the user your questions in this thread, in plain text, not with a question tool. '
                     'Then end your turn to wait for the reply. Ask also before you delete outside your '
                     'worktree or change user or host settings, and name the exact commands. '
                     f'{CLEANUP_EXCEPTION} {OWN_DECISION} {TEST_RERUN_RULE} '
-                    f'{RELAY_RULE} {BRIEF_APPROVALS} {APPROVAL_SCOPE} {OPTIONS_RULE}"')
+                    f'{ROUTINE_SANDBOX} Other launches outside the sandbox need approval. '
+                    f'{GRANT_EXCLUSIONS} Ask before uncovered paid or live launches. '
+                    f'{RELAY_RULE} {BRIEF_APPROVALS} {APPROVAL_SCOPE} '
+                    f'{OPTIONS_RULE}"')
 # A worker searched for a module only in a folder that did not exist, and the lead accepted a close on that
 # result.
 NOT_FOUND_LINE = ('"When you report that something does not exist, name each place that you searched, and show '
@@ -362,23 +369,24 @@ REQUIRED = {
                  "instance as the tiers lines below say.",
                  # A lead read a provider instance in the user's answer as a login, and started the worker on
                  # another provider.
-                 'When the user names a provider instance for a task, such as "codex-1", start its worker on that '
-                 "instance: give the providerInstanceId of the instance with that name in "
-                 "orchestrator_capabilities as the delegate_task target. With tiers, run tiers choose --task TASK for each "
-                 "new task. Give --instance INSTANCE or --model MODEL for each choice the user made. Pass the "
-                 "returned target to delegate_task with its options. "
-                 "Read the name as a login inside the task only when the user says so.",
+                 'When the user names an instance (such as "codex-1"), target its providerInstanceId from '
+                 "orchestrator_capabilities. With tiers, run tiers choose --task TASK for each new task. Pass each "
+                 "user choice with --instance INSTANCE or --model MODEL. Give delegate_task the returned target "
+                 "and options. Treat names as task logins only when the user says so.",
+                 "Only the owner may run routine set '<json>' --lead LINK --quote '<words>'. Require the user's "
+                 "own words approving each change, including each raise, here or by verified approval relay.",
+                 "Before delegating routine launches, run routine grant TASK --target T --kind K --key KEY. "
+                 "Use the same key for identical inputs. Wait for capacity or duplicates to clear. Copy the "
+                 "grant lines exactly into the brief. Without a grant, keep all approval rules.",
                  # A lead wrote the brief of a redone task from memory, and the checks of the earlier worker were
                  # lost.
-                 "When a task does the work of an earlier task again, such as a cancelled one, name the thread "
-                 "link of the earlier worker in the brief, and copy each check that the earlier worker planned and "
-                 "you accepted.",
+                 "For repeated work, including cancelled tasks, include the earlier worker's thread link in the "
+                 "brief and copy every check that worker planned and you accepted.",
                  # repo-cleanup removes the worktree of a settled task with its uncommitted files, and a reopened brief
                  # named such a file. A pin record is outside every worktree, so dispatch still names it. The rule is
                  # with the other rules on an earlier task, which keeps brief inside its word limit.
-                 "Name each earlier pin record of the task's issue. Name a file in the worktree of an earlier task "
-                 "only when it is committed on a pushed branch or the default branch: repo-cleanup removes a settled "
-                 "task's worktree."],
+                 "Name each earlier pin record of the task's issue. Cite earlier worktree files only if committed "
+                 "on a pushed branch or the default branch. repo-cleanup removes settled worktrees."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
               HOOK_BLOCK_LINE,
@@ -398,57 +406,56 @@ REQUIRED = {
               f"Add: {PR_WAIT_WORKER}",
               # A lead guessed the access path to a production database, and the worker offered a path that the
               # project does not document.
-              "For a task that reads or writes a live system, such as a production database or server, name no "
-              'access path yourself. Add: "Before you ask the user, find the access path that the project '
-              "documents, such as in its glossary, ADRs, AGENTS.md, or CLAUDE.md, and name its source. When no "
-              'document names one, ask the user for the path in one question before you offer options."',
+              'For live reads or writes (production databases or servers), supply no access path. Add: "Before '
+              "asking, find the project's documented access path and cite its source (glossary, ADRs, AGENTS.md "
+              'or CLAUDE.md). If undocumented, ask for the path in one question before offering options."',
               # A plugin install update rewrote a user settings file, and no saved copy showed what changed.
               # Install workers also took a snapshot of each file whose changed keys the update script reports
               # (#876). The worker decides before the run, so the snapshot stays unless the command's help names
               # the report, and the worker passes on the command's report.
-              "For a command that can write a user or host settings file, such as a plugin install update, name "
-              'each such file, not "change no user settings", and add: "Before the command, save a hash and the '
-              "key names of each such file, unless the command's help says that it reports the changed keys of "
-              "the file. After it, report each changed key, from your comparison or the command's report.\"",
+              "For commands that can write user or host settings, including plugin installs or updates, name each "
+              'file explicitly. Add: "Before running, save each file\'s hash and key names unless command help '
+              "says it reports that file's changed keys. Report each changed key afterward from your comparison "
+              'or the command\'s report."',
               # A worker merged after a notification of its own background command, before the lead's resume. A
               # PR that raises a package version merges in the lead's merge order.
               "For a PR that raises a package version, add: \"A notification of your own "
               'command is not the lead\'s resume: report its result, and end your turn." For another PR, add: "When '
               "the merge waits only on your own background commands, wait for them with the host's wait tool, "
               'and merge after they pass."'],
-    # The lead neither answers a worker's question nor asks it again (#554).
+    # A covered launch can resume by grant ID. The user answers every other question.
     # T3 settles a waiting worker unless it is pinned (#668).
     # A usage limit is no flag, and the flag step handles it (#680).
     # T3 Code moved a flagged session to another model with no question, and the run ended as completed (#999).
-    "answer": ["A worker that asks questions, reports BLOCKED, or fails with no flag or usage limit (see flag) "
-               "waits on the user. A Claude Code question to switch the model, or a run of the worker whose "
-               "executedModel is set and differs from model, is a flag: run flag.",
+    "answer": ["Run flag for a Claude Code question to switch models or any run whose executedModel is set and "
+               "differs from model. Reschedule capacity blocks.",
+               "For launch questions, check routine show and the worker's notices. Only if its open grant still "
+               "covers the launch, resume via t3_thread_send with the grant ID. Add no waiting item for it. "
+               "Never use a grant for a host refusal, direct-only step, merge, limit approval or approval relay.",
+               "Other questions, BLOCKED reports and failures without a flag or usage limit wait on the user.",
+               "Before task cancel, record usage as verify says.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
                "says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
-               "it. Do not answer its questions, with "
-               "t3_pending_request or otherwise, or ask them again in any form.",
+               "it. Never answer other questions via t3_pending_request or otherwise, or repeat them.",
                "Direct the user to answer there. If this thread does not continue after the worker finishes, "
                "ask the user to write here.",
                "In this turn, run wait --task <name> --decisions <N>,",
                "When the worker resumes or finishes, run done <number>...",
                # The user's answer to any decision reaches a worker as an approval relay (#693). No step is banned
                # (#727): the lead had refused to pass on a yes for a Slurm job, and the user typed it twice.
-               "The user's answer to any decision of a worker can reach the worker from any thread of the "
-               "project as an approval relay: also a yes for a deletion, a live write, or a change of user or "
-               "host settings.",
-               "When the user answers outside the worker's thread, and the worker's brief has the approval relay "
-               "line, send a relay right after the answer, with the user's words, not your answer. Do "
-               "not ask the user to type it again.",
+               "An approval relay from any project thread can carry any user decision, including deletions, live "
+               "writes and changes to user or host settings.",
+               "For answers outside the worker's thread, immediately relay the user's exact words if its brief "
+               "includes the approval relay line. Never ask the user to repeat them.",
                # A plain reply approves a limit approval, also in a message with the status line (#1138).
                "A plain reply, such as \"yes\" or \"approve\", approves a limit approval.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
                "A message that another session sends to this thread, such as a voice approval, counts as the "
                "user's answer for the item or action it names.",
                # Host settings do not change: when a host gate declines, the worker asks (#727).
-               "When a host gate in the worker, such as the auto-mode classifier, declines the step, the worker "
-               "asks the user.",
+               "If a host gate such as the auto-mode classifier declines, the worker asks the user directly.",
                # A step that the user or a brief marks direct-only waits in the worker's thread (#611, #728).
                "For a step that the user or the brief marks direct-only, run wait '<the step and its exact "
                "commands>' --answer-in <worker link>, and ask the user to type the answer in that thread.",
@@ -458,8 +465,8 @@ REQUIRED = {
                "When a worker's brief lacks the approval relay line, ask the user to type the answer in that "
                "thread.",
                # A lead's question did not tell the provider that runs a worker from a login inside the task.
-               "When you ask the user a question that names a provider, ask separately about the provider "
-               "instance that runs the worker and about each login that a command of the task uses."],
+               "For provider questions, ask separately about the worker's provider instance and each login "
+               "used by task commands."],
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
              # safeguard acted (GLOSSARY.md, "Flag").
@@ -478,6 +485,7 @@ REQUIRED = {
              "names, then resume the worker. When your own thread hits the limit, wait for its reset too: "
              "nothing can move it.",
              "If the brief has line 1, use the form that the route names.",
+             "Tell replacements how many launches ran. Omit the routine grant if use is unknown.",
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
@@ -536,6 +544,8 @@ REQUIRED = {
                "of start.",
                # A decision that waits on the user is a waiting item, also after a PASS (#567).
                "Then what remains waits on the user: add it with wait. Fix and check nothing yourself.",
+               "Before task verified or task cancel, record reported totals and outcome with routine use TASK "
+               "(see routine use --help). Without a usage report, either command charges the full open grant.",
                "Record merged PRs (task pr, task merged), then run task verified <name> --decisions <N> "
                "--result '<result>'. N counts this project's numbered decisions for the user, or 0.",
                "Give one --result per distinct task in order. Use one line of up to 200 characters. "
@@ -595,12 +605,13 @@ REQUIRED = {
                # Each decision for the user is on the waiting list, and nowhere else (#567).
                # A step that leaves the project is no decision for the user (#666).
                "add each new decision that only the user can make, such as an approval, access, a triage, or a "
-               "step that cannot be undone: wait <text> [--link URL] [--recommend TEXT]. Work of another project "
-               "is no decision for the user: after it is reported or filed there, name its link in one line, "
-               "and add no wait item for it.",
+               "step that cannot be undone: wait <text> [--link URL] [--recommend TEXT]. "
+               "For work reported or filed in another project, give its link in one line.",
                # A lead added a waiting item that asked the user to accept the model of a flagged panelist (#999).
-               "A worker's report that a child thread was flagged or ran on another model, such as a panelist that "
-               "a panel left out, is no decision for the user either: add no wait item for it.",
+               "Add no waiting item for that work or a child thread that was flagged or ran on another model, "
+               "including an omitted panelist.",
+               "Covered launches, routine notices, capacity and duplicate checks need no decision, waiting item "
+               "or GTD capture. Report allowance errors once per turn before the status line. Add no item.",
                "The discovery list is not a waiting item. Write no other list of decisions for the user.",
                # A lead named a wrong cause for the time of a task (#723).
                "When you say where the time of a task went, cite the times that show and task verified print, "
@@ -1360,6 +1371,14 @@ class TiersTests(unittest.TestCase):
     def tier_line(self, tiers: list) -> str:
         return f"Tier 1: {json.dumps(tiers[0][0])}"
 
+    def step_through_tiers(self, name: str, cwd: Path | None = None) -> str:
+        printed = self.ok(name, cwd=cwd)
+        if name == "dispatch":
+            suffix = "\n" + self.ok("routine", "show", cwd=cwd)
+            self.assertTrue(printed.endswith(suffix), printed)
+            return printed.removesuffix(suffix)
+        return printed
+
     def test_without_a_tiers_file_each_worker_starts_on_the_lead_instance(self) -> None:
         result = self.lead("tiers")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1399,7 +1418,7 @@ class TiersTests(unittest.TestCase):
                       "dispatch says.", words(result.stdout))
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
-                printed = self.lead(name).stdout
+                printed = self.step_through_tiers(name)
                 self.assertTrue(printed.endswith("\n\n" + result.stdout), printed)
 
     def test_tiers_set_keeps_two_models_of_one_instance(self) -> None:
@@ -1458,14 +1477,13 @@ class TiersTests(unittest.TestCase):
         self.assertIn(f"the tiers file {self.file} is not valid", result.stderr)
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
-                result = self.lead(name)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertTrue(words(result.stdout).endswith(
+                printed = self.step_through_tiers(name)
+                self.assertTrue(words(printed).endswith(
                     f"Tiers: the tiers file {self.file} is not valid: the tiers must be a non-empty JSON list of "
                     "tiers. Until the user fixes it, pause tasks that write shared Git state. "
                     "For other tasks, work as without a tiers file: dispatch starts each worker on "
                     "your own provider instance and model, or on the instance that the user names for its "
-                    "task."), result.stdout)
+                    "task."), printed)
 
     # One tiers file for each project (#850).
 
@@ -1482,7 +1500,7 @@ class TiersTests(unittest.TestCase):
                              [f"Tiers file: {path}, the file of the project {repo}.", self.tier_line(tiers)])
             for name in ("dispatch", "flag"):
                 with self.subTest(project=repo.name, step=name):
-                    self.assertTrue(self.ok(name, cwd=repo).endswith("\n\n" + printed))
+                    self.assertTrue(self.step_through_tiers(name, cwd=repo).endswith("\n\n" + printed))
         self.assertFalse(self.file.exists())
 
     def test_a_worktree_reads_the_tiers_of_its_main_checkout(self) -> None:
@@ -1545,7 +1563,7 @@ class TiersTests(unittest.TestCase):
         self.assertIn(f"the tiers file {path} is not valid", result.stderr)
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
-                printed = self.ok(name, cwd=repo)
+                printed = self.step_through_tiers(name, cwd=repo)
                 # The project file replaces the default even when the project file is invalid.
                 tail = printed.split("\n\n")[-1]
                 self.assertEqual(words(tail),
@@ -1573,7 +1591,7 @@ class TiersTests(unittest.TestCase):
         self.assertEqual(self.ok("tiers", cwd=repo).splitlines()[:3], expected)
         for name in ("dispatch", "flag"):
             with self.subTest(step=name):
-                self.assertEqual(self.ok(name, cwd=repo).split("\n\n")[-1].splitlines()[:3], expected)
+                self.assertEqual(self.step_through_tiers(name, cwd=repo).split("\n\n")[-1].splitlines()[:3], expected)
         # tiers set does not write the default file in place of the project file.
         result = self.lead("tiers", "set", json.dumps(self.TIERS_A), cwd=repo)
         self.assertEqual(result.returncode, 1)
@@ -1590,7 +1608,7 @@ class TiersTests(unittest.TestCase):
                 "that the user names for its task.")
         for name in ("dispatch", "flag"):
             with self.subTest(step=name, default="not valid"):
-                self.assertEqual(self.ok(name, cwd=repo).split("\n\n")[-1], line + "\n")
+                self.assertEqual(self.step_through_tiers(name, cwd=repo).split("\n\n")[-1], line + "\n")
 
 
 if __name__ == "__main__":

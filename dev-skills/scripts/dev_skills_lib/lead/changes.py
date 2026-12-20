@@ -15,7 +15,7 @@ from pathlib import Path
 
 import planning_folder
 from dev_skills_lib import gitx
-from dev_skills_lib.lead import provider_usage
+from dev_skills_lib.lead import provider_usage, routine
 from dev_skills_lib.lead.github import COMMIT, check_retrospective, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
 from dev_skills_lib.lead.state import (
@@ -659,6 +659,19 @@ def prepare_verification(args) -> None:
     if len(args.result) != len(names):
         raise Refused("task verified needs one --result per distinct task, in task order")
     args.results = {name: text(value, "result") for name, value in zip(names, args.result)}
+
+
+def charge_unreported(state, results, time):
+    tasks = [find_task(state, event["task"]) for _, event in results]
+    pending = [task for task in tasks if task.get("routine")]
+    if not pending:
+        return results
+    charges = routine.close_grants(pending, time, "No usage reported")
+    for i, (message, event) in enumerate(results):
+        if event["task"] in charges:
+            line, use = charges[event["task"]]
+            results[i] = f"{message} {line}", {**event, **use}
+    return results
 
 
 def change_task_settled(state, args, time):
