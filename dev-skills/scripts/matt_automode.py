@@ -538,6 +538,10 @@ def github_problem(seconds: float = PROBE_SECONDS) -> str | None:
     return None
 
 
+# gh output of a missing or expired login, which a run outside the sandbox does not fix (#1143).
+LOGIN_FAILURE = re.compile(r"gh auth login|not logged|no stored \S+ credential|HTTP 401", re.IGNORECASE)
+
+
 def sandbox_probes(folder: str) -> dict[str, str]:
     """Return the problem of each sandbox probe that fails, by what it checks: WRITES_GIT or USES_NETWORK."""
     problems = {WRITES_GIT: git_write_problem(folder), USES_NETWORK: github_problem()}
@@ -568,10 +572,17 @@ def sandbox_block(state: dict, facts: dict[int, dict] | None, blocked: dict[str,
     """Return the sandbox block, or no line when no probe failed.
 
     The block gives what the failed probes found, then each command of the current and later positions that needs
-    what they block, with its phase. A command of two positions shows once.
+    what they block, with its phase. A command of two positions shows once. A gh login failure gets a Login: line
+    of its own and no command, because a run outside the sandbox does not fix it.
     """
+    login = []
+    if LOGIN_FAILURE.search(blocked.get(USES_NETWORK, "")):
+        login = [f"Login: gh has no working login, so this session cannot read GitHub ({blocked[USES_NETWORK]}). A "
+                 "run outside the sandbox does not help: ask the user to sign in with gh auth login, then run status "
+                 "again."]
+        blocked = {need: problem for need, problem in blocked.items() if need != USES_NETWORK}
     if not blocked:
-        return []
+        return login
     needs = [need for need in NEEDS_BOTH if need in blocked]
     reasons = {WRITES_GIT: "this session {}", USES_NETWORK: "this session cannot read GitHub ({})"}
     values = {"command": COMMAND, "run_suite": script_command("run_suite.py"),
@@ -583,7 +594,7 @@ def sandbox_block(state: dict, facts: dict[int, dict] | None, blocked: dict[str,
             if text not in commands and set(entry_needs) & set(needs):
                 commands[text] = f"- {phase}: {text} ({' and '.join(entry_needs)})"
     found = ", and ".join(reasons[need].format(blocked[need]) for need in needs)
-    return [f"Sandbox: {found}. Each command below {' or '.join(needs)}, so it needs a run outside the sandbox. Ask "
+    return login + [f"Sandbox: {found}. Each command below {' or '.join(needs)}, so it needs a run outside the sandbox. Ask "
             "for all of them now, in one numbered decision with the exact command of each. \"each\" marks a command "
             "that runs more than once:"] + (list(commands.values()) or ["- none"])
 
