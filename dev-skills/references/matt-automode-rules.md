@@ -129,10 +129,10 @@ checks before a merge.
    has a typecheck, run it often. Run single test files often, and the full
    test suite once at the end. Before committing, run
    `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`,
-   and use the glossary term in each line that it lists where the line names
-   its concept. Report helpers
-   imported from other modules. Commit the changes. Phase 5 runs the review.
-   Complete when the ticket's tests pass and edits are committed for review.
+   and use the glossary term where its meaning fits.
+   Report helpers imported from other modules.
+   When the ticket's tests pass, prepare the edits for review.
+   Commit the changes. Phase 5 runs the review.
 
 ## Phase 5: Review
 
@@ -162,10 +162,11 @@ checks before a merge.
    hit.
    Close all blocking findings in one fix, commit, and pass the affected
    checks. The fix has no size limit. Run no second full review and no
-   focused check of the fix. Stop the ticket without a merge only for a
-   blocking problem that the run cannot settle: a design or scope choice that
-   the ticket and the spec do not settle, a needed approval or access, or a
-   test or CI failure that the fix does not close. In that case, keep the
+   focused check of the fix. Recheck the brief's small-fix conditions
+   before the PR. Stop the ticket without merging only for unresolved
+   design or scope, missing approval or access, a test or CI failure the
+   fix leaves open, or a failed small-fix condition. Stop immediately
+   if a small fix exceeds its stated size. In that case, keep the
    work, run `ticket stop`, report the problem to the user, and continue
    independent tickets. Otherwise, go to phase 6 and merge. Record the
    reviewed head with `pass review`.

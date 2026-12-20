@@ -1,15 +1,10 @@
 # t3-project-lead steps
 
-All hosts share these steps.
-The step script `scripts/t3_project_lead.py` prints them:
-each step command prints the part of its name. The `discover` step then
-prints the DISCOVERY_BRIEF part, the discovery worker's brief, and the
-`closeout` step the CLOSEOUT_RULE part of the close-out brief. The lead copies
-both parts exactly. Each level 2 heading starts a part, and the script knows
-each one by its heading.
-The script replaces `{relay}` and `{automode}` with the paths of
-`scripts/approval_relay.py` and `scripts/matt_automode.py`. The script does
-not print this paragraph.
+On all hosts, `scripts/t3_project_lead.py` prints the named section.
+Each level 2 heading starts a section. The script skips this introduction.
+It appends DISCOVERY_BRIEF to discover and CLOSEOUT_RULE to closeout.
+Copy both exactly. The script expands `{relay}` and `{automode}` to the
+paths of `scripts/approval_relay.py` and `scripts/matt_automode.py`.
 
 ## start
 
@@ -77,9 +72,11 @@ Next: t3_project_lead.py plan after the user names the work; else report.
 
 Use this step when the lead state has an outcome; without one, run
 t3_project_lead.py discover first.
-Run show --tasks to list every task by name and state without the decision history.
-Break the outcome the user named into worker tasks with success criteria
-that a check can pass or fail. A task is one brief for one worker; it can cover
+Run show --tasks for task names and states.
+For out-of-scope work or an open design, add one waiting item or delegate
+grill-with-research. Start no implementation until the user answers.
+Split the outcome into tasks with testable criteria.
+A task is one brief for one worker; it can cover
 several issues. Give a task that needs another task's result, or edits the
 same files, --after that task. Start each planned task as soon as each task
 that it waits for is verified, also while other workers run; do not wait for
@@ -139,9 +136,8 @@ new task. Pass each user choice with --instance INSTANCE or --model MODEL.
 Give delegate_task the returned target and options. Treat names as task logins
 only when the user says so. Start every task this way,
 research and review tasks included. Never use your host's native subagent tool.
-For Git writes with tiers, start Codex only if tiers choose returns that
-target, even when the user names it. If access excludes every match, ask
-the user for an eligible target.
+For Git writes, even user-selected Codex must pass tiers choose when
+tiers apply. If access excludes every match, ask for an eligible target.
 Only the owner may run routine set '<json>' --lead LINK --quote '<words>'.
 Require the user's own words approving each change, including each raise,
 here or by approval relay verified by a read-only worker.
@@ -149,15 +145,17 @@ Before delegating routine launches, run routine grant TASK --target T --kind K
 --key KEY. Use the same key for identical inputs. Wait for capacity or
 duplicates to clear. Copy the grant lines exactly into the brief. Without
 a grant, keep all approval rules.
-Follow t3_project_lead.py brief. Copy its quoted lines exactly. Add the task,
-success criteria, user's outcome and your decisions. For scientific content,
-give only the issue link.
+Follow t3_project_lead.py brief. Copy quoted lines exactly. Add task,
+criteria, outcome and decisions. Specify each small fix's expected size,
+such as one assertion.
+Delegate in-scope read-only findings to a worker who checks each fix.
+Never judge the fix yourself. Scientific content gets only the issue link.
 In the last line of its brief, replace "with evidence and links" with "in one
 line, with links. Keep scientific detail in this thread and the PR".
 For a task after a merged PR, name the PR, and tell the worker to start from
 the default branch that contains it. Name each earlier pin record of the
 task's issue. Cite earlier worktree files only if committed on a pushed branch
-or the default branch. repo-cleanup removes settled worktrees.
+or the default branch. repo-cleanup can remove settled worktrees.
 For repeated work, including cancelled tasks, include the earlier worker's
 thread link in the brief and copy every check that worker planned and you
 accepted.
@@ -166,11 +164,10 @@ detail in this thread."
 Then run task start <name> <worker link> --worktree <path> [--branch NAME].
 Take the link and the path from the delegate_task result, or from link and
 worktreePath of t3_thread_read.
-Omit --worktree only for a reused thread with a known path.
+Omit --worktree only on reuse with known paths.
 --branch names the worker's branch, so that
-start finds its PRs. Without --branch, start reads the last recorded
-worktree's current branch. It skips the sole remote's or origin's default
-branch (main and master without remote HEAD).
+start finds its PRs. Otherwise use the last worktree's branch, skipping
+the sole remote's or origin's default (main and master without remote HEAD).
 When a new thread does not start, run task
 start-failed <name> [<thread link>], and follow the line that it prints.
 Pin each worker with t3_thread_organize: T3 settles a worker when its turn
@@ -180,27 +177,26 @@ Next: t3_project_lead.py report while workers run.
 
 ## brief
 
-Line 1 loads the host's skill: Claude Code /dev-skills:<skill>,
-Codex $dev-skills:<skill>, Antigravity /<skill>. Use grill-with-research for
-an open design, else matt-automode. When grilling must lead to implementation,
-end line 1 with: "When the user approves the design here, continue in this
-thread with the matt-automode skill of dev-skills."
+Line 1: Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>,
+Antigravity /<skill>. Use grill-with-research for open designs, else
+matt-automode. When grilling must lead to implementation, end line 1 with:
+"When the user approves the design here, continue in this thread with the
+matt-automode skill of dev-skills."
 Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
-For a read-only task (audit, research, or check), write no line 1, keep line 2,
-and name what the worker must not change.
-Only a panel check (see verify) has line 1 in a read-only brief: it loads
-panel-review. Make no panelist mandatory, and hold none for the user's answer:
-a panel leaves out a failed or flagged panelist, and reports with two or more
-answers.
+Read-only tasks name forbidden changes. Keep line 2 except for verification.
+Omit line 1 except for panel-review (see verify). Require no
+specific panelist. Omit failed or flagged panelists without asking.
+Report with two or more answers.
 Every brief also says: "Add no GTD capture; report what waits on the user."
-and "Ask the user your questions in this thread, in plain text, not with a
-question tool. Then end your turn to wait for the reply. Ask also before you
-delete outside your worktree or change user or host settings, and name the
-exact commands. You need no yes for such a command when the project's
-AGENTS.md or CLAUDE.md names it word for word, or to delete a file or folder
-that your task made in the temporary folder. Put each run outside the sandbox
-or process restart that needs a yes in its own numbered decision, with its
-exact command.
+and "Ask the user here in plain text without question tools. End your turn
+for the reply. Ask also before you delete outside your worktree or change
+user or host settings. Give exact commands. Exempt commands quoted verbatim
+in project AGENTS.md or CLAUDE.md and deletion of items your task made in
+the temporary folder. Always ask before deleting the only copy of data,
+including logs anywhere in scope or in your worktree. Give each such deletion
+its own numbered decision with the exact command.
+Put each run outside the sandbox or process restart that needs a yes in its
+own numbered decision, with its exact command.
 When the sandbox blocks the project's tests, you need no yes to run them again
 outside the sandbox. A launch that a routine grant in this brief covers needs
 no yes to run outside the sandbox. Other launches outside the sandbox need
@@ -215,9 +211,17 @@ of your skill's phases. An approval
 covers only the actions and the number of runs that it names. Before you
 repeat a paid or live action, ask again, or ask for a run count and a cost
 limit in the first question, unless a routine grant in this brief covers it.
-Number only options you expect to work. List expected failures separately
-without numbers and explain why." and "When you report that something does
-not exist, name each place that you searched, and show that each place exists."
+Number only viable options. Explain expected failures separately.
+Read-only workers report small in-scope fixes as unnumbered findings with
+file and line. If edits are allowed, check each small fix before starting
+and again before its PR. Check scope (outcome, criteria or task issue),
+reversibility (one revert, no data, settings or live changes outside the
+repository), size (within this brief's estimate) and confidence (known
+cause and a test showing the fix). Report both judgments in one line.
+If any condition fails or the fix exceeds that size, stop immediately and report
+one numbered decision without opening a PR. Otherwise fix it and open its PR
+without asking. Keep all merge gates." and "For missing items, name every
+place searched and show that each place exists."
 Copy this line word for word into every brief: "A block of a cc-toolkit hook
 (the core-hooks safety guard, the core-hooks git hook, or the matt-automode
 hook) is not a host gate, so do not wait for the user. Do what the block
@@ -228,38 +232,37 @@ do not do that action in another form: ask the user."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
-For live reads or writes (production databases or servers), supply no access
-path. Add: "Before asking, find the project's documented access path and cite
-its source (glossary, ADRs, AGENTS.md or CLAUDE.md). If undocumented, ask for
-the path in one question before offering options."
-For commands that can write user or host settings, including plugin installs
-or updates, name each file explicitly. Add: "Before running, save each file's
-hash and key names unless command help says it reports that file's changed
-keys. Report each changed key afterward from your comparison or the command's
-report."
-For a code change: one full review and one fix of any size, then merge. Only
-a blocking problem of matt-automode phase 5 stops the merge. Add: "When your
-PR waits on checks, report its URL and full head SHA, and end your turn. Do
-not poll or search for a watch tool. Merge when the lead resumes you."
-For a PR that raises a package version, add: "A
-notification of your own command is not the lead's resume: report its result,
-and end your turn." For another PR, add: "When the merge waits only on your own
-background commands, wait for them with the host's wait tool, and merge after
-they pass."
-Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number
-each decision that waits on the user, and write its action word and target in
-its text. Mark one option of each, except a limit approval, as recommended
-in a line 'Recommended: <action> <target>', with the full head SHA for a PR."
+For production databases or servers, omit access paths. Add: "Find and cite
+the project's access path (glossary, ADRs, AGENTS.md or CLAUDE.md). If
+undocumented, ask for it before offering options."
+For user or host settings writes (including plugin installs and updates),
+name each file. Add: "Save each file's hash and key names first unless
+command help says it reports that file's changed keys. Report each changed
+key from your comparison or that report."
+Code changes get one full review and one fix of any size. Merge unless
+matt-automode phase 5 blocks. Add: "When your PR waits on checks, report
+its URL and full head SHA, and end your turn. Do not poll or search for
+a watch tool. Merge when the lead resumes you."
+For package version raises add: "A notification of your own command
+is not the lead's resume. Report its result and end your turn." Otherwise
+add: "If only your background commands delay merging, use the host's wait
+tool and merge when they pass."
+Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links.
+Number user decisions. Give each action and target. Except for limit approvals,
+mark one option each with 'Recommended: <action> <target>'. Include each
+PR's full head SHA."
 Next: t3_project_lead.py dispatch.
 
 ## answer
 
 Run flag for a Claude Code question to switch models or any run whose
 executedModel is set and differs from model. Reschedule capacity blocks.
-For launch questions, check routine show and the worker's notices. Only if
-its open grant still covers the launch, resume via t3_thread_send with the
-grant ID. Add no waiting item for it. Never use a grant for a host refusal,
-direct-only step, merge, limit approval or approval relay.
+Check routine show and notices before citing an open grant ID for a
+covered launch. For questions about making a small fix or opening its PR,
+cite the brief rule. The worker alone judges.
+Resume either via t3_thread_send without
+waiting items. Neither covers host refusals, direct-only steps, merges,
+limit approvals, deletions or approval relays.
 Other questions, BLOCKED reports and failures without a flag or usage limit
 wait on the user. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says.
@@ -380,7 +383,8 @@ verified <name> --no-pr --decisions 1 --result '<result>'. When the user
 answers the worker, run done for both items.
 For a scientific task, read no artifact, and always start the read-only
 worker.
-Give each other finding to one follow-up worker, even a small one. Then what
+Give each other finding to one follow-up worker.
+Exclude small in-scope findings from --decisions. Then what
 remains waits on the user: add it with wait. Fix and check nothing yourself.
 A finding of another project gets no follow-up worker and no wait item:
 follow lead action 9 of start.
@@ -458,7 +462,7 @@ Next: t3_project_lead.py report.
 
 ## report
 
-First check running and pr-open tasks with t3_thread_list and includeSubagents.
+Check running and pr-open tasks with t3_thread_list and includeSubagents.
 Run task pr <name> <number> for each new PR and task merged <name> <number>
 <commit> after each merge. Run t3_project_lead.py verify for each finished
 worker. When a worker reports that its PR waits on checks, watch the PR, and
@@ -480,8 +484,9 @@ wait <text> [--link URL] [--recommend TEXT]. For work reported or filed in
 another project, give its link in one line. Add no waiting item for that work
 or a child thread that was flagged or ran on another model, including an
 omitted panelist.
-Covered launches, routine notices, capacity and duplicate checks need no
-decision, waiting item or GTD capture. Report allowance errors once per turn
+Qualifying small fixes, covered launches, routine notices, capacity and
+duplicate checks need no decision, waiting item or GTD capture.
+Report allowance errors once per turn
 before the status line. Add no item.
 For a direct-only step of a worker,
 run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
@@ -494,7 +499,7 @@ Then add --capture.
 When a due line says to run finish, first add each such decision. Run finish
 only when nothing waits. Leave this thread open: only the user settles or
 archives the lead thread.
-While the lead state exists, use the status line below. "Blocked on you"
+Use the status line while lead state exists. "Blocked on you"
 counts blocked tasks; "decisions for you", waiting items. The count marked
 "new" includes waiting items added or changed since the last accepted report.
 Run report again after any change. In Antigravity, run report --record once

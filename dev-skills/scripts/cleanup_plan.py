@@ -16,18 +16,9 @@ never escaped. The rules:
 
 - Keep the main checkout, the Default Branch, and the worktree that the
   current session runs in: the top level of --repo.
-- Compare the local Default Branch with its remote branch <remote>/<name>
-  (#847). When the branch is behind and has no commit of its own, print a
-  FAST-FORWARD line for it. Its reason names the checkout that holds the
-  branch, or says that no worktree has it checked out. Keep the branch when
-  it has commits of its own, when more than one checkout holds it, when its
-  checkout has uncommitted changes to tracked files, or when its checkout
-  path holds a tab or a line break. An untracked or ignored file keeps
-  nothing: repo-cleanup runs git merge --ff-only --no-overwrite-ignore, which
-  refuses to overwrite one. When the commit counts or the status cannot be
-  read, keep the branch with the error.
-  Without the remote branch, or when the branch is up to date, the line is
-  KEEP with the reason "the Default Branch", as before.
+- Fast-forward the Default Branch only when behind its remote with no local
+  commits, at most one checkout and no tracked changes. The merge command
+  refuses to overwrite untracked or ignored files. Keep the branch on error.
 - Keep each worktree that holds a lead state of t3-project-lead:
   .scratch/<YYYYMMDD>-lead-<slug>/state.json at its top, whatever
   --planning-location names, also with --main-only. Keep a worktree whose
@@ -40,43 +31,20 @@ never escaped. The rules:
   worktree that the plan would otherwise remove, with the error. A lead state
   with a task that has no name, a name that is not a string, or no state
   cannot be read.
-- Keep each worktree that a T3 Code thread owns while the thread is not
-  settled (#578). The t3 CLI is T3CODE_CLI_PATH when it is set, else t3 on
-  PATH. Run `t3 thread list --json --project <main checkout>` once, then
-  `t3 thread show --json --messages 1 <threadId>` for each row with
-  `settled: false`, and match the real path of `thread.worktreePath`. Without
-  a CLI, or when the list prints "No T3 Code project matches", this rule keeps
-  nothing. When a t3 call fails, times out after 10 seconds, prints no JSON,
-  or lacks a key or a value of the expected type, keep every worktree that the
-  plan would otherwise remove, with the error. The CLI asks the running T3 Code server: while the T3 Code
-  app is closed, it fails (t3 v0.1.11), so the plan keeps every such worktree.
-  `thread list` hides delegate_task workers, so only a lead state keeps the
-  worktree of such a worker.
+- Keep worktrees of unsettled T3 Code threads. Skip this check without the
+  CLI or a matching project. On a read error, keep all worktrees. The CLI
+  hides delegate_task workers, so only lead state can identify those.
 - Keep each worktree whose folder contains another worktree that Git lists.
 - Keep each worktree that live_worktrees.py lists, with its evidence.
   When only session logs and Antigravity conversations list a worktree,
   the reason gives the time when their 60-minute window ends, or says
   that the end is unknown.
-- With --ended <path>, the caller states that each session in the worktree at
-  that path has ended (#819). Session logs and Antigravity conversations then
-  do not keep it: the plan applies the rules below. The REMOVE reason names
-  --ended, and so does the reason of such a worktree that session logs or
-  Antigravity conversations list. Every other rule still applies, also a Git
-  lock and a running process. A path matches a worktree by its real path, and
-  only when the path names a folder. A path that names no folder, a path that
-  is not a worktree that Git lists, the main checkout, and the current
-  worktree change nothing; the plan prints one KEEP line of the kind ended
-  for each such path or folder. An empty value is a usage error: its real
-  path is the folder of this process, which need not be the checkout of
-  --repo. A value with a tab or a line break is a usage error too, because
-  the plan prints the path as given.
-- Keep a planning folder, a worktree, a branch, or a config section whose
-  path or name holds a tab or a line break, because its escaped name names
-  another item. Git refuses a tab and a line feed in a ref name, but not
-  U+0085, U+2028, or U+2029. The worktree that holds such a folder is kept,
-  and so are the branch of such a worktree and the remote branch of such a
-  branch. The plan reads `git worktree list --porcelain -z`, so that it
-  reads each path whole (#831).
+- With --ended <path>, disregard session logs and Antigravity conversations
+  for that worktree. Every other rule still applies.
+- Keep a worktree with an ignored *.log file or a file under an ignored
+  logs/ folder. Keep it if the check fails.
+- Keep items with tabs or line breaks in their names or paths. An escaped
+  name could identify another item.
 - Keep a worktree with a detached HEAD or with uncommitted changes.
 - A branch is merged when a merged PR of the branch has the branch tip as its
   head commit (headRefOid). The plan also treats a branch as merged when its
@@ -134,6 +102,7 @@ import stat
 import subprocess
 import sys
 import time
+from pathlib import PurePosixPath
 from typing import NoReturn
 
 # Python puts the folder of this script on sys.path, so the sibling modules load.
@@ -652,6 +621,30 @@ def live_reason(evidence: str, end: str) -> str:
     return f"live session: {evidence}; its {window} ends at {end}"
 
 
+def ignored_log_reason(path: str) -> str | None:
+    def read(*args: str, data: bytes | None = None) -> bytes:
+        result = subprocess.run(["git", "-C", path, *args], input=data, capture_output=True)
+        # Git can skip an unreadable folder with a warning and exit 0.
+        codes = (0, 1) if args[0] == "check-ignore" else (0,)
+        if result.stderr or result.returncode not in codes:
+            raise OSError(one_line(result.stderr.decode(errors="replace")) or f"git {args[0]} failed")
+        return result.stdout
+
+    try:
+        files = read("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
+                     "*.log", ":(glob)**/logs/**").split(b"\0")
+        if any(name.endswith(b".log") for name in files):
+            return "holds ignored log files"
+        # An ignored cache can be in a logs folder that Git does not ignore.
+        folders = {os.fsencode(f"./{p}") for name in files
+                   for p in PurePosixPath(os.fsdecode(name)).parents if p.name == "logs"}
+        if folders and read("check-ignore", "-z", "--stdin", data=b"\0".join(folders)):
+            return "holds ignored log files"
+        return None
+    except OSError as error:
+        return f"cannot check for ignored log files: {error}"
+
+
 def refs(repo: str, prefix: str) -> dict[str, tuple[str, str]]:
     """Return {name under prefix: (commit, upstream ref)} for each ref under prefix."""
     found = {}
@@ -793,10 +786,11 @@ def main() -> None:
                 plan[path] = (action, f"{reason}; --ended: each session in it has ended")
 
     # A lead state or a T3 Code thread that cannot be read may own any worktree.
-    if lead_error is not None or thread_error is not None:
-        for path, (action, _) in plan.items():
-            if action == REMOVE:
-                plan[path] = (KEEP, lead_error or thread_error)
+    for path, (action, _) in plan.items():
+        if action == REMOVE:
+            reason = lead_error or thread_error or ignored_log_reason(path)
+            if reason:
+                plan[path] = (KEEP, reason)
 
     # The planning folders, and the worktrees that hold a kept one. With
     # --main-only, a completed folder outside the main checkout gets a REMOVE

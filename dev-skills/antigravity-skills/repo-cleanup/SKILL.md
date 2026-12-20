@@ -47,11 +47,10 @@ limit this scope.
   that it removes, because the worktree removal deletes them.
 - Add `--remote <name>` when the upstream remote is not `origin`.
 - Add `--ended <path>` for each worktree in which each session has ended,
-  only when the user or the calling workflow states it. Session logs and
-  Antigravity conversations then do not keep that worktree, and the reason
-  names `--ended`. Every other rule still applies. A path that is not a
-  worktree that Git lists, the main checkout, and the current worktree change
-  nothing; the plan prints a `KEEP` line of the kind `ended` for each.
+  only when the user or calling workflow says so. This skips only session
+  logs and Antigravity conversations. The removal reason names `--ended`.
+  For missing or unlisted paths, the main checkout and the current worktree,
+  the plan prints a `KEEP` line of kind `ended` and changes nothing.
 - If the command fails, remove nothing and report the error.
   If the live session check fails, the command exits 1 and prints no plan.
   It prints one line on stderr that names the failure and tells you to run
@@ -70,15 +69,16 @@ reads each lead state, also the one in the main checkout, and keeps each
 worktree whose path a task records while the task is not `settled`. When a
 `.scratch` folder, a lead folder, or a lead state cannot be read, the plan
 keeps every worktree that it would otherwise remove.
-It reads the T3 Code threads of the repository with the `t3` CLI,
-`T3CODE_CLI_PATH` or else `t3` on `PATH`, and keeps each worktree that a
-thread owns while the thread is not `settled`. Without the CLI, or for a
-repository that is no T3 Code project, this rule keeps nothing. When the CLI
-fails, for example while the T3 Code app is closed, the plan keeps every
-worktree that it would otherwise remove.
-It keeps a worktree whose folder contains another worktree that Git lists. It
-keeps a worktree with a detached HEAD or uncommitted changes. A branch is
-merged when a merged PR of the branch has the branch tip as its head commit
+The plan checks T3 Code threads with `T3CODE_CLI_PATH` or `t3` on `PATH`.
+It keeps worktrees of unsettled threads. Without the CLI or a matching
+project, it skips this check. On CLI failure, it keeps all worktrees.
+It keeps worktrees with another listed worktree inside, a detached HEAD
+or uncommitted changes.
+Even with `--ended`, an ignored `*.log` file or a file under an ignored
+`logs/` folder keeps the worktree. Report the `KEEP` reason
+`holds ignored log files`. A failed check also keeps the worktree.
+
+A branch is merged when a merged PR of the branch has its tip as its head commit
 (`headRefOid`). The plan also treats a branch as merged when its tip is in
 the Default Branch or is the head commit of any merged PR: such a branch has
 no commit of its own. The plan keeps such a branch when its reflog shows that
@@ -94,8 +94,8 @@ the plan prints a `FAST-FORWARD` line for it. Its reason names the checkout
 that holds the branch, or says that no worktree has it checked out. The plan
 keeps the branch, with the reason, when the branch has commits of its own,
 when more than one checkout holds it, or when its checkout has uncommitted
-changes to tracked files. An untracked or ignored file keeps nothing,
-because the merge command of step 6 refuses to overwrite one.
+changes to tracked files. Untracked or ignored files do not block a
+`FAST-FORWARD` line. Step 6 refuses to overwrite them.
 
 Before deleting anything, record the merged PRs that the plan names,
 including the PR of the current worktree, their linked tickets, and parent

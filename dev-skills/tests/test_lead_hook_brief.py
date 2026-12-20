@@ -34,6 +34,15 @@ class BriefTests(HookCase):
                 self.assertIn("Copy these missing instructions:", lines[-2])
                 self.assertEqual(lines[-1], rule)
 
+    def test_brief_requires_each_deletion_and_small_fix_instruction(self):
+        self.record()
+        self.assert_passes(self.delegate(READ_ONLY))
+        for rule in (steps.ONLY_COPY, steps.SMALL_FIX):
+            for sentence in rule.rstrip(".").split(". "):
+                line = sentence + "."
+                with self.subTest(line=line):
+                    self.assertIn(line, self.block_lines("codex", self.delegate(READ_ONLY.replace(line, ""))))
+
     def test_skill_starts_and_report_variants(self):
         self.record()
         ordinary = READ_ONLY.replace("Audit this change. Edit nothing.", "Fix the example.")
