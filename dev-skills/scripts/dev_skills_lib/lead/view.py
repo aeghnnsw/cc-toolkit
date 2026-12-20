@@ -447,8 +447,8 @@ def file_link(folder: str, name: str, label: str) -> str:
 
 
 def status_line(state: dict, folder: str) -> str:
-    # A task whose worker waits on the user runs no work, so it is not running (#1129). The labels keep the
-    # blocked tasks apart from the waiting items, which a user took for waiting jobs (#1149).
+    # A task whose worker waits on the user runs no work, so it is not running (#1129). Distinct labels keep
+    # these blocked tasks apart from the waiting items, so that no one reads the items as waiting jobs.
     waits = [worker_waits(state, task) for task in state["tasks"] if task["state"] in ACTIVE]
     new = sum(not lead_state.unchanged_item(state, item) for item in report_items(state))
     return (f"{waits.count(False)} running · {waits.count(True)} blocked on you · "

@@ -205,8 +205,8 @@ class LeadViewTests(LeadStateTestCase):
         self.assertIn("- next (batch 1) planned: Ready task.", full)
 
     def test_the_status_line_counts_tasks_blocked_on_the_user_apart_from_decisions_for_the_user(self) -> None:
-        # The status line read "3 running" while each of the three workers waited on the user (#1129). Its
-        # labels "waiting on you" and "waiting" read alike, so a user took the items for waiting jobs (#1149).
+        # The status line read "3 running" while each of the three workers waited on the user (#1129). Two
+        # labels that both said "waiting" made a user read the waiting items as waiting jobs.
         self.ok("init", "demo")
         for name in ("run", "item", "answer"):
             self.ok("task", "add", name, f"Task {name}")

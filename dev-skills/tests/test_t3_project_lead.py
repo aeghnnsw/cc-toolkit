@@ -583,8 +583,9 @@ REQUIRED = {
                  "Settle the close-out worker when a due line lists it."],
     "report": ["End the turn with the exact status line, including the Dashboard link.",
                "For a routine update, send only that line.",
-               # The status line and the waiting list name the waiting items "decisions for you" (#1149).
-               "Answer user questions before that line. Do not repeat the decisions for you.",
+               "Answer user questions before that line. Do not repeat the waiting list.",
+               # The two labels keep the blocked tasks apart from the waiting items (#1149).
+               '"Blocked on you" counts blocked tasks; "decisions for you", waiting items.',
                "Use show or waiting [--full] for lookup.",
                "In Antigravity, run report --record once just before sending.",
                "If a step says Dashboard sync failed, report only the error. Pause lead actions until start succeeds.",
