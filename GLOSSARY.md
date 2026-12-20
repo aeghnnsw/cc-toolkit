@@ -681,14 +681,6 @@ A problem present at the comparison commit is a blocking finding only when the
 ticket requires its fix.
 _Avoid_: Must-fix finding, critical finding
 
-**Review rule**:
-An instruction in a project's `REVIEW.md` file that tells a code review what to
-flag, at what severity, or what not to report.
-
-**Pointer section**:
-A `## Code Review Rules` section of an `AGENTS.md` file that only points to
-`REVIEW.md` and holds no review rule of its own.
-
 **Safety check**:
 A check whose purpose is to stop an unsafe action, such as a hook that blocks
 a dangerous shell command. A safety check fails closed when it blocks an
