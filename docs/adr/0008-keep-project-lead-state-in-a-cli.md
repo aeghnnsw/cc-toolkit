@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-20, issue #1141).** The Codex usage reads
+> run one after the other. Read
+> [Codex reads one after the other](#codex-reads-one-after-the-other).
+
 > **Superseded in part (2026-12-20, issue #1048).** The usage reader resolves
 > a left-out home as T3 does, and a Codex shadow home holds the login. Read
 > [Provider homes with T3 defaults](#provider-homes-with-t3-defaults).
@@ -1357,7 +1361,10 @@ file that no longer matches T3 would read the wrong login without a sign.
 A tier target without a record there counts as a Codex instance when its ID
 starts with "codex", as T3 Code names an instance after its driver, and its
 line names the missing record. The reads run in parallel and end within 20
-seconds. Only these two steps read usage: `tiers` prints the file as it is.
+seconds. (Superseded in part by #1141: the Codex reads run one after the
+other; read
+[Codex reads one after the other](#codex-reads-one-after-the-other).)
+Only these two steps read usage: `tiers` prints the file as it is.
 (Superseded in part by #784: the Codex step of the `task flag` route reads
 it too; read
 [The Codex step of the flag route](#the-codex-step-of-the-flag-route).)
@@ -1442,7 +1449,9 @@ files in one route. The instance and model of a flag name the worker that
 the read saw, so when the lead replaced that worker during the read, the
 change refuses the flag; it never flags the new worker. (Superseded in part
 by #828: the read can take about 25 seconds; read
-[The driver of a route target](#the-driver-of-a-route-target).)
+[The driver of a route target](#the-driver-of-a-route-target).
+Superseded in part by #1141: about 25 seconds for each Codex read; read
+[Codex reads one after the other](#codex-reads-one-after-the-other).)
 
 `dev-skills/tests/test_codex_usage.py` checks these rules.
 
@@ -1477,6 +1486,9 @@ waits up to about 25 seconds for its reads; a read whose app server stops
 later ends after the step. A reply that arrived counts also then, because
 the read keeps it before the stop. A read that failed is kept only when its
 stop ends in time; otherwise its line says that no reply came.
+(Superseded in part by #1141: the step waits up to about 25 seconds for
+each Codex read; read
+[Codex reads one after the other](#codex-reads-one-after-the-other).)
 
 `dev-skills/tests/test_codex_usage.py` and
 `dev-skills/tests/test_t3_project_lead.py` check these rules.
@@ -1898,6 +1910,20 @@ A five-hour or weekly window without a reset time at 0% has not started. It
 starts at the next use, so it scores as a window that starts now: headroom
 0%, with the note "not started". A window without a reset time and more
 than 0% used gets no score.
+
+## Codex reads one after the other
+
+After #1048, `tiers choose` started a `codex app-server` for `codex` and
+one for `codex_2` at the same time. The shadow home of `codex_2` shares
+lock files and folders with `~/.codex` through symlinks. Both reads gave no
+reply within 20 seconds; one read alone replied (#1141). So the Codex reads
+of a step run one after the other, and the Claude Code reads stay parallel.
+A Codex read holds its turn until its app server stops. Each Codex read
+keeps its time limit of 20 seconds, and the step waits up to 25 seconds for
+each Codex read: the time limit and 5 seconds for the stop of its app
+server. A Codex read whose turn comes after that wait starts no app server,
+and its line says that it did not start. A live run did not confirm the
+cause; the live check is a `tiers choose` run from the installed copy.
 
 ## Shared Git write access
 
