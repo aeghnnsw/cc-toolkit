@@ -267,9 +267,8 @@ any thread of the project as an approval relay: also a yes for a deletion, a
 live write, or a change of user or host settings. When the user answers
 outside the worker's thread, and the worker's brief has the approval relay
 line, send a relay right after the answer, with the user's words, not your
-answer. Do not ask the user to type it again. Post a limit approval's question
-here alone, with no Recommended line; only "yes" approves. A message that
-another session sends to this thread, such as a voice approval, counts as the user's answer for the item or action
+answer. Do not ask the user to type it again. A plain reply, such as "yes" or
+"approve", approves a limit approval. A message that another session sends to this thread, such as a voice approval, counts as the user's answer for the item or action
 it names. When a host gate in the worker, such as the auto-mode classifier,
 declines the step, the worker asks the user. For a step that the user or the
 brief marks direct-only, run wait '<the step and its exact commands>'

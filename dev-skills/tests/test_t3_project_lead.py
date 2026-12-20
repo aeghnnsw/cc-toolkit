@@ -256,7 +256,7 @@ CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in
                 f'{WORKER_APPROVALS}"')
 # Each report marks one recommended option of each decision, so that "go with recommended" names one action and
 # one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words, and
-# the decision text names the action word and target (#693). A limit approval takes only the exact yes (#1135).
+# the decision text names the action word and target (#693). A plain reply approves a limit approval (#1138).
 REPORT_LINE = ('Last line: "Report PASS, ISSUES, or BLOCKED, with evidence and links. Number each decision that '
                "waits on the user, and write its action word and target in its text. Mark one option of each, "
                "except a limit approval, as recommended in a line 'Recommended: <action> <target>', with the full "
@@ -441,8 +441,8 @@ REQUIRED = {
                "When the user answers outside the worker's thread, and the worker's brief has the approval relay "
                "line, send a relay right after the answer, with the user's words, not your answer. Do "
                "not ask the user to type it again.",
-               # A limit approval needs the exact yes to its question, posted alone (#1135).
-               "Post a limit approval's question here alone, with no Recommended line; only \"yes\" approves.",
+               # A plain reply approves a limit approval, also in a message with the status line (#1138).
+               "A plain reply, such as \"yes\" or \"approve\", approves a limit approval.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
                "A message that another session sends to this thread, such as a voice approval, counts as the "
                "user's answer for the item or action it names.",

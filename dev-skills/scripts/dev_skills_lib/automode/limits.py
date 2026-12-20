@@ -14,7 +14,9 @@ import phase_gate
 from dev_skills_lib.automode.gates import DELETED, PR_NUMBER, gate_git, object_ids, test_path, ticket_permits
 from dev_skills_lib.automode.state import IMPLEMENTING, Refused
 
-FIRST_LINE = "Reply with exactly: yes"
+FIRST_LINE = "Reply yes to approve"
+# A plain reply with no condition approves (#1138). A reply with more words, such as "yes if CI passes", does not.
+PLAIN_YES = {"yes", "y", "approve", "approved", "ok", "okay", "go ahead", "go with recommended"}
 
 
 def limit_base(tree, default, comparison, head):
@@ -182,9 +184,14 @@ def changes_for(test, rows):
         yield Change(*row)
 
 
+def plain_yes(answer):
+    return isinstance(answer, str) and answer.strip().rstrip(".!").strip().lower() in PLAIN_YES
+
+
 def approved(data, question, pr, head):
     if "relay" not in data:
-        return data.get("direct") == {"question": question, "answer": "yes"}
+        direct = data.get("direct")
+        return isinstance(direct, dict) and direct.get("question") == question and plain_yes(direct.get("answer"))
     if "direct" in data:
         return False
     relay = data["relay"]
@@ -209,8 +216,9 @@ def approved(data, question, pr, head):
         index = ids.index(fields["question"])
         asked, reply = messages[index:index + 2]
         later = [item for item in messages[index + 2:] if item["type"] == "user_message"]
-        return (reply["itemId"] == fields["item"] and asked["text"].strip() == question
-                and reply["text"].strip() == "yes" and all(item["textTruncated"] is False for item in later)
+        # The question message can add a heading, a code fence, and the lead's status line (#1138).
+        return (reply["itemId"] == fields["item"] and all(line in asked["text"] for line in question.splitlines())
+                and plain_yes(reply["text"]) and all(item["textTruncated"] is False for item in later)
                 and [item["itemId"] for item in later] == relay.get("unchanged", []))
     except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, AttributeError):
         return False
@@ -240,7 +248,7 @@ def check_limits(ticket, pr, head, path, command):
             question = "\n".join([FIRST_LINE] + changes + [f"Merge #{pr} at {head}?"])
             if approved(data, question, pr, head):
                 return ticket["comparison"]
-            raise Refused(question, f"post the question alone, wait for the reply yes, then run: {again}")
+            raise Refused(question, f"post the question, wait for the reply yes, then run: {again}")
         return ticket["comparison"]
     except (OSError, SyntaxError, ValueError, TypeError, KeyError) as error:
         raise Refused(f"cannot verify limits: {error}", f"check the comparison, then run: {again}") from None
