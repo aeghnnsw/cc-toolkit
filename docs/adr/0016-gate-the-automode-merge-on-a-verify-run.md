@@ -19,6 +19,10 @@
 > merge text in filters, known reads and quoted bodies before a read or
 > a GitHub body-file operation. Read
 > [Merge text in data](#merge-text-in-data).
+>
+> **Superseded in part (2026-12-20, issue #1138).** A plain reply approves a
+> limit question that the lead posts inside its formatted message. Read
+> [A plain reply to a limit question](#a-plain-reply-to-a-limit-question).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
 state, show the next step, and gate phase 4
@@ -403,4 +407,19 @@ default branch, when the comparison commit is an ancestor of that merge base
 reached the default branch passed their own approval, so the user is not
 asked again. The question starts with `Reply with exactly: yes`, and the
 agent posts it alone, with no `Recommended:` line. Only that exact reply
-approves the list.
+approves the list. (Superseded: read
+[A plain reply to a limit question](#a-plain-reply-to-a-limit-question).)
+
+## A plain reply to a limit question
+
+The lead must end its turn with a status line and a Dashboard link, so a
+question that it posts for a worker never stood alone. A relayed yes thus
+failed the permit, and the user had to answer again in the worker.
+
+The question message now passes when it holds the printed question as one
+block. A heading, a code fence, or a status line around it changes no fact.
+The block still names the limits, the PR and the head. The reply passes when,
+in lowercase and without a final `.` or `!`, it is `yes`, `ok`, `okay`,
+`approve`, `approved`, or `go with recommended`. A reply with more words,
+such as `yes if CI passes`, still fails. The yes must still be the next
+message after the question, and later user messages must leave it intact.

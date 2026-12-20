@@ -188,8 +188,8 @@ checks before a merge.
       since it.
    3. Compare effective test limits to this head as `ticket permit --help`
       says. New or higher limits and added or moved steering file entries
-      need the user's yes at this head. Post the printed question alone, with
-      no `Recommended:` line; "go with recommended" does not approve.
+      need the user's yes at this head. Post the printed question. A plain
+      reply, such as "yes", "approve", or "go with recommended", approves.
       Merge with the command that `ticket permit <N> --pr <PR>` prints:
       `gh pr merge <PR> --match-head-commit <head SHA>`.
    4. Record the merged PR link.
