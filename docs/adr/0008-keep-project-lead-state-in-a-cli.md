@@ -2,7 +2,8 @@
 
 > **Superseded in part (2026-12-20, issue #1153).** The lead can answer a
 > question about a covered launch with the routine grant ID. The dashboard
-> also uses the project's routine records. Read
+> also uses the project's routine records. Closing a grant takes a second
+> lock for the project ledger. Read
 > [Routine grants](#routine-grants) and
 > [ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md).
 
@@ -626,7 +627,9 @@ All paused tasks share one
 due line. `show` prints the full view. `done`, `task pause`, `task resume`,
 `task verified`, and `task settled` take several arguments; the script makes
 all their changes under one lock with one save, and appends one event for
-each argument. When it refuses one argument, it saves nothing. (Superseded in
+each argument. (Superseded in part for a task with a grant by
+[Routine grants](#routine-grants).) When it refuses one argument, it
+saves nothing. (Superseded in
 part by #567: with a count of decisions above 0, `task verified` takes one
 task name; read [Decisions of a finished worker](#decisions-of-a-finished-worker).)
 
@@ -2107,6 +2110,9 @@ allowance, so the lead adds no waiting item. The hook still restricts
 the worker to ask the user directly.
 
 The step script also writes the project's routine allowance and ledger.
+It validates every transition before charging unreported grants. It
+holds the project lock inside the lead lock through one lead state save.
+If that save fails, it restores the ledger before releasing the lock.
 The dashboard uses these files because two lead states can reserve work
 in the same project. See
 [ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md).

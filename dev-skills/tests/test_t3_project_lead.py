@@ -374,7 +374,7 @@ REQUIRED = {
                  "user choice with --instance INSTANCE or --model MODEL. Give delegate_task the returned target "
                  "and options. Treat names as task logins only when the user says so.",
                  "Only the owner may run routine set '<json>' --lead LINK --quote '<words>'. Require the user's "
-                 "own words approving each change, including each raise, here or by verified approval relay.",
+                 "own words approving each change, including each raise, here or by approval relay verified by a read-only worker.",
                  "Before delegating routine launches, run routine grant TASK --target T --kind K --key KEY. "
                  "Use the same key for identical inputs. Wait for capacity or duplicates to clear. Copy the "
                  "grant lines exactly into the brief. Without a grant, keep all approval rules.",

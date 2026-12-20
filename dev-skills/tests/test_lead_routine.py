@@ -1,7 +1,9 @@
 """Project allowances, reservations and reports through the lead CLI."""
 import json
+import os
 import subprocess
 import sys
+from unittest import mock
 
 from t3_project_lead_support import LeadStateTestCase, OTHER, OWNER, SCRIPT, WORKER, worker_args
 
@@ -69,7 +71,7 @@ class RoutineTests(LeadStateTestCase):
                      "publishing", "shared data changes", "deletions"):
             self.assertIn(term, grant)
         for show in (self.ok("dispatch"), self.ok("routine", "show")):
-            self.assertIn("Open launches: 1/1", show)
+            self.assertIn("Open grants (reserved launches): 1/1", show)
             self.assertIn("check-x", show)
         self.ok("task", "start", "check-x", *worker_args("x"))
         self.assertIn("0 decisions for you · 0 new", self.ok("report"))
@@ -93,13 +95,13 @@ class RoutineTests(LeadStateTestCase):
         self.assertEqual(self.run_lead(*use, cwd=other, thread=OTHER).returncode, 1)
         self.ok(*use)
         self.assertEqual(self.events()[-1]["command"], "routine use")
-        self.assertIn("Open launches: 0/1", self.ok("routine", "show"))
+        self.assertIn("Open grants (reserved launches): 0/1", self.ok("routine", "show"))
         for file in ("dashboard.md", "history.md"):
             view = (self.folder() / file).read_text().split("## Routine")[1]
             for term in ("check-x", WORKER.format("x"), "Passed on retry", "1.5", "0.25", "2/3", "slurm-cpu"):
                 self.assertIn(term, view)
         self.assertIn("Routine grant", self.ok(*command, "y", cwd=other, thread=OTHER))
-        self.assertIn("Open launches: 1/1", self.ok("routine", "show"))
+        self.assertIn("Open grants (reserved launches): 1/1", self.ok("routine", "show"))
 
     def test_unreported_grants_close_only_after_the_whole_change_passes(self):
         self.set_allowance(concurrent=2)
@@ -109,11 +111,11 @@ class RoutineTests(LeadStateTestCase):
         self.grant("--launches", "1", name="y", key="y")
         verify = ("task", "verified", "check-x", "--no-pr", "--decisions", "0", "--result", "Passed")
         self.refused(*verify[:3], "y", *verify[3:], "--result", "Not started", reason="planned")
-        self.assertIn("Open launches: 2/2", self.ok("routine", "show"))
+        self.assertIn("Open grants (reserved launches): 2/2", self.ok("routine", "show"))
         self.assertIn("full grant charged", self.ok(*verify))
-        self.assertIn("Open launches: 1/2", self.ok("routine", "show"))
+        self.assertIn("Open grants (reserved launches): 1/2", self.ok("routine", "show"))
         self.assertIn("full grant charged", self.ok("task", "cancel", "y"))
-        self.assertIn("Open launches: 0/2", self.ok("routine", "show"))
+        self.assertIn("Open grants (reserved launches): 0/2", self.ok("routine", "show"))
         view = (self.folder() / "history.md").read_text()
         for value in ("launches 3/3", "launches 1/1"):
             self.assertIn(value, view)
@@ -144,7 +146,7 @@ class RoutineTests(LeadStateTestCase):
         self.ok("task", "add", "y", "Check y")
         path, = self.config.glob("projects/*/routine-ledger.jsonl")
         original = path.read_bytes()
-        for data in (b"{", b"{}\n", original * 2, b'{"usage": "full"}\n', None):
+        for data in (b"", original.splitlines(keepends=True)[0], b"{", b"{}\n", original * 2, b'{"usage": "full"}\n', None):
             with self.subTest(data=data):
                 if data is None:
                     path.unlink()
@@ -176,7 +178,7 @@ class RoutineTests(LeadStateTestCase):
             with self.subTest(raw=raw):
                 self.refused(*command, "--amounts", raw, reason=reason)
         self.assertEqual(path.read_bytes(), before)
-        self.assertIn("Open launches: 0/1", self.ok("routine", "show"))
+        self.assertIn("Open grants (reserved launches): 0/1", self.ok("routine", "show"))
 
     def test_concurrent_leads_cannot_both_reserve_the_last_place(self):
         self.set_allowance()
@@ -192,7 +194,7 @@ class RoutineTests(LeadStateTestCase):
         outputs = [run.communicate(timeout=15) for run in runs]
         self.assertCountEqual([run.returncode for run in runs], [0, 1], outputs)
         self.assertIn("concurrent 1", "".join(err for _, err in outputs))
-        self.assertIn("Open launches: 1/1", self.ok("routine", "show"))
+        self.assertIn("Open grants (reserved launches): 1/1", self.ok("routine", "show"))
 
     def test_a_paid_grant_uses_per_launch_amounts_and_a_retry_overrun_waits_once(self):
         self.set_allowance(perLaunch={"cpuCores": 8, "wallMinutes": 60, "paidUSD": 0.25})
@@ -205,6 +207,8 @@ class RoutineTests(LeadStateTestCase):
                 "--gpu-hours", "0", "--storage-gb", "0", "--paid-usd", "0.45", "--outcome", "All failed")
         self.ok("wait", "--task", "check-x", "--decisions", "1")
         self.assertIn("1 decision for you · 1 new", self.ok("report"))
+        self.refused("routine", "grant", "check-x", "--target", "slurm-cpu", "--kind", "validation",
+                     "--key", "x", reason="already used")
         self.ok("task", "add", "next", "Validate new inputs")
         self.assertIn('"paidUSD": 0.25', self.grant(name="next", key="new"))
 
@@ -214,6 +218,44 @@ class RoutineTests(LeadStateTestCase):
         self.ok("task", "start", "check-x", *worker_args("x"))
         path, = self.config.glob("projects/*/routine.json")
         path.write_text("invalid")
+        for command in (("routine", "show"), ("dispatch",)):
+            self.assertIn("check-x", self.ok(*command).split("Routine allowance:")[-1])
         self.ok("routine", "use", "check-x", "--outcome", "Worker interrupted")
         self.assertIn("Worker interrupted", (self.folder() / "history.md").read_text())
         self.assertIn("full grant charged", (self.folder() / "dashboard.md").read_text())
+
+    def test_repeated_options_do_not_replace_terms_or_usage(self):
+        self.set_allowance()
+        grant = ("routine", "grant", "check-x", "--target", "slurm-cpu", "--kind", "validation", "--key", "x")
+        for command in (("routine", "set", json.dumps(ALLOWANCE), "--lead", LEAD, "--quote", "no", "--quote", "yes"),
+                        (*grant, "--amounts", '{"cpuCores":16}', "--amounts", '{"cpuCores":8}'),
+                        (*grant, "--launches", "4", "--launches", "3"), (*grant, "--key=y")):
+            with self.subTest(command=command):
+                self.assertIn("only once", self.run_lead(*command).stderr)
+        self.grant()
+        use = self.run_lead("routine", "use", "check-x", "--launches", "3", "--launches", "0",
+                            "--cpu-core-hours", "0", "--gpu-hours", "0", "--storage-gb", "0",
+                            "--paid-usd", "0", "--outcome", "unknown")
+        self.assertIn("only once", use.stderr)
+        self.assertIn("1/1", self.ok("routine", "show"))
+
+    def test_a_failed_state_write_leaves_the_ledger_ready_for_retry(self):
+        self.set_allowance()
+        replace = os.replace
+        state_file = self.folder() / "state.json"
+
+        def fail_state_write(source, dest):
+            if str(dest) == str(state_file):
+                raise OSError("cannot replace state")
+            return replace(source, dest)
+
+        grant = ("routine", "grant", "check-x", "--target", "slurm-cpu", "--kind", "validation", "--key", "x")
+        verify = ("task", "verified", "check-x", "--no-pr", "--decisions", "0", "--result", "Passed")
+        for command, expected in ((grant, "0/1"), (verify, "1/1")):
+            with mock.patch("os.replace", side_effect=fail_state_write):
+                self.refused(*command, reason="cannot replace state")
+            self.assertIn(expected, self.ok("routine", "show"))
+            self.ok(*command)
+            if command == grant:
+                self.ok("task", "start", "check-x", *worker_args("x"))
+        self.assertIn("0/1", self.ok("routine", "show"))

@@ -18,6 +18,9 @@ Only the [owner of the lead state](0009-bind-the-lead-state-to-its-t3-thread.md)
 can change the allowance with `routine set`. The user must agree to the
 change in the lead thread or through a checked
 [approval relay](0014-relay-the-users-answer-to-any-decision.md).
+The lead delegates the relay check to a read-only worker because the
+[lead hook](0007-gate-the-project-lead-with-a-session-checked-hook.md#relay-check-reads)
+permits only help for that command.
 Only the user can raise an amount. The command shows both values for each
 increase. It requires the owner's thread link (`--lead`) and the user's
 words (`--quote`). It records both and the time in the file and the
@@ -45,11 +48,14 @@ Usage has no cumulative maximum or time window.
 The required `--key` identifies the work and its inputs. Each open grant
 takes one place against `concurrent`. Under one project lock the script
 checks the ledger and reserves the grant. This prevents two leads from
-reserving the same key or the last place twice.
+reserving the same key or the last place twice. The ledger header gives
+the project and record count. An atomic replacement updates the header
+and entries together so that loss of a complete line is detectable.
 
 The worker retries only after failure with the same inputs.
 `--launches N` counts the first launch and all retries. It defaults to
-one plus `retries`, the largest allowed total. The script refuses requests
+one plus `retries`, the largest allowed total. Closing the grant cannot
+reset the retries for those inputs in that task. The script refuses requests
 outside the allowance before it records a grant.
 
 The [lead hook](0007-gate-the-project-lead-with-a-session-checked-hook.md)

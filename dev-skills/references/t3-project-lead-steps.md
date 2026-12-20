@@ -1,6 +1,6 @@
 # t3-project-lead steps
 
-Claude Code, Codex and Antigravity share these step texts.
+All hosts share these steps.
 The step script `scripts/t3_project_lead.py` prints them:
 each step command prints the part of its name. The `discover` step then
 prints the DISCOVERY_BRIEF part, the discovery worker's brief, and the
@@ -144,7 +144,7 @@ target, even when the user names it. If access excludes every match, ask
 the user for an eligible target.
 Only the owner may run routine set '<json>' --lead LINK --quote '<words>'.
 Require the user's own words approving each change, including each raise,
-here or by verified approval relay.
+here or by approval relay verified by a read-only worker.
 Before delegating routine launches, run routine grant TASK --target T --kind K
 --key KEY. Use the same key for identical inputs. Wait for capacity or
 duplicates to clear. Copy the grant lines exactly into the brief. Without

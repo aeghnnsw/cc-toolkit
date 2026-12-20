@@ -1,6 +1,7 @@
 """Project routine allowances and the shared ledger of grants and use."""
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import uuid
@@ -28,7 +29,7 @@ def unique(pairs):
     return result
 
 
-def decimal(value):
+def checked_float(value):
     # Rounding a request down to the allowance would approve an overrun.
     number = float(value)
     if not math.isfinite(number) or Decimal(str(number)) != Decimal(value):
@@ -37,7 +38,7 @@ def decimal(value):
 
 
 def decode(raw):
-    return json.loads(raw, object_pairs_hook=unique, parse_float=decimal)
+    return json.loads(raw, object_pairs_hook=unique, parse_float=checked_float)
 
 
 def check_fields(data, required, optional=()):
@@ -153,33 +154,46 @@ def check_use(entry):
         check_amounts(entry["usage"])
 
 
-def read_ledger(key, path):
-    grants, uses = {}, {}
-    try:
-        with path.open(encoding="utf-8") as file:
-            for line in file:
-                if not line.endswith("\n"):
-                    raise ValueError("unfinished entry")
+class Ledger:
+    """A checked project ledger, held under the project lock during changes."""
+
+    def __init__(self, key, path):
+        self.path = path
+        self.grants, self.uses = {}, {}
+        self.changed = False
+        try:
+            self.original = path.read_text(encoding="utf-8")
+            header, _, self.entries = self.original.partition("\n")
+            # A line count distinguishes a new ledger from one that lost complete records.
+            meta = decode(header)
+            check_fields(meta, ("project", "entries"))
+            if (meta["project"] != key or not self.original.endswith("\n")
+                    or count(meta["entries"], "entries") != self.entries.count("\n")):
+                raise ValueError("incomplete ledger or wrong project")
+            for line in self.entries.splitlines():
                 entry = decode(line)
                 if isinstance(entry, dict) and "usage" in entry:
                     check_use(entry)
-                    grant = grants.get(entry["id"])
-                    if not grant or entry["id"] in uses or grant["task"] != entry["task"]:
+                    grant = self.grants.get(entry["id"])
+                    if not grant or entry["id"] in self.uses or grant["task"] != entry["task"]:
                         raise ValueError("use without matching open grant")
-                    uses[entry["id"]] = entry
+                    if entry["usage"] == "full" and entry["launches"] != grant["launches"]:
+                        raise ValueError("incomplete full charge")
+                    self.uses[entry["id"]] = entry
                 else:
                     check_grant(entry, key)
-                    if entry["id"] in grants:
+                    if entry["id"] in self.grants:
                         raise ValueError("duplicate grant")
-                    grants[entry["id"]] = entry
-    except (OSError, ValueError, RecursionError, OverflowError, InvalidOperation) as error:
-        raise Refused(f"{path}: {error}") from None
-    return grants, uses
+                    self.grants[entry["id"]] = entry
+            self.key = key
+        except (OSError, ValueError, RecursionError, OverflowError, InvalidOperation) as error:
+            raise Refused(f"{path}: {error}") from None
 
-
-def append_entries(path, entries):
-    with path.open("a", encoding="utf-8") as file:
-        file.write("".join(json.dumps(entry) + "\n" for entry in entries))
+    def append(self, entries):
+        lines = self.entries + "".join(json.dumps(entry) + "\n" for entry in entries)
+        header = json.dumps({"project": self.key, "entries": lines.count("\n")})
+        jsonstate.write_text(str(self.path), header + "\n" + lines)
+        self.changed = True
 
 
 def grant_line(grant):
@@ -207,10 +221,7 @@ def grant_instructions(grant):
     ])
 
 
-def reserve(state, args, time, key, path):
-    data = read_allowance(key, path)
-    if data is None:
-        raise Refused(no_allowance(path))
+def reserve(state, args, time, ledger, data):
     task = find_task(state, args.task)
     require(task, (PLANNED,) + ACTIVE, "routine grant")
     if not state["outcome"]:
@@ -227,21 +238,22 @@ def reserve(state, args, time, key, path):
     for name, value in requested.items():
         if value > data["perLaunch"][name]:
             raise Refused(f"requested {name} {value} exceeds {name} {data['perLaunch'][name]}")
-    ledger = ledger_path(path)
-    grants, uses = read_ledger(key, ledger)
+    grants, uses = ledger.grants, ledger.uses
     for identifier in grants.keys() - uses.keys():
         grant = grants[identifier]
         if grant["key"] == args.key:
             raise Refused(f"key {args.key} already open for task {grant['task']}")
+    if args.key in task.get("routine_used", []):
+        raise Refused(f"{args.task} already used a grant for {args.key}. Ask before another launch.")
     if task.get("routine"):
         raise Refused(f"{args.task} already has a grant")
     if len(grants) - len(uses) >= data["concurrent"]:
         raise Refused(f"no place left under concurrent {data['concurrent']}")
-    entry = dict(id=uuid.uuid4().hex, project=key, task=args.task, time=time, key=args.key, target=args.target,
+    entry = dict(id=uuid.uuid4().hex, project=ledger.key, task=args.task, time=time, key=args.key, target=args.target,
                  kind=args.kind, scope=state["outcome"], how=data["targets"][args.target].get("how"),
                  launches=launches, perLaunch=requested)
-    check_grant(entry, key)
-    append_entries(ledger, [entry])
+    check_grant(entry, ledger.key)
+    ledger.append([entry])
     task["routine"] = entry["id"]
     return grant_instructions(entry), {"task": args.task, "grant": entry}
 
@@ -260,38 +272,30 @@ def use_line(grant, use):
             f"launches {use['launches']}/{grant['launches']}, {usage}. Outcome: {use['outcome']}")
 
 
-def close_grants(tasks, time, outcome, launches=None, usage="full"):
+def close_grants(ledger, tasks, time, outcome, launches=None, usage="full"):
     """Write all unreported uses together, after every task transition passed."""
-    try:
-        key, path = project()
-        ledger = ledger_path(path)
-        if not path.parent.exists():
-            raise Refused(f"cannot read {ledger}")
-        with jsonstate.locked(str(path.parent), ".routine.lock"):
-            grants, uses = read_ledger(key, ledger)
-            results = {}
-            for task in tasks:
-                grant = grants.get(task.get("routine"))
-                if not grant or grant["task"] != task["name"] or grant["id"] in uses:
-                    raise Refused(f"no open grant for {task['name']} in {ledger}")
-                entry = usage_entry(task, grant, time, outcome, launches, usage)
-                results[task["name"]] = use_line(grant, entry), {"task": task["name"], "use": entry}
-                task.pop("routine")
-            append_entries(ledger, [event["use"] for _, event in results.values()])
-            return results
-    except (OSError, ValueError, OverflowError) as error:
-        raise Refused(f"Routine use: {error}") from None
+    results = {}
+    for task in tasks:
+        grant = ledger.grants.get(task.get("routine"))
+        if not grant or grant["task"] != task["name"] or grant["id"] in ledger.uses:
+            raise Refused(f"no open grant for {task['name']} in {ledger.path}")
+        entry = usage_entry(task, grant, time, outcome, launches, usage)
+        results[task["name"]] = use_line(grant, entry), {"task": task["name"], "use": entry}
+        task.pop("routine")
+        task.setdefault("routine_used", []).append(grant["key"])
+    ledger.append([event["use"] for _, event in results.values()])
+    return results
 
 
-def record_use(state, args, time):
+def record_use(state, args, time, ledger):
     task = find_task(state, args.task)
     values = {meter: getattr(args, meter.replace("-", "_")) for meter in USAGE}
     if args.launches is None and all(value is None for value in values.values()):
-        return close_grants([task], time, args.outcome)[args.task]
+        return close_grants(ledger, [task], time, args.outcome)[args.task]
     if args.launches is None or None in values.values():
         raise Refused("give --launches and all four usage amounts, or omit all totals to charge the full grant")
-    usage = {meter: decimal(value) for meter, value in values.items()}
-    return close_grants([task], time, args.outcome, args.launches, usage)[args.task]
+    usage = {meter: checked_float(value) for meter, value in values.items()}
+    return close_grants(ledger, [task], time, args.outcome, args.launches, usage)[args.task]
 
 
 class Snapshot(NamedTuple):
@@ -311,14 +315,15 @@ def snapshot(folder=None):
         ledger = ledger_path(path)
         has_ledger = ledger.exists()
         if has_ledger:
-            grants, uses = read_ledger(key, ledger)
+            records = Ledger(key, ledger)
+            grants, uses = records.grants, records.uses
         data = read_allowance(key, path)
         if data is None:
             return Snapshot(no_allowance(path) if grants or not folder else "", grants, uses)
         if not has_ledger:
             raise Refused(f"missing ledger {ledger}")
         summary = (f"Routine allowance at {path}: {json.dumps(data)}\n"
-                   f"Open launches: {len(grants) - len(uses)}/{data['concurrent']}")
+                   f"Open grants (reserved launches): {len(grants) - len(uses)}/{data['concurrent']}")
         return Snapshot(summary, grants, uses)
     except (OSError, Refused) as error:
         warning = f"Routine allowance: {error}. Until the user fixes it, work as without an allowance."
@@ -327,9 +332,10 @@ def snapshot(folder=None):
 
 def show():
     view = snapshot()
-    if view.warning:
-        return view.warning
-    return "\n".join([view.summary] + [grant_line(g) for i, g in view.grants.items() if i not in view.uses])
+    lines = [grant_line(g) for i, g in view.grants.items() if i not in view.uses]
+    if lines and (view.warning or view.summary.startswith("No routine")):
+        lines.insert(0, "Open grants for accounting only. Do not launch.")
+    return "\n".join([view.summary, *lines])
 
 
 def dashboard(view, state, history):
@@ -372,23 +378,50 @@ def set_allowance(state, args, time, key, path):
             if after[name] > before[name]:
                 lines.append(f"Raised {name} {before[name]} -> {after[name]}")
     if not path.exists() and not ledger_path(path).exists():
-        ledger_path(path).touch(mode=0o600, exist_ok=False)
+        jsonstate.write_text(str(ledger_path(path)), json.dumps({"project": key, "entries": 0}) + "\n")
     jsonstate.write_json(str(path), data)
     return "\n".join(lines), {"allowance": data}
 
 
-def change(state, args, time):
+@contextlib.contextmanager
+def transaction(state, args, time, pending):
+    """Keep the project lock through the single lead save. Always take the lead lock first."""
+    if args.command != "routine" and not pending:
+        yield None
+        return
     try:
-        if args.action == "use":
-            return record_use(state, args, time)
         key, path = project()
-        if args.action == "set":
+        setting = args.label == "routine set"
+        granting = args.label == "routine grant"
+        if setting:
             path.parent.mkdir(parents=True, exist_ok=True)
         elif not path.parent.exists():
-            raise Refused(no_allowance(path))
+            raise Refused(no_allowance(path) if granting else f"cannot read {ledger_path(path)}")
         with jsonstate.locked(str(path.parent), ".routine.lock"):
-            if args.action == "grant":
-                return reserve(state, args, time, key, path)
-            return set_allowance(state, args, time, key, path)
+            if setting:
+                yield set_allowance(state, args, time, key, path)
+                return
+            if granting:
+                data = read_allowance(key, path)
+                if data is None:
+                    raise Refused(no_allowance(path))
+            ledger = Ledger(key, ledger_path(path))
+            for task in state["tasks"]:
+                if task.get("routine"):
+                    grant = ledger.grants.get(task["routine"])
+                    if not grant or grant["task"] != task["name"] or task["routine"] in ledger.uses:
+                        raise Refused(f"{ledger.path}: missing open grant for {task['name']}")
+            try:
+                if granting:
+                    yield reserve(state, args, time, ledger, data)
+                elif pending:
+                    yield close_grants(ledger, pending, time, "No usage reported")
+                else:
+                    yield record_use(state, args, time, ledger)
+            except OSError:
+                # save raises DashboardError instead if the state is already durable.
+                if ledger.changed:
+                    jsonstate.write_text(str(ledger.path), ledger.original)
+                raise
     except (OSError, ValueError, RecursionError, OverflowError, InvalidOperation) as error:
         raise Refused(f"Routine allowance: {error}") from None
