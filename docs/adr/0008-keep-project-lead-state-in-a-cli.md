@@ -1343,7 +1343,10 @@ Claude usage sources are superseded by #1011. Read
 `dispatch` and `flag` read the usage of each tier target whose instance has
 the Codex driver in the T3 settings file, `userdata/settings.json` in the
 folder that `T3CODE_HOME` names, else `~/.t3`. The instance record gives the
-Codex home as `config.homePath`. T3 Code does not document this file; the
+Codex home as `config.homePath`. (Superseded in part by #1048: T3 leaves out
+a setting at its default value. Read
+[Provider homes with T3 defaults](#provider-homes-with-t3-defaults).) T3 Code
+does not document this file; the
 user preferred it to a home path in the tiers file, because a changed format
 makes the read fail and print the missing key, while a home path in the tiers
 file that no longer matches T3 would read the wrong login without a sign.
@@ -1875,6 +1878,20 @@ instance. Limited targets follow all eligible targets to show reset times.
 The flag event records the first eligible target, `wait` when only limited
 targets remain, or `user` when flags exclude every target. Without a tiers
 file, the dispatch and flag routes stay the same.
+
+## Provider homes with T3 defaults
+
+T3 leaves out each instance setting at its default value, so the script
+resolves the homes as T3 does (#1048). The Codex home is `shadowHomePath`,
+which holds the login of the instance, else `homePath`, else `~/.codex`.
+Without `homePath`, Claude Code runs without `CLAUDE_CONFIG_DIR`, so it uses
+its default home and login. Without `binaryPath`, it runs `claude` on PATH.
+A path that is not absolute is not read, and the line names its field.
+
+A five-hour or weekly window without a reset time at 0% has not started. It
+starts at the next use, so it scores as a window that starts now: headroom
+0%, with the note "not started". A window without a reset time and more
+than 0% used gets no score.
 
 ## Shared Git write access
 

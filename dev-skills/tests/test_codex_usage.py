@@ -59,7 +59,7 @@ for line in sys.stdin:
 FAKE_CLAUDE = r'''#!{python}
 import json, os, sys
 from pathlib import Path
-home = Path(os.environ["CLAUDE_CONFIG_DIR"])
+home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 (home / "started.json").write_text(json.dumps(sys.argv[1:]))
 assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} & os.environ.keys()
 print(json.dumps({"type": "system", "token": "private-value"}))
@@ -310,6 +310,39 @@ class CodexUsageTests(unittest.TestCase):
         self.assertIn(f"Tier 1: {self.entry('codex', note)}", lines)
         self.assertIn("Skip every target of an instance at its usage limit.", " ".join(lines))
 
+    def test_t3_defaults_and_a_codex_shadow_home_give_each_instance_a_score(self) -> None:
+        # T3 leaves out each setting at its default value (#1048).
+        shared, own = window(20, 3.5), window(40, 3.5)
+        login = json.dumps({"tokens": {"access_token": token(5 * 3600)}})
+        for folder, reading in ((self.home / ".codex", shared), (self.home / "codex-shadow", own)):
+            folder.mkdir()
+            (folder / "auth.json").write_text(login, encoding="utf-8")
+            (folder / "reply.json").write_text(json.dumps(limits(reading)), encoding="utf-8")
+        weekly, hours = window(10, 3.5), window(30, 1 / 24)
+        default_claude = self.home / ".claude"
+        default_claude.mkdir()
+        (default_claude / "meters.json").write_text(json.dumps([meter("weekly_all", weekly)]))
+        self.claude_instance("claudeAgent_2", meter("session", hours))
+        self.records["claudeAgent_2"]["config"].pop("binaryPath")
+        self.claude_instance("claudeAgent_3", {"kind": "session", "percent": 0, "resets_at": None})
+        self.records.update(
+            codex={"driver": "codex"},
+            codex_2={"driver": "codex", "config": {"shadowHomePath": "~/codex-shadow"}},
+            claudeAgent={"driver": "claudeAgent", "usageAccess": "allowed"})
+        self.write_settings()
+        self.set_tiers(["claudeAgent_3", "codex_2", "codex", "claudeAgent", "claudeAgent_2"])
+        lines = self.step_lines("dispatch")
+        self.assertIn(
+            f"Tier 1: {self.entry('claudeAgent_2', f'5-hour headroom 50%: 30% used, resets {when(hours)}')}; "
+            f"{self.entry('claudeAgent', f'weekly headroom 40%: 10% used, resets {when(weekly)}')}; "
+            f"{self.entry('codex', f'weekly headroom 30%: 20% used, resets {when(shared)}')}; "
+            f"{self.entry('codex_2', f'weekly headroom 10%: 40% used, resets {when(own)}')}; "
+            f"{self.entry('claudeAgent_3', '5-hour headroom 0%: 0% used, not started')}", lines)
+        self.assertFalse([line for line in lines if " usage of " in line], lines)
+        result = self.lead("tiers", "choose")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout), target("claudeAgent_2"))
+
     def test_each_failed_read_keeps_the_place_and_names_its_reason(self) -> None:
         idle = window(10, 3.5)
         self.instance("codex_ok", limits(idle))
@@ -333,8 +366,9 @@ class CodexUsageTests(unittest.TestCase):
         expected = [
             f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
             "codex_norecord. Its place in the tier order stays.",
-            f"Codex usage of codex_nohome not read: the T3 settings file {self.settings} gives no homePath for "
-            "codex_nohome. Its place in the tier order stays.",
+            # Without homePath, the read uses the default home, which has no login here.
+            f"Codex usage of codex_nohome not read: cannot read the expiry of the access token in "
+            f"{self.home / '.codex' / 'auth.json'}. Its place in the tier order stays.",
             f"Codex usage of codex_relative not read: the homePath codex-homes/relative of codex_relative in "
             f"{self.settings} is not an absolute path. Its place in the tier order stays.",
             "Codex usage of codex_expiring not read: the access token expires within 1 hour, and a read then could "
