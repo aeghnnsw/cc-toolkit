@@ -14,9 +14,9 @@ import phase_gate
 from dev_skills_lib.automode.gates import DELETED, PR_NUMBER, gate_git, object_ids, test_path, ticket_permits
 from dev_skills_lib.automode.state import IMPLEMENTING, Refused
 
-FIRST_LINE = "Reply yes to approve"
+FIRST_LINE = "Reply with exactly: yes"
 # A plain reply with no condition approves (#1138). A reply with more words, such as "yes if CI passes", does not.
-PLAIN_YES = {"yes", "y", "approve", "approved", "ok", "okay", "go ahead", "go with recommended"}
+PLAIN_YES = {"yes", "ok", "okay", "approve", "approved", "go with recommended"}
 
 
 def limit_base(tree, default, comparison, head):
@@ -217,7 +217,7 @@ def approved(data, question, pr, head):
         asked, reply = messages[index:index + 2]
         later = [item for item in messages[index + 2:] if item["type"] == "user_message"]
         # The question message can add a heading, a code fence, and the lead's status line (#1138).
-        return (reply["itemId"] == fields["item"] and all(line in asked["text"] for line in question.splitlines())
+        return (reply["itemId"] == fields["item"] and question in asked["text"]
                 and plain_yes(reply["text"]) and all(item["textTruncated"] is False for item in later)
                 and [item["itemId"] for item in later] == relay.get("unchanged", []))
     except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, AttributeError):

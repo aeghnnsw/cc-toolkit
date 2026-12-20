@@ -1167,9 +1167,8 @@ Use [] only after checking that the test changes no limit. Example:
 Use words, bytes, lines or width. Mark a new limit with "new". Append "added"
 or "moved" for each added or moved steering file entry. Include both paths.
 For each new or higher limit and each such entry, post the printed question.
-A heading, a code fence, or a status line around it is fine. A plain reply
-such as yes, approve or "go with recommended" approves; a reply with a
-condition, an issue, brief, review or check does not. Repeat for a new head.
+A plain yes, approve or "go with recommended" approves; a condition, an issue,
+brief, review or check does not. Repeat for a new head.
 For a direct reply, copy the question including its list and the user's whole
 answer from this conversation into "direct" with keys "question" and "answer".
 For an approval relay, follow approval_relay.py --help. After ACCEPT use "relay"

@@ -67,7 +67,7 @@ class AutomodeGatesTests(StepScriptCase):
         self.assertNotIn("permits", self.state())
 
         listed = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
-        question = "Reply yes to approve\n" + listed
+        question = "Reply with exactly: yes\n" + listed
         self.assertIn(f"matt_automode: {question}\n", reason)
         for asked, answer in ((question, "yes if CI passes"), (question, "yes, except brief"), (question, "no"),
                               (question, True), (listed, "yes")):
@@ -163,7 +163,7 @@ class AutomodeGatesTests(StepScriptCase):
         from test_approval_relay import PROJECT, answer, merge_relay, message, page, question
 
         data = self.limit_change()
-        prompt = f"Reply yes to approve\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
         path = self.folder / "limits.json"
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         relay = merge_relay(action="merge #30", target="#30", head=data["head"], question="q", quote="yes")
@@ -174,6 +174,9 @@ class AutomodeGatesTests(StepScriptCase):
         for source in (page(question(prompt), answer("yes", by="user"), message(12, "later", "stop")),
                        page(question(prompt), answer("yes if approved")), page(question("File it?"), answer("yes")),
                        page(question(prompt.split("\n", 1)[1]), answer("yes")),
+                       page(question("\n".join(reversed(prompt.splitlines()))), answer("yes")),
+                       page(question(prompt.replace("\nMerge", "\nNot yet.\nMerge")), answer("yes")),
+                       page(question(prompt), answer("yes if CI passes")), page(question(prompt), answer("no")),
                        page(question(prompt), answer("yes"), project="another"),
                        page(question(prompt), message(11, "earlier", "no"),
                             message(12, "other", "Close instead?", "assistant_message"), answer("yes", 13))):
@@ -192,7 +195,7 @@ class AutomodeGatesTests(StepScriptCase):
 
         data = self.limit_change()
         listed = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
-        path =self.folder / "limits.json"
+        path = self.folder / "limits.json"
         path.write_text(json.dumps(data))
         prompt = self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         prompt = prompt[prompt.index("matt_automode: ") + len("matt_automode: "):prompt.index(listed) + len(listed)]
@@ -233,7 +236,7 @@ class AutomodeGatesTests(StepScriptCase):
         path.write_text(json.dumps(data))
         reason = self.refused(*permit, "--limits", str(path))
         self.assertNotIn("OTHER_WORD_LIMIT", reason)
-        question = f"Reply yes to approve\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {head}?"
+        question = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {head}?"
         data["direct"] = {"question": question, "answer": "yes"}
         path.write_text(json.dumps(data))
         self.assertIn("PASS: merge permit", self.run_script(*permit, "--limits", str(path)).stdout)
