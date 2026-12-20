@@ -42,7 +42,8 @@ class StopCheckTests(HookCase):
         self.step("wait", "Type yes", "--answer-in", self.link)
         self.state_file = next(self.tree.glob(".scratch/*-lead-x/state.json"))
         self.dashboard = self.state_file.with_name("dashboard.md")
-        self.status = f"0 running · 0 waiting on you · 0 tasks · 2 waiting · 2 new · [Dashboard]({self.dashboard})"
+        self.status = (f"0 running · 0 blocked on you · 0 tasks · 2 decisions for you · 2 new · "
+                       f"[Dashboard]({self.dashboard})")
         self.message = f"Waiting on the release.\n\n{self.status}\n"
 
     def run_step(self, *args):
@@ -69,7 +70,7 @@ class StopCheckTests(HookCase):
         self.assertEqual(set(output), {"decision", "reason"})
         self.assertEqual(output["decision"], "block")
         self.assertIn(text, output["reason"])
-        for detail in ("Waiting on you", "Approve the release", "Type yes", self.link):
+        for detail in ("Decisions for you", "Approve the release", "Type yes", self.link):
             self.assertNotIn(detail, output["reason"])
         return output["reason"]
 
@@ -134,12 +135,12 @@ class StopCheckTests(HookCase):
         self.state_file.write_text(json.dumps(state))
         full = self.step("waiting")
         self.assertIn(LONG_WORKER.format(32), full)
-        status = self.status.replace("2 waiting · 2 new", "32 waiting · 32 new")
+        status = self.status.replace("2 decisions for you · 2 new", "32 decisions for you · 32 new")
         self.assertEqual(self.step("report").splitlines()[-1], status)
         self.assert_passes(self.run_stop("claude", status, active=True))
         short = self.step("waiting")
         self.assertLessEqual(len(short.encode()), 180)
-        self.assertEqual(short, "Waiting on you (32):\nUnchanged: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, "
+        self.assertEqual(short, "Decisions for you (32):\nUnchanged: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, "
                          "15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32.\n")
         self.assertTrue(self.step("show").endswith(short))
         self.assertEqual(self.step("report").splitlines()[-1], status.replace("32 new", "0 new"))
@@ -147,7 +148,7 @@ class StopCheckTests(HookCase):
         self.assertEqual(self.step("waiting", "--full"), full)
         self.step("wait", "Check the release", "--recommend", "Ship")
         self.assertEqual(self.step("report").splitlines()[-1],
-                         status.replace("32 waiting · 32 new", "33 waiting · 1 new"))
+                         status.replace("32 decisions for you · 32 new", "33 decisions for you · 1 new"))
         self.assertIn("- 33: Check the release.\n  Recommended: Ship.", self.dashboard.read_text())
         self.step("done", "2", "33")
         self.assertEqual(self.step("waiting"), short.replace("(32)", "(31)").replace("1, 2,", "1,"))
@@ -168,10 +169,12 @@ class StopCheckTests(HookCase):
         cases = {"no status": "All done.",
                  "old waiting list": self.step("waiting"),
                  "wrong running count": self.status.replace("0 running", "1 running"),
-                 "old form without waiting on you": self.status.replace(" · 0 waiting on you", ""),
-                 "wrong waiting on you count": self.status.replace("0 waiting on you", "1 waiting on you"),
+                 "old form without blocked on you": self.status.replace(" · 0 blocked on you", ""),
+                 "old waiting labels": self.status.replace("0 blocked on you", "0 waiting on you")
+                 .replace("2 decisions for you", "2 waiting"),
+                 "wrong blocked on you count": self.status.replace("0 blocked on you", "1 blocked on you"),
                  "wrong task count": self.status.replace("0 tasks", "2 tasks"),
-                 "wrong waiting count": self.status.replace("2 waiting", "1 waiting"),
+                 "wrong decisions for you count": self.status.replace("2 decisions for you", "1 decision for you"),
                  "wrong new count": self.status.replace("2 new", "1 new"),
                  "no link": self.status.split(" · [")[0],
                  "wrong path": self.status.replace("dashboard.md", "history.md"),
@@ -197,7 +200,7 @@ class StopCheckTests(HookCase):
 
     def test_with_nothing_waiting_the_message_says_so(self):
         self.step("done", "1", "2")
-        expected = self.status.replace("2 waiting · 2 new", "0 waiting · 0 new")
+        expected = self.status.replace("2 decisions for you · 2 new", "0 decisions for you · 0 new")
         self.assert_continues(self.run_stop("claude", self.message), expected)
         self.assert_passes(self.run_stop("codex", expected))
 

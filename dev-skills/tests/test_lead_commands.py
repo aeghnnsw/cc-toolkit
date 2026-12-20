@@ -41,7 +41,7 @@ class LeadCommandLineTests(LeadStateTestCase):
         self.ok("wait", "Second?")
         self.ok("wait", "Third?")
         self.assertEqual(self.ok("done", "1", "3").splitlines(), ["Item 1 is done. Item 3 is done."])
-        self.assertEqual(self.ok("waiting").splitlines(), ["Waiting on you (1):", "- 2: Second?"])
+        self.assertEqual(self.ok("waiting").splitlines(), ["Decisions for you (1):", "- 2: Second?"])
         self.assertEqual([item["number"] for item in json.loads(self.state_text())["items"]], [2])
         self.assertEqual(self.ok("task", "pause", "a", "b").strip(), "a is paused. b is paused.")
         self.ok("task", "resume", "a", "b")

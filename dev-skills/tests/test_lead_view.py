@@ -190,7 +190,7 @@ class LeadViewTests(LeadStateTestCase):
                                r"open\.\n")
         self.assertIn("\nOther tasks: 1 planned, 10 verified. Decisions: 10. Run show to list them.\n", view)
         self.assertIn("\n- next is ready to start: run t3_project_lead.py dispatch for it now.\n", view)
-        self.assertEqual(after[-1], f"2 running · 0 waiting on you · 13 tasks · 1 waiting · 1 new · [Dashboard]({self.folder()}/dashboard.md)")
+        self.assertEqual(after[-1], f"2 running · 0 blocked on you · 13 tasks · 1 decision for you · 1 new · [Dashboard]({self.folder()}/dashboard.md)")
         self.assertNotIn("Approve the release?", view)
         # A task line, not the bare name: the view also prints the random temporary path (#591).
         self.assertNotRegex(view, r"(?m)^- v\d \(")
@@ -204,8 +204,9 @@ class LeadViewTests(LeadStateTestCase):
                 self.assertIn(f"- D{index + 1} Decision {index}.", full)
         self.assertIn("- next (batch 1) planned: Ready task.", full)
 
-    def test_the_status_line_does_not_count_a_task_that_waits_on_the_user_as_running(self) -> None:
-        # The status line read "3 running" while each of the three workers waited on the user (#1129).
+    def test_the_status_line_counts_tasks_blocked_on_the_user_apart_from_decisions_for_the_user(self) -> None:
+        # The status line read "3 running" while each of the three workers waited on the user (#1129). Its
+        # labels "waiting on you" and "waiting" read alike, so a user took the items for waiting jobs (#1149).
         self.ok("init", "demo")
         for name in ("run", "item", "answer"):
             self.ok("task", "add", name, f"Task {name}")
@@ -214,7 +215,7 @@ class LeadViewTests(LeadStateTestCase):
         self.ok("wait", "--task", "item", "--decisions", "1", "--recommend", "approve the merge")
         self.ok("wait", "Answer in the worker thread", "--answer-in", worker_args("answer")[0])
         dashboard = f"[Dashboard]({self.folder()}/dashboard.md)"
-        expected = f"1 running · 2 waiting on you · 3 tasks · 2 waiting · 2 new · {dashboard}"
+        expected = f"1 running · 2 blocked on you · 3 tasks · 2 decisions for you · 2 new · {dashboard}"
         for command in ("report", "start"):
             with self.subTest(command=command):
                 self.assertEqual(self.ok(command).splitlines()[-1], expected)
@@ -270,7 +271,7 @@ class LeadViewTests(LeadStateTestCase):
                 self.assertIn(f") {task_state}: Fix #{900 + index}", dashboard)
                 self.assertIn(f" Branch: t3/fix-lead-output-{index}. Worker: [{name} thread]({link})\n", full)
         self.assertEqual(report.splitlines()[-1],
-                         f"0 running · 10 waiting on you · 10 tasks · 10 waiting · 10 new · [Dashboard]({self.folder()}/dashboard.md)")
+                         f"0 running · 10 blocked on you · 10 tasks · 10 decisions for you · 10 new · [Dashboard]({self.folder()}/dashboard.md)")
 
     def test_a_due_line_names_plan_while_each_worker_waits_on_the_user(self) -> None:
         # A lead ended its turn while each running worker waited on the user; no worker woke it (#706).

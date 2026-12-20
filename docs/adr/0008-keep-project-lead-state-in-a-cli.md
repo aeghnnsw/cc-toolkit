@@ -2053,14 +2053,16 @@ report, with any requested answer before it. `wait`, `done` and
 `waiting` and `waiting --full` for lookup.
 
 ```text
-1 running · 3 waiting on you · 389 tasks · 8 waiting · 1 new · [Dashboard](/abs/path/dashboard.md)
+1 running · 3 blocked on you · 389 tasks · 8 decisions for you · 1 new · [Dashboard](/abs/path/dashboard.md)
 ```
 
 Running counts the running and pr-open tasks whose worker does not wait on
-the user. Waiting on you counts the other running and pr-open tasks: an item
+the user. Blocked on you counts the other running and pr-open tasks: an item
 of the task, or an `--answer-in` item in its worker thread, is open (#1129).
-The total includes every task. Waiting counts items, including those the
-user answers in a worker thread. New counts open items added or changed
+The total includes every task. Decisions for you counts waiting items,
+including those the user answers in a worker thread. The `waiting` list and
+the dashboard use the same label. Until #1149 the two labels read "waiting
+on you" and "waiting", and a user took the waiting items for waiting jobs. New counts open items added or changed
 since the last accepted report for this owner. The first report and the
 first report after takeover count all waiting items as new. A lookup leaves the record unchanged. The
 [Stop hook](0007-gate-the-project-lead-with-a-session-checked-hook.md#dashboard-at-stop)

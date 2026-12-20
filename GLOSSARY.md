@@ -483,9 +483,10 @@ one number, which is never reused. A worker's item points to the worker's
 thread. Of the worker's decisions, it holds only their count and the
 worker's own Recommended lines, copied word for word: never a question or a
 summary. The lead dashboard shows each item in full and says where to
-answer. The status line counts a waiting item as new if the lead added or
-changed it since the last accepted report. A waiting item is separate from
-an agent capture.
+answer. The status line, the waiting list, and the dashboard label the
+waiting items "decisions for you". The status line counts a waiting item as
+new if the lead added or changed it since the last accepted report. A
+waiting item is separate from an agent capture.
 _Avoid_: Open item, pending item
 
 **Approval relay**:

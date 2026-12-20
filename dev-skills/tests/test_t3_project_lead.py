@@ -583,8 +583,9 @@ REQUIRED = {
                  "Settle the close-out worker when a due line lists it."],
     "report": ["End the turn with the exact status line, including the Dashboard link.",
                "For a routine update, send only that line.",
-               "Answer user questions before that line. Do not repeat the waiting list.",
-               "Use show, waiting or waiting --full for lookup.",
+               # The status line and the waiting list name the waiting items "decisions for you" (#1149).
+               "Answer user questions before that line. Do not repeat the decisions for you.",
+               "Use show or waiting [--full] for lookup.",
                "In Antigravity, run report --record once just before sending.",
                "If a step says Dashboard sync failed, report only the error. Pause lead actions until start succeeds.",
                # A direct-only step of a worker waits in the worker's thread (#611, #728).

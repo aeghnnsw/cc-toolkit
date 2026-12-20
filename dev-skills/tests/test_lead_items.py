@@ -52,7 +52,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.assertEqual(shlex.split(command), ["uv", "run", "--no-project", "--python", ">=3.11", "python",
                                                str(cache / "10/scripts/gtd_sql.py"), "--config", "<binding-copy.json>",
                                                "prepare", "<request.json>", "<operations-json>"])
-        self.assertNotIn("Waiting on you", output)
+        self.assertNotIn("Decisions for you", output)
         self.assertNotIn(str(cache), self.state_text() + str(self.events()))
 
     def test_only_the_owner_can_record_a_report_and_takeover_shows_all_items(self) -> None:
@@ -60,9 +60,9 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("wait", "Approve the release")
         full = self.ok("waiting")
         self.refused("report", "--record", thread=OTHER, reason="cannot change this lead state")
-        self.assertIn("1 waiting · 1 new · [Dashboard]", self.ok("report", "--record"))
-        self.assertEqual(self.ok("waiting"), "Waiting on you (1):\nUnchanged: 1.\n")
-        self.assertIn("1 waiting · 0 new · [Dashboard]", self.ok("start"))
+        self.assertIn("1 decision for you · 1 new · [Dashboard]", self.ok("report", "--record"))
+        self.assertEqual(self.ok("waiting"), "Decisions for you (1):\nUnchanged: 1.\n")
+        self.assertIn("1 decision for you · 0 new · [Dashboard]", self.ok("start"))
         self.ok("takeover", thread=OTHER)
         self.assertEqual(self.ok("waiting", thread=OTHER), full)
 
@@ -78,7 +78,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("wait", "Delete the backup files?", "--link", "https://example.com/x")
         # Each item is a bullet with its number as text: a renderer renumbers a numbered list (#534). A
         # recommendation is its own Recommended line, which an approval relay cites (#693).
-        waiting = ["Waiting on you (2):",
+        waiting = ["Decisions for you (2):",
                    "- 2: Triage #503.",
                    "  Recommended: ready-for-agent.",
                    "- 3: Delete the backup files? https://example.com/x"]
@@ -86,7 +86,7 @@ class WaitingItemTests(LeadStateTestCase):
         self.assertTrue(self.ok("show").endswith("\n\n" + "\n".join(waiting) + "\n"))
         for command in ("start", "report"):
             with self.subTest(command=command):
-                self.assertIn("2 waiting · 2 new · [Dashboard]", self.ok(command))
+                self.assertIn("2 decisions for you · 2 new · [Dashboard]", self.ok(command))
         self.refused("wait", "--decisions", "2", reason="give the item's text, or --task")
 
     def test_a_worker_item_holds_no_text_of_the_decisions(self) -> None:
@@ -208,7 +208,7 @@ class WaitingItemTests(LeadStateTestCase):
         # An answer given elsewhere reaches the worker as an approval relay (#727).
         section = "Type in that thread (1): write each answer in the linked worker thread."
         self.assertEqual(self.ok("waiting").splitlines(), [
-            "Waiting on you (2):", "- 1: Approve the release.", "", section,
+            "Decisions for you (2):", "- 1: Approve the release.", "", section,
             f"- 2: In [worker thread]({link}): Remove /wt/x: git worktree remove /wt/x."])
         self.assertIn(f"- Item 2 waits for the user's answer in [worker thread]({link}): run done 2 when that worker "
                       "resumes.", words(self.ok("start")))
@@ -220,11 +220,11 @@ class WaitingItemTests(LeadStateTestCase):
         self.ok("done", "1")
         # With only such items, the header still comes first.
         self.assertEqual(self.ok("waiting").splitlines(), [
-            "Waiting on you (1):", "", section, f"- 2: In [worker thread]({link}): Remove /wt/x: git worktree remove "
+            "Decisions for you (1):", "", section, f"- 2: In [worker thread]({link}): Remove /wt/x: git worktree remove "
                                                 "/wt/x."])
         self.refused("finish", reason="items that wait: 2")
         self.ok("done", "2")
-        self.assertEqual(self.ok("waiting").strip(), "Waiting on you: nothing.")
+        self.assertEqual(self.ok("waiting").strip(), "Decisions for you: nothing.")
 
     def test_each_change_updates_the_dashboard_without_printing_the_list(self) -> None:
         self.ok("init", "demo")
@@ -235,21 +235,21 @@ class WaitingItemTests(LeadStateTestCase):
         self.assertIn(f"- 1: Approve the release. [thread]({link})", dashboard.read_text())
         self.ok("task", "add", "a", "Fix a")
         self.ok("task", "start", "a", *worker_args("a"))
-        self.assertNotIn("Waiting on you", self.ok("wait", "--task", "a"))
+        self.assertNotIn("Decisions for you", self.ok("wait", "--task", "a"))
         self.assertIn(f"- 2: [a] waits on you. [a thread]({WORKER.format('a')})", dashboard.read_text())
         typed = self.ok("wait", "Type yes", "--answer-in", WORKER.format("a"))
-        self.assertNotIn("Waiting on you", typed)
+        self.assertNotIn("Decisions for you", typed)
         self.assertIn(f"- 3: In [worker thread]({WORKER.format('a')}): Type yes.", dashboard.read_text())
         self.assertEqual(self.ok("done", "1", "2", "3").splitlines(),
                          ["Item 1 is done. Item 2 is done. Item 3 is done."])
-        self.assertIn("Waiting on you: nothing.", dashboard.read_text())
+        self.assertIn("Decisions for you: nothing.", dashboard.read_text())
         verified = self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "2", "--no-pr")
-        self.assertNotIn("Waiting on you", verified)
+        self.assertNotIn("Decisions for you", verified)
         self.assertIn(f"- 4: [a] 2 decisions. [a thread]({WORKER.format('a')})", dashboard.read_text())
         # A command that changes no waiting item prints no list.
         for args in (("decision", "add", "Squash."), ("task", "add", "b", "Fix b"), ("outcome", "Ship it.")):
             with self.subTest(args=args):
-                self.assertNotIn("Waiting on you", self.ok(*args))
+                self.assertNotIn("Decisions for you", self.ok(*args))
 
     def test_an_item_without_a_task_or_a_link_gets_a_warning(self) -> None:
         # Items of two leads had no link to the child thread, so a copied list still lacked it (#796).
@@ -258,7 +258,7 @@ class WaitingItemTests(LeadStateTestCase):
                    "again with --link <thread link>.")
         self.assertEqual(self.ok("wait", "Approve the release").splitlines()[0],
                          f"Item 1 added: Approve the release. {warning}")
-        self.assertEqual(self.ok("waiting").splitlines(), ["Waiting on you (1):", "- 1: Approve the release."])
+        self.assertEqual(self.ok("waiting").splitlines(), ["Decisions for you (1):", "- 1: Approve the release."])
         self.ok("task", "add", "a", "Fix a")
         self.ok("task", "start", "a", *worker_args("a"))
         for args in (("Read the log", "--link", WORKER.format("x")), ("--task", "a"),

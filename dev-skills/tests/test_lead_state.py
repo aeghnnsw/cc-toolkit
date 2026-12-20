@@ -119,7 +119,7 @@ class LeadStateTests(LeadStateTestCase):
         self.assertNotIn(TAKEOVER_LINE, view)
         self.assertIn(f"Owner: {OTHER} {NOT_OWNER}", words(self.ok("show")))
         self.assertEqual(words(self.ok("report")).split(NOT_OWNER)[1].strip(),
-                         f"0 running · 0 waiting on you · 0 tasks · 0 waiting · 0 new · [Dashboard]({self.folder()}/dashboard.md)")
+                         f"0 running · 0 blocked on you · 0 tasks · 0 decisions for you · 0 new · [Dashboard]({self.folder()}/dashboard.md)")
         self.assertNotIn(NOT_OWNER, words(self.ok("report", thread=OTHER)))
         self.assertEqual(self.events()[-1]["command"], "takeover")
         self.assertIn(f"- {TAKEOVER_LINE}", words(self.ok("start", thread=OTHER)))

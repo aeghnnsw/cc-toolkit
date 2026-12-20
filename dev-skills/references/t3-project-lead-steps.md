@@ -483,8 +483,8 @@ While the lead state exists, use the status line below. The count marked
 Run report again after any change. In Antigravity, run report --record once
 just before sending. End the turn with the exact status line, including the
 Dashboard link. For a routine update, send only that line.
-Answer user questions before that line. Do not repeat the waiting list.
-Use show, waiting or waiting --full for lookup.
+Answer user questions before that line. Do not repeat the decisions for you.
+Use show or waiting [--full] for lookup.
 The script writes dashboard.md and history.md. Never edit them. If the T3
 panel looks stale, suggest Refresh workspace files.
 If a step says Dashboard sync failed, report only the error. Pause lead
