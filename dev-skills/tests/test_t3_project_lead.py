@@ -584,7 +584,9 @@ REQUIRED = {
     "report": ["End the turn with the exact status line, including the Dashboard link.",
                "For a routine update, send only that line.",
                "Answer user questions before that line. Do not repeat the waiting list.",
-               "Use show, waiting or waiting --full for lookup.",
+               # The two labels keep the blocked tasks apart from the waiting items (#1149).
+               '"Blocked on you" counts blocked tasks; "decisions for you", waiting items.',
+               "Use show or waiting [--full] for lookup.",
                "In Antigravity, run report --record once just before sending.",
                "If a step says Dashboard sync failed, report only the error. Pause lead actions until start succeeds.",
                # A direct-only step of a worker waits in the worker's thread (#611, #728).

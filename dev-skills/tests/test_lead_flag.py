@@ -95,7 +95,7 @@ class TaskFlagTests(LeadStateTestCase):
             "2. The user: run wait --task a.", TIER_ROUTE_END.format(name="a")])
         self.ok("task", "worker", "a", WORKER.format(3), "--worktree", "/wt/a3")
         output = self.ok("task", "flag", "a", "codex", "gpt-6.2-astra")
-        self.assertNotIn("Waiting on you", output)
+        self.assertNotIn("Decisions for you", output)
         self.assertEqual(output.strip().splitlines(), [
             f"a: flag 3 recorded: gpt-6.2-astra on codex, worker {WORKER.format(3)}. Send nothing more to that "
             "thread.",

@@ -478,18 +478,18 @@ Then add --capture.
 When a due line says to run finish, first add each such decision. Run finish
 only when nothing waits. Leave this thread open: only the user settles or
 archives the lead thread.
-While the lead state exists, use the status line below. The count marked
+While the lead state exists, use the status line below. "Blocked on you"
+counts blocked tasks; "decisions for you", waiting items. The count marked
 "new" includes waiting items added or changed since the last accepted report.
 Run report again after any change. In Antigravity, run report --record once
 just before sending. End the turn with the exact status line, including the
 Dashboard link. For a routine update, send only that line.
 Answer user questions before that line. Do not repeat the waiting list.
-Use show, waiting or waiting --full for lookup.
-The script writes dashboard.md and history.md. Never edit them. If the T3
-panel looks stale, suggest Refresh workspace files.
+Use show or waiting [--full] for lookup.
+Never edit dashboard.md or history.md. If the panel looks stale, suggest
+Refresh workspace files.
 If a step says Dashboard sync failed, report only the error. Pause lead
-actions until start succeeds. Do not repeat a saved change. Existing workers
-can continue.
+actions until start succeeds. Do not repeat a saved change.
 Next: after a wake or a user message, t3_project_lead.py start.
 
 ## DISCOVERY_BRIEF

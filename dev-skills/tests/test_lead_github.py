@@ -202,7 +202,7 @@ class LeadGitHubTests(LeadStateTestCase):
                 self.assertEqual(failed, [f"GitHub lookup failed: {reason} {end}"])
                 self.assertEqual(lines[lines.index(failed[0]) - 1], "Other tasks: none. Decisions: 0. Run show to "
                                  "list them.")
-                self.assertIn("1 waiting · 1 new · [Dashboard]", lines[-1])
+                self.assertIn("1 decision for you · 1 new · [Dashboard]", lines[-1])
 
     def test_start_names_each_pr_of_a_task_branch_that_the_state_does_not_record(self) -> None:
         # A worker merged the PR of a running task, its turn end woke another worker, and the lead reported "no PR is

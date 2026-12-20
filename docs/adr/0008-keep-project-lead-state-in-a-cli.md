@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-20, issue #1149).** The status line labels
+> the blocked tasks "blocked on you" and the waiting items "decisions for
+> you". Read [Status line labels](#status-line-labels).
+
 > **Superseded in part (2026-12-20, issue #1141).** The Codex usage reads
 > run one after the other. Read
 > [Codex reads one after the other](#codex-reads-one-after-the-other).
@@ -2060,9 +2064,28 @@ Running counts the running and pr-open tasks whose worker does not wait on
 the user. Waiting on you counts the other running and pr-open tasks: an item
 of the task, or an `--answer-in` item in its worker thread, is open (#1129).
 The total includes every task. Waiting counts items, including those the
-user answers in a worker thread. New counts open items added or changed
+user answers in a worker thread. (Superseded in part by
+[Status line labels](#status-line-labels).) New counts open items added or changed
 since the last accepted report for this owner. The first report and the
 first report after takeover count all waiting items as new. A lookup leaves the record unchanged. The
 [Stop hook](0007-gate-the-project-lead-with-a-session-checked-hook.md#dashboard-at-stop)
 records a matching status. In Antigravity the owner runs `report --record`
 once just before sending. That command prints the status it records.
+
+## Status line labels
+
+The status line names each count by what it counts:
+
+```text
+1 running · 3 blocked on you · 389 tasks · 8 decisions for you · 1 new · [Dashboard](/abs/path/dashboard.md)
+```
+
+Blocked on you counts the running and pr-open tasks whose worker waits on
+the user. Decisions for you counts the waiting items. The `waiting` list
+heads its items with the same label, and so does the dashboard. The earlier
+labels "waiting on you" and "waiting" both said "waiting", so a user read
+the waiting items as waiting jobs and asked why no worker ran. A waiting item
+can also be an approval, access, or an answer to a worker's question; each
+is a decision of the user, so one label covers them. The term "waiting
+item" and the `wait` and `waiting` commands keep their names: only the text
+that the user reads changes.

@@ -18,7 +18,7 @@ class DashboardTests(LeadStateTestCase):
         self.ok("task", "pr", "ship", "42")
         self.ok("wait", "--task", "ship", "--decisions", "1", "--recommend", "Merge PR #42")
         self.ok("wait", "Approve release", "--answer-in", WORKER.format("other"))
-        line = f"0 running · 1 waiting on you · 1 task · 2 waiting · 2 new · [Dashboard]({dashboard})"
+        line = f"0 running · 1 blocked on you · 1 task · 2 decisions for you · 2 new · [Dashboard]({dashboard})"
         report = self.ok("report", "--record")
         self.assertEqual(report.splitlines()[-1], line)
         self.assertNotIn("Merge PR #42", report)
@@ -43,7 +43,7 @@ class DashboardTests(LeadStateTestCase):
         for command in ("start", "report", "report"):
             dashboard.write_bytes(b"stale")
             history.unlink()
-            self.assertIn("1 waiting · 1 new", self.ok(command))
+            self.assertIn("1 decision for you · 1 new", self.ok(command))
             for path in (dashboard, history):
                 self.assertIn("Recommended: Ship.", path.read_text())
 
@@ -60,7 +60,7 @@ class DashboardTests(LeadStateTestCase):
             self.assertIn("Pause", result.stderr)
             self.assertNotIn("Approve a release", result.stdout + result.stderr)
         history.rmdir()
-        self.assertIn("1 waiting · 1 new", self.ok("start"))
+        self.assertIn("1 decision for you · 1 new", self.ok("start"))
         self.assertIn("Approve a release", history.read_text())
         self.ok("done", "1")
         self.ok("finish")
@@ -132,7 +132,7 @@ class DashboardTests(LeadStateTestCase):
         self.assertIn("state was saved", failure.stderr)
         self.assertNotIn("Check the new build", failure.stdout + failure.stderr)
         self.assertEqual(self.events()[-1]["command"], "wait")
-        self.assertIn("1 waiting · 1 new", self.ok("start"))
+        self.assertIn("1 decision for you · 1 new", self.ok("start"))
         self.assertEqual(dashboard.read_text().count("Check the new build"), 1)
 
     def test_refusal_does_not_save_legacy_migration(self):

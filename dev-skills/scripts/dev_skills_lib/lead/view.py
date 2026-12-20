@@ -95,7 +95,7 @@ def report_items(state: dict) -> list[dict]:
 def waiting_lines(state: dict, *, full: bool = False) -> list[str]:
     """Keep each number as text in a bullet because Markdown renumbers a numbered list."""
     if not state["items"]:
-        return ["Waiting on you: nothing."]
+        return ["Decisions for you: nothing."]
     items, typed, unchanged = [], [], []
     for item in report_items(state):
         if not full and lead_state.unchanged_item(state, item):
@@ -104,7 +104,7 @@ def waiting_lines(state: dict, *, full: bool = False) -> list[str]:
             typed.append(item)
         else:
             items.append(item)
-    lines = [f"Waiting on you ({len(state['items'])}):"]
+    lines = [f"Decisions for you ({len(state['items'])}):"]
     if unchanged:
         lines.append("Unchanged: " + ", ".join(unchanged) + ".")
     for item in items:
@@ -447,12 +447,14 @@ def file_link(folder: str, name: str, label: str) -> str:
 
 
 def status_line(state: dict, folder: str) -> str:
-    # A task whose worker waits on the user runs no work, so it is not running (#1129).
+    # A task whose worker waits on the user runs no work, so it is not running (#1129). Distinct labels keep
+    # these blocked tasks apart from the waiting items, so that no one reads the items as waiting jobs.
     waits = [worker_waits(state, task) for task in state["tasks"] if task["state"] in ACTIVE]
     new = sum(not lead_state.unchanged_item(state, item) for item in report_items(state))
-    return (f"{waits.count(False)} running · {waits.count(True)} waiting on you · "
+    return (f"{waits.count(False)} running · {waits.count(True)} blocked on you · "
             f"{lead_state.plural(len(state['tasks']), 'task')} · "
-            f"{len(state['items'])} waiting · {new} new · {file_link(folder, 'dashboard.md', 'Dashboard')}")
+            f"{lead_state.plural(len(state['items']), 'decision')} for you · {new} new · "
+            f"{file_link(folder, 'dashboard.md', 'Dashboard')}")
 
 
 def report_lines(state: dict, folder: str) -> list[str]:
@@ -466,7 +468,7 @@ def dashboard_lines(state: dict, folder: str, *, history: bool) -> list[str]:
     for label in ("outcome", "criteria"):
         if state[label]:
             lines.extend(["", f"**{label.title()}** {state[label]}"])
-    lines += ["", "## Waiting", ""] + waiting_lines(state, full=True)
+    lines += ["", "## Decisions for you", ""] + waiting_lines(state, full=True)
     for item in state["items"]:
         for file in item.get("evidence", []):
             label = os.path.basename(file["path"])

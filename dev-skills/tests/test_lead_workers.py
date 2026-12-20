@@ -384,7 +384,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("wait", "--task", "a", "--decisions", "1")
         self.ok("wait", "Read the log", "--link", WORKER.format("x"))
         self.assertEqual(self.ok("waiting").splitlines(), [
-            "Waiting on you (2):", f"- 1: [a] 1 decision. [a thread]({link})",
+            "Decisions for you (2):", f"- 1: [a] 1 decision. [a thread]({link})",
             f"- 2: Read the log. [thread]({WORKER.format('x')})"])
         self.ok("task", "cancel", "b")
         self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
