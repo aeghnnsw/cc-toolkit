@@ -634,8 +634,9 @@ proposes changes for a human to choose.
 _Avoid_: Lessons learned, retro fixes
 
 **Session coverage**:
-The checkout, its linked and added worktrees and the session folders that a
-**navigation retrospective** covers.
+The checkout, its linked worktrees and the session folders that a
+**navigation retrospective** covers. Added worktrees vary from run to run and
+are not part of it.
 
 **Reader group**:
 The set of sources that one reader examines in a **navigation retrospective**.

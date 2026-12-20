@@ -3,9 +3,9 @@
 
 Run from the checkout root. Copy the Session coverage line from stderr
 directly above the Reviewed through line of the Navigation retrospective
-comment. The identifier covers the checkout, its linked worktrees and the
-default transcript roots. Repeat the scan's --worktree options at both checks.
-A record without this pair cannot advance the cutoff.
+comment. The identifier covers the host, the checkout and the default
+transcript roots. Added worktrees vary from batch to batch, so --worktree does
+not change it. A record without this pair cannot advance the cutoff.
 
 On success stdout gives the cutoff and PR, such as 2026-11-21T05:16:55Z PR #444.
 The UTC timestamp may use Z or +00:00, fractional seconds and backticks.
@@ -59,16 +59,15 @@ def gh(*args: str) -> list:
     return items
 
 
-def session_coverage(worktrees: list[Path]) -> str:
+def session_coverage() -> str:
     """Identify the checkout without printing its path or writing to Git."""
     try:
-        checkout = checkout_roots(".")
-        main = checkout[0]
+        main = checkout_roots(".")[0]
         info = main.stat()
-        # A listed worktree already belongs to the scan, even without --worktree.
-        extra = {path.expanduser().resolve() for path in worktrees} - set(checkout)
         roots = [[(str(path), path.is_dir()) for path in paths] for paths in transcript_roots()]
-        identity = [socket.gethostname(), str(main), info.st_dev, info.st_ino, roots, sorted(map(str, extra))]
+        # The empty list stood for the added worktrees, which no longer count
+        # (#1144); it keeps the digest of each run without --worktree.
+        identity = [socket.gethostname(), str(main), info.st_dev, info.st_ino, roots, []]
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
         sys.exit("FAIL: cannot identify session coverage for this checkout")
     digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
@@ -79,8 +78,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--worktree", type=Path, action="append", default=[],
-                        help="additional worktree path passed to retro_sessions.py (repeatable)")
-    coverage = session_coverage(parser.parse_args().worktree)
+                        help="additional worktree path passed to retro_sessions.py (repeatable); "
+                             "accepted for older commands, and does not change the coverage")
+    parser.parse_args()
+    coverage = session_coverage()
     field = re.compile(r"^" + re.escape(coverage) + r"\r?\n" + FIELD, re.MULTILINE)
     found = []
     for comment in gh("api", "--paginate", COMMENTS):
