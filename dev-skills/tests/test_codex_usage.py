@@ -59,7 +59,7 @@ for line in sys.stdin:
 FAKE_CLAUDE = r'''#!{python}
 import json, os, sys
 from pathlib import Path
-home = Path(os.environ["CLAUDE_CONFIG_DIR"])
+home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 (home / "started.json").write_text(json.dumps(sys.argv[1:]))
 assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} & os.environ.keys()
 print(json.dumps({"type": "system", "token": "private-value"}))
@@ -310,11 +310,58 @@ class CodexUsageTests(unittest.TestCase):
         self.assertIn(f"Tier 1: {self.entry('codex', note)}", lines)
         self.assertIn("Skip every target of an instance at its usage limit.", " ".join(lines))
 
+    def test_t3_defaults_and_a_codex_shadow_home_give_each_instance_a_score(self) -> None:
+        # T3 leaves out each setting at its default value (#1048).
+        shared, own = window(20, 3.5), window(40, 3.5)
+        login = json.dumps({"tokens": {"access_token": token(5 * 3600)}})
+        for folder, reading in ((self.home / ".codex", shared), (self.home / "codex-shadow", own)):
+            folder.mkdir()
+            (folder / "auth.json").write_text(login, encoding="utf-8")
+            (folder / "reply.json").write_text(json.dumps(limits(reading)), encoding="utf-8")
+        weekly, hours = window(10, 3.5), window(30, 1 / 24)
+        default_claude = self.home / ".claude"
+        default_claude.mkdir()
+        (default_claude / "meters.json").write_text(json.dumps([meter("weekly_all", weekly)]))
+        self.claude_instance("claudeAgent_2", meter("session", hours))
+        self.records["claudeAgent_2"]["config"].pop("binaryPath")
+        self.claude_instance("claudeAgent_3", {"kind": "session", "percent": 0, "resets_at": None})
+        self.records.update(
+            codex={"driver": "codex"},
+            codex_2={"driver": "codex", "config": {"shadowHomePath": "~/codex-shadow"}},
+            claudeAgent={"driver": "claudeAgent", "usageAccess": "allowed"})
+        self.write_settings()
+        self.set_tiers(["claudeAgent_3", "codex_2", "codex", "claudeAgent", "claudeAgent_2"])
+        for step in ("dispatch", "flag"):
+            lines = self.step_lines(step)
+            self.assertIn(
+                f"Tier 1: {self.entry('claudeAgent_2', f'5-hour headroom 50%: 30% used, resets {when(hours)}')}; "
+                f"{self.entry('claudeAgent', f'weekly headroom 40%: 10% used, resets {when(weekly)}')}; "
+                f"{self.entry('codex', f'weekly headroom 30%: 20% used, resets {when(shared)}')}; "
+                f"{self.entry('codex_2', f'weekly headroom 10%: 40% used, resets {when(own)}')}; "
+                f"{self.entry('claudeAgent_3', '5-hour headroom 0%: 0% used, not started')}", lines)
+            self.assertFalse([line for line in lines if " usage of " in line], lines)
+        result = self.lead("tiers", "choose")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout), target("claudeAgent_2"))
+
+    def test_a_claude_code_home_that_cannot_be_used_names_its_field(self) -> None:
+        self.claude_instance("relative", meter("weekly_all", window(10, 3.5)))
+        self.records["relative"]["config"]["homePath"] = "claude-homes/relative"
+        self.claude_instance("garbled", meter("weekly_all", window(10, 3.5)), config="garbled")
+        self.set_tiers(["relative", "garbled"])
+        lines = [line for line in self.step_lines("dispatch") if " usage of " in line]
+        self.assertEqual(lines, [
+            "Claude Code usage of relative not read: the homePath claude-homes/relative is not an absolute path. "
+            "Its place in the tier order stays.",
+            "Claude Code usage of garbled not read: the config is not an object. Its place in the tier order stays."])
+
     def test_each_failed_read_keeps_the_place_and_names_its_reason(self) -> None:
         idle = window(10, 3.5)
         self.instance("codex_ok", limits(idle))
-        self.instance("codex_nohome", limits(idle), home=None)
+        self.instance("codex_defaulthome", limits(idle), home=None)
         self.instance("codex_relative", limits(idle), home="codex-homes/relative")
+        self.instance("codex_garbled", limits(idle))
+        self.records["codex_garbled"]["config"] = "garbled"
         self.instance("codex_expiring", limits(idle), token_hours=0.5)
         self.instance("codex_nologin", limits(idle), token_hours=None)
         self.instance("codex_sandboxed", {"exit": "private error details"})
@@ -322,8 +369,8 @@ class CodexUsageTests(unittest.TestCase):
                                                  "message": "private login details"}})
         self.instance("codex_daily", limits(window(10, 0.5, minutes=1440)))
         self.instance("codex_noreset", limits(dict(window(10, 3.5), resetsAt=None)))
-        names = ["codex_norecord", "codex_nohome", "codex_relative", "codex_expiring", "codex_nologin",
-                 "codex_sandboxed", "codex_apikey", "codex_daily", "codex_noreset", "codex_ok"]
+        names = ["codex_norecord", "codex_defaulthome", "codex_relative", "codex_garbled", "codex_expiring",
+                 "codex_nologin", "codex_sandboxed", "codex_apikey", "codex_daily", "codex_noreset", "codex_ok"]
         self.set_tiers(names)
         lines = self.step_lines("dispatch")
         failed = [self.entry(name) for name in names[:-1]]
@@ -333,10 +380,13 @@ class CodexUsageTests(unittest.TestCase):
         expected = [
             f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
             "codex_norecord. Its place in the tier order stays.",
-            f"Codex usage of codex_nohome not read: the T3 settings file {self.settings} gives no homePath for "
-            "codex_nohome. Its place in the tier order stays.",
+            # Without homePath, the read uses the default home, which has no login here.
+            f"Codex usage of codex_defaulthome not read: cannot read the expiry of the access token in "
+            f"{self.home / '.codex' / 'auth.json'}. Its place in the tier order stays.",
             f"Codex usage of codex_relative not read: the homePath codex-homes/relative of codex_relative in "
             f"{self.settings} is not an absolute path. Its place in the tier order stays.",
+            f"Codex usage of codex_garbled not read: the config of codex_garbled in {self.settings} is not an "
+            "object. Its place in the tier order stays.",
             "Codex usage of codex_expiring not read: the access token expires within 1 hour, and a read then could "
             "refresh the login. Its place in the tier order stays.",
             f"Codex usage of codex_nologin not read: cannot read the expiry of the access token in "

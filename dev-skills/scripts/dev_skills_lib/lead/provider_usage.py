@@ -1,6 +1,7 @@
 """Read account usage for the provider tiers of t3_project_lead.py.
 
-Use the configured homes for Codex app-server and Claude Code /usage.
+Use the homes of the T3 instance records for Codex app-server and Claude Code /usage; T3 leaves out each setting at
+its default value, so a left-out home is the default home (#1048).
 A read fails independently so other accounts can still be ranked.
 
 The Codex reader checks only the expiry claim of the stored access token,
@@ -82,10 +83,14 @@ class Usage:
             label = "weekly"
         else:
             return
-        if reset is None:
+        if reset is None and used == 0:
+            # A window without a reset time at 0% has not started; it starts at the next use (#1048).
+            elapsed = 0
+        elif reset is None:
             self.no_headroom = f"the {label} window has no reset time"
             return
-        elapsed = 1 - (reset - now) / (minutes * 60)
+        else:
+            elapsed = 1 - (reset - now) / (minutes * 60)
         score = round(100 * elapsed - used)
         if self.headroom is None or score < self.headroom:
             self.headroom, self.used, self.resets, self.window = score, round(used), reset, label
@@ -113,9 +118,26 @@ def settings_records(path: str) -> dict:
     return records
 
 
+def config_path(record: dict, field: str, where: str = "") -> str | None:
+    """Return the absolute path of `field` in the config of a T3 instance record, with ~ expanded, or None when T3
+    left it out or empty. Raise NotRead, with the field and its value, when it cannot be used."""
+    config = record.get("config", {})
+    if not isinstance(config, dict):
+        raise NotRead(f"the config{where} is not an object")
+    value = config.get(field)
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise NotRead(f"the {field} {json.dumps(value)}{where} is not a path")
+    if not os.path.isabs(os.path.expanduser(value)):
+        raise NotRead(f"the {field} {value}{where} is not an absolute path")
+    return os.path.normpath(os.path.expanduser(value))
+
+
 def codex_home(instance: str, records: dict, path: str) -> str | None:
     """Return the Codex home of tier target `instance`, or None when it is no Codex instance. Raise NotRead when
-    it is one but has no usable home."""
+    it is one but has no usable home. As T3 does, use the shadow home, which holds the login of the instance, then
+    homePath, then ~/.codex."""
     record = records.get(instance)
     if not isinstance(record, dict):
         if instance.casefold().startswith(CODEX_DRIVER):
@@ -123,13 +145,9 @@ def codex_home(instance: str, records: dict, path: str) -> str | None:
         return None
     if record.get("driver") != CODEX_DRIVER:
         return None
-    config = record.get("config")
-    home = config.get("homePath") if isinstance(config, dict) else None
-    if not isinstance(home, str) or not home.strip():
-        raise NotRead(f"the T3 settings file {path} gives no homePath for {instance}")
-    if not os.path.isabs(os.path.expanduser(home)):
-        raise NotRead(f"the homePath {home} of {instance} in {path} is not an absolute path")
-    return os.path.normpath(os.path.expanduser(home))
+    where = f" of {instance} in {path}"
+    return (config_path(record, "shadowHomePath", where) or config_path(record, "homePath", where)
+            or os.path.join(os.path.expanduser("~"), ".codex"))
 
 
 def token_seconds_left(home: str) -> float | None:
@@ -273,22 +291,23 @@ def claude_usage(record: dict, time_limit: float) -> Usage:
     if not isinstance(environment, list) or any(
             not isinstance(item, dict) or item.get("name") != "CLAUDE_CODE_PLUGIN_CACHE_DIR" for item in environment):
         raise NotRead("unsupported Claude Code environment overrides")
-    config = record.get("config")
-    if not isinstance(config, dict):
-        raise NotRead("missing Claude Code configuration")
-    home = config.get("homePath")
-    binary = config.get("binaryPath")
-    if not isinstance(home, str) or not isinstance(binary, str):
-        raise NotRead("missing homePath or binaryPath")
-    home, binary = os.path.expanduser(home), os.path.expanduser(binary)
-    if not os.path.isabs(home) or not os.path.isdir(home):
-        raise NotRead("invalid Claude Code home")
+    # As T3 does, a left-out homePath leaves CLAUDE_CONFIG_DIR unset, so Claude Code uses its default home and
+    # login, and a left-out binaryPath, or T3's default value claude, runs claude on PATH.
     cli = shutil.which("claude")
-    if not cli or not os.path.isabs(binary) or os.path.realpath(binary) != os.path.realpath(cli):
+    if not cli:
+        raise NotRead("no claude on PATH")
+    home = config_path(record, "homePath")
+    if home is not None and not os.path.isdir(home):
+        raise NotRead(f"the homePath {home} is not a folder")
+    default = isinstance(record.get("config"), dict) and record["config"].get("binaryPath") == "claude"
+    binary = cli if default else config_path(record, "binaryPath") or cli
+    if os.path.realpath(binary) != os.path.realpath(cli):
         raise NotRead("binaryPath does not match claude on PATH")
     env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR", "USER", "LOGNAME", "SHELL")
            if key in os.environ}
-    env.update(CLAUDE_CONFIG_DIR=home, DISABLE_AUTOUPDATER="1")
+    env.update(DISABLE_AUTOUPDATER="1")
+    if home is not None:
+        env.update(CLAUDE_CONFIG_DIR=home)
     args = [binary, "--safe-mode", "--no-session-persistence", "--strict-mcp-config", "--tools", "",
             "--output-format", "stream-json", "--verbose", "--max-budget-usd", "0.01", "-p", "/usage"]
     try:
@@ -366,7 +385,8 @@ def describe(usage: Usage, model: str = "") -> str:
     """Return the note after a tier target: its headroom, and its usage limit when a window is at 100%."""
     parts = []
     if usage.headroom is not None:
-        parts.append(f"{usage.window} headroom {usage.headroom}%: {usage.used}% used, resets {utc(usage.resets)}")
+        resets = "not started" if usage.resets is None else f"resets {utc(usage.resets)}"
+        parts.append(f"{usage.window} headroom {usage.headroom}%: {usage.used}% used, {resets}")
     if usage.at_limit:
         parts.append(f"at its usage limit until {utc(usage.limit_until)}")
     family = model_family(model)
