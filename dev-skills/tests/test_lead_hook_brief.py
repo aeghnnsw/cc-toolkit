@@ -87,6 +87,8 @@ class BriefTests(HookCase):
         )
         task = "\n".join((COMMON, steps.CLEANUP_RULE.split('"')[1], *instructions, SUBAGENTS))
         self.assert_passes(self.delegate(task))
+        missing = self.block_lines("codex", self.delegate(task.replace(steps.ONLY_COPY, "")))
+        self.assertIn(steps.ONLY_COPY, " ".join(missing))
         wrong_path = task.replace(automode, "/wrong/matt_automode.py")
         self.assertIn(instructions[2], self.block_lines("codex", self.delegate(wrong_path)))
         for line in (*COMMON.splitlines(), steps.OWN_DECISION, steps.RELAY_RULE, *instructions):

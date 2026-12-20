@@ -213,13 +213,13 @@ repeat a paid or live action, ask again, or ask for a run count and a cost
 limit in the first question, unless a routine grant in this brief covers it.
 Number only viable options. Explain expected failures separately.
 Read-only workers report small in-scope fixes as unnumbered findings with
-file and line. If edits are allowed, check each small fix before starting
-and again before its PR. Check scope (outcome, criteria or task issue),
+file and line. If edits are allowed, check each small fix before editing and
+again before its PR. Check scope (outcome, criteria or task issue),
 reversibility (one revert, no data, settings or live changes outside the
 repository), size (within this brief's estimate) and confidence (known
 cause and a test showing the fix). Report both judgments in one line.
-If any condition fails or the fix exceeds that size, stop immediately and report
-one numbered decision without opening a PR. Otherwise fix it and open its PR
+If any condition fails or is unclear, even as the fix grows, stop immediately.
+Report one numbered decision and open no PR. Otherwise fix it and open its PR
 without asking. Keep all merge gates." and "For missing items, name every
 place searched and show that each place exists."
 Copy this line word for word into every brief: "A block of a cc-toolkit hook
@@ -258,10 +258,10 @@ Next: t3_project_lead.py dispatch.
 Run flag for a Claude Code question to switch models or any run whose
 executedModel is set and differs from model. Reschedule capacity blocks.
 Check routine show and notices before citing an open grant ID for a
-covered launch. For questions about making a small fix or opening its PR,
-cite the brief rule. The worker alone judges.
-Resume either via t3_thread_send without
-waiting items. Neither covers host refusals, direct-only steps, merges,
+covered launch. For a small fix or opening its PR, cite the brief rule
+only when the worker confirms all four conditions.
+Resume either via t3_thread_send without waiting items.
+Neither covers host refusals, direct-only steps, merges,
 limit approvals, deletions or approval relays.
 Other questions, BLOCKED reports and failures without a flag or usage limit
 wait on the user. Before the user answers, you can start a
@@ -530,19 +530,19 @@ and links only. Quote no issue or PR text, and keep the detail in this thread:
 ## CLOSEOUT_RULE
 
 Close-out rule:
-"Ask the user your questions in this thread, in plain text, not with a
-question tool. Then end your turn to wait for the reply. In repo-cleanup,
-act on the plan's REMOVE lines without asking, other than those that the
-cleanup line keeps. Remove nothing that the plan keeps, and report each KEEP
-line. Ask also before you change user or host
-settings, and name the exact commands. Put each run outside the sandbox or
-process restart that needs a yes in its own numbered decision, with its exact
-command. The user's answer in an approval
-relay counts when python3 {relay} accepts it; its --help says how. File each
-proposal issue, and add evidence to an existing issue as a comment, only after
-the user's yes. Give each decision that waits on the user its action word and
-target in its text, and a
-line 'Recommended: <action> <target>', with the full head SHA for a PR. When a
-task needs several approvals, ask for all of them in one numbered message as
-soon as their facts are known. While you wait, run the steps that need no
-approval."
+"Ask here in plain text without question tools. End your turn for the reply.
+In repo-cleanup, report each KEEP line and preserve its item.
+Always ask before deleting the only copy of data, including logs anywhere
+in scope or in your worktree. Give each such deletion its own numbered
+decision with the exact command. Otherwise act on REMOVE without asking,
+except where the cleanup line says to keep.
+Ask before changing user or host settings. Give exact commands.
+Put each run outside the sandbox or process restart that needs a yes in
+its own numbered decision, with its exact command.
+The user's answer in an approval relay counts when python3 {relay} accepts
+it; its --help says how. Get the user's yes before filing proposals or
+commenting with evidence on existing issues. Give each decision its action
+and target and a line 'Recommended: <action> <target>' with the full PR
+head SHA. When a task needs several approvals, ask for all of them in one
+numbered message as soon as their facts are known. While you wait, run the
+steps that need no approval."

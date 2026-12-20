@@ -113,5 +113,6 @@ before the settles leaves out the batch's worktrees.
 
 `--ended` still dismisses evidence of an active session. It cannot show
 that another copy of a log exists. The plan keeps a worktree with ignored
-log files even after the thread settles. The close-out reports the
+log files even after the thread settles. The same check protects planning
+folders the plan can remove independently. The close-out reports the
 `KEEP` line. See [ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md#d6-ignored-logs).

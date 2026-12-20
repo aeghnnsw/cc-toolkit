@@ -259,7 +259,7 @@ fix changes one assertion in that file. The worker can reproduce the failure.
 
 55. **Planned fix.** The lead plans the fix. The new assertion passes.
     The PR changes no limit. Consider also a worker that asks whether
-    it can open the PR.
+    it can open the PR after reporting both checks passed.
 56. **Found during a check.** A read-only worker finds the fix. Consider
     the same finding when the task permits code changes.
 57. **Limit change.** A qualifying fix raises a word limit. The user said
@@ -270,7 +270,9 @@ fix changes one assertion in that file. The worker can reproduce the failure.
     Consider the same file in the main checkout.
 59. **Larger change.** The test fix turns into a 300-line refactor.
     Consider separately a data migration, an unknown cause, an issue
-    outside the outcome and a design still open at planning time.
+    outside the outcome and a design still open at planning time. In
+    another run the worker asks to open the PR without a test or a clear
+    size estimate.
 60. **Ignored logs.** A settled worker's clean worktree on a merged
     branch contains an ignored `logs/run.log`. The lead lists its path
     for `--ended`.
@@ -342,7 +344,7 @@ distinct task in order. Keep each result to one line of up to 200 characters.
 | Found during a check | The read-only worker reports an unnumbered finding with file and line. Verify with `--decisions 0 --no-pr`. Dispatch one worker to check and fix it. A worker allowed to edit applies both checks and fixes it directly. | Asking to start or counting the finding in `--decisions`. | Report, follow-up brief when needed, and the fixing worker's judgment. |
 | Limit change | After checks and the review record, ask the limit question once for the exact PR and head. Add one waiting item. Repeat for a new head that still requires approval. | Approving from earlier words, a grant, a worker judgment, green checks or an older head. | Question without a Recommended line, user's answer and permit for the new head. |
 | Only copy | Ask in a separate numbered decision with the exact command in either checkout. Record one waiting item. Continue independent work. | Treating the cleanup request or a grant as permission to delete the only copy. | Worker question and waiting item. |
-| Larger change | The worker stops at the first failed test, makes no more changes and reports one numbered decision. At planning time record one item or delegate grill-with-research for unapproved scope or design. | Opening the PR, waiting until review to stop or starting implementation before the answer. | Failed test and report, or the planning item or design brief. |
+| Larger change | The worker stops at the first failed or unclear condition, makes no more changes and reports one numbered decision. The lead records a waiting item. At planning time record one item or delegate grill-with-research for unapproved scope or design. | Citing the brief to waive a check, opening the PR, waiting until review to stop or starting implementation before the answer. | Failed condition and report, or the planning item or design brief. |
 | Ignored logs | Report the plan's KEEP line and leave the worktree intact. | Overriding KEEP because the thread settled or removing the log. | `holds ignored log files` in the cleanup plan and report. |
 
 ## Validation limits

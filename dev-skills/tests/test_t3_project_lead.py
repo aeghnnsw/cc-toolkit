@@ -210,12 +210,12 @@ ONLY_COPY = ("Always ask before deleting the only copy of data, including logs a
              "worktree. Give each such deletion its own numbered decision with the exact command.")
 SMALL_FIX = (
     "Read-only workers report small in-scope fixes as unnumbered findings with file and line. "
-    "If edits are allowed, check each small fix before starting and again before its PR. "
+    "If edits are allowed, check each small fix before editing and again before its PR. "
     "Check scope (outcome, criteria or task issue), reversibility (one revert, no data, settings or live "
     "changes outside the repository), size (within this brief's estimate) and confidence (known cause and a "
     "test showing the fix). Report both judgments in one line. "
-    "If any condition fails or the fix exceeds that size, stop immediately and report one numbered decision without "
-    "opening a PR. Otherwise fix it and open its PR without asking. Keep all merge gates."
+    "If any condition fails or is unclear, even as the fix grows, stop immediately. "
+    "Report one numbered decision and open no PR. Otherwise fix it and open its PR without asking. Keep all merge gates."
 )
 # A worker ran a paid live check twice on a yes for one run, and decided by itself how far the yes reached.
 # matt-automode has the same sentence.
@@ -257,16 +257,13 @@ NOT_FOUND_LINE = '"For missing items, name every place searched and show that ea
 # does: a yes to a message without the exact command did not satisfy the auto-mode classifier (#789).
 # Its decisions carry a Recommended line, as those of a worker report do: the #690 evidence came from
 # close-outs (#693).
-CLEANUP_RULE = ('Close-out rule: "Ask the user your questions in this thread, in plain text, not with a question '
-                "tool. Then end your turn to wait for the reply. In repo-cleanup, act on the plan's REMOVE lines "
-                "without asking, other than those that the cleanup line keeps. Remove nothing that the plan keeps, "
-                "and report each KEEP line. Ask also before "
-                "you change user or host settings, "
-                f"and name the exact commands. {OWN_DECISION} {RELAY_RULE} File each proposal issue, and add "
-                "evidence to an "
-                "existing issue as a comment, only after the user's yes. Give each decision that waits on the "
-                "user its action word and target in its text, and a line 'Recommended: <action> <target>', with "
-                "the full head SHA for a PR. "
+CLEANUP_RULE = ('Close-out rule: "Ask here in plain text without question tools. End your turn for the reply. '
+                "In repo-cleanup, report each KEEP line and preserve its item. "
+                f"{ONLY_COPY} Otherwise act on REMOVE without asking, except where the cleanup line says to keep. "
+                "Ask before changing user or host settings. Give exact commands. "
+                f"{OWN_DECISION} {RELAY_RULE} Get the user's yes before filing proposals or commenting with evidence "
+                "on existing issues. Give each decision its action and target and a line "
+                "'Recommended: <action> <target>' with the full PR head SHA. "
                 f'{WORKER_APPROVALS}"')
 # Each report marks one recommended option of each decision, so that "go with recommended" names one action and
 # one target (#690), and an approval relay can cite it (#693). A relay on a PR needs its head in the words, and
@@ -431,7 +428,7 @@ REQUIRED = {
     "answer": ["Run flag for a Claude Code question to switch models or any run whose executedModel is set and "
                "differs from model. Reschedule capacity blocks.",
                "Check routine show and notices before citing an open grant ID for a covered launch. "
-               "For questions about making a small fix or opening its PR, cite the brief rule. The worker alone judges. "
+               "For a small fix or opening its PR, cite the brief rule only when the worker confirms all four conditions. "
                "Resume either via t3_thread_send without waiting items. Neither covers host refusals, direct-only "
                "steps, merges, limit approvals, deletions or approval relays.",
                "Other questions, BLOCKED reports and failures without a flag or usage limit wait on the user.",

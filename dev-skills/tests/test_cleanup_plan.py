@@ -766,7 +766,7 @@ class IgnoredLogCases(PlanTestCase):
     @classmethod
     def setUpClass(cls):
         repo = cls.repo = cls.make_repo()
-        (repo.path / ".git" / "info" / "exclude").write_text("*.log\nlogs/\n!public/logs/\n*.pyc\n.venv/\n")
+        (repo.path / ".git" / "info" / "exclude").write_text("*.log\nlogs/\nLogs/\n!public/logs/\n*.pyc\n.venv/\n")
         cls.settled = repo.worktree("settled")
         repo.squash_merge("settled", 140)
         (cls.settled / "logs").mkdir()
@@ -796,7 +796,30 @@ class IgnoredLogCases(PlanTestCase):
         (folder / "only.log").touch()
         folder.chmod(0)
         cls.addClassCleanup(folder.chmod, 0o755)
-        cls.plan = repo.plan("--ended", str(cls.settled))
+        cls.tracked = repo.worktree("tracked")
+        folder = cls.tracked / "logs"
+        folder.mkdir()
+        (folder / ".gitkeep").touch()
+        repo.git("add", "-f", "logs/.gitkeep", cwd=cls.tracked)
+        repo.git("commit", "-qm", "Track placeholder", cwd=cls.tracked)
+        repo.squash_merge("tracked", 145)
+        (folder / "stdout.txt").touch()
+        cls.nested = repo.worktree("nested")
+        repo.squash_merge("nested", 146)
+        nested = cls.nested / ".venv" / "nested"
+        repo.git("init", "-q", str(nested))
+        (nested / "only.log").touch()
+        cls.mixed = repo.worktree("mixed")
+        repo.squash_merge("mixed", 147)
+        (cls.mixed / "app" / "Logs").mkdir(parents=True)
+        (cls.mixed / "app" / "Logs" / "stderr.txt").touch()
+        current = repo.worktree("here")
+        cls.planning = [repo.folder(root, "148-run") for root in (repo.path, current)]
+        repo.issue(148, "CLOSED", "COMPLETED")
+        for folder in cls.planning:
+            (folder / "only.log").touch()
+        repo.env["GIT_LITERAL_PATHSPECS"] = "1"
+        cls.plan = repo.plan("--ended", str(cls.settled), cwd=current)
 
     def test_ended_keeps_the_only_ignored_log_of_a_settled_task(self):
         self.assertEqual(self.line("worktree", self.settled), ("KEEP", "holds ignored log files"))
@@ -807,6 +830,19 @@ class IgnoredLogCases(PlanTestCase):
 
     def test_a_file_under_an_ignored_logs_folder_keeps_its_worktree(self):
         self.assert_kept_with_branches(self.report, "holds ignored log files")
+
+    def test_tracked_siblings_and_case_do_not_hide_an_ignored_logs_folder(self):
+        for path in (self.tracked, self.mixed):
+            with self.subTest(path=path):
+                self.assert_kept_with_branches(path, "holds ignored log files")
+
+    def test_git_listing_only_an_ignored_directory_keeps_its_worktree(self):
+        self.assert_kept_with_branches(self.nested, "cannot check for ignored log files")
+
+    def test_ignored_logs_keep_completed_planning_folders_in_main_and_current_checkouts(self):
+        for folder in self.planning:
+            with self.subTest(folder=folder):
+                self.assertEqual(self.line("folder", folder), ("KEEP", "holds ignored log files"))
 
     def test_an_empty_logs_folder_and_ignored_caches_keep_no_worktree(self):
         self.assert_removed_with_branches(self.cache, "merged PR #142")

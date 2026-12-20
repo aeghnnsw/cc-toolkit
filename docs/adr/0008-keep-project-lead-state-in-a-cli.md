@@ -2126,5 +2126,6 @@ in the same project. See
 
 The worker has the evidence to judge the fix. The lead can point the
 worker to the [brief rule](0021-let-workers-proceed-within-a-routine-allowance.md#d5-small-fixes)
-with `t3_thread_send`. It records no judgment or waiting item for a
+with `t3_thread_send` only when the worker confirms all four conditions.
+It records no judgment or waiting item for a
 qualifying fix. It cannot approve a merge, a limit or a deletion.

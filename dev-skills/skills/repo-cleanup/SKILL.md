@@ -8,7 +8,9 @@ description: This skill should be used when the user asks to "clean up merged br
 
 Clean repository state against the Default Branch and its configured upstream
 remote. Reconcile completed issues associated with the work being cleaned.
-Proceed without confirmation within the requested scope.
+Within scope, proceed without confirmation unless the caller requires it.
+Always ask before deleting the only copy of data. Give each such deletion
+a separate numbered decision with the exact command.
 
 ## Make the plan
 
@@ -74,9 +76,10 @@ It keeps worktrees of unsettled threads. Without the CLI or a matching
 project, it skips this check. On CLI failure, it keeps all worktrees.
 It keeps worktrees with another listed worktree inside, a detached HEAD
 or uncommitted changes.
-Even with `--ended`, an ignored `*.log` file or a file under an ignored
-`logs/` folder keeps the worktree. Report the `KEEP` reason
-`holds ignored log files`. A failed check also keeps the worktree.
+Even with `--ended`, ignored `*.log` files and files under ignored `logs/`
+folders keep worktrees and planning folders. Matching ignores case.
+Report the `KEEP` reason `holds ignored log files`. If Git cannot list the
+contents, keep the item and report the error.
 
 A branch is merged when a merged PR of the branch has its tip as its head commit
 (`headRefOid`). The plan also treats a branch as merged when its tip is in

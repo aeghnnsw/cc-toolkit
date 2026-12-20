@@ -41,8 +41,8 @@ never escaped. The rules:
   that the end is unknown.
 - With --ended <path>, disregard session logs and Antigravity conversations
   for that worktree. Every other rule still applies.
-- Keep a worktree with an ignored *.log file or a file under an ignored
-  logs/ folder. Keep it if the check fails.
+- Keep worktrees and planning folders with ignored *.log files or files
+  under ignored logs/ folders. Keep them if the check fails.
 - Keep items with tabs or line breaks in their names or paths. An escaped
   name could identify another item.
 - Keep a worktree with a detached HEAD or with uncommitted changes.
@@ -58,22 +58,10 @@ never escaped. The rules:
   otherwise remove. With --main-only, inspect the planning folders of the main
   checkout and of each worktree that the plan would otherwise remove, and
   remove a folder outside the main checkout only when the plan removes its
-  worktree, which deletes the folder. A matt-automode run state is the file
-  automode.json in the folder. It cannot be read when it is not a regular
-  file, is not JSON, or has another schema. It is finished when it records a
-  finish time in the exact form that matt_automode.py writes. Keep an entry
-  with an issue key that is a file. Keep a folder with an issue key, not a
-  link, whose run state is open (finished is null or missing), cannot be
-  read, or has a finished value in another form, whatever the issue state
-  (#846). For each other entry with an issue key, which holds no run state or
-  a finished one, or is a link to a folder, the issue state decides: remove
-  it when its issue is closed as completed, and keep the entries of open or
-  not-planned issues, and entries whose issue state cannot be read. Remove a
-  dated folder, <YYYYMMDD>-<slug>, whose run state is finished (#792). Keep
-  each other entry with no issue key, such as a dated entry that is a file or
-  a link, a dated folder with a lead state, with no run state, or with a run
-  state that is not finished. Keep each worktree that holds a kept folder, or
-  whose planning folder location cannot be read.
+  worktree, which deletes the folder. Keep open or unreadable automode.json
+  runs even if their issue is complete. Otherwise only a completed issue
+  releases its folder or link. A dated folder needs a finished run and no
+  lead state. Keep each worktree with a kept folder or unreadable location.
 - Keep the local and remote branch of each kept worktree, and the remote
   branch of each kept local branch: the remote branch with its name or its
   upstream. A branch's PRs are those whose head is its upstream branch, or
@@ -622,23 +610,31 @@ def live_reason(evidence: str, end: str) -> str:
 
 
 def ignored_log_reason(path: str) -> str | None:
+    # check-ignore rejects pathspec magic, including literal mode inherited from the caller.
+    env = {k: v for k, v in os.environ.items() if not (k.startswith("GIT_") and k.endswith("_PATHSPECS"))}
+
     def read(*args: str, data: bytes | None = None) -> bytes:
-        result = subprocess.run(["git", "-C", path, *args], input=data, capture_output=True)
+        result = subprocess.run(["git", "-C", path, *args], input=data, capture_output=True, env=env)
         # Git can skip an unreadable folder with a warning and exit 0.
         codes = (0, 1) if args[0] == "check-ignore" else (0,)
         if result.stderr or result.returncode not in codes:
             raise OSError(one_line(result.stderr.decode(errors="replace")) or f"git {args[0]} failed")
+        if result.stdout and not result.stdout.endswith(b"\0"):
+            raise OSError(f"incomplete git {args[0]} output")
         return result.stdout
 
     try:
-        files = read("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
-                     "*.log", ":(glob)**/logs/**").split(b"\0")
-        if any(name.endswith(b".log") for name in files):
+        # A case-sensitive pathspec can miss a directory that Git ignores on this filesystem.
+        files = read("ls-files", "--others", "--ignored", "--exclude-standard", "-z").split(b"\0")
+        if any(name.lower().endswith(b".log") for name in files):
             return "holds ignored log files"
-        # An ignored cache can be in a logs folder that Git does not ignore.
-        folders = {os.fsencode(f"./{p}") for name in files
-                   for p in PurePosixPath(os.fsdecode(name)).parents if p.name == "logs"}
-        if folders and read("check-ignore", "-z", "--stdin", data=b"\0".join(folders)):
+        # Git lists an ignored nested repository as a directory without its contents.
+        if any(name.endswith(b"/") for name in files):
+            return "cannot check for ignored log files: Git omitted directory contents"
+        # A tracked sibling can hide the ignore rule for the folder itself.
+        folders = {os.fsencode(f"./{p}") for name in files if b"logs/" in name.lower()
+                   for p in PurePosixPath(os.fsdecode(name)).parents if p.name.lower() == "logs"}
+        if folders and read("check-ignore", "--no-index", "-z", "--stdin", data=b"\0".join(folders)):
             return "holds ignored log files"
         return None
     except OSError as error:
@@ -814,6 +810,11 @@ def main() -> None:
                 plan[root] = (KEEP, f"holds the kept planning folder {entry}: {reason}")
         # The worktree's action is final only after all its folders are read.
         for entry, action, reason in entries:
+            # Main and current checkouts keep their worktrees but can lose a planning folder.
+            if action == REMOVE and plan[root][0] == KEEP and not os.path.islink(entry):
+                log_reason = ignored_log_reason(entry)
+                if log_reason:
+                    action, reason = KEEP, log_reason
             if action == REMOVE and args.main_only and root != main_path:
                 if plan[root][0] != REMOVE:
                     continue

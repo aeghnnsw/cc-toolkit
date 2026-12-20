@@ -101,9 +101,10 @@ entries. A routine notice adds no waiting item, agent capture or GTD
 decision. The status line counts waiting items as before.
 
 If a worker asks whether it may make a small fix or open its PR, the lead
-can point to the rule below. It adds no waiting item. Neither answer
-authorizes a merge, a limit increase or a deletion. Only the user can
-answer a direct question after a host refusal.
+can point to the rule below if the worker confirms all four conditions.
+It adds no waiting item. Neither answer authorizes a merge, a limit
+increase or a deletion. Only the user can answer a direct question
+after a host refusal.
 
 ## D5. Small fixes
 
@@ -123,9 +124,10 @@ the fix meets all four conditions.
 4. The cause is known and a test demonstrates the fix.
 
 The worker reports both judgments in one line. It needs no grant or
-opening decision. If any condition fails, including during the work, the
-worker stops immediately and reports one numbered decision. It opens no
-PR. This is a phase 5 stop even if a review fix would otherwise have no
+opening decision. If any condition fails or is unclear during either
+check or during the work, the worker stops immediately. It reports one
+numbered decision and opens no PR. This is a phase 5 stop even if a
+review fix would otherwise have no
 size limit. Review, CI, limit approval and the merge permit still apply
 to each qualifying PR.
 
@@ -137,8 +139,10 @@ numbered decision with the exact command.
 
 Git can remove a clean worktree that holds ignored files. The
 [cleanup plan](0018-let-the-project-lead-own-the-batch-cleanup.md#ignored-logs)
-keeps an otherwise removable worktree if it contains an ignored `*.log`
-file or a file under an ignored `logs/` directory. If the check fails,
-the worktree stays. Other caches alone do not keep it. The close-out
-reports the reason. The user can remove the worktree later or authorize
-that action separately.
+keeps an otherwise removable worktree or planning folder if it contains
+an ignored `*.log` file or a file under an ignored `logs/` directory.
+The check ignores case because Git can match a directory such as
+`Logs/` against that rule. An incomplete listing cannot prove that no
+logs remain. A failed check keeps the item. Other caches alone do not
+keep it. The close-out reports the reason. The user can remove the
+worktree later or authorize that action separately.
