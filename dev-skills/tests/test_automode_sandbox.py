@@ -107,6 +107,29 @@ class AutomodeSandboxTests(StepScriptCase):
         phases = [line.split(":")[0] for line in both[1:]]
         self.assertEqual(phases, sorted(phases, key=lambda phase: phase.replace("Finish", "Phase 9")))
 
+    def test_a_gh_login_failure_asks_for_no_run_outside_the_sandbox(self):
+        # #1143: a missing or expired gh login fails outside the sandbox too.
+        login = ("Login: gh has no working login, so this session cannot read GitHub (gh api graphql failed: {}). "
+                 "A run outside the sandbox does not help: ask the user to sign in with gh auth login, then run "
+                 "status again.")
+        missing = "gh routing: no stored github.com credential. Sign in with gh auth login"
+        expired = "HTTP 401: Bad credentials (https://api.github.com/graphql)"
+        for error, args in ((missing, ("init", "demo")), (expired, ("status",))):
+            with self.subTest(error=error):
+                self.github({"fail": error})
+                result = self.run_script(*args)
+                self.assertEqual(self.sandbox(result), [])
+                self.assertIn(login.format(error), result.stdout.splitlines())
+
+        self.read_only_git()
+        result = self.run_script("status")
+        self.assertIn(login.format(expired), result.stdout.splitlines())
+        block = "\n".join(self.sandbox(result))
+        self.assertTrue(block.startswith("Sandbox: this session cannot write the Git common folder "), block)
+        self.assertIn("Each command below writes Git, so", block)
+        self.assertIn("each git commit", block)
+        self.assertNotIn("gh pr create", block)
+
     def test_the_sandbox_block_names_the_current_and_later_positions(self):
         self.through_tickets(subs=(issue(11, TICKET_BODY), issue(12, TICKET_BODY)))
         self.run_script("ticket", "start", "11")

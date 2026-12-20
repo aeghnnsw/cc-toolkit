@@ -1,15 +1,22 @@
 """The GitHub reads of matt_automode.py: the queries of the spec issue, of the issue facts, and of the PR of a merge
-permit, and the check rollup of a head commit, which the merge check of the automode hook reads too.
+permit, the check rollup of a head commit, which the merge check of the automode hook reads too, and the GitHub
+probe of the sandbox block.
 
 matt_automode.py and gates.py import this module. Python puts the folder of the script first on sys.path, so
 phase_gate.py, a sibling of the script, imports too.
 """
 from __future__ import annotations
 
+import re
+
 import phase_gate
 from dev_skills_lib.automode.state import Refused
 
 LABEL = "ready-for-agent"
+PROBE_SECONDS = 10
+PROBE = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner } }"
+# gh output of a missing or expired login, which a run outside the sandbox does not fix (#1143).
+LOGIN_FAILURE = re.compile(r"gh auth login|not logged|no stored [^.]*credential|HTTP 401\b", re.IGNORECASE)
 LABELS = "labels(first: 100) { nodes { name } }"
 ISSUE = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -139,3 +146,22 @@ def spec_text(fact: dict) -> str:
 def done(fact: dict) -> bool:
     """Return whether a ticket needs no more work: a merged PR closes it, or it is closed."""
     return fact["state"] == "closed" or bool(fact["merged"])
+
+
+def github_problem(seconds: float = PROBE_SECONDS) -> str | None:
+    """Return why one GitHub read of the repository fails or takes longer than seconds, or None when it answers."""
+    try:
+        repository = phase_gate.graphql(PROBE, timeout=seconds)
+    except phase_gate.CannotDecide as error:
+        return str(error)
+    if not isinstance(repository.get("nameWithOwner"), str):
+        return "gh api graphql gave an answer without the repository name"
+    return None
+
+
+def login_lines(problem: str) -> list[str]:
+    """Return the Login: line when a GitHub read failed for a missing or expired gh login, or no line."""
+    if not LOGIN_FAILURE.search(problem):
+        return []
+    return [f"Login: gh has no working login, so this session cannot read GitHub ({problem}). A run outside the "
+            "sandbox does not help: ask the user to sign in with gh auth login, then run status again."]
