@@ -357,6 +357,16 @@ class RunSuiteTests(GitRepoTestCase):
         self.assertIn("  t.py::test_x (FAILED)\nTotals:\n  === 1 failed in 0.1s ===\n"
                       "Exit status: 3\n", pytest_like.stdout)
 
+        # pytest prints a failed subtest with its message and parameters before the test ID.
+        subtests = ["SUBFAILED(name=\"'a b'\") t.py::T::test_x - AssertionError: 'a b' != 'z'",
+                    "SUBFAILED[msg] (i=1) t.py::T::test_y - AssertionError: boom",
+                    "=== 2 failed, 1 passed in 0.1s ==="]
+        code = f"import sys; print({chr(10).join(subtests)!r}); sys.exit(1)"
+        pytest_subtests = self.run_suite("--", sys.executable, "-c", code)
+        self.assertIn("Failing tests (2):\n"
+                      "  t.py::T::test_x (name=\"'a b'\") (SUBFAILED)\n"
+                      "  t.py::T::test_y [msg] (i=1) (SUBFAILED)\n", pytest_subtests.stdout)
+
         missing = self.run_suite("--", "no-such-command-for-run-suite")
         self.assertEqual(missing.returncode, 127)
         self.assertIn("command not found: no-such-command-for-run-suite", missing.stderr)
