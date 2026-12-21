@@ -123,6 +123,13 @@ if args[:3] == ["pr", "list", "--head"] and args[4:] == ["--state", "all", "--js
         sys.exit(answer["error"])
     print(answer if isinstance(answer, str) else json.dumps(answer))
     sys.exit(0)
+views = issues.get("pr_view", {})
+if args[:2] == ["pr", "view"] and args[3:] == ["--json", "number,state,mergeCommit"] and args[2] in views:
+    answer = views[args[2]]
+    if "error" in answer:
+        sys.exit(answer["error"])
+    print(json.dumps(answer))
+    sys.exit(0)
 if args[:3] == ["api", "--paginate", "--slurp"]:
     number = args[3].split("/")[-2]
     endpoints = {"repos/{owner}/{repo}/pulls/" + number + "/files?per_page=100": "files",

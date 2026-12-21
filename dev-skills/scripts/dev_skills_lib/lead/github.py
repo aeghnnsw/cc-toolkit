@@ -283,6 +283,24 @@ def merge_commit(pr: dict) -> str:
     return oid if isinstance(oid, str) and COMMIT.fullmatch(oid) else "<commit>"
 
 
+def looked_up_commit(name: str, number: int) -> str:
+    """Return the merge commit that gh gives for merged PR `number` of task `name` (#1159): the lead may run no gh
+    command. Raise Refused when the lookup fails, the PR is not merged, or gh gives no merge commit."""
+    give = f"Give the merge commit: task merged {name} {number} <commit>."
+    try:
+        pr = run_gh("pr", "view", str(number), "--json", "number,state,mergeCommit")
+    except GhFailed as failed:
+        raise Refused(f"gh pr view {number} failed: {failed} {give}") from None
+    state = pr.get("state") if isinstance(pr, dict) and type(pr.get("number")) is int and pr["number"] == number \
+        else None
+    if state in ("OPEN", "CLOSED"):
+        raise Refused(f"PR #{number} is {state} on GitHub, not merged. Run task merged after the merge.")
+    commit = merge_commit(pr) if state == "MERGED" else "<commit>"
+    if commit == "<commit>":
+        raise Refused(f"gh pr view {number} shows no merged PR #{number} with a merge commit. {give}")
+    return commit
+
+
 def merged_since(pr: dict, started: str | None) -> bool:
     """Return whether a merged PR merged at or after its task started; a time that cannot be read counts."""
     try:
