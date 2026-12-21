@@ -176,7 +176,7 @@ _Avoid_: RPC, stored procedure
 **Decision packet**:
 A GTD item prepared for the user's decision: its context, the decisions to
 make, the options for each decision, and one recommended option.
-_Avoid_: Brief, review item, ready item
+_Avoid_: Review item, ready item
 
 **Decision queue**:
 The set of fresh decision packets that wait for the user, kept near a target
@@ -293,7 +293,7 @@ latest assessment of the current answer raises no substantive objection, or
 raises only refinements outside the decision boundary. A packet with several
 questions converges only when the critic's latest reply clears every question.
 The main agent's own disposition does not make a question converged.
-_Avoid_: Settled, approved
+_Avoid_: Approved
 
 **Narrow retry**:
 The single retry of a critic call that reached a time limit. It asks the
@@ -311,7 +311,7 @@ _Avoid_: Deep eval, audit
 **Evaluator**:
 An agent in a project evaluation that searches one or more dimensions of a
 target for findings.
-_Avoid_: Critic, eval critic
+_Avoid_: Eval critic
 
 **Verifier**:
 An agent in a project evaluation that checks findings against the current
@@ -604,7 +604,6 @@ A fresh-context agent in an autonomous run that may accept a failing
 weakening-gate item, only by quoting a whole sentence of a pinned
 requirement source. A human may also accept such an item, without a quote.
 The author of a change never accepts its own items.
-_Avoid_: Verifier
 
 ## Suite-run language
 
