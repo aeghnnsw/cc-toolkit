@@ -498,7 +498,7 @@ def parser() -> argparse.ArgumentParser:
                            help="replace the default tiers file, which a project without its own file reads")
     tiers_set.add_argument(
         "tiers", help='a JSON list of tiers; a tier is a list of targets such as {"providerInstanceId": '
-                      '"claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}}. '
+                      '"claudeAgent_3", "model": "claude-opus-5-6", "options": {"effort": "xhigh"}}. '
                       'A Codex target can write the shared .git folder unless "canWriteSharedGit": false stands '
                       'beside "model".')
 

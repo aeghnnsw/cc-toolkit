@@ -2,7 +2,7 @@
 name: finding-verifier
 description: Neutral verifier that the project-eval skill dispatches. It checks each finding of a project evaluation against the current project and returns one verdict for each finding ID. Use it only through the project-eval skill.
 tools: Read, Glob, Grep, Bash, WebFetch, WebSearch, mcp__Claude_Browser__*, mcp__claude-in-chrome__*, mcp__chrome-devtools__*, mcp__playwright__*, mcp__plugin_playwright_playwright__*
-model: claude-opus-5-5
+model: claude-opus-5-6
 maxTurns: 300
 color: green
 ---

@@ -380,7 +380,7 @@ _Avoid_: Provider pool
 The order of retries after a worker gets a flag. The route tries the
 worker's provider tier first, then the other tiers in order, then the user.
 If a model got a flag on this task, the route skips it on every instance.
-Without provider tiers, it tries a Codex instance, then claude-sonnet-5-5
+Without provider tiers, it tries a Codex instance, then claude-sonnet-5-6
 on a Claude Code instance, then the user. It skips each step that got a
 flag on this task.
 _Avoid_: Fallback order, retry order

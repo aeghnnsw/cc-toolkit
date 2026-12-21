@@ -511,7 +511,7 @@ REQUIRED = {
              "first, then the other tiers in order. The route excludes each model flagged on this task across "
              "all instances. Limited targets follow the eligible targets to show reset times. If only limited "
              "targets remain, wait for a reset. Without a tiers file: a Codex instance, then "
-             "claude-sonnet-5-5 on a Claude Code instance, then the user; the route leaves out each step that a "
+             "claude-sonnet-5-6 on a Claude Code instance, then the user; the route leaves out each step that a "
              "flag of the task ran on.",
              "When the flagged worker still runs, stop it with task_cancel and the taskId of its delegate_task run.",
              "When the route is used up, task flag adds the item for the user."],

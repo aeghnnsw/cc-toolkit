@@ -2,7 +2,7 @@
 name: project-evaluator
 description: Skeptical evaluator that the project-eval skill dispatches. It searches a target or a whole project along its assigned dimensions, one angle at a time, until its deadline or until two angles in a row find nothing new. It returns its findings as text. Use it only through the project-eval skill.
 tools: Read, Glob, Grep, Bash, WebFetch, WebSearch, mcp__Claude_Browser__*, mcp__claude-in-chrome__*, mcp__chrome-devtools__*, mcp__playwright__*, mcp__plugin_playwright_playwright__*
-model: claude-opus-5-5
+model: claude-opus-5-6
 maxTurns: 300
 color: red
 ---

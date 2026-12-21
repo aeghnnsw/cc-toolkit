@@ -376,16 +376,16 @@ HOST_LINES = {
 -  `BASH_DEFAULT_TIMEOUT_MS`: 90 seconds when it is unset, and at most 570
 -  seconds. So a runner command prints its status line before the Bash tool
 -  moves it to the background, and it needs no Bash tool `timeout`.
--- Critic model: `gpt-6-astra`, the primary model. The user or a calling skill
--  can choose the fallback model, `gpt-6.1-sol`, instead (see
+-- Critic model: `gpt-6.3-astra`, the primary model. The user or a calling skill
+-  can choose the fallback model, `gpt-6.2-sol`, instead (see
 +- Time limits: `limit_call.py` stops a critic call when it has run for
 +  `CALL_TIMEOUT`, 1,800 seconds, and exits 124. The preflight smoke call has
 +  `SMOKE_TIMEOUT`, 120 seconds.
 +- Waiting: a critic command returns only when the call ends. Give each critic
 +  command a shell timeout above `CALL_TIMEOUT`, for example 1860000 ms, or
 +  poll the command until it exits.
-+- Critic model: `claude-opus-5-5`, the primary model. The user or a calling
-+  skill can choose the fallback model, `claude-sonnet-5-5`, instead (see
++- Critic model: `claude-opus-5-6`, the primary model. The user or a calling
++  skill can choose the fallback model, `claude-sonnet-5-6`, instead (see
 -  runner pins the model on every call, so the skill does not depend on the
 -  ambient `~/.codex/config.toml`.
 +  `critic` function passes `--model` on every call, and `critic_status.py`
@@ -417,10 +417,10 @@ HOST_LINES = {
 +SKILL_DIR="<skill-dir>"
 -  printf 'DIR="%s"\nREPO="%s"\nRUNNER="%s"\n' "$DIR" "$REPO" "$RUNNER"
 +  printf 'DIR="%s"\nREPO="%s"\nSKILL_DIR="%s"\n' "$DIR" "$REPO" "$SKILL_DIR"
--PRIMARY_MODEL="gpt-6-astra"
--FALLBACK_MODEL="gpt-6.1-sol"            # when chosen, or after a flag
-+PRIMARY_MODEL="claude-opus-5-5"
-+FALLBACK_MODEL="claude-sonnet-5-5"      # when chosen, or after a flag
+-PRIMARY_MODEL="gpt-6.3-astra"
+-FALLBACK_MODEL="gpt-6.2-sol"            # when chosen, or after a flag
++PRIMARY_MODEL="claude-opus-5-6"
++FALLBACK_MODEL="claude-sonnet-5-6"      # when chosen, or after a flag
 +CALL_TIMEOUT=1800
 +SMOKE_TIMEOUT=120
 +export CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1
@@ -458,18 +458,18 @@ HOST_LINES = {
 -The runner sends `prompt.md` followed by `critic.txt` to the critic, so every
 +The call blocks send `prompt.md` followed by `critic.txt` to the critic, so every
 # The Claude critic models.
--The critic starts on the primary model, `gpt-6-astra`. The user or a calling
--skill can choose the fallback model, `gpt-6.1-sol`, by its ID or a short name,
+-The critic starts on the primary model, `gpt-6.3-astra`. The user or a calling
+-skill can choose the fallback model, `gpt-6.2-sol`, by its ID or a short name,
 -for example "pressure-test this with sol". Then run this block once, after
 -setup and before the preflight:
-+The critic starts on the primary model, `claude-opus-5-5`. The user or a
-+calling skill can choose the fallback model, `claude-sonnet-5-5`, by its ID or
++The critic starts on the primary model, `claude-opus-5-6`. The user or a
++calling skill can choose the fallback model, `claude-sonnet-5-6`, by its ID or
 +a short name, for example "pressure-test this with sonnet". Then run this
 +block once, after setup and before the preflight:
 -- A request that names the primary model, for example "astra", needs no
 +- A request that names the primary model, for example "opus", needs no
--  critic can use only `gpt-6-astra` or `gpt-6.1-sol`, and ask which one to use.
-+  critic can use only `claude-opus-5-5` or `claude-sonnet-5-5`, and ask which
+-  critic can use only `gpt-6.3-astra` or `gpt-6.2-sol`, and ask which one to use.
++  critic can use only `claude-opus-5-6` or `claude-sonnet-5-6`, and ask which
 +  one to use.
 # The preflight calls claude through critic. The call blocks, so it has no running or busy status.
 -A real smoke call catches broken Codex environments that `command -v` cannot
@@ -620,8 +620,8 @@ HOST_LINES = {
 +or when Claude Code reports a `model_refusal_fallback` or
 +`model_refusal_no_fallback` event.
 # The Claude critic models.
--  `gpt-6-astra` is `gpt-6.1-sol`, and the reverse:
-+  `claude-opus-5-5` is `claude-sonnet-5-5`, and the reverse:
+-  `gpt-6.3-astra` is `gpt-6.2-sol`, and the reverse:
++  `claude-opus-5-6` is `claude-sonnet-5-6`, and the reverse:
 # Claude Code refuses to reuse a session ID.
 -  For the kickoff, the re-run starts a new thread. For a resume, it continues
 -  the same thread on the other allowed model. Codex then warns that the

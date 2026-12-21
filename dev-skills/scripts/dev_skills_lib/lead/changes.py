@@ -48,7 +48,7 @@ CHECK_TITLES = ("Check that each title matches the user's request; when one does
 # waits on the user. The kind of a target is the driver of its instance in the T3 settings file, read for each
 # route. Without that file or a record, the kind comes from the start of its providerInstanceId, as T3 Code names a
 # new instance after its driverKind.
-SONNET = "claude-sonnet-5-5"
+SONNET = "claude-sonnet-5-6"
 CODEX_KIND, CLAUDE_KIND = "codex", "claudeAgent"
 # The label of each step of the flag route without tiers, in route order.
 ROUTE_LABELS = {CODEX_KIND: "Codex", CLAUDE_KIND: "Sonnet"}
@@ -352,9 +352,9 @@ def one_word(value: str, what: str) -> str:
 
 def route_left(flags: list, drivers: dict | None) -> list[str]:
     """Return the steps of the flag route without tiers that no flag of `flags` ran on: a flag on a Codex instance,
-    by the driver in `drivers`, or on SONNET."""
+    by the driver in `drivers`, or on the current or previous Sonnet fallback."""
     used = {CODEX_KIND for flag in flags if instance_kind(flag["instance"], drivers) == CODEX_KIND}
-    used |= {CLAUDE_KIND for flag in flags if flag["model"].casefold().startswith(SONNET)}
+    used |= {CLAUDE_KIND for flag in flags if flag["model"].casefold().startswith((SONNET, "claude-sonnet-5-5"))}
     return [kind for kind in ROUTE_LABELS if kind not in used]
 
 
