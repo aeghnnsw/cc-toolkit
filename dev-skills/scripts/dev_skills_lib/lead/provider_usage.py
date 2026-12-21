@@ -14,8 +14,10 @@ writes to the Codex home, the app server does not start; the read then fails, an
 from __future__ import annotations
 
 import base64
+import contextlib
 import dataclasses
 import datetime
+import hashlib
 import json
 import os
 import queue
@@ -25,6 +27,8 @@ import subprocess
 import tempfile
 import threading
 import time
+
+from dev_skills_lib import jsonstate
 
 CODEX_DRIVER = "codex"
 CLAUDE_DRIVER = "claudeAgent"
@@ -40,6 +44,11 @@ TIME_LIMIT = 20.0
 STOP_LIMIT = 5.0
 # Codex refreshes an access token that expires within 5 minutes; the read keeps well clear of that.
 TOKEN_MARGIN = 3600
+# A call with a lead state folder reuses each reading there for this many seconds, and parallel calls wait for one
+# read under the lock file (#1163).
+REUSE_SECONDS = 300
+USAGE_FILE = "usage.json"
+USAGE_LOCK = "usage.lock"
 NOT_STARTED = "the earlier Codex reads did not end in time, so this read did not start"
 SANDBOX_HINT = "the lead's commands need write access to {home} and the host chatgpt.com"
 
@@ -412,9 +421,43 @@ def order(tier: list, usage: dict) -> list:
     return [target for group in ordered_groups(tier, usage) for target in group]
 
 
-def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
+def record_digest(path: str, record) -> str:
+    """Return a hash of the T3 settings file path and an instance record. The record can hold secrets, so only the
+    hash is kept."""
+    return hashlib.sha256(json.dumps([path, record], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def kept_reading(entry, digest: str, now: float):
+    """Return the Usage or NotRead of a kept entry and its time, or None when the entry is REUSE_SECONDS old, is
+    of another record, or has a reset or limit time that has passed."""
+    try:
+        at = entry["at"]
+        if entry["record"] != digest or type(at) not in (int, float) or not now - REUSE_SECONDS < at <= now:
+            return None
+        if "failed" in entry:
+            return NotRead(str(entry["failed"])), at
+        usage = Usage(**entry["usage"])
+        times = [usage.resets, usage.limit_until, *usage.model_limits.values()]
+    except (KeyError, TypeError, AttributeError):
+        return None
+    if any(stamp is not None and (type(stamp) is not int or stamp <= now) for stamp in times):
+        return None
+    return usage, at
+
+
+def kept_entries(folder: str) -> dict:
+    try:
+        with open(os.path.join(folder, USAGE_FILE), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None = None) -> tuple:
     """Read each configured account once: the Claude Code accounts in parallel, the Codex accounts one after the
-    other. Return its usage and any diagnostics."""
+    other. Return its usage and any diagnostics. With a lead state `folder`, reuse each reading there that is
+    under REUSE_SECONDS old, and keep the new readings, also a failed read, which stays a failure (#1163)."""
     path = settings_file()
     ids = [target["providerInstanceId"] for tier in tiers for target in tier]
     try:
@@ -423,7 +466,6 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
         if any(instance.casefold().startswith(CODEX_DRIVER) for instance in ids):
             return {}, [f"Codex usage not read: {error}. The tier order stays."]
         return {}, []
-    labels = {CLAUDE_DRIVER: "Claude Code", CODEX_DRIVER: "Codex"}
     instances = {}
     for instance in ids:
         record = records.get(instance)
@@ -433,6 +475,48 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
                 instances[instance] = driver
         elif instance.casefold().startswith(CODEX_DRIVER):
             instances[instance] = CODEX_DRIVER
+    with jsonstate.locked(folder, USAGE_LOCK) if folder else contextlib.nullcontext():
+        now = time.time()
+        kept = kept_entries(folder) if folder else {}
+        digests = {instance: record_digest(path, records.get(instance)) for instance in instances}
+        reused = {}
+        for instance in instances:
+            found = kept_reading(kept.get(instance), digests[instance], now)
+            if found is not None:
+                reused[instance] = found
+        fresh = read_instances({name: driver for name, driver in instances.items() if name not in reused},
+                               records, path, time_limit)
+        if folder:
+            entries = {name: entry for name, entry in kept.items()
+                       if isinstance(entry, dict) and type(entry.get("at")) in (int, float)
+                       and entry["at"] > now - REUSE_SECONDS}
+            for name, found in fresh.items():
+                if isinstance(found, NotRead) and str(found) == NOT_STARTED:
+                    entries.pop(name, None)
+                    continue
+                reading = {"failed": str(found)} if isinstance(found, NotRead) else {"usage": dataclasses.asdict(found)}
+                entries[name] = {"at": now, "record": digests[name], **reading}
+            with contextlib.suppress(OSError):
+                jsonstate.write_json(os.path.join(folder, USAGE_FILE), entries)
+    labels = {CLAUDE_DRIVER: "Claude Code", CODEX_DRIVER: "Codex"}
+    usage, lines = {}, []
+    for instance in instances:
+        source = labels[instances[instance]]
+        found = reused[instance][0] if instance in reused else fresh[instance]
+        if isinstance(found, NotRead):
+            lines.append(f"{source} usage of {instance} not read: {found}. Its place in the tier order stays.")
+            continue
+        usage[instance] = found
+        if found.headroom is None:
+            lines.append(f"{source} usage of {instance}: {found.no_headroom}, so its place in the tier order stays.")
+    if reused:
+        ages = ", ".join(f"{name} ({round(now - at)} s old)" for name, (_, at) in reused.items())
+        lines.append(f"Usage reused from reads within the last {REUSE_SECONDS // 60} min: {ages}.")
+    return usage, lines
+
+
+def read_instances(instances: dict, records: dict, path: str, time_limit: float) -> dict:
+    """Read each instance of `instances`, by its driver. Return its Usage or NotRead."""
     results: dict = {}
     # Two Codex app servers at once gave no reply (#1141), so a Codex read holds this lock until its server stops.
     codex_turn = threading.Lock()
@@ -472,18 +556,12 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT) -> tuple:
         thread.start()
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
-    usage, lines = {}, []
+    found = {}
     for instance in instances:
-        source = labels[instances[instance]]
-        found = results.get(instance)
-        if found is None and instances[instance] == CODEX_DRIVER and instance not in started:
-            found = NotRead(NOT_STARTED)
-        elif found is None:
-            found = NotRead(f"no reply within {time_limit:g} s")
-        if isinstance(found, NotRead):
-            lines.append(f"{source} usage of {instance} not read: {found}. Its place in the tier order stays.")
-            continue
-        usage[instance] = found
-        if found.headroom is None:
-            lines.append(f"{source} usage of {instance}: {found.no_headroom}, so its place in the tier order stays.")
-    return usage, lines
+        reading = results.get(instance)
+        if reading is None and instances[instance] == CODEX_DRIVER and instance not in started:
+            reading = NotRead(NOT_STARTED)
+        elif reading is None:
+            reading = NotRead(f"no reply within {time_limit:g} s")
+        found[instance] = reading
+    return found
