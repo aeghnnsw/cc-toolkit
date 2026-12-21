@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -577,6 +578,17 @@ class CodexUsageTests(unittest.TestCase):
             f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
             "codex_norecord. Its place in the tier order stays."])
 
+    def test_a_second_choice_in_a_lead_state_starts_no_app_server(self) -> None:
+        self.instance("codex_a", limits(window(20, 3.5)))
+        self.set_tiers(["codex_a"])
+        self.started()
+        for reused in (False, True):
+            choice = self.lead_in_repo("tiers", "choose", "--task", "a")
+            self.assertEqual(json.loads(choice.stdout), target("codex_a"))
+            self.assertEqual("Usage reused" in choice.stderr, reused, choice.stderr)
+            self.assertEqual((self.codex_home("codex_a") / "started.json").exists(), not reused)
+            (self.codex_home("codex_a") / "started.json").unlink(missing_ok=True)
+
     def test_without_a_t3_settings_file_one_line_says_so_and_the_order_stays(self) -> None:
         self.set_tiers(["codex_b", "codex_a"])
         lines = self.step_lines("dispatch")
@@ -611,7 +623,8 @@ class ReadTimeLimitTests(unittest.TestCase):
         # A dataclass reads its module from sys.modules while the module loads.
         sys.modules[spec.name] = provider_usage
         self.addCleanup(sys.modules.pop, spec.name, None)
-        spec.loader.exec_module(provider_usage)
+        with mock.patch.object(sys, "path", [str(MODULE.parents[2]), *sys.path]):
+            spec.loader.exec_module(provider_usage)
         return provider_usage
 
     def test_a_reply_that_arrived_counts_when_the_app_server_stops_slowly(self) -> None:
@@ -714,6 +727,121 @@ class ReadTimeLimitTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(sum("no reply within 0.2 s" in line for line in lines), 1)
         self.assertEqual(sum(provider_usage.NOT_STARTED in line for line in lines), 1)
+
+
+class ReuseTests(unittest.TestCase):
+    """Reads with a lead state folder reuse each reading for 5 minutes (#1163)."""
+
+    load = ReadTimeLimitTests.load
+
+    def setUp(self) -> None:
+        self.provider_usage = self.load()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.folder = self.temp / "lead"
+        self.folder.mkdir()
+        self.records = {name: {"driver": "codex", "config": {"homePath": str(self.temp / name)}}
+                        for name in ("codex", "codex_2")}
+        self.write_settings()
+        self.reads: list[str] = []
+        self.replies = {"codex": self.weekly(), "codex_2": self.provider_usage.NotRead("no reply within 20 s")}
+        for patch in (mock.patch.dict(os.environ, {"T3CODE_HOME": str(self.temp)}),
+                      mock.patch.object(self.provider_usage, "read_usage", self.fake_read)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def weekly(self, resets_in: float = 3600):
+        return self.provider_usage.Usage(headroom=10, used=20, resets=int(time.time() + resets_in), window="weekly")
+
+    def write_settings(self) -> None:
+        settings = self.temp / "userdata" / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({"providerInstances": self.records}), encoding="utf-8")
+
+    def fake_read(self, home: str, time_limit: float, keep=None):
+        name = Path(home).name
+        self.reads.append(name)
+        time.sleep(0.2)
+        if isinstance(self.replies[name], Exception):
+            raise self.replies[name]
+        return self.replies[name]
+
+    def call(self, folder: Path | None = None):
+        return self.provider_usage.read_tiers([[target("codex"), target("codex_2")]], 2.0,
+                                              folder=str(folder) if folder else None)
+
+    def read(self, later: float = 0):
+        real = time.time
+        with mock.patch("time.time", lambda: real() + later):
+            return self.call(self.folder)
+
+    def test_a_second_read_reuses_each_reading_and_names_its_age(self) -> None:
+        usage, lines = self.read()
+        self.assertEqual(self.reads, ["codex", "codex_2"])
+        failed = "Codex usage of codex_2 not read: no reply within 20 s. Its place in the tier order stays."
+        self.assertEqual(lines, [failed])
+        # Neither the reading nor the failed read of the slow instance runs again, and the result is the same.
+        again, lines = self.read(later=60)
+        self.assertEqual(self.reads, ["codex", "codex_2"])
+        self.assertEqual(again, usage)
+        self.assertEqual(lines[0], failed)
+        self.assertRegex(lines[1], r"^Usage reused from reads within the last 5 min: codex \(6\d s old\), "
+                                   r"codex_2 \(6\d s old\)\.$")
+
+    def test_an_old_reading_a_changed_record_or_a_passed_reset_is_read_again(self) -> None:
+        self.replies["codex"] = self.weekly(resets_in=30)
+        self.read()
+        self.read(later=60)
+        self.assertEqual(self.reads, ["codex", "codex_2", "codex"])
+        self.replies["codex"] = self.weekly()
+        self.records["codex_2"]["usageAccess"] = "allowed"
+        self.write_settings()
+        self.read(later=60)
+        self.assertEqual(self.reads[3:], ["codex", "codex_2"])
+        self.read(later=361)
+        self.assertEqual(self.reads[5:], ["codex", "codex_2"])
+
+    def test_a_lead_state_folder_that_cannot_be_written_reads_as_without_one(self) -> None:
+        self.folder.chmod(0o555)
+        self.addCleanup(self.folder.chmod, 0o755)
+        self.read()
+        _, lines = self.read()
+        self.assertEqual(self.reads, ["codex", "codex_2", "codex", "codex_2"])
+        self.assertFalse([line for line in lines if line.startswith("Usage reused")], lines)
+
+    def test_parallel_reads_share_one_read_of_each_instance(self) -> None:
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(self.call(self.folder))) for _ in range(3)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(self.reads), ["codex", "codex_2"])
+        self.assertEqual(len(results), 3)
+
+    def test_a_read_that_did_not_start_or_a_read_without_a_lead_state_is_not_kept(self) -> None:
+        self.provider_usage.STOP_LIMIT = 0.1
+        self.replies["codex"] = self.weekly()
+        slow = self.fake_read
+
+        def slower(home: str, time_limit: float, keep=None):
+            time.sleep(1.0)
+            return slow(home, time_limit, keep)
+
+        with mock.patch.object(self.provider_usage, "read_usage", slower):
+            _, lines = self.provider_usage.read_tiers([[target("codex"), target("codex_2")]], 0.2,
+                                                      folder=str(self.folder))
+        self.assertTrue(any(self.provider_usage.NOT_STARTED in line for line in lines), lines)
+        time.sleep(1.5)
+        self.reads.clear()
+        self.read()
+        self.assertEqual(self.reads, ["codex_2"])
+        self.reads.clear()
+        self.call()
+        self.call()
+        self.assertEqual(self.reads, ["codex", "codex_2", "codex", "codex_2"])
+
 
 if __name__ == "__main__":
     unittest.main()

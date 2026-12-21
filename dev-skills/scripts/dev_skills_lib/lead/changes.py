@@ -386,7 +386,7 @@ def task_flag_usage(folder: str, args) -> tuple[str, list, dict, list[str]] | No
         return None
     flags = task.get("flags", []) + [{"instance": instance, "model": model}]
     route, _ = flag_tiers(tiers, flags, task, instance_drivers() if task.get("writes_git") else None)
-    return (task["worker"], tiers, *provider_usage.read_tiers(route))
+    return (task["worker"], tiers, *provider_usage.read_tiers(route, folder=folder))
 
 
 def flag_tiers(tiers: list, flags: list, task: dict, drivers: dict | None) -> tuple[list, list[str]]:

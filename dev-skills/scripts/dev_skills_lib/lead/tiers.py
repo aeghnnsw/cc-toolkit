@@ -9,7 +9,8 @@ import sys
 
 from dev_skills_lib import jsonstate
 from dev_skills_lib.lead import provider_usage
-from dev_skills_lib.lead.state import Refused, load, outside_work_trees, require_lead, working_tree_top, worktree_tops
+from dev_skills_lib.lead.state import (Refused, find_lead, load, outside_work_trees, require_lead, working_tree_top,
+                                       worktree_tops)
 from dev_skills_lib.lead.tasks import find_task
 
 # The provider tiers (#682): one tiers file for each project under the home folder, and a default file for a
@@ -181,6 +182,14 @@ def tiers_lines(tiers: list | None, source: list[str], usage: dict | None = None
             + [TIERS_RULE])
 
 
+def usage_folder() -> str | None:
+    """Return the lead state folder of this working tree, which keeps the usage readings, or None."""
+    try:
+        return find_lead(working_tree_top())
+    except (Refused, OSError):
+        return None
+
+
 def step_tiers_lines() -> list[str]:
     """Print the instance order and usage notes for dispatch and flag."""
     try:
@@ -190,7 +199,7 @@ def step_tiers_lines() -> list[str]:
                 f"For other tasks, work as without a tiers file: {NO_TIERS}."]
     if tiers is None:
         return source
-    usage, notes = provider_usage.read_tiers(tiers)
+    usage, notes = provider_usage.read_tiers(tiers, folder=usage_folder())
     ordered = [provider_usage.order(tier, usage) for tier in tiers]
     return notes + ([""] if notes else []) + tiers_lines(ordered, source, usage)
 
@@ -284,7 +293,7 @@ def choose_target(tiers: list, args) -> str:
             print(reason, file=sys.stderr)
         if not any(tiers):
             return "No matching target can write the shared .git folder. Ask the user for an eligible target."
-    usage, notes = provider_usage.read_tiers(tiers)
+    usage, notes = provider_usage.read_tiers(tiers, folder=usage_folder())
     for note in notes:
         print(note, file=sys.stderr)
     target = next(choices(tiers, usage, skipped), None)
