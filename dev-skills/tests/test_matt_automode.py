@@ -382,7 +382,6 @@ class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
                 self.assertIn(rule, waits)
         self.assertNotIn("required checks", flat(rules()))
 
-
     def test_a_question_for_the_user_defines_each_code_in_plain_words(self) -> None:
         self.assertIn(PLAIN_WORDS_RULE, flat(parts()["## When work changes or waits"]))
 
