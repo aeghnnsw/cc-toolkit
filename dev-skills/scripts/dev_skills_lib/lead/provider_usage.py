@@ -220,10 +220,9 @@ def rate_limits(home: str, time_limit: float, keep=None) -> dict:
         try:
             # Codex indexes session history in a fresh database before it answers initialize.
             # Let it finish that step with an empty home and closed stdin, then use the real login.
-            if any(os.path.isdir(os.path.join(home, name)) for name in ("sessions", "archived_sessions")):
-                subprocess.run(["codex", "app-server"], env=dict(env, CODEX_HOME=sqlite),
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=time_limit, check=True)
+            subprocess.run(["codex", "app-server"], env=dict(env, CODEX_HOME=sqlite),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=time_limit, check=True)
             server = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, text=True, errors="replace", env=env)
         except subprocess.TimeoutExpired:
