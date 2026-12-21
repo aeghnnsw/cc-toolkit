@@ -1,11 +1,16 @@
-"""The repository glossary lets avoid_terms.py pass the normal words of hook and review text.
+"""The repository glossary lets avoid_terms.py pass correct text, such as hook and review text and the defined terms.
 
 An _Avoid_ term that is also the normal word of another context makes avoid_terms.py exit 1 on correct text, so agents
 learn to ignore its exit status. "block" is the word for a hook decision, as in "the block reason". "Spec reviewer"
 names a reviewer of Matt's code-review skill, and the glossary term Acceptance reviewer contains "reviewer". The script
-matches whole words, so "blocks" never matched "block"; the first line keeps the sentence of the issue. A control line
-keeps a provider phrase that the Flag entry avoids, so the test fails with an empty glossary.
+matches whole words, so "blocks" never matched "block"; the first line keeps the sentence of the issue. The control lines
+keep words that the glossary avoids, such as a provider phrase of the Flag entry, so the test fails with an empty
+glossary.
+
+An _Avoid_ term lists another word for the same concept, so it never names another glossary entry, such as Brief
+(#1158). A worker brief and a settled T3 Code thread are correct text too.
 """
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,8 +26,17 @@ ALLOWED = [
     'A blocked command does not run, and the block reason names the rule.',
     'The Spec reviewer and the Standards reviewer report their findings.',
     'An acceptance reviewer quotes a pinned requirement source.',
+    'The lead writes a brief for each worker and settles the thread after the merge.',
+    'A settled thread stays readable, and the critic, the evaluator, and the verifier keep their roles.',
 ]
-CONTROL = 'The provider gave the worker a safety block.'
+CONTROL = [
+    ('The provider gave the worker a safety block.', 'safety block', 'Flag'),
+    ('The eval critic checks the finding.', 'Eval critic', 'Evaluator'),
+    ('A judge checks the finding.', 'Judge', 'Verifier'),
+    ('The pressure test is approved.', 'Approved', 'Converged, Verified'),
+    ('The user reads the review item.', 'Review item', 'Decision packet'),
+]
+ENTRY = re.compile(r'\*\*([^*]+)\*\*:')
 
 
 def avoid_terms(*lines):
@@ -35,16 +49,23 @@ def avoid_terms(*lines):
 
 
 class GlossaryAvoidTermsTests(unittest.TestCase):
-    def test_hook_and_reviewer_text_has_no_avoid_term(self):
+    def test_correct_text_has_no_avoid_term(self):
         for line in ALLOWED:
             with self.subTest(line=line):
                 self.assertEqual(avoid_terms(line), (0, 'No checked line has a glossary _Avoid_ term.\n'))
 
-    def test_provider_phrase_is_still_avoided(self):
-        status, output = avoid_terms(*ALLOWED, CONTROL)
+    def test_avoided_words_are_still_reported(self):
+        status, output = avoid_terms(*ALLOWED, *(line for line, _, _ in CONTROL))
         self.assertEqual(status, 1, output)
-        self.assertIn(f':{len(ALLOWED) + 1}: "safety block" (glossary term: Flag)', output)
-        self.assertEqual(len(output.splitlines()), 1, output)
+        for number, (_, term, entry) in enumerate(CONTROL, len(ALLOWED) + 1):
+            self.assertIn(f':{number}: "{term}" (glossary term: {entry})', output)
+        self.assertEqual(len(output.splitlines()), len(CONTROL), output)
+
+    def test_no_avoid_term_names_a_glossary_entry(self):
+        text = (ROOT / 'GLOSSARY.md').read_text(encoding='utf-8')
+        names = [match.group(1) for line in text.splitlines() if (match := ENTRY.match(line))]
+        self.assertGreater(len(names), 100)
+        self.assertEqual(avoid_terms(*names), (0, 'No checked line has a glossary _Avoid_ term.\n'))
 
 
 if __name__ == '__main__':
