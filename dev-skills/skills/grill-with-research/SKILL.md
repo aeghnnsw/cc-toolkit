@@ -1,6 +1,6 @@
 ---
 name: grill-with-research
-version: 1.7.0
+version: 1.8.0
 description: Research the project, then grill the user only on decisions that research cannot settle; records glossary terms and ADRs. Use when the user asks to grill or stress-test a plan, design, or issue in the current project.
 ---
 
@@ -12,15 +12,16 @@ after the user approves the design.
 
 ## Load the Matt skills
 
-Invoke `mattpocock-skills:grilling` and `mattpocock-skills:domain-modeling` with
-the Skill tool, and follow both. If the Skill tool lacks one, resolve its path:
+Invoke and follow `mattpocock-skills:grilling` and
+`mattpocock-skills:domain-modeling` with the Skill tool. If the tool lacks one,
+resolve its path:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/resolve_skill.py" --model-invoked \
   mattpocock-skills:grilling mattpocock-skills:domain-modeling
 ```
 
-In these cases, stop and report the blocker; use no other workflow:
+Stop, report the blocker, and use no other workflow when:
 
 - The Skill tool refuses a Matt skill.
 - The resolver exits with status 3: a Matt skill is user-invoked.
@@ -32,10 +33,11 @@ Otherwise, follow the resolved `SKILL.md`.
 
 Before each round, research the facts its questions need: read the code,
 consumers, tests, docs, glossary, ADRs, and issue and PR decisions, with one
-fresh sub-agent per independent question. Trace claims that local evidence
-cannot answer to external primary sources. Code or recency alone does not prove
-intent; research never sets preferences. Summarize findings, pending research,
-missing access, and inconclusive results.
+fresh sub-agent per independent question. Also search for each replaced rule's
+old wording. Trace what local evidence cannot answer to external primary
+sources. Code or recency alone proves no intent; research never sets
+preferences. Summarize findings, pending research, missing access, and
+inconclusive results.
 
 Research may run scripts in the planning folder, where cited scripts stay, or in
 one `mktemp -d "${TMPDIR:-/tmp}/grill-with-research.XXXXXX"` folder removed by
@@ -62,8 +64,8 @@ the folder links to it.
 
 ## Question filter
 
-Before each round, drop a question that the project or conversation answers or
-research can settle, or that cannot change the plan. Drop duplicates, generic
+Before each round, drop a question that the project, the conversation, or
+research settles, or that cannot change the plan. Drop duplicates, generic
 checklists, and requests to approve research. Open prerequisites, including
 pending research, hold a question; missing access does not. Narrow a broad
 question to what research leaves open. Settle routine, reversible details by

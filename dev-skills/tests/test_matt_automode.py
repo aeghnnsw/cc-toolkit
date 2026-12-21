@@ -80,7 +80,9 @@ REVIEW_BOUND = (
     "Run one full review against the ticket spec and a recorded comparison commit.",
     "Only these findings block: a regression that a failing run or a reproducible case shows "
     "at the head, a missed ticket requirement, a broken cited rule, and shipped text that the "
-    "change makes false.",
+    "change makes false, also when a spec line keeps that text or its section.",
+    # Issue #1172: a triage searched only the name of a replaced rule, and a spec line kept its false old wording.
+    "The Spec reviewer searches for the old wording of each replaced rule.",
     "A problem present at the comparison commit blocks only when the ticket requires its fix.",
     "List other findings with a reason in the review record.",
     "Open or reuse an issue only for a defect that a user can hit.",
@@ -98,11 +100,10 @@ OLD_FIX_RULES = ("code changes need review against the same comparison commit",
 FIX_RULE = ("Give each failure one fix of any size, and run no review of the fix. When the fix "
             "does not close the failure, stop the ticket as in phase 5.")
 REBASE_RULE = ("When the repository has a script that sets the next free versions, the rule for "
-               "versions is to run it. When CI runs the suites on the PR, and the resolution of the "
-               "rebase changes no file other than versions and changelog entries, rerun locally only "
-               "the version and changelog checks, such as a package validator, and let CI run the "
-               "suites on the new head. Rerun a suite locally only when the resolution changes "
-               "another file.")
+               "versions is to run it. When CI runs the suites on the PR, rerun a suite locally only "
+               "when the rebase resolution changes a file other than versions and changelog "
+               "entries. Otherwise, rerun only the version and changelog checks, such as a package "
+               "validator.")
 SAFETY_RULE = ("For a change to a safety check, such as a command hook, the spec states what the "
                "check must block and its threat model: whom the check defends against. When an ADR gives the "
                "threat model, the spec cites it. Where the check cannot decide an input inside the threat model, "
@@ -135,7 +136,7 @@ IMPLEMENT_STEPS = (
     "Use `mattpocock-skills:tdd` at the test seams of the spec.",
     "When the repository has a typecheck, run it often. Run single test files often, and the full "
     "test suite once at the end.",
-    "Commit the changes. Phase 5 runs the review.",
+    "When the ticket's tests pass, commit the changes for the phase 5 review.",
 )
 # Issue #609: mattpocock-skills 1.3.2 sets disable-model-invocation: true in implement.
 USER_INVOKED_IMPLEMENT = ("mattpocock-skills:implement", "`implement`")

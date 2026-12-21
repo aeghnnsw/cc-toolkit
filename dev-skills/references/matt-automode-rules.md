@@ -131,8 +131,7 @@ checks before a merge.
    `python3 "<plugin-root>/scripts/avoid_terms.py" --base <comparison commit>`,
    and use the glossary term where its meaning fits.
    Report helpers imported from other modules.
-   When the ticket's tests pass, prepare the edits for review.
-   Commit the changes. Phase 5 runs the review.
+   When the ticket's tests pass, commit the changes for the phase 5 review.
 
 ## Phase 5: Review
 
@@ -140,9 +139,10 @@ checks before a merge.
    the ticket spec and a recorded comparison commit. Only these findings block:
    a regression that a failing run or a reproducible case shows at the head, a
    missed ticket requirement, a broken cited rule, and shipped text that the
-   change makes false. When the comparison commit has a root `REVIEW.md`, the
-   Standards reviewer uses only `git show <comparison commit>:REVIEW.md`, not
-   the head copy. Of that copy's review rules, only a broken Important rule is
+   change makes false, also when a spec line keeps that text or its section.
+   The Spec reviewer searches for the old wording of each replaced rule. When
+   the comparison commit has a root `REVIEW.md`, the Standards reviewer uses
+   only `git show <comparison commit>:REVIEW.md`, not the head copy. Of that copy's review rules, only a broken Important rule is
    a broken cited rule. When the comparison commit has none, the reviewer
    reads the files at the head. A problem present at the comparison commit
    blocks only when the ticket requires its fix. List other findings with a
@@ -317,13 +317,11 @@ as in phase 5.
 For a rebase, specify final versions and each conflicted file's resolution
 rule. Recheck versions Git merged automatically.
 When the repository has a script that sets the next free versions, the rule
-for versions is to run it. When CI runs the suites on the PR, and the
-resolution of the rebase changes no file other than versions and changelog
-entries, rerun locally only the version and changelog checks, such as a
-package validator, and let CI run the suites on the new head. Rerun a suite
-locally only when the resolution changes another file. If required human
-review is unavailable, continue independent tickets. Then report the blocker
-and retain the work.
+for versions is to run it. When CI runs the suites on the PR, rerun a suite
+locally only when the rebase resolution changes a file other than versions
+and changelog entries. Otherwise, rerun only the version and changelog checks,
+such as a package validator. If required human review is unavailable,
+continue independent tickets. Then report the blocker and retain the work.
 
 When a task needs several approvals, ask for all of them in one numbered
 message as soon as their facts are known. While you wait, run the steps that
