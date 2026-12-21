@@ -427,12 +427,20 @@ def record_digest(path: str, record) -> str:
     return hashlib.sha256(json.dumps([path, record], sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
+def recent(entry, now: float) -> bool:
+    """Return whether a kept entry was read less than REUSE_SECONDS ago."""
+    return (isinstance(entry, dict) and type(entry.get("at")) in (int, float)
+            and now - REUSE_SECONDS < entry["at"] <= now)
+
+
 def kept_reading(entry, digest: str, now: float):
     """Return the Usage or NotRead of a kept entry and its time, or None when the entry is REUSE_SECONDS old, is
     of another record, or has a reset or limit time that has passed."""
+    if not recent(entry, now):
+        return None
+    at = entry["at"]
     try:
-        at = entry["at"]
-        if entry["record"] != digest or type(at) not in (int, float) or not now - REUSE_SECONDS < at <= now:
+        if entry["record"] != digest:
             return None
         if "failed" in entry:
             return NotRead(str(entry["failed"])), at
@@ -457,7 +465,8 @@ def kept_entries(folder: str) -> dict:
 def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None = None) -> tuple:
     """Read each configured account once: the Claude Code accounts in parallel, the Codex accounts one after the
     other. Return its usage and any diagnostics. With a lead state `folder`, reuse each reading there that is
-    under REUSE_SECONDS old, and keep the new readings, also a failed read, which stays a failure (#1163)."""
+    under REUSE_SECONDS old, and keep the new readings, also a failed read, which stays a failure. When the lock
+    file cannot be opened, read as without a folder."""
     path = settings_file()
     ids = [target["providerInstanceId"] for tier in tiers for target in tier]
     try:
@@ -475,7 +484,12 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None =
                 instances[instance] = driver
         elif instance.casefold().startswith(CODEX_DRIVER):
             instances[instance] = CODEX_DRIVER
-    with jsonstate.locked(folder, USAGE_LOCK) if folder else contextlib.nullcontext():
+    with contextlib.ExitStack() as stack:
+        if folder:
+            try:
+                stack.enter_context(jsonstate.locked(folder, USAGE_LOCK))
+            except OSError:
+                folder = None
         now = time.time()
         kept = kept_entries(folder) if folder else {}
         digests = {instance: record_digest(path, records.get(instance)) for instance in instances}
@@ -487,9 +501,7 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None =
         fresh = read_instances({name: driver for name, driver in instances.items() if name not in reused},
                                records, path, time_limit)
         if folder:
-            entries = {name: entry for name, entry in kept.items()
-                       if isinstance(entry, dict) and type(entry.get("at")) in (int, float)
-                       and entry["at"] > now - REUSE_SECONDS}
+            entries = {name: entry for name, entry in kept.items() if recent(entry, now)}
             for name, found in fresh.items():
                 if isinstance(found, NotRead) and str(found) == NOT_STARTED:
                     entries.pop(name, None)

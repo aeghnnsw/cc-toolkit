@@ -183,7 +183,7 @@ def tiers_lines(tiers: list | None, source: list[str], usage: dict | None = None
 
 
 def usage_folder() -> str | None:
-    """Return the lead state folder of this working tree, which keeps the usage readings (#1163), or None."""
+    """Return the lead state folder of this working tree, which keeps the usage readings, or None."""
     try:
         return find_lead(working_tree_top())
     except (Refused, OSError):

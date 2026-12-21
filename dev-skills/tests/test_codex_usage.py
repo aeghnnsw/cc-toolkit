@@ -802,6 +802,14 @@ class ReuseTests(unittest.TestCase):
         self.read(later=361)
         self.assertEqual(self.reads[5:], ["codex", "codex_2"])
 
+    def test_a_lead_state_folder_that_cannot_be_written_reads_as_without_one(self) -> None:
+        self.folder.chmod(0o555)
+        self.addCleanup(self.folder.chmod, 0o755)
+        self.read()
+        _, lines = self.read()
+        self.assertEqual(self.reads, ["codex", "codex_2", "codex", "codex_2"])
+        self.assertFalse([line for line in lines if line.startswith("Usage reused")], lines)
+
     def test_parallel_reads_share_one_read_of_each_instance(self) -> None:
         results = []
         threads = [threading.Thread(target=lambda: results.append(self.call(self.folder))) for _ in range(3)]
