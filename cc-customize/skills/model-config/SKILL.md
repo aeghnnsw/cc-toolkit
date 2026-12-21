@@ -138,7 +138,7 @@ gives 0.4 x 980,000 = 392,000, so the matching window is `425000`.
 | `claude-sonnet-4-5`, `claude-haiku-4-5` | not supported | no |
 
 Fable 5.2, Opus 5.6, Sonnet 5.6, and Haiku 5.5 default to `medium` effort.
-Opus 5.5 and Sonnet 5.5 also default to `medium`.
+Opus and Sonnet 5.5 have the same effort levels and default as 5.6.
 Opus 4.7 defaults to `xhigh`. Every other model that supports effort defaults
 to `high`. If the active model does not support the level you set, Claude Code
 falls back to the highest supported level at or below it.
