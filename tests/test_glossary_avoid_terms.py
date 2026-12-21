@@ -1,14 +1,14 @@
-"""The repository glossary lets avoid_terms.py pass the normal words of hook and review text.
+"""The repository glossary lets avoid_terms.py pass correct text, such as hook and review text and the defined terms.
 
 An _Avoid_ term that is also the normal word of another context makes avoid_terms.py exit 1 on correct text, so agents
 learn to ignore its exit status. "block" is the word for a hook decision, as in "the block reason". "Spec reviewer"
 names a reviewer of Matt's code-review skill, and the glossary term Acceptance reviewer contains "reviewer". The script
-matches whole words, so "blocks" never matched "block"; the first line keeps the sentence of the issue. A control line
-keeps a provider phrase that the Flag entry avoids, so the test fails with an empty glossary.
+matches whole words, so "blocks" never matched "block"; the first line keeps the sentence of the issue. The control lines
+keep words that the glossary avoids, such as a provider phrase of the Flag entry, so the test fails with an empty
+glossary.
 
 An _Avoid_ term lists another word for the same concept, so it never names another glossary entry, such as Brief
-(#1158). A worker brief and a settled T3 Code thread are correct text too. The control lines keep the words that the
-glossary still avoids next to those entries.
+(#1158). A worker brief and a settled T3 Code thread are correct text too.
 """
 import re
 import subprocess
@@ -49,7 +49,7 @@ def avoid_terms(*lines):
 
 
 class GlossaryAvoidTermsTests(unittest.TestCase):
-    def test_hook_and_reviewer_text_has_no_avoid_term(self):
+    def test_correct_text_has_no_avoid_term(self):
         for line in ALLOWED:
             with self.subTest(line=line):
                 self.assertEqual(avoid_terms(line), (0, 'No checked line has a glossary _Avoid_ term.\n'))
