@@ -18,7 +18,7 @@ USER_TIERS = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5
 # The steps of the flag route without a tiers file.
 CODEX_STEP = ("Codex: a provider instance of driverKind codex in orchestrator_capabilities, with its first model, "
               "with line 1 in the Codex form, $dev-skills:<skill>.")
-SONNET_STEP = ("Sonnet: claude-sonnet-5-5 on a provider instance of driverKind claudeAgent in "
+SONNET_STEP = ("Sonnet: claude-sonnet-5-6 on a provider instance of driverKind claudeAgent in "
                "orchestrator_capabilities, with line 1 in the Claude Code form, /dev-skills:<skill>.")
 # Two models on one instance in one tier, as in #942.
 TWO_MODEL_TIERS = [[{"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5", "options": {"effort": "xhigh"}},
@@ -40,7 +40,7 @@ ROUTE_END = ("Start the next worker on the first target of step 1. When that tar
 class TaskFlagTests(LeadStateTestCase):
     # task flag records each flag of a worker and prints the flag route (#756). With tiers, the other targets of the
     # worker's tier come first, then the other tiers in tier order (#942); without tiers, Codex, then
-    # claude-sonnet-5-5 on Claude Code. Then the user.
+    # claude-sonnet-5-6 on Claude Code. Then the user.
 
     def flag_home(self) -> None:
         """Give the script a home folder of the test, so that no flag test reads the user's tiers file."""
@@ -146,6 +146,11 @@ class TaskFlagTests(LeadStateTestCase):
         self.assertTrue(lines[1].startswith("Flag route of b: used up, so b waits on the user. Item 1 added: [b]"),
                         lines)
 
+    def test_current_sonnet_flag_skips_sonnet_without_tiers(self) -> None:
+        self.started()
+        lines = self.ok("task", "flag", "a", "claudeAgent", "Claude-Sonnet-5-6[1m]").splitlines()
+        self.assertEqual(lines[2:4], [f"1. {CODEX_STEP}", "2. The user: run wait --task a."])
+
     def test_without_a_tiers_file_the_route_names_the_driver_kinds(self) -> None:
         self.started()
         self.assertEqual(self.ok("task", "flag", "a", "claudeAgent", "claude-opus-5-5").strip().splitlines()[2:6],
@@ -173,7 +178,7 @@ class TaskFlagTests(LeadStateTestCase):
         self.ok("task", "add", "c", "Task c")
         self.ok("task", "start", "c", *worker_args(6))
         output = self.ok("task", "flag", "c", "claudeAgent_3", "claude-opus-5-5")
-        self.assertIn("2. Sonnet: claude-sonnet-5-5 on a provider instance of driverKind claudeAgent", output)
+        self.assertIn("2. Sonnet: claude-sonnet-5-6 on a provider instance of driverKind claudeAgent", output)
         self.assertIn("Tiers: the tiers file", output)
 
     def test_the_flag_route_takes_the_targets_of_the_project_tiers(self) -> None:

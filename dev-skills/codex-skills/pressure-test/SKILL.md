@@ -44,8 +44,8 @@ pins the model, enforces the time limits, and prints the status line.
 - Waiting: a critic command returns only when the call ends. Give each critic
   command a shell timeout above `CALL_TIMEOUT`, for example 1860000 ms, or
   poll the command until it exits.
-- Critic model: `claude-opus-5-5`, the primary model. The user or a calling
-  skill can choose the fallback model, `claude-sonnet-5-5`, instead (see
+- Critic model: `claude-opus-5-6`, the primary model. The user or a calling
+  skill can choose the fallback model, `claude-sonnet-5-6`, instead (see
   [Critic model](#critic-model)). After a flag, the pressure test switches to
   the other allowed model once (see [Flags](#flags)). Use no other model. The
   `critic` function passes `--model` on every call, and `critic_status.py`
@@ -84,8 +84,8 @@ SKILL_DIR="<skill-dir>"
 {
   printf 'DIR="%s"\nREPO="%s"\nSKILL_DIR="%s"\n' "$DIR" "$REPO" "$SKILL_DIR"
   cat <<'ENV'
-PRIMARY_MODEL="claude-opus-5-5"
-FALLBACK_MODEL="claude-sonnet-5-5"      # when chosen, or after a flag
+PRIMARY_MODEL="claude-opus-5-6"
+FALLBACK_MODEL="claude-sonnet-5-6"      # when chosen, or after a flag
 CALL_TIMEOUT=1800
 SMOKE_TIMEOUT=120
 export CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1
@@ -144,8 +144,8 @@ sends `narrow.txt` last.
 
 ## Critic model
 
-The critic starts on the primary model, `claude-opus-5-5`. The user or a
-calling skill can choose the fallback model, `claude-sonnet-5-5`, by its ID or
+The critic starts on the primary model, `claude-opus-5-6`. The user or a
+calling skill can choose the fallback model, `claude-sonnet-5-6`, by its ID or
 a short name, for example "pressure-test this with sonnet". Then run this
 block once, after setup and before the preflight:
 
@@ -158,7 +158,7 @@ The model of the first critic call is the starting model.
 - A request that names the primary model, for example "opus", needs no
   block.
 - A request for any other model starts no critic call. Tell the user that the
-  critic can use only `claude-opus-5-5` or `claude-sonnet-5-5`, and ask which
+  critic can use only `claude-opus-5-6` or `claude-sonnet-5-6`, and ask which
   one to use.
   When the calling skill forbids questions, choose one of the two models
   yourself and record the choice in the session record.
@@ -353,7 +353,7 @@ or when Claude Code reports a `model_refusal_fallback` or
 
 - **Flag on the starting model** — switch to the other allowed model and re-run
   the same block once; `prompt.md` is unchanged. The other allowed model of
-  `claude-opus-5-5` is `claude-sonnet-5-5`, and the reverse:
+  `claude-opus-5-6` is `claude-sonnet-5-6`, and the reverse:
 
   ```bash
   source "<workdir>/env.sh"; CURRENT="$(cat "$DIR/model")"

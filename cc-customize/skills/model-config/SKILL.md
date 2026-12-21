@@ -1,6 +1,6 @@
 ---
 name: model-config
-version: 2.3.0
+version: 2.4.0
 description: This skill should be used when the user asks to "change model", "set default model", "switch model", "use 1M context", "enable 1M context window", "change effort level", "set thinking depth", "configure effort", "set auto-compact window", "adjust auto compact", "compact earlier", "change compact threshold", "disable auto compact", "configure autocompact", or wants to modify the model, effort level, or auto-compact settings in Claude Code.
 ---
 
@@ -17,9 +17,9 @@ Claude Code reads these top-level keys from
 | Key | Type | Purpose |
 |---|---|---|
 | `model` | string | Default model for new sessions |
-| `effortLevel` | string | Default effort for models with no saved level, except Opus 5.5 |
+| `effortLevel` | string | Default effort for older models with no saved level |
 | `modelSettings` | object | Effort level saved per model (v2.1.251 and later) |
-| `ultracode` | boolean | Start sessions at `xhigh` effort with dynamic workflows |
+| `ultracode` | boolean | Enable dynamic workflows at the selected effort |
 | `autoCompactEnabled` | boolean | Turn automatic compaction off or on |
 | `autoCompactWindow` | number | Window size that sets the auto-compact trigger |
 
@@ -128,8 +128,8 @@ gives 0.4 x 980,000 = 392,000, so the matching window is `425000`.
 | Model | Effort levels | 1M context |
 |---|---|---|
 | `claude-fable-5-2`, `claude-fable-5-1`, `claude-fable-5` | low, medium, high, xhigh, max | native |
-| `claude-opus-5-5` | low, medium, high, xhigh, max | native |
-| `claude-sonnet-5-5` | low, medium, high, xhigh, max | native |
+| `claude-opus-5-6` | low, medium, high, xhigh, max | native |
+| `claude-sonnet-5-6` | low, medium, high, xhigh, max | native |
 | `claude-haiku-5-5` | low, medium, high, xhigh, max | native |
 | `claude-opus-5` | low, medium, high, xhigh, max | native on the Anthropic API |
 | `claude-opus-4-8`, `claude-opus-4-7` | low, medium, high, xhigh, max | native on the Anthropic API |
@@ -137,22 +137,19 @@ gives 0.4 x 980,000 = 392,000, so the matching window is `425000`.
 | `claude-opus-4-6`, `claude-sonnet-4-6` | low, medium, high, max | `[1m]` variant only |
 | `claude-sonnet-4-5`, `claude-haiku-4-5` | not supported | no |
 
-Fable 5.2, Opus 5.5, Sonnet 5.5, and Haiku 5.5 default to `medium` effort.
+Fable 5.2, Opus 5.6, Sonnet 5.6, and Haiku 5.5 default to `medium` effort.
+Opus 5.5 and Sonnet 5.5 also default to `medium`.
 Opus 4.7 defaults to `xhigh`. Every other model that supports effort defaults
 to `high`. If the active model does not support the level you set, Claude Code
 falls back to the highest supported level at or below it.
 
 On the Anthropic API, the aliases `opus`, `sonnet`, and `haiku` select Opus
-5.5, Sonnet 5.5, and Haiku 5.5. The alias `fable` selects Fable 5.2, except in
+5.6, Sonnet 5.6, and Haiku 5.5. The alias `fable` selects Fable 5.2, except in
 Claude apps gateway sessions, where it selects Fable 5.
 
 `max` is not accepted in `effortLevel` or `modelSettings`. Set
 `CLAUDE_CODE_EFFORT_LEVEL=max` in the `env` block to keep `max` across
 sessions. Set any other way, `max` applies to the current session only.
-
-`ultracode` is a Claude Code setting, not a model effort level. `"ultracode":
-true` runs sessions at `xhigh` effort and lets Claude plan dynamic workflows.
-It takes precedence over `effortLevel` and `modelSettings`.
 
 ### Where effort levels are saved
 
@@ -162,7 +159,7 @@ Since v2.1.251, `/effort low|medium|high|xhigh` saves the level under
 ```json
 {
   "modelSettings": {
-    "claude-opus-5-5": { "effortLevel": "high" }
+    "claude-opus-5-6": { "effortLevel": "high" }
   }
 }
 ```
@@ -171,11 +168,10 @@ Within one settings file, a model entry in `modelSettings` takes precedence
 over the top-level `effortLevel`. Use `effortLevel` as the default for models
 that have no saved entry.
 
-The top-level `effortLevel` does not apply to Opus 5.5. Opus 5.5 starts at
-`medium` unless its `modelSettings` entry, `/effort`, or `--effort` sets a
-level. `CLAUDE_CODE_EFFORT_LEVEL` and `ultracode` also apply to Opus 5.5, and
-they override its `modelSettings` entry. To save an effort level for Opus 5.5,
-write its `modelSettings` entry.
+In user settings, Claude Code ignores the top-level `effortLevel` for Fable
+5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, and newer versions of each. For these
+models, save effort in `modelSettings`. The environment variable
+`CLAUDE_CODE_EFFORT_LEVEL` overrides that entry.
 
 ### 1M context window
 
@@ -194,7 +190,7 @@ native 1M window to a 200K window.
 ## Step 1: Fetch Current Model Information
 
 Use **WebFetch** to read `https://code.claude.com/docs/en/model-config` and
-extract the current model list, effort levels, 1M context support, and
+extract the current models, aliases, effort levels and defaults, 1M support, and
 auto-compact defaults. Use
 `https://code.claude.com/docs/en/settings-reference` for setting types and
 ranges, and `https://code.claude.com/docs/en/env-vars` for environment
@@ -224,10 +220,9 @@ Report each value, or mark it as not set:
 
 - **Model**: the `model` key, or "not set (account default)"
 - **Effort level**: the entry for the active model in `modelSettings`, then the
-  `effortLevel` key, then "not set (model default)". For Opus 5.5, skip the
-  `effortLevel` key, because it does not apply to that model. Report
-  `env.CLAUDE_CODE_EFFORT_LEVEL` and `ultracode` when either is present,
-  because both override the settings.
+  top-level `effortLevel` if it applies (see Where effort levels are saved),
+  then "not set (model default)". Report `env.CLAUDE_CODE_EFFORT_LEVEL`
+  when present because it overrides the settings.
 - **Auto-compact**: `autoCompactEnabled`, `autoCompactWindow`, the trigger it
   gives (the window minus about 33,000 tokens), and any of
   `env.DISABLE_AUTO_COMPACT` and `env.DISABLE_COMPACT`.
@@ -251,8 +246,8 @@ failed, present the built-in model list:
 
 ```
 1. claude-fable-5-2
-2. claude-opus-5-5
-3. claude-sonnet-5-5
+2. claude-opus-5-6
+3. claude-sonnet-5-6
 4. claude-haiku-5-5
 ```
 
@@ -263,7 +258,7 @@ ID. Ask again if the input is empty or unrecognized.
 
 ### Step 5b: Enable 1M Context Window
 
-Check the selected model against the 1M context table:
+Use the context support from Step 1. If the fetch failed, use the table:
 
 - Native 1M model: inform the user that the model already runs at 1M on the
   Anthropic API and do not append `[1m]`.
@@ -287,23 +282,23 @@ you validate effort levels in Step 6.
 Determine the reference model: the target model from Step 5, otherwise the
 current `model` value. Strip any `[1m]` suffix.
 
+Resolve aliases and check effort support with the capabilities from Step 1.
+Use Background only if the fetch failed.
+
 If the reference model does not support effort, such as Haiku 4.5, inform the
 user and skip this step. Offer to remove a stale `effortLevel` key or
 `modelSettings` entry.
 
 Use **AskUserQuestion** to present the valid levels for the reference model
-from the table in Background. Validate the answer against that list and
+from the selected source. Validate the answer against that list and
 normalize it to lowercase.
 
-If the reference model is Opus 5.5, skip the scope question and use **This
-model only**. Tell the user that the top-level `effortLevel` does not apply to
-Opus 5.5.
-
-For any other reference model, ask about scope:
+If the model ignores the top-level `effortLevel` in user settings, explain
+why and use **This model only**. Otherwise, ask about scope:
 
 - **This model only**: write `modelSettings.<model>.effortLevel`. This matches
   what `/effort` writes.
-- **All models without a saved level, except Opus 5.5**: write the top-level
+- **All applicable models without a saved level**: write the top-level
   `effortLevel`.
 
 **If the user selects `max`:** explain that `effortLevel` and `modelSettings`
@@ -426,7 +421,7 @@ Example result:
   "model": "claude-fable-5-2",
   "effortLevel": "high",
   "modelSettings": {
-    "claude-opus-5-5": { "effortLevel": "high" }
+    "claude-opus-5-6": { "effortLevel": "high" }
   },
   "autoCompactWindow": 500000,
   "env": {
