@@ -73,6 +73,11 @@ def number(node, names):
     return None
 
 
+def text(node):
+    """A constant whose value is text is no limit, even when its name ends in _WORDS."""
+    return isinstance(node, ast.JoinedStr) or isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
+
+
 def unit_of(name):
     for token, unit in (("WIDTH", "width"), ("WORD", "words"), ("BYTE", "bytes"), ("LINE", "lines")):
         if token in name.upper():
@@ -112,14 +117,14 @@ def ceilings(source):
         unit = unit_of(name)
         if isinstance(value, ast.Dict) and name.endswith(("WORDS", "LINES", "LIMITS", "BUDGETS", "BYTES", "WIDTHS")):
             for key, item in zip(value.keys, value.values):
-                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                if isinstance(key, ast.Constant) and isinstance(key.value, str) and not text(item):
                     limits[name, key.value, unit] = number(item, names)
         elif (name in ("limit", "LIMIT", "DOCSTRING_LIMIT") or name.endswith("WIDTH")
               or unit and name.endswith(("_LIMIT", "_BUDGET", "_WORDS", "_BYTES", "_LINES"))):
             if isinstance(value, ast.IfExp):
                 limits[name, ast.unparse(value.test), unit] = number(value.body, names)
                 value = value.orelse
-            if not isinstance(value, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+            if not isinstance(value, (ast.List, ast.Tuple, ast.Set, ast.Dict)) and not text(value):
                 limits[name, "", unit] = number(value, names)
     return limits
 
@@ -233,8 +238,10 @@ def check_limits(ticket, pr, head, path, command):
         if not path:
             if not tests:
                 return None
-            raise Refused(f"compare limits from {base} to {head} in " + ", ".join(tests),
-                          f"read {command} ticket permit --help, then run: {again}")
+            draft = json.dumps({"comparison": base, "head": head, "tests": {test: [] for test in tests}}, indent=1)
+            raise Refused(f"compare limits from {base} to {head} in " + ", ".join(tests) + "\nDraft:\n" + draft,
+                          f"check each test, add a row for each changed limit as {command} ticket permit --help "
+                          f"says, save the draft to a private file, then run: {again}")
         data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
         if data["comparison"] != base or data["head"] != head:
             raise ValueError(f"compare {base} to {head} again")
