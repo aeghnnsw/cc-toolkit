@@ -74,8 +74,11 @@ def number(node, names):
 
 
 def text(node):
-    """A constant whose value is text is no limit, even when its name ends in _WORDS."""
-    return isinstance(node, ast.JoinedStr) or isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
+    """Text with a letter is no limit, even when its name ends in _WORDS: int() cannot read it."""
+    parts = node.values if isinstance(node, ast.JoinedStr) else [node]
+    return any(isinstance(part, ast.Constant) and isinstance(part.value, (str, bytes))
+               and any(c.isalpha() for c in (part.value.decode("latin-1") if isinstance(part.value, bytes)
+                                             else part.value)) for part in parts)
 
 
 def unit_of(name):

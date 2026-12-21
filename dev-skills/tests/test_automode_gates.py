@@ -149,12 +149,21 @@ class AutomodeGatesTests(StepScriptCase):
                                                             str(path)).stdout)
 
     def test_an_unresolved_value_of_a_limit_constant_still_stops_the_permit(self):
-        data = self.limit_change(after="STEP_WORD_LIMIT = 483\nPLAIN_WORDS = OTHER_BUDGET\n")
+        # Text without a letter can be a number, as in int(PLAIN_WORDS).
+        data = self.limit_change(after="STEP_WORD_LIMIT = 483\n")
         data["tests"]["test_steps.py"] = []
         path = self.folder / "limits.json"
-        path.write_text(json.dumps(data))
-        self.assertIn("unresolved limit for test_steps.py PLAIN_WORDS",
-                      self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
+        for value in ("OTHER_BUDGET", '"700"', 'b" 700"', 'f"{OTHER_BUDGET}00"'):
+            (self.repo / "test_steps.py").write_text(f"STEP_WORD_LIMIT = 483\nPLAIN_WORDS = {value}\n")
+            self.git("commit", "-qam", value)
+            head = data["head"] = self.git("rev-parse", "HEAD")
+            pull = self.pulls[30]
+            pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
+            pull["commits"]["nodes"][0]["commit"]["oid"] = head
+            self.github()
+            path.write_text(json.dumps(data))
+            self.assertIn("unresolved limit for test_steps.py PLAIN_WORDS",
+                          self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)), value)
 
     def test_an_incomplete_report_does_not_hide_a_limit_in_the_committed_test(self):
         data = self.limit_change('WIDTH = 78\nWORDS = {"a.md": 1700}\n',
