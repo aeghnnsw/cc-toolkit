@@ -63,8 +63,10 @@ source of the pass and exits 0. --rerun always runs the command.
 Output. The command's stdout and stderr stream together as the command runs.
 Then the script prints a summary: the failing test IDs and the totals lines of
 unittest and pytest output, the marker wait, the lock wait, and last the exit
-status. For other output, the summary has no failing tests or totals. The
-marker wait is one line, only after the script waited for a priority marker:
+status. The summary lists a failed subtest by its test ID, then its message
+and parameters as the test runner prints them. For other output, the summary
+has no failing tests or totals. The marker wait is one line, only after the
+script waited for a priority marker:
 "Priority marker wait: <N> s, for <worktree>", with the total wait time in
 whole seconds and the worktree that the first stderr line about the marker
 names. The lock wait is one line, only after the script waited for the suite
@@ -147,6 +149,9 @@ UNITTEST_FAILURE = re.compile(r"(FAIL|ERROR): (\w+) \(([\w.]+)\)(.*)")
 UNITTEST_TOTALS = re.compile(r"Ran \d+ tests? in \S+|OK|OK \(.*\)|FAILED \(.*\)")
 # pytest: "FAILED tests/test_x.py::test_y - AssertionError" in the short test summary.
 PYTEST_FAILURE = re.compile(r"(FAILED|ERROR) (\S.*?)(?: - .*)?")
+# pytest: "SUBFAILED[msg] (i=1) tests/test_x.py::T::test_y - AssertionError" for a subtest.
+# The test ID may end in parameters with spaces: "tests/test_x.py::test_y[a b]".
+PYTEST_SUBTEST_FAILURE = re.compile(r"SUBFAILED(\S.*?) (\S*::[^\s\[]+(?:\[.*?\])?)(?: - .*)?")
 # pytest: "==== 1 failed, 2 passed in 0.12s ====", with or without the equals signs.
 PYTEST_TOTALS = re.compile(r"(?:=+ )?(?:\d+ \w+(?:, \d+ \w+)*|no tests ran) in \d[\d.]*s\b.*")
 # A sandbox gives this error when it blocks an operation that a test needs.
@@ -410,6 +415,7 @@ def parse(line: str, failures: list[str], totals: list[str], denied: list[str]) 
         denied.append(line.strip())
     unittest_failure = UNITTEST_FAILURE.fullmatch(line)
     pytest_failure = PYTEST_FAILURE.fullmatch(line)
+    pytest_subtest_failure = PYTEST_SUBTEST_FAILURE.fullmatch(line)
     if UNITTEST_TOTALS.fullmatch(line) or PYTEST_TOTALS.fullmatch(line):
         totals.append(line)
     elif unittest_failure:
@@ -418,6 +424,9 @@ def parse(line: str, failures: list[str], totals: list[str], denied: list[str]) 
         failures.append(f"{test_id}{rest} ({kind})")
     elif pytest_failure:
         failures.append(f"{pytest_failure.group(2)} ({pytest_failure.group(1)})")
+    elif pytest_subtest_failure:
+        subtest, test_id = pytest_subtest_failure.groups()
+        failures.append(f"{test_id} {subtest} (SUBFAILED)")
 
 
 def run(command: list[str]) -> tuple[int, list[str], list[str], list[str]]:
