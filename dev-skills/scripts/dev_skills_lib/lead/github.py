@@ -38,6 +38,10 @@ START_GH_TIMEOUT = 20
 # start asks gh for the PRs of the branch of each running or pr-open task (#794): a worker's turn end can wake another
 # worker in place of the lead, so the lead missed a merge.
 PR_FIELDS = "number,state,mergedAt,mergeCommit"
+# task merged without a commit asks gh for the merge commit of its PR (#1159). A due line names NO_COMMIT when gh
+# gives no merge commit.
+MERGE_FIELDS = "number,state,mergeCommit"
+NO_COMMIT = "<commit>"
 PR_LIMIT = 100
 PLUGIN_MANIFEST = re.compile(r"([^/]+)/\.(?:claude|codex|antigravity)-plugin/plugin\.json")
 # In host manifests, a top-level field has two spaces of indentation.
@@ -280,24 +284,24 @@ def merge_commit(pr: dict) -> str:
     """Return the merge commit of a PR from gh, or a placeholder when gh gives none."""
     commit = pr.get("mergeCommit")
     oid = commit.get("oid") if isinstance(commit, dict) else None
-    return oid if isinstance(oid, str) and COMMIT.fullmatch(oid) else "<commit>"
+    return oid if isinstance(oid, str) and COMMIT.fullmatch(oid) else NO_COMMIT
 
 
 def looked_up_commit(name: str, number: int) -> str:
     """Return the merge commit that gh gives for merged PR `number` of task `name` (#1159): the lead may run no gh
     command. Raise Refused when the lookup fails, the PR is not merged, or gh gives no merge commit."""
-    give = f"Give the merge commit: task merged {name} {number} <commit>."
+    manual_form = f"Give the merge commit: task merged {name} {number} {NO_COMMIT}."
     try:
-        pr = run_gh("pr", "view", str(number), "--json", "number,state,mergeCommit")
+        pr = run_gh("pr", "view", str(number), "--json", MERGE_FIELDS)
     except GhFailed as failed:
-        raise Refused(f"gh pr view {number} failed: {failed} {give}") from None
+        raise Refused(f"gh pr view {number} failed: {failed} {manual_form}") from None
     state = pr.get("state") if isinstance(pr, dict) and type(pr.get("number")) is int and pr["number"] == number \
         else None
     if state in ("OPEN", "CLOSED"):
         raise Refused(f"PR #{number} is {state} on GitHub, not merged. Run task merged after the merge.")
-    commit = merge_commit(pr) if state == "MERGED" else "<commit>"
-    if commit == "<commit>":
-        raise Refused(f"gh pr view {number} shows no merged PR #{number} with a merge commit. {give}")
+    commit = merge_commit(pr) if state == "MERGED" else NO_COMMIT
+    if commit == NO_COMMIT:
+        raise Refused(f"gh pr view {number} shows no merged PR #{number} with a merge commit. {manual_form}")
     return commit
 
 

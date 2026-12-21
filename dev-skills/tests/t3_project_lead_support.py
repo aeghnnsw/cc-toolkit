@@ -78,6 +78,8 @@ FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that 
 # number,url --limit 1000`, with the "list" entry: a list, a string that it writes as it is, or {"error": <message>},
 # which fails; without the entry, with []. It answers the PR lookup of start (#794), `pr list --head <branch> --state
 # all --json number,state,mergedAt,mergeCommit --limit 100`, from the "prs" entry of the branch in the same forms.
+# It answers the lookup of task merged (#1159), `pr view N --json number,state,mergeCommit`, from the "pr_view"
+# entry of N: an answer, or {"error": <message>}, which fails.
 FAKE_GH = """import json, os, sys
 from pathlib import Path
 folder = Path(__file__).resolve().parent
