@@ -57,17 +57,17 @@ It prints the folder and the next free `dev-skills:step-workflow` prefix, which
 grilling takes. Tell the user when it changes `info/exclude`. Nothing outside
 the folder links to it.
 `<step>_research.md` has one section per question ID: finding, source, status
-(verified, assumed, pending, unresolved), and cited files. Name other files
+(verified, assumed, pending, or unresolved), and cited files. Name other files
 `<step>_<n>_<name>`.
 
 ## Question filter
 
-Before each round, drop duplicates, generic checklists, requests to approve
-research, and questions that the project, the conversation, or research can
-settle, or that cannot change the plan. Hold a question while its
-prerequisites, including pending research, are open, but not for missing
-access. Narrow a broad question to what research leaves open. Settle routine,
-reversible details by convention; state each material assumption.
+Before each round, drop a question that the project or conversation answers or
+research can settle, or that cannot change the plan. Drop duplicates, generic
+checklists, and requests to approve research. Open prerequisites, including
+pending research, hold a question; missing access does not. Narrow a broad
+question to what research leaves open. Settle routine, reversible details by
+convention; state each material assumption.
 
 Ask the rest as `grilling` does, with evidence, viable options, a reasoned
 recommendation, and why the user must decide. Define each code or short name in
