@@ -39,6 +39,8 @@ PLUGIN_ROOT_PATHS = {"skills": "${CLAUDE_PLUGIN_ROOT}", "codex-skills": "<plugin
 LEAVE_OUT_ISSUE = "without `--issue <issue>` until an issue exists, then again:"
 NEXT_FREE_STEP = "It prints the folder and the next free `dev-skills:step-workflow` prefix, which grilling takes."
 RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
+FILTER_HEADING = "## Question filter"
+PLAIN_WORDS_RULE = "Define each code or short name in plain words before a question uses it."
 
 
 def split_skill(path: Path) -> tuple[dict[str, str], str]:
@@ -146,6 +148,13 @@ class GrillWithResearchTest(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertIn("Start no implementation. Start automode only when the task names it for "
                               "after the user approves the design.", " ".join(wrapper(host)[1].split()))
+
+    def test_each_copy_defines_codes_before_a_question_uses_them(self) -> None:
+        # Issue #1165: undefined codes in grill questions cost the user extra rounds.
+        for host in HOSTS:
+            section = " ".join(sections(wrapper(host)[1])[FILTER_HEADING].split())
+            with self.subTest(host=host):
+                self.assertIn(PLAIN_WORDS_RULE, section)
 
     def test_each_body_stays_within_the_word_limit(self) -> None:
         for host in HOSTS:
