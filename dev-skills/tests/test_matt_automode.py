@@ -213,6 +213,8 @@ WAIT_RULES = (
     "A session that cannot or may not watch the PR reports the PR URL and full head SHA and ends its turn; the "
     "delegating agent waits and resumes it to merge.",
 )
+# Issue #1168: a run defines codes before it asks the user, as grill-with-research does (#1165).
+PLAIN_WORDS_RULE = "Define each code or short name in plain words before a question uses it."
 VERIFY_LINE_RULE = ("When the step script keeps the run state, also copy the `Verify:` line of `status` "
                     "into the record.")
 CHECK_REPORT = "Report each merge check and observation that `status` lists."
@@ -379,6 +381,9 @@ class PhaseSixPinsTheReviewedHeadTest(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertIn(rule, waits)
         self.assertNotIn("required checks", flat(rules()))
+
+    def test_a_question_for_the_user_defines_each_code_in_plain_words(self) -> None:
+        self.assertIn(PLAIN_WORDS_RULE, flat(parts()["## When work changes or waits"]))
 
 
 class ReviewLoopIsBoundedTest(unittest.TestCase):

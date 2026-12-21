@@ -10,7 +10,8 @@ paths of `scripts/approval_relay.py` and `scripts/matt_automode.py`.
 
 Do only these lead actions yourself:
 1. Talk with the user in plain text, never with a question tool: decisions,
-triage, priorities.
+triage, priorities. Define each code or short name in plain words before a
+question or waiting item uses it.
 2. Plan tasks, briefs, and lead decisions.
 3. Route workers with T3 tools: start, pin, resume, cancel, settle; order
 merges; watch PRs. Never settle or archive the lead thread: only the user does.

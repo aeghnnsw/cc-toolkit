@@ -113,6 +113,8 @@ SKILL_REPORT_RULE = ("4. While the lead state exists, end each turn with the exa
 SKILL_FAILURE_RULE = ("If a step says `Dashboard sync failed`, report only the error. Pause lead actions until "
                       "`start` succeeds. Existing workers can continue.")
 SKILL_OUTPUT_RULE = "Read the whole output of each step: do not limit, filter, or change it."
+# Issue #1168: the lead defines codes before it asks, as grill-with-research does (#1165).
+PLAIN_WORDS_RULE = "Define each code or short name in plain words before a question or waiting item uses it."
 # A lead works only in its own project (#666): each skill copy and the glossary state the rule, and every
 # brief has the project line.
 PROJECT_RULE = ("Work only in this project: the T3 Code project of this thread and its repository. Never list or "
@@ -850,6 +852,9 @@ class StepTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertLess(positions[-1], text.find("Give every other task"))
         self.assertLess(text.find("Give every other task"), text.find("Read the last message"))
+
+    def test_start_defines_each_code_in_plain_words_before_a_question_uses_it(self) -> None:
+        self.assertIn(PLAIN_WORDS_RULE, words(step("start")))
 
     def test_no_step_names_lead_md_or_a_time_limit(self) -> None:
         for name in STEPS:

@@ -299,7 +299,7 @@ or a one-off lesson to a steering file.
 
 If evidence invalidates a decision, stop only dependent work, including active
 coding agents. Reopen the affected planning phase and later phases. Update
-decisions, the spec, and tickets; record completion checks before resuming.
+decisions, spec, and tickets; record completion checks before resuming.
 Run affected tickets through phases 4–6 again. For merged tickets, open a new
 ticket. Record why independent tickets can continue with their prior gates.
 
@@ -323,7 +323,7 @@ entries, rerun locally only the version and changelog checks, such as a
 package validator, and let CI run the suites on the new head. Rerun a suite
 locally only when the resolution changes another file. If required human
 review is unavailable, continue independent tickets. Then report the blocker
-and retain the work. Respect branch protection.
+and retain the work.
 
 When a task needs several approvals, ask for all of them in one numbered
 message as soon as their facts are known. While you wait, run the steps that
@@ -331,7 +331,8 @@ need no approval.
 An approval covers only the actions and the number of runs that it names.
 Before you repeat a paid or live action, ask again, or ask for a run count
 and a cost limit in the first question, unless a routine grant in this brief
-covers it.
+covers it. Define each code or short name in plain words before a question
+uses it.
 
 ## Sub-agent briefs
 
