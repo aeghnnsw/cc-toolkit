@@ -85,7 +85,8 @@ Decisions:
 - **Text rules only.** The phase gate was text first, failed, and became
   `phase_gate.py` (#458).
 - **A stored state only, as the lead state.** A stored "merged" can differ
-  from GitHub. The lead script does not check `task merged` against GitHub.
+  from GitHub. The lead script asks GitHub for `task merged` only when the
+  lead gives no commit (#1159).
 - **No state, hooks only.** A merge hook can read the review from GitHub, but
   nothing then shows the position, and phases 1 to 5 have no gate.
 - **An allowlist hook, as the lead hook.** An automode run does all of its

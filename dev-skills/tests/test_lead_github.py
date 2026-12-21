@@ -310,6 +310,49 @@ class LeadGitHubTests(LeadStateTestCase):
         self.assertIn("GitHub lookup failed: gh pr list --head t3/a: HTTP 502: Bad Gateway. gh issue list: HTTP 502: "
                       f"Bad Gateway. {end}", self.ok("start"))
 
+    def test_task_merged_without_a_commit_records_the_merge_commit_from_gh(self) -> None:
+        # The lead may run no gh command, so it could not record a merge before T3 named the commit (#1159).
+        oid = "0e6e0c2219c47b2a7d1434797d9bf9963a2d7c45"
+        calls = self.fake_gh({"pr_view": {"5": {"number": 5, "state": "MERGED", "mergeCommit": {"oid": oid}}}})
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", *worker_args(1))
+        self.ok("task", "pr", "a", "5")
+        output = words(self.ok("task", "merged", "a", "5"))
+        self.assertIn(f"a: PR #5 merged; the task is merged. GitHub gives the merge commit {oid}.", output)
+        self.assertEqual(self.task("a")["prs"][0]["commit"], oid)
+        self.assertEqual(self.task("a")["state"], "merged")
+        self.assertIn(["pr", "view", "5", "--json", "number,state,mergeCommit"],
+                      [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()])
+
+    def test_task_merged_refuses_without_a_merged_pr_on_github(self) -> None:
+        self.ok("init", "demo")
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", *worker_args(1))
+        self.ok("task", "pr", "a", "5")
+        give = "Give the merge commit: task merged a 5 <commit>."
+        no_merge = f"gh pr view 5 shows no merged PR #5 with a merge commit. {give}"
+        for answer, reason in (
+                ({"number": 5, "state": "OPEN", "mergeCommit": None},
+                 "PR #5 is OPEN on GitHub, not merged. Run task merged after the merge."),
+                ({"number": 5, "state": "CLOSED", "mergeCommit": None},
+                 "PR #5 is CLOSED on GitHub, not merged. Run task merged after the merge."),
+                ({"error": "HTTP 502: Bad Gateway"}, f"gh pr view 5 failed: HTTP 502: Bad Gateway. {give}"),
+                ({"number": 5, "state": "MERGED", "mergeCommit": None}, no_merge),
+                ({"number": 5, "state": "MERGED", "mergeCommit": {"oid": "XYZ"}}, no_merge),
+                ({"number": 6, "state": "MERGED", "mergeCommit": {"oid": "abcdef1"}}, no_merge),
+                ([], no_merge)):
+            with self.subTest(answer=answer):
+                self.fake_gh({"pr_view": {"5": answer}})
+                self.refused("task", "merged", "a", "5", reason=reason)
+        # A refusal of the lead state makes no lookup, and the form with a commit works as before.
+        calls = self.fake_gh({})
+        calls.unlink(missing_ok=True)
+        self.refused("task", "merged", "a", "6", reason="PR #6 is not an open PR of a")
+        self.ok("task", "merged", "a", "5", "abcdef1")
+        self.assertEqual(self.task("a")["prs"][0]["commit"], "abcdef1")
+        self.assertFalse(calls.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

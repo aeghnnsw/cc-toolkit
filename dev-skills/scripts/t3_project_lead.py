@@ -449,7 +449,8 @@ def parser() -> argparse.ArgumentParser:
     merged = task.add_parser("merged", help="record the merge of a PR of a task")
     merged.add_argument("name")
     merged.add_argument("number", type=int)
-    merged.add_argument("commit")
+    merged.add_argument("commit", nargs="?",
+                        help="the merge commit; if omitted, the script looks it up on GitHub for a merged PR")
     for name, about in (("verified", "accept the result of each task"),
                         ("settled", "record that the worker of each task is settled"),
                         ("pause", "pause each planned task"), ("resume", "plan each paused task again")):

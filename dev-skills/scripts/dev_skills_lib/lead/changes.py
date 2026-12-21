@@ -16,7 +16,7 @@ from pathlib import Path
 import planning_folder
 from dev_skills_lib import gitx
 from dev_skills_lib.lead import provider_usage
-from dev_skills_lib.lead.github import COMMIT, check_retrospective, show_issue
+from dev_skills_lib.lead.github import COMMIT, check_retrospective, looked_up_commit, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
 from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
@@ -524,12 +524,15 @@ def change_task_merged(state, args, time):
     pr = next((pr for pr in task["prs"] if pr["number"] == args.number), None)
     if pr is None or pr["merged"]:
         raise Refused(f"PR #{args.number} is not an open PR of {task['name']}")
-    if not COMMIT.fullmatch(args.commit):
+    commit = args.commit or looked_up_commit(task["name"], args.number)
+    if not COMMIT.fullmatch(commit):
         raise Refused("a commit is 7 to 40 lowercase hexadecimal characters")
-    pr["commit"], pr["merged"] = args.commit, time
+    pr["commit"], pr["merged"] = commit, time
     new = MERGED if all(item["merged"] for item in task["prs"]) else PR_OPEN
-    event = move(task, new, time, pr=args.number, commit=args.commit)
+    event = move(task, new, time, pr=args.number, commit=commit)
     message = f"{task['name']}: PR #{args.number} merged; the task is {new}."
+    if not args.commit:
+        message += f" GitHub gives the merge commit {commit}."
     order = merge_order(state, pr["package"]) if pr.get("package") else []
     if order:
         after, after_pr = order[0]

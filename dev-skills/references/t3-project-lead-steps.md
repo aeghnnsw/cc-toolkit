@@ -464,7 +464,7 @@ Next: t3_project_lead.py report.
 
 Check running and pr-open tasks with t3_thread_list and includeSubagents.
 Run task pr <name> <number> for each new PR and task merged <name> <number>
-<commit> after each merge. Run t3_project_lead.py verify for each finished
+[<commit>] after each merge. Run t3_project_lead.py verify for each finished
 worker. When a worker reports that its PR waits on checks, watch the PR, and
 resume the worker when the checks finish. A worker with a run whose
 executedModel is set and differs from model is flagged: run flag for it, and
