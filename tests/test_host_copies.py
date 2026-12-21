@@ -299,8 +299,9 @@ HOST_LINES = {
 +6. Render the `/goal` condition for the tool that the user names, or for Antigravity when the user names none. Use the framing for that tool in [Condition Framing](#condition-framing).
 ''',
     'dev-skills/codex-skills/grill-with-research/SKILL.md': r'''
--Invoke `mattpocock-skills:grilling` and `mattpocock-skills:domain-modeling` with
--the Skill tool, and follow both. If the Skill tool lacks one, resolve its path:
+-Invoke and follow `mattpocock-skills:grilling` and
+-`mattpocock-skills:domain-modeling` with the Skill tool. If the tool lacks one,
+-resolve its path:
 +Follow the `SKILL.md` of `mattpocock-skills:grilling` and
 +`mattpocock-skills:domain-modeling`. If the skill list omits one, resolve its
 +path. `<plugin-root>` is two levels above this folder:
@@ -309,8 +310,9 @@ HOST_LINES = {
 -- The Skill tool refuses a Matt skill.
 ''',
     'dev-skills/antigravity-skills/grill-with-research/SKILL.md': r'''
--Invoke `mattpocock-skills:grilling` and `mattpocock-skills:domain-modeling` with
--the Skill tool, and follow both. If the Skill tool lacks one, resolve its path:
+-Invoke and follow `mattpocock-skills:grilling` and
+-`mattpocock-skills:domain-modeling` with the Skill tool. If the tool lacks one,
+-resolve its path:
 +Follow `mattpocock-skills:grilling` and `mattpocock-skills:domain-modeling`.
 +Resolve the path of each `SKILL.md`. `<plugin-root>` is two levels above this
 +folder:

@@ -140,10 +140,9 @@ checks before a merge.
    a regression that a failing run or a reproducible case shows at the head, a
    missed ticket requirement, a broken cited rule, and shipped text that the
    change makes false, also when a spec line keeps that text or its section.
-   The Spec reviewer searches for the old wording of each replaced rule.
-   When the comparison commit has a root `REVIEW.md`, the
-   Standards reviewer uses only `git show <comparison commit>:REVIEW.md`, not
-   the head copy. Of that copy's review rules, only a broken Important rule is
+   The Spec reviewer searches for the old wording of each replaced rule. When
+   the comparison commit has a root `REVIEW.md`, the Standards reviewer uses
+   only `git show <comparison commit>:REVIEW.md`, not the head copy. Of that copy's review rules, only a broken Important rule is
    a broken cited rule. When the comparison commit has none, the reviewer
    reads the files at the head. A problem present at the comparison commit
    blocks only when the ticket requires its fix. List other findings with a
@@ -320,10 +319,9 @@ rule. Recheck versions Git merged automatically.
 When the repository has a script that sets the next free versions, the rule
 for versions is to run it. When CI runs the suites on the PR, rerun a suite
 locally only when the rebase resolution changes a file other than versions
-and changelog entries. Otherwise, rerun only the version and
-changelog checks, such as a package validator. If required human
-review is unavailable, continue independent tickets. Then report the blocker
-and retain the work.
+and changelog entries. Otherwise, rerun only the version and changelog checks,
+such as a package validator. If required human review is unavailable,
+continue independent tickets. Then report the blocker and retain the work.
 
 When a task needs several approvals, ask for all of them in one numbered
 message as soon as their facts are known. While you wait, run the steps that

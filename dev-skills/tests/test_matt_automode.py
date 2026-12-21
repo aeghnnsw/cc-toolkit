@@ -81,7 +81,7 @@ REVIEW_BOUND = (
     "Only these findings block: a regression that a failing run or a reproducible case shows "
     "at the head, a missed ticket requirement, a broken cited rule, and shipped text that the "
     "change makes false, also when a spec line keeps that text or its section.",
-    # Issue #1172: a triage searched only the name of a changed rule, and a spec line kept its false old wording.
+    # Issue #1172: a triage searched only the name of a replaced rule, and a spec line kept its false old wording.
     "The Spec reviewer searches for the old wording of each replaced rule.",
     "A problem present at the comparison commit blocks only when the ticket requires its fix.",
     "List other findings with a reason in the review record.",

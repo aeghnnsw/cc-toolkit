@@ -41,7 +41,7 @@ NEXT_FREE_STEP = "It prints the folder and the next free `dev-skills:step-workfl
 RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
 FILTER_HEADING = "## Question filter"
 PLAIN_WORDS_RULE = "Define each code or short name in plain words before a question uses it."
-# Issue #1172: a triage searched only the name of a changed rule, so text in the old wording stayed false.
+# Issue #1172: a triage searched only the name of a replaced rule, so text in the old wording stayed false.
 RESEARCH_HEADING = "## Research"
 OLD_WORDING_RULE = "Also search for each replaced rule's old wording."
 
