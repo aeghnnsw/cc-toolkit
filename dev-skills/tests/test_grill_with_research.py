@@ -41,6 +41,9 @@ NEXT_FREE_STEP = "It prints the folder and the next free `dev-skills:step-workfl
 RULES_FILE = PLUGIN_ROOT / "references" / "matt-automode-rules.md"
 FILTER_HEADING = "## Question filter"
 PLAIN_WORDS_RULE = "Define each code or short name in plain words before a question uses it."
+# Issue #1172: a triage searched only the name of a changed rule, so text in the old wording stayed false.
+RESEARCH_HEADING = "## Research"
+OLD_WORDING_RULE = "Also search for each replaced rule's old wording."
 
 
 def split_skill(path: Path) -> tuple[dict[str, str], str]:
@@ -155,6 +158,12 @@ class GrillWithResearchTest(unittest.TestCase):
             section = " ".join(sections(wrapper(host)[1])[FILTER_HEADING].split())
             with self.subTest(host=host):
                 self.assertIn(PLAIN_WORDS_RULE, section)
+
+    def test_each_copy_searches_for_the_old_wording_of_a_replaced_rule(self) -> None:
+        for host in HOSTS:
+            section = " ".join(sections(wrapper(host)[1])[RESEARCH_HEADING].split())
+            with self.subTest(host=host):
+                self.assertIn(OLD_WORDING_RULE, section)
 
     def test_each_body_stays_within_the_word_limit(self) -> None:
         for host in HOSTS:

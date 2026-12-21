@@ -20,7 +20,7 @@ python3 "<plugin-root>/scripts/resolve_skill.py" --host codex --model-invoked \
   mattpocock-skills:grilling mattpocock-skills:domain-modeling
 ```
 
-In these cases, stop and report the blocker; use no other workflow:
+Stop, report the blocker, and use no other workflow when:
 
 - The resolver exits with status 3: a Matt skill is user-invoked.
 - A Matt skill cannot load.
@@ -31,10 +31,11 @@ Otherwise, follow the resolved `SKILL.md`.
 
 Before each round, research the facts its questions need: read the code,
 consumers, tests, docs, glossary, ADRs, and issue and PR decisions, with one
-fresh sub-agent per independent question. Trace claims that local evidence
-cannot answer to external primary sources. Code or recency alone does not prove
-intent; research never sets preferences. Summarize findings, pending research,
-missing access, and inconclusive results.
+fresh sub-agent per independent question. Also search for each replaced rule's
+old wording. Trace what local evidence cannot answer to external primary
+sources. Code or recency alone proves no intent; research never sets
+preferences. Summarize findings, pending research, missing access, and
+inconclusive results.
 
 Research may run scripts in the planning folder, where cited scripts stay, or in
 one `mktemp -d "${TMPDIR:-/tmp}/grill-with-research.XXXXXX"` folder removed by
@@ -61,8 +62,8 @@ the folder links to it.
 
 ## Question filter
 
-Before each round, drop a question that the project or conversation answers or
-research can settle, or that cannot change the plan. Drop duplicates, generic
+Before each round, drop a question that the project, the conversation, or
+research settles, or that cannot change the plan. Drop duplicates, generic
 checklists, and requests to approve research. Open prerequisites, including
 pending research, hold a question; missing access does not. Narrow a broad
 question to what research leaves open. Settle routine, reversible details by
