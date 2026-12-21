@@ -215,16 +215,25 @@ def rate_limits(home: str, time_limit: float, keep=None) -> dict:
     `keep` with the result when it arrives, before the app server stops: a stop can take seconds (#828)."""
     sqlite = tempfile.mkdtemp(prefix="codex-usage.")
     try:
+        deadline = time.monotonic() + time_limit
         env = dict(os.environ, CODEX_HOME=home, CODEX_SQLITE_HOME=sqlite)
         try:
+            # Codex indexes session history in a fresh database before it answers initialize.
+            # Let it finish that step with an empty home and closed stdin, then use the real login.
+            subprocess.run(["codex", "app-server"], env=dict(env, CODEX_HOME=sqlite),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=time_limit, check=True)
             server = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, text=True, errors="replace", env=env)
+        except subprocess.TimeoutExpired:
+            raise NotRead(f"no reply within {time_limit:g} s") from None
+        except subprocess.CalledProcessError:
+            raise NotRead("codex app-server could not initialize its temporary database") from None
         except OSError as error:
             raise NotRead(f"cannot start codex app-server: {error}") from None
         lines = queue.Queue()
         reader = follow(server.stdout, lines)
         try:
-            deadline = time.monotonic() + time_limit
             requests = ({"id": 1, "method": "initialize",
                          "params": {"clientInfo": {"name": "cc_toolkit_t3_project_lead", "title": None,
                                                    "version": "1"}}},

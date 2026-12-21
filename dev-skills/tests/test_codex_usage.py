@@ -27,6 +27,13 @@ DAY = 24 * 3600
 FAKE_CODEX = r'''#!{python}
 import json, os, subprocess, sys, time
 home = os.environ["CODEX_HOME"]
+index = os.path.join(os.environ["CODEX_SQLITE_HOME"], "indexed")
+if not os.path.exists(index):
+    if os.path.isdir(os.path.join(home, "sessions")):
+        sys.exit(1)  # Simulate a backfill that cannot finish before initialize.
+    open(index, "w").close()
+if not os.path.exists(os.path.join(home, "auth.json")):
+    sys.exit(0)
 with open(os.path.join(home, "started.json"), "w", encoding="utf-8") as handle:
     json.dump({"args": sys.argv[1:], "sqlite": os.environ.get("CODEX_SQLITE_HOME")}, handle)
 with open(os.path.join(home, "reply.json"), encoding="utf-8") as handle:
@@ -578,6 +585,16 @@ class CodexUsageTests(unittest.TestCase):
             f"Codex usage of codex_norecord not read: the T3 settings file {self.settings} has no record of "
             "codex_norecord. Its place in the tier order stays."])
 
+    def test_large_session_histories_do_not_stop_usage_based_choice(self) -> None:
+        for name, used in (("codex", 80), ("codex_2", 20)):
+            self.instance(name, limits(window(used, 3.5)))
+            (self.codex_home(name) / "sessions").mkdir()
+        self.set_tiers(["codex", "codex_2"])
+        self.started()
+        choice = self.lead_in_repo("tiers", "choose", "--task", "a")
+        self.assertNotIn("not read", choice.stderr)
+        self.assertEqual(json.loads(choice.stdout), target("codex_2"))
+
     def test_a_second_choice_in_a_lead_state_starts_no_app_server(self) -> None:
         self.instance("codex_a", limits(window(20, 3.5)))
         self.set_tiers(["codex_a"])
@@ -653,6 +670,26 @@ class ReadTimeLimitTests(unittest.TestCase):
         self.assertEqual(usage["codex_a"].used, 20)
         # The step waits for the stop at most STOP_LIMIT seconds after the time limit.
         self.assertLess(spent, 4)
+
+    def test_a_stalled_database_start_keeps_the_instance_in_place(self) -> None:
+        provider_usage = self.load()
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            (home / "sessions").mkdir()
+            (home / "auth.json").write_text(json.dumps({"tokens": {"access_token": token(5 * 3600)}}))
+            codex = home / "codex"
+            codex.write_text(f"#!{sys.executable}\nimport os, time\n"
+                             "if not os.path.exists(os.path.join(os.environ['CODEX_HOME'], 'auth.json')):\n"
+                             "    time.sleep(60)\n")
+            codex.chmod(0o755)
+            (home / "userdata").mkdir()
+            record = {"driver": "codex", "config": {"homePath": temp}}
+            (home / "userdata/settings.json").write_text(json.dumps({"providerInstances": {"codex": record}}))
+            with mock.patch.dict(os.environ, PATH=temp, T3CODE_HOME=temp):
+                usage, lines = provider_usage.read_tiers([[target("codex")]], time_limit=0.5)
+        self.assertEqual(usage, {})
+        self.assertEqual(lines, ["Codex usage of codex not read: no reply within 0.5 s. "
+                                 "Its place in the tier order stays."])
 
     def test_a_read_without_a_reply_ends_at_its_time_limit(self) -> None:
         provider_usage = self.load()
