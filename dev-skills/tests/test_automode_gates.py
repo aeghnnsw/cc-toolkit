@@ -119,6 +119,52 @@ class AutomodeGatesTests(StepScriptCase):
         path.write_text(json.dumps(data))
         self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
 
+    def saved_draft(self) -> tuple[tuple[str, ...], dict]:
+        """Run the permit without --limits, save the draft that it prints, and return the permit with it."""
+        reason = self.refused("ticket", "permit", "10", "--pr", "30")
+        draft = json.loads(reason[reason.index("{"):reason.rindex("}") + 1])
+        path = self.folder / "limits.json"
+        path.write_text(json.dumps(draft))
+        return ("ticket", "permit", "10", "--pr", "30", "--limits", str(path)), draft
+
+    def test_without_limits_the_permit_prints_a_draft_that_approves_nothing(self):
+        # #1164: a saved draft passes for a PR that changes no limit, and a raised limit still needs a row and a yes.
+        data = self.limit_change(after="STEP_WORD_LIMIT = 483\nlimit = STEP_WORD_LIMIT\nassert limit\n")
+        permit, draft = self.saved_draft()
+        self.assertEqual(draft, dict(data, tests={"test_steps.py": []}))
+        self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+
+    def test_a_draft_for_a_raised_limit_is_refused(self):
+        self.limit_change()
+        permit, _ = self.saved_draft()
+        self.assertIn("679", self.refused(*permit))
+
+    def test_a_text_constant_named_like_a_limit_is_no_limit(self):
+        text = 'PLAIN_WORDS = "Define each code in plain words."\nRULE_WORDS = {"a.md": f"{PLAIN_WORDS} Then ask."}\n'
+        data = self.limit_change(after="STEP_WORD_LIMIT = 483\n" + text)
+        data["tests"]["test_steps.py"] = []
+        path = self.folder / "limits.json"
+        path.write_text(json.dumps(data))
+        self.assertIn("PASS: merge permit", self.run_script("ticket", "permit", "10", "--pr", "30", "--limits",
+                                                            str(path)).stdout)
+
+    def test_an_unresolved_value_of_a_limit_constant_still_stops_the_permit(self):
+        # Text without a letter can be a number, as in int(PLAIN_WORDS).
+        data = self.limit_change(after="STEP_WORD_LIMIT = 483\n")
+        data["tests"]["test_steps.py"] = []
+        path = self.folder / "limits.json"
+        for value in ("OTHER_BUDGET", '"700"', 'b" 700"', 'f"{OTHER_BUDGET}00"'):
+            (self.repo / "test_steps.py").write_text(f"STEP_WORD_LIMIT = 483\nPLAIN_WORDS = {value}\n")
+            self.git("commit", "-qam", value)
+            head = data["head"] = self.git("rev-parse", "HEAD")
+            pull = self.pulls[30]
+            pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
+            pull["commits"]["nodes"][0]["commit"]["oid"] = head
+            self.github()
+            path.write_text(json.dumps(data))
+            self.assertIn("unresolved limit for test_steps.py PLAIN_WORDS",
+                          self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)), value)
+
     def test_an_incomplete_report_does_not_hide_a_limit_in_the_committed_test(self):
         data = self.limit_change('WIDTH = 78\nWORDS = {"a.md": 1700}\n',
                                  'WIDTH = 80\nWORDS = {"b.md": 1700}\nSTART_BYTE_LIMIT = 6500\n')
