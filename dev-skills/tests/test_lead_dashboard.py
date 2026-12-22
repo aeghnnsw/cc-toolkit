@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from t3_project_lead_support import LeadStateTestCase, WORKER, worker_args
+from t3_project_lead_support import LeadStateTestCase, WORKER, words, worker_args
 
 
 class DashboardTests(LeadStateTestCase):
@@ -65,6 +65,26 @@ class DashboardTests(LeadStateTestCase):
         self.ok("done", "1")
         self.ok("finish")
         self.assertFalse(history.parent.exists())
+
+    def test_an_empty_queue_keeps_the_dashboard_and_the_history(self):
+        # Only the user asks for finish: a project goes on after its recorded tasks are settled (#1183).
+        self.ok("init", "demo")
+        self.ok("outcome", "Ship it.")
+        self.ok("task", "add", "a", "Investigate")
+        self.ok("task", "start", "a", *worker_args("a"))
+        self.ok("task", "verified", "a", "--decisions", "0", "--no-pr", "--result", "Found a.")
+        self.ok("task", "settled", "a")
+        folder = self.folder()
+        for command in ("start", "show", "report"):
+            text = words(self.ok(command))
+            self.assertNotIn("run t3_project_lead.py finish", text)
+            self.assertNotIn("When a due line says to run finish", text)
+        self.assertIn("Run finish only when the user asks you to delete the lead state.", words(self.ok("report")))
+        self.ok("task", "add", "b", "Go on")
+        self.assertIn("b is ready to start", self.ok("start"))
+        self.assertEqual(self.folder(), folder)
+        self.assertTrue((folder / "dashboard.md").is_file())
+        self.assertIn("Found a.", (folder / "history.md").read_text())
 
     def test_latest_ten_use_verification_order_and_history_keeps_every_task(self):
         self.ok("init", "demo")

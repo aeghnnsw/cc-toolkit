@@ -38,6 +38,9 @@ summary. `start` prints its fixed lead steps once in each thread, and
 change it only with the script's commands, and read it with `start` or
 `show`.
 
+Run `finish` only when the user asks you to delete the lead state, with its
+dashboard and history. An empty queue is no reason to run it.
+
 Never settle or archive the lead thread, also after `finish`: only the user
 does. Delete the lead thread only after `finish`. When T3's `worktreeOnDelete`
 setting is on, T3 removes a thread's worktree, and the lead state in it, when

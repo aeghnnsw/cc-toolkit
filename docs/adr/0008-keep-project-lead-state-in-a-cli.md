@@ -250,6 +250,10 @@
 > **Superseded in part (2026-12-11, issue #1011).** Within a tier, the
 > script ranks provider instances by headroom and then chooses a model.
 > Read [Target selection within a tier](#target-selection-within-a-tier).
+>
+> **Superseded in part (2026-12-22, issue #1183).** No due line or step
+> directs the lead to `finish`: the lead runs it only when the user asks.
+> Read [Only the user ends the lead state](#only-the-user-ends-the-lead-state).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -299,7 +303,8 @@ copies that list and does not write it from memory.
 )
 `finish` deletes the lead
 state only when each task is in the `settled` state and nothing waits on the
-user.
+user. (Superseded in part by #1183: the user must also ask for it; read
+[Only the user ends the lead state](#only-the-user-ends-the-lead-state).)
 
 The lead state is in `<top of the lead's working tree>/.scratch/<YYYYMMDD>-lead-<slug>/`,
 with a `.gitignore` of `*`, `state.json`, `events.jsonl` (the history), and a
@@ -681,8 +686,10 @@ record a finished worker's decisions after the worker is settled.
 The `report` step covers each decision that only the user can make. It keeps
 the rule of [The discover step](#the-discover-step): the discovery list is not
 a waiting item. It says to write no other list of decisions for the user. The
-due line of `finish` names that rule first. `finish` prints no waiting list,
-because it runs only when the list is empty.
+due line of `finish` names that rule first. (Superseded by #1183: there is no
+due line of `finish`; read
+[Only the user ends the lead state](#only-the-user-ends-the-lead-state).)
+`finish` prints no waiting list, because it runs only when the list is empty.
 
 ## The worktrees of T3 Code threads
 
@@ -2129,3 +2136,16 @@ worker to the [brief rule](0021-let-workers-proceed-within-a-routine-allowance.m
 with `t3_thread_send` only when the worker confirms all four conditions.
 It records no judgment or waiting item for a
 qualifying fix. It cannot approve a merge, a limit or a deletion.
+
+## Only the user ends the lead state
+
+An empty queue does not mean that the project is done: the lead state holds
+only the recorded tasks. A due line and the `report` step sent the lead to
+`finish` when each task was settled, so leads deleted the dashboard and the
+history of active projects, and no copy exists. Now no due line or step
+directs the lead to `finish`. The lead keeps the lead state and adds the next
+task to it.
+
+The command stays, for a user who asks to delete the lead state, because
+`init` refuses a second lead state in one working tree. A saved copy of the
+deleted state was rejected: a state that stays needs no copy.

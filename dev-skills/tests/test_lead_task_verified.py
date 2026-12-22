@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from t3_project_lead_support import (
-    FINISH_LINE, LONG_WORKER, LeadStateTestCase, NO_TIME, OTHER, WORKER, worker_args, words)
+    LONG_WORKER, LeadStateTestCase, NO_TIME, OTHER, WORKER, worker_args, words)
 
 # What task verified tells the lead to send a worker whose matt-automode run can finish and has no finish time.
 FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
@@ -226,7 +226,7 @@ class TaskVerifiedTests(LeadStateTestCase):
                          f"{WORKER.format('survey')} with t3_thread_organize.")
         self.assertIn("- Unpin and settle the worker of survey", self.ok("show"))
         self.ok("task", "settled", "survey")
-        self.assertIn(FINISH_LINE, self.ok("show"))
+        self.assertNotIn("run t3_project_lead.py finish", self.ok("show"))
 
     def test_task_verified_names_each_ready_task_once(self) -> None:
         self.ok("init", "demo")

@@ -419,12 +419,6 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     if (state["outcome"] and active and not any(can_start(state, task) for task in state["tasks"])
             and all(worker_waits(state, task) for task in active)):
         lines.append(NO_WAKE)
-    # A lead state without an outcome has not started its work: a settled discovery task is not the end.
-    if (state["outcome"] and state["tasks"] and not state["items"]
-            and all(task["state"] == SETTLED for task in state["tasks"])):
-        # The report step holds the rule for each decision that only the user can make (#567).
-        lines.append("Every task is settled and nothing waits. Add each decision that only the user can make "
-                     "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
     return lines
 
 
