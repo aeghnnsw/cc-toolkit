@@ -23,6 +23,10 @@
 > **Superseded in part (2026-12-20, issue #1138).** A plain reply approves a
 > limit question that the lead posts inside its formatted message. Read
 > [A plain reply to a limit question](#a-plain-reply-to-a-limit-question).
+>
+> **Superseded in part (2026-12-22, issue #1180).** A yes to a limit
+> question can name the item number that labels the question. Read
+> [A yes that names its item](#a-yes-that-names-its-item).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
 state, show the next step, and gate phase 4
@@ -426,5 +430,33 @@ block. A heading, a code fence, or a status line around it changes no fact.
 The block still names the limits, the PR and the head. The reply passes when,
 in lowercase and without a final `.` or `!`, it is `yes`, `ok`, `okay`,
 `approve`, `approved`, or `go with recommended`. A reply with more words,
-such as `yes if CI passes`, still fails. The yes must still be the next
-message after the question, and later user messages must leave it intact.
+such as `yes if CI passes`, still fails. (Superseded for an item number: read
+[A yes that names its item](#a-yes-that-names-its-item).) The yes must still
+be the next message after the question, and later user messages must leave it
+intact.
+
+## A yes that names its item
+
+The lead numbers what waits on the user, so the user answers with that
+number, such as `yes, for item 110`. The permit refused this clear yes, and
+the user had to answer again.
+
+A plain yes word can now have one item number before or after it: `yes, for
+item 110`, `approve 110`, `110 yes`, or `yes, D110`. The reply holds nothing
+else, so a condition, a change, a question, a no, or a second number still
+fails. `#110` fails too, because it names an issue or a PR.
+
+The printed question holds no item number, so the number comes from its
+label: the line directly above the question, or above its code fence. The
+label is `Item 110: limit approval`, and it can end in `for PR #30`.
+`Decision 110`, `D110`, or `110.` can stand for `Item 110`. Without this
+label, only a plain reply approves.
+
+The check does not search the rest of the message for a number. The lead
+lists several items in one message, in many forms, so a search could take
+the number of another item and approve the limit with it. The check also does
+not use the `number` line of a relay, because the lead writes that line and
+the user does not see it.
+
+A direct reply follows the same rule. Its `question` can be the whole
+message of the agent, as in a relay.

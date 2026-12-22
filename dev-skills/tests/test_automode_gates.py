@@ -301,6 +301,43 @@ class AutomodeGatesTests(StepScriptCase):
             source_page.write_text(json.dumps(page(question(posted), answer(reply))))
             self.assertIn("PASS: merge permit", self.run_script(*permit).stdout, reply)
 
+    def test_a_yes_can_name_the_item_number_that_labels_the_question(self):
+        # #1180: the number comes from the line directly above the question, not from the relay's number line.
+        from test_approval_relay import PROJECT, answer, merge_relay, page, question
+
+        data = self.limit_change()
+        prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        path, saved, source_page = (self.folder / name for name in ("limits.json", "relay.txt", "page.json"))
+        permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
+        item = f"Item 109: file the issue?\n\nItem 110: limit approval\n\n```\n{prompt}\n```\n\n1 running, 2 waiting"
+        accepted = [(item, reply) for reply in ("yes, for item 110", "yes for 110", "Approve 110.", "110 yes",
+                                                "item 110: approve", "yes")]
+        accepted += [(f"## D110: limit approval for PR #30\n\n{prompt}", "yes, D110"),
+                     (f"**110.** Limit approval\n{prompt}", "ok 110")]
+        refused = [(prompt, "yes for 110")] + [(item, reply) for reply in (
+            "yes, for item 109", "yes for 30", "approve 679", "yes, for #110", "yes, but only 50",
+            "yes for 110 if CI passes", "yes for 110, but only 50", "110 yes, 111 no", "yes, for item 110?", "110",
+            "no, for item 110")]
+        refused += [(above + prompt, "yes for 110") for above in (
+            "Item 110: file the issue?\n\n", "Item 110: limit approval\n\nItem 111: file the issue?\n\n",
+            "Items 110 and 111: limit approval\n", "Item 110: limit approval for PR #31\n", "#110: limit approval\n")]
+        refused.append(("Item 110: limit approval", "yes for 110"))
+        for cases, passes in ((accepted, True), (refused, False)):
+            for index, (asked, reply) in enumerate(cases):
+                saved.write_text(merge_relay(action="merge #30", target="#30", head=data["head"], question="q",
+                                             number="110", quote=reply))
+                source_page.write_text(json.dumps(page(question(asked), answer(reply))))
+                relay = {"project": PROJECT, "message": str(saved), "page": str(source_page)}
+                # One rule reads both sources, so the relay runs only the first refused case.
+                sources = ({"direct": {"question": asked, "answer": reply}}, {"relay": relay})
+                for source in sources if passes or not index else sources[:1]:
+                    with self.subTest(asked=asked, reply=reply, source=list(source)):
+                        path.write_text(json.dumps({**data, **source}))
+                        if passes:
+                            self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+                        else:
+                            self.assertIn(prompt, self.refused(*permit))
+
     def test_after_a_rebase_limits_already_on_the_default_branch_are_not_listed_again(self):
         data = self.limit_change()
         # Another PR merges a new limit to the default branch; the ticket branch then takes it with a rebase.

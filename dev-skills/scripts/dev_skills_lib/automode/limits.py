@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,11 @@ from dev_skills_lib.automode.state import IMPLEMENTING, Refused
 FIRST_LINE = "Reply with exactly: yes"
 # A plain reply with no condition approves (#1138). A reply with more words, such as "yes if CI passes", does not.
 PLAIN_YES = {"yes", "ok", "okay", "approve", "approved", "go with recommended"}
+# The yes can also name the item number that labels the question, such as "yes, for item 110" (#1180).
+YES, ITEM = "|".join(sorted(PLAIN_YES)), r"(?:for )?(?:item |decision |d)?([0-9]+)"
+ITEM_YES = re.compile(f"(?:{YES})[,:]? {ITEM}|{ITEM}[,:]? (?:{YES})")
+# The line directly above the question. Another line can name another item, so its number never counts.
+LABEL = re.compile(r"\W*(?:item |decision |D)?(?<!#)([0-9]+)\W+limit approval(?: for PR #([0-9]+))?\W*", re.I)
 
 
 def limit_base(tree, default, comparison, head):
@@ -202,14 +208,23 @@ def changes_for(test, rows):
         yield Change(*row)
 
 
-def plain_yes(answer):
-    return isinstance(answer, str) and answer.strip().rstrip(".!").strip().lower() in PLAIN_YES
+def approves(asked, answer, question, pr):
+    """Return whether the answer to the asked message is a yes to the printed question for the PR in it."""
+    if not isinstance(asked, str) or not isinstance(answer, str) or question not in asked:
+        return False
+    reply = " ".join(answer.lower().split()).rstrip(".!").strip()
+    named = ITEM_YES.fullmatch(reply)
+    if not named:
+        return reply in PLAIN_YES
+    above = [line for line in asked.partition(question)[0].splitlines() if line.strip("` ")]
+    label = LABEL.fullmatch(above[-1]) if above else None
+    return label is not None and label[1] == (named[1] or named[2]) and label[2] in (None, str(pr))
 
 
 def approved(data, question, pr, head):
     if "relay" not in data:
         direct = data.get("direct")
-        return isinstance(direct, dict) and direct.get("question") == question and plain_yes(direct.get("answer"))
+        return isinstance(direct, dict) and approves(direct.get("question"), direct.get("answer"), question, pr)
     if "direct" in data:
         return False
     relay = data["relay"]
@@ -235,8 +250,8 @@ def approved(data, question, pr, head):
         asked, reply = messages[index:index + 2]
         later = [item for item in messages[index + 2:] if item["type"] == "user_message"]
         # The question message can add a heading, a code fence, and the lead's status line (#1138).
-        return (reply["itemId"] == fields["item"] and question in asked["text"]
-                and plain_yes(reply["text"]) and all(item["textTruncated"] is False for item in later)
+        return (reply["itemId"] == fields["item"] and approves(asked["text"], reply["text"], question, pr)
+                and all(item["textTruncated"] is False for item in later)
                 and [item["itemId"] for item in later] == relay.get("unchanged", []))
     except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, AttributeError):
         return False
