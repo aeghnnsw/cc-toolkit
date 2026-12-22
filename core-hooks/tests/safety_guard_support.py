@@ -74,8 +74,6 @@ ISSUE_479_CASES = (
 )
 
 
-HIDDEN_CODE = "hidden code"
-HIDDEN_PROGRAM = "hidden program"
 UNREADABLE = "unreadable command"
 # Python text of #844 that a shell reads as a bare `set`.
 SET_UNION = "print(set([1]) | set([2]))"
@@ -270,9 +268,6 @@ ISSUE_907_BLOCKED = (
     ("find . -maxdepth 0 -exec env {fd}>/dev/null \\;", ENV_REASON),
     ("zsh -c 'env {fd}>/dev/null'", ENV_REASON),
     ("env {fd}>/dev/null >&2 | cut -d= -f1", ENV_REASON),
-    ("X=rm; command {fd}>/dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
-    ("X=rm; exec {fd}>/dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
-    ("X=env; command {fd}>/dev/null \"$X\"", HIDDEN_PROGRAM),
     ("zsh -c 'env {f''d}>/dev/null'", ENV_REASON),
     ("env {fd}\\\n>/dev/null", ENV_REASON),
     # bash 3.2 reads the word, here as the value of an option, so the checks
@@ -308,13 +303,8 @@ ISSUE_913_BLOCKED = (
     ("builtin trap 'rm -rf /' EXIT", "root directory"),
     ("trap >/dev/null 'rm -rf /' EXIT", "root directory"),
     ("trap {fd}>/dev/null 'rm -rf /' EXIT", "root directory"),
-    ("trap {'rm -rf /',EXIT}", HIDDEN_CODE),
-    ("trap {,'rm -rf /'} EXIT", HIDDEN_CODE),
-    ("HOME='rm -rf /'; trap ~ EXIT", HIDDEN_CODE),
     ("trap 'env' EXIT", ENV_REASON),
-    ('trap "$x" EXIT', HIDDEN_CODE),
     ("trap 'rm -rf \"$HOME\"' EXIT", "home directory target"),
-    ('trap "$(cat f)" EXIT', HIDDEN_CODE),
 )
 # The split cannot read a body line of a heredoc in `"$(...)"`, such as one
 # with `$[1<<2]`, but `heredoc_operators` reads the body. A quote in a later
@@ -353,9 +343,6 @@ ISSUE_926_BLOCKED = (
     ("env {fd}>! /dev/null", ENV_REASON),
     ("eval 'env 2>! /dev/null'", ENV_REASON),
     ("zsh -c 'env 2>! /dev/null'", ENV_REASON),
-    ("X=rm; command 2>! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
-    ("X=rm; command >! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
-    ("X=rm; command {fd}>! /dev/null \"$X\" -rf ~", HIDDEN_PROGRAM),
     ("env 2>!/dev/null", ENV_REASON),
     # zsh takes `-d=` or `-F=` as the target, so the pipe keeps each value.
     ("env | cut 2>! -d= -f1", ENV_REASON),
@@ -376,42 +363,14 @@ ISSUE_926_ALLOWED = (
     "env >'!' /dev/null",
     "env <>! /dev/null",
 )
-# Bash and zsh expand an unquoted glob, brace pattern, or `$` in an `eval`
-# word, or in a shell option, option value, `-c` code, or an operand that
-# starts with one, before the program reads it. In each of these, a shell
-# runs `rm` or `env`. The guard still reads the literal words, so a form
-# that blocked before keeps its reason (#927). Each item: the command and the
-# block reason.
-ISSUE_927_RUN = tuple((command, HIDDEN_CODE) for command in (
-    "eval {'rm -rf /',}",
-    "eval {\"rm -rf /\",}",
-    "eval 'rm -rf' {/,}",
-    "eval {'rm -rf /',} {1..1}",
-    "sh -c {'rm -rf /',}",
-    "sh -c {'rm -rf /',x}",
-    "sh -c 'rm -rf /'{,}",
-    "bash -c {'rm -rf /',}",
-    "zsh -c {'rm -rf /',}",
-    "echo $(eval {'rm -rf /',})",
-    "zsh -c \"eval {'rm -rf /',}\"",
-    "touch ';rm -rf ~'; eval echo *",
-    "touch ';env'; eval echo ?env",
-    "touch 'echo ;rm -rf ~'; sh -c 'echo '*",
-    "sh {-c,'rm -rf /'}",
-    "bash {-c,env}",
-    "bash -o {errexit,-c} 'rm -rf /'",
-    "touch -- -c; bash -? 'rm -rf /'",
-    "touch -- -c 'rm -rf ~'; bash *",
-    "X=-c; bash $X 'rm -rf /'",
-    "X='-c env'; bash $X",
-)) + (
-    ("eval {env,}", HIDDEN_PROGRAM),
-    ("eval {rm,-rf,/}", HIDDEN_PROGRAM),
+# Bash and zsh expand an unquoted glob or brace pattern in a shell option. The
+# guard reads the literal words, so it blocks the code after the option (#927).
+# Each item: the command and the block reason.
+ISSUE_927_RUN = (
     ("sh -c{,} 'rm -rf /'", "root directory"),
     (f"sh -e{{,}} -c '{HOME_RM}'", "home directory target"),
 )
-# A quoted pattern, a word after the code, and an operand that cannot become
-# an option hide no code (#927).
+# A pattern beside code that names no blocked action stays allowed (#927).
 ISSUE_927_ALLOWED = (
     "eval 'echo {a,b}'",
     "sh -c 'ls *.txt'",

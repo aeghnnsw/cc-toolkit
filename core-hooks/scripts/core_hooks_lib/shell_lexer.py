@@ -69,8 +69,8 @@ ZSH_FD_WORD_RE = re.compile(r"[0-9]+|\{\w+\}")
 PIPE_OPERATORS = {"|", "|&"}
 LIST_OPERATORS = {"", ";", "&", "&&", "||"}
 # Words that stand for a `$(...)` or backtick substitution, and for a
-# `<(...)` or `>(...)` process substitution, in the text that the rm and
-# hidden command checks split into words. `nested_commands` reads the text
+# `<(...)` or `>(...)` process substitution, in the text that the checks of
+# the safety guard split into words. `nested_commands` reads the text
 # inside each substitution.
 SUBSTITUTION_WORD = "$_substitution_"
 PROCESS_SUBSTITUTION_WORD = "/dev/fd/_substitution_"
@@ -82,8 +82,7 @@ UNREADABLE_REASON = (
     "characters, or heredoc lines that the guard cannot read and the lines "
     f"after them: more than {MAX_UNREAD_LINES} in all, or any in nested code"
 )
-# A glob or a brace expansion in a program word, as in `/bin/r?` or
-# `{rm,-rf,/}`, hides the program (#710).
+# A glob or a brace expansion, as in `/bin/r?` or `{rm,-rf,/}`.
 PATTERN_WORD_RE = re.compile(r"[*?]|\[[^\]]*\]|\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 
@@ -191,9 +190,8 @@ def _protect_quoted_punctuation(command):
 
 
 class ShellWord(str):
-    """A word of a segment; `expands` is true when it holds `$`, or a glob
-    or brace pattern, outside quotes, so the shell can split or match it;
-    `matches` is true when it holds such a pattern."""
+    """A word of a segment; `matches` is true when it holds a glob or brace
+    pattern outside quotes."""
 
     single_quoted = False
 
@@ -205,7 +203,6 @@ def _restore_quoted_punctuation(token):
     word.single_quoted = getattr(token, "single_quoted", False)
     word.last_variable = max(token.rfind("$"), token.rfind(QUOTED_PUNCTUATION["$"]))
     word.matches = PATTERN_WORD_RE.search(token) is not None
-    word.expands = "$" in token or word.matches
     return word
 
 
@@ -498,8 +495,7 @@ def without_substitutions(command):
     """Return `command` with each substitution replaced by one word.
 
     A `$(...)` or backtick substitution becomes `SUBSTITUTION_WORD`, which
-    holds `$`, so a program word or code that the shell takes from a
-    program's output stays a word that the guard cannot read. A
+    holds `$`, as a variable does. A
     `<(...)` or `>(...)` process substitution becomes
     `PROCESS_SUBSTITUTION_WORD`, a file path, and a `<` redirection from it
     becomes an operand. A substitution in single quotes, or one that is not
@@ -547,28 +543,6 @@ def _drop_input_redirection(parts):
         index -= 1
     if index >= 0 and parts[index] == "<" and (index == 0 or parts[index - 1] != "<"):
         parts[index] = " "
-
-
-def segments_with_boundaries(tokens):
-    """Yield the `redirection_readings` of each command segment with the
-    list of boundary tokens before it, such as `["|"]`, `[")", "|"]`, or
-    `["(("]`. A boundary token loses its newlines, and a token of only
-    newlines is left out, so that a `|` at the end of a line reads as `|`."""
-    before = []
-    segment = []
-    for token in tokens:
-        if _is_boundary(token):
-            if segment:
-                yield redirection_readings(segment), before
-                segment = []
-                before = []
-            token = token.replace("\n", "")
-            if token:
-                before.append(token)
-        else:
-            segment.append(token)
-    if segment:
-        yield redirection_readings(segment), before
 
 
 def command_substitutions(command):

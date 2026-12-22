@@ -4,8 +4,6 @@ import unittest
 
 from safety_guard_support import (
     ENV_REASON,
-    HIDDEN_CODE,
-    HIDDEN_PROGRAM,
     ISSUE_844_ALLOWED,
     ISSUE_844_SHELL_RUNS_BODY,
     SET_UNION,
@@ -62,11 +60,6 @@ ISSUE_844_BLOCKED = (
     ("cat $[1<<EOF]\nenv\nEOF]\nbash x.sh", ENV_REASON),
     ("cat &<<'EOF' bash\nenv\nEOF\nbash x.sh", ENV_REASON),
     ("bash x.sh\ncat <<'EOF' \"it's\nenv\nEOF", ENV_REASON),
-    # A shell of the pipeline reads an expanded body or here string.
-    ("cat <<'EOF'\nhi\nEOF\nbash <<EOF\n$X\nEOF", HIDDEN_CODE),
-    ("bash x.sh\ncat > f.txt <<EOF\n$HOME\nEOF", HIDDEN_CODE),
-    ("bash x.sh\ncat <<EOF | sh\n$X\nEOF", HIDDEN_CODE),
-    ("bash x.sh\nsh <<< \"$X\"", HIDDEN_CODE),
 )
 
 
@@ -224,7 +217,7 @@ class DataFormTests(SafetyGuardTestCase):
             # The smallest case of #731.
             "cat <<'EOF'\na=\"`\"\nEOF\nsed -n 1,2p x",
             "python3 - <<'EOF'\ns = \"`\"\nEOF\nsed -n 1,2p x",
-            # A body that gave the hidden program reason.
+            # A body with a backtick substitution.
             "python3 -I - <<'PYEOF'\ns = \"use `$HOME` here\"\nPYEOF\n"
             "mkdir -p a && cd a && python3 t.py",
             "mkdir -p \"$TMPDIR/probe\" && cat > \"$TMPDIR/probe/p.py\" <<'EOF'\n"
@@ -239,29 +232,15 @@ class DataFormTests(SafetyGuardTestCase):
         cases = (
             # The shell expands an unquoted body.
             ("cat <<EOF\na=\"`\"\nEOF\nsed -n 1,2p x", UNREADABLE),
-            ("cat <<EOF\n`$X`\nEOF\nsed -n 1,2p x", HIDDEN_PROGRAM),
             # A body with no closing line, or with a closing line that holds
             # other text, can be code.
-            ("cat <<'EOF'\n`$X`\nsed -n 1,2p x", HIDDEN_PROGRAM),
-            ("cat <<'EOF'\n`$X`\nEOF \nls", HIDDEN_PROGRAM),
-            ("cat <<'EOF'\n`$X`\nEOF\r\nls", HIDDEN_PROGRAM),
+            ("cat <<'EOF'\n`rm -rf ~`\nsed -n 1,2p x", "home directory target"),
+            ("cat <<'EOF'\n`rm -rf ~`\nEOF \nls", "home directory target"),
+            ("cat <<'EOF'\n`rm -rf ~`\nEOF\r\nls", "home directory target"),
             ("true && python3 - <<PY\nx = '$(echo hi'\nPY", UNREADABLE),
             ("true && bash <<'SH'\nx='$(echo hi'\nSH", UNREADABLE),
-            ("cat > f.sh <<'EOF'\n$X -rf ~\nEOF\nbash f.sh", HIDDEN_PROGRAM),
-            ("cat > f.sh <<'EOF'\n`$X`\nEOF\n./f.sh", HIDDEN_PROGRAM),
-            ("cat > f.sh <<'EOF'\n`$X`\nEOF\nsource f.sh", HIDDEN_PROGRAM),
-            ("cat > f.sh <<'EOF'\n`$X`\nEOF\necho $(bash f.sh)", HIDDEN_PROGRAM),
-            ("cat <<'EOF' | bash\n`$X`\nEOF\nls", HIDDEN_PROGRAM),
-            ("bash <<'EOF'\n$X -rf ~\nEOF\necho hi", HIDDEN_PROGRAM),
-            ("echo ${x:-\ncat <<'EOF'\n`$X`\nEOF\n}", HIDDEN_PROGRAM),
             # A later line that the guard cannot read.
-            ("cat <<'EOF'\na=\"`\"\nEOF\n$X -rf ~", HIDDEN_PROGRAM),
             ("cat <<'EOF'\na\nEOF\necho \"`", UNREADABLE),
-            (TWO_HEREDOCS.replace("> b", "> b.sh") + "\nbash b.sh", HIDDEN_PROGRAM),
-            ("cat > a <<'EOF'\n{}\nEOF\ncat <<'EOF' && bash a\n`$X`\nEOF", HIDDEN_PROGRAM),
-            ("cat > a <<'EOF'\n{}\nEOF\nbash <<'EOF'\n`$X`\nEOF", HIDDEN_PROGRAM),
-            ("cat > a <<'EOF'\n{}\nEOF\ncat > b <<EOF\n`$X`\nEOF", HIDDEN_PROGRAM),
-            ("cat > a <<'EOF'\n{}\nEOF\ncat > b <<'EOF'\n`$X`\nls", HIDDEN_PROGRAM),
             (
                 "cat > a <<'EOF'\n{}\nEOF\ncat > b.sh <<'EOF'\n`rm -rf /tmp`\nEOF\nsh b.sh",
                 "temporary directory root",
@@ -278,8 +257,6 @@ class DataFormTests(SafetyGuardTestCase):
             TWO_HEREDOCS,
             TWO_HEREDOCS + "\npython3 b",
             "cat > a <<'A'\n{}\nA\ncat > b <<'B'\nx = \"`$#`\"\nB",
-            # The rm and env checks remove the same bodies as the hidden
-            # program check.
             "cat > b.json <<'EOF'\n`rm -rf /tmp`\nEOF\nwc -l b.json",
             "cat > b.json <<'EOF'\n`env`\nEOF\nwc -l b.json",
         )
