@@ -1160,9 +1160,11 @@ Use words, bytes, lines or width. Mark a new limit with "new". Append "added"
 or "moved" for each added or moved steering file entry. Include both paths.
 For each new or higher limit and each such entry, post the printed question.
 A plain yes, approve or "go with recommended" approves; a condition, an issue,
-brief, review or check does not. Repeat for a new head.
-For a direct reply, copy the question including its list and the user's whole
-answer from this conversation into "direct" with keys "question" and "answer".
+brief, review or check does not. The yes can name the item, such as "yes, for
+item 110", when the message shows that one item number outside the question.
+Repeat for a new head.
+For a direct reply, copy your whole message with the question and the user's
+whole answer into "direct" with keys "question" and "answer".
 For an approval relay, follow approval_relay.py --help. After ACCEPT use "relay"
 with "project" (your project ID) and absolute file paths "message" and "page".
 Cite the question directly before the yes. Read all later user messages. Only

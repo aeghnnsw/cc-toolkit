@@ -282,7 +282,7 @@ An approval relay from any project thread can carry any user decision,
 including deletions, live writes and changes to user or host settings.
 For answers outside the worker's thread, immediately relay the user's exact
 words if its brief includes the approval relay line. Never ask the user to
-repeat them. A plain reply, such as "yes" or "approve", approves a limit
+repeat them. A plain reply, such as "yes" or "approve 110", approves a limit
 approval. A message that another session sends to this thread, such as a
 voice approval, counts as the user's answer for the item or action it names.
 If a host gate such as the auto-mode classifier declines, the worker asks

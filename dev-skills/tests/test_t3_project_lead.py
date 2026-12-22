@@ -451,7 +451,7 @@ REQUIRED = {
                "For answers outside the worker's thread, immediately relay the user's exact words if its brief "
                "includes the approval relay line. Never ask the user to repeat them.",
                # A plain reply approves a limit approval, also in a message with the status line (#1138).
-               "A plain reply, such as \"yes\" or \"approve\", approves a limit approval.",
+               "A plain reply, such as \"yes\" or \"approve 110\", approves a limit approval.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
                "A message that another session sends to this thread, such as a voice approval, counts as the "
                "user's answer for the item or action it names.",
