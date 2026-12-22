@@ -15,7 +15,7 @@ from core_hooks_lib.shell_commands import (
     command_analysis, env_split_invocations, has_unknown_parallel_option,
     invocation_segments, nested_commands, nested_launcher_commands,
     next_wrapped_command_index, program_name, reads_input_path, shell_call,
-    sudo_runs_shell,
+    sudo_runs_shell, variable_program_readings,
 )
 from core_hooks_lib.shell_lexer import (
     AMBIGUOUS_PID_RE, UNREADABLE_REASON, UnreadableCommand, command_segments,
@@ -172,7 +172,8 @@ def _runs_unreadable(segment, depth):
     return any(
         any(_is_unreadable(code, depth + 1) for code in nested_launcher_commands(words))
         or any(_runs_unreadable(split, depth + 1) for split in env_split_invocations(words))
-        for words in invocation_segments(segment)
+        for reading in variable_program_readings(segment)
+        for words in invocation_segments(reading)
     )
 
 

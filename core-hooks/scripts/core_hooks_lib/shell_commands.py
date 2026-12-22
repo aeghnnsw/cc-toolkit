@@ -34,7 +34,10 @@ ShellCall = namedtuple(
     "ShellCall", "has_command command operand startup_files reads_stdin"
 )
 
-VARIABLE_WORD_RE = re.compile(r"\$(?:\w+|\{[^}]*\})")
+# A word that is only a variable, or the SUBSTITUTION_WORD. `${X:+sudo -n}`
+# outside quotes is two words, so the first has no `}`.
+VARIABLE_WORD_RE = re.compile(r"\$(?:\w+|\{[^}]*\}?)")
+DURATION_RE = re.compile(r"[0-9.]+[smhd]?")
 
 
 def holds_expansion(text, replaced=(), *, literal=False):
@@ -296,18 +299,22 @@ def command_index(segment):
 
 def variable_program_readings(segment):
     """Yield `segment`, then the command after each program word that is only
-    a variable, such as `$SUDO`: it can be empty or hold a wrapper (#1057)."""
+    a variable, such as `$SUDO`: it can be empty or hold a wrapper (#1057).
+    That command starts after the options of `sudo` and a `timeout` duration."""
     while segment:
         yield segment
         index = command_index(segment)
-        if not VARIABLE_WORD_RE.fullmatch("".join(segment[index:index + 1])):
+        if index >= len(segment) or not VARIABLE_WORD_RE.fullmatch(segment[index]):
             return
-        segment = segment[skip_wrapper_options(segment, index + 1, set()):]
+        index = skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
+        if DURATION_RE.fullmatch("".join(segment[index:index + 1])):
+            index += 1
+        segment = segment[index:]
 
 
 def invocation_segments(segment):
-    """Yield `segment`, then each command that its `find` runs: the words
-    after an `-exec`, `-execdir`, `-ok`, or `-okdir` word, up to the next
+    """Yield `segment`, then the `variable_program_readings` of each command
+    that its `find` runs: the words after an `-exec`, `-execdir`, `-ok`, or `-okdir` word, up to the next
     `;` or `+`.
 
     Each such word starts a command, also one inside an earlier command or
@@ -379,7 +386,9 @@ def shell_code_strings(segment):
             yield from _fish_shell_commands(segment)
         elif call.command is not None:
             yield call.command
-        elif VARIABLE_WORD_RE.fullmatch(call.operand or ""):
+        elif getattr(call.operand, "expands", False) and (
+            VARIABLE_WORD_RE.fullmatch(call.operand)
+        ):
             # `$FLAGS` can hold options, as in `bash $FLAGS -c CMD`.
             rest = segment.index(call.operand, index + 1) + 1
             yield from shell_code_strings([program, *segment[rest:]])

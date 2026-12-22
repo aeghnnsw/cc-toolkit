@@ -19,7 +19,8 @@ recorded it. Later rules put forms that hide a command back in scope: the
 matt-automode review of a safety check tried "a hidden or wrapped command"
 ([#708](https://github.com/aeghnnsw/cc-toolkit/issues/708)), and the guard
 blocks a command that it cannot read
-([#710](https://github.com/aeghnnsw/cc-toolkit/issues/710)). From
+([#710](https://github.com/aeghnnsw/cc-toolkit/issues/710)). (Superseded.
+Read [Unreadable parts](#unreadable-parts).) From
 2026-12-04 to 2026-12-05, 33 of 35 new guard issues came from the fix run
 of another guard issue. By design, the guard also allows programs that reach
 the same result, such as `bash cleanup.sh`, `python3 -c` code,
@@ -103,12 +104,15 @@ three commands that do not split into words.
 The loss is accepted: the guard misses a deletion hidden in a variable, as
 in `x=rm; $x -rf /`, and a downloaded script that is sent straight to the
 shell, as in `curl URL | sh`. It also misses an action in text that another
-program passes to a shell, as in `echo 'rm -rf /' | sh`, and in a word with
-a brace or glob pattern, as in `sh -c {'rm -rf /',}`.
+program passes to a shell, as in `echo 'rm -rf /' | sh`, in code after a
+variable that names a shell, as in `$SHELL -c 'rm -rf /'`, and in a word with
+a brace or glob pattern, as in `sh -c {'rm -rf /',}`. None of the 72,100
+commands had such a form, so decision 2 puts them out of scope.
 
 The guard still reads the text beside such a part. A program word that is
 only a variable, such as `$SUDO`, can be empty or hold a wrapper, so the
-guard also checks the command after it.
+guard also checks the command after it. It cannot tell a wrapper from another
+program there, so it fails closed: `"$TOOL" env` blocks.
 
 The matt-automode rule for the spec of a safety check stays. It makes a
 check block an input that it cannot decide inside the threat model. An

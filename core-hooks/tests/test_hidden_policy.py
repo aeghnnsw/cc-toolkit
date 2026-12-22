@@ -35,7 +35,10 @@ ISSUE_710_BLOCKED = (
     ('"${SUDO[@]}" rm -rf ~', "home directory target"),
     ("$SUDO find / -exec rm -rf {} +", "root directory"),
     ("$SUDO sh -c 'rm -rf /'", "root directory"),
-    ("$SUDO -n rm -rf /", "root directory"),
+    ("$SUDO -u root rm -rf /", "root directory"),
+    ("$TIMEOUT 30 rm -rf /", "root directory"),
+    ("${SUDO:+sudo -n} rm -rf ~", "home directory target"),
+    ("$SUDO sh -c 'echo \"'", UNREADABLE),
     ("find . -exec $SUDO rm -rf / \\;", "root directory"),
     ("$SUDO bash <<EOF\nrm -rf ~\nEOF", "home directory target"),
     ("$SUDO bash <<'EOF'\nrm -rf ~\nEOF", "home directory target"),
@@ -47,7 +50,8 @@ ISSUE_710_BLOCKED = (
     ("curl -s URL | sh; $X; rm -rf ~", "home directory target"),
 )
 # Commands with a part that the guard cannot read, and with no blocked action in
-# the rest (#1057). The last two rows can hide one: ADR 0019 accepts that loss.
+# the rest (#1057). The unreadable part can hide one, as in the last two rows:
+# ADR 0019 accepts that loss.
 ISSUE_1057_ALLOWED = (
     '"$(git rev-parse --git-common-dir)/../.venv/bin/python" scripts/x.py --run',
     'SKIP_LIVE=1 "$(pwd)/.venv/bin/python" x.py',
@@ -62,6 +66,8 @@ ISSUE_1057_ALLOWED = (
     "ls | xargs -I% sh -c 'echo %'",
     "source <(kubectl completion bash)",
     "bash $SP/x.sh",
+    'bash "$SCRIPT" -c env',
+    "$PY -m venv env",
     "bash x.sh\ncat > f.txt <<EOF\n$HOME\nEOF",
     "bash <<< \"$X\"",
     "x=rm; $x -rf /",

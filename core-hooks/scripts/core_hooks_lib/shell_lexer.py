@@ -190,8 +190,9 @@ def _protect_quoted_punctuation(command):
 
 
 class ShellWord(str):
-    """A word of a segment; `matches` is true when it holds a glob or brace
-    pattern outside quotes."""
+    """A word of a segment; `expands` is true when it holds `$`, or a glob
+    or brace pattern, outside quotes, so the shell can split or match it;
+    `matches` is true when it holds such a pattern."""
 
     single_quoted = False
 
@@ -203,6 +204,7 @@ def _restore_quoted_punctuation(token):
     word.single_quoted = getattr(token, "single_quoted", False)
     word.last_variable = max(token.rfind("$"), token.rfind(QUOTED_PUNCTUATION["$"]))
     word.matches = PATTERN_WORD_RE.search(token) is not None
+    word.expands = "$" in token or word.matches
     return word
 
 
