@@ -32,7 +32,8 @@ def limit_base(tree, default, comparison, head):
 
 
 def changed_tests(tree, comparison, head):
-    diff = ("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff")
+    # A byte-identical rename changes no limit (#1178). A rename with an edit stays listed as an added file.
+    diff = ("diff", "--name-only", "-z", "--find-renames=100%", "--diff-filter=r", "--no-ext-diff")
     paths = gate_git(tree, *diff, comparison, head, "--")
     # A test can import a budget from outside the test tree.
     helpers = gate_git(tree, *diff, "-G(WORDS?|BYTES?|LINES?|WIDTH|BUDGET|LIMIT)(_|[^A-Z]|$)", comparison, head, "--")

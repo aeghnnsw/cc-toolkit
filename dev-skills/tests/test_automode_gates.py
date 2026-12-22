@@ -197,6 +197,38 @@ class AutomodeGatesTests(StepScriptCase):
         path.write_text(json.dumps(data))
         self.assertIn("900", self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
 
+    def rename_script(self, change: str = "") -> None:
+        """Move a script that holds a limit to another folder in PR #30, with change as its text when given."""
+        script = "import sys\n\nLARGE_FILE_BYTES = 1000000000\nprint(sys.argv, LARGE_FILE_BYTES)\n"
+        self.limit_change(script, script + "# reviewed\n", name="verify_pilot.py")
+        (self.repo / "data").mkdir()
+        self.git("mv", "verify_pilot.py", "data/verify_pilot.py")
+        (self.repo / "data" / "verify_pilot.py").write_text(change or script)
+        self.git("commit", "-qam", "move the script")
+        head = self.git("rev-parse", "HEAD")
+        pull = self.pulls[30]
+        pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
+        pull["commits"]["nodes"][0]["commit"]["oid"] = head
+        self.github()
+
+    def test_a_script_rename_alone_needs_no_limit_approval(self):
+        # #1178: the moved script counted as a new file, so its unchanged limit needed a yes.
+        self.rename_script()
+        self.assertIn("PASS: merge permit", self.run_script("ticket", "permit", "10", "--pr", "30").stdout)
+
+    def test_a_raised_limit_in_a_renamed_script_needs_approval(self):
+        self.rename_script("import sys\n\nLARGE_FILE_BYTES = 2000000000\nprint(sys.argv, LARGE_FILE_BYTES)\n")
+        permit, _ = self.saved_draft()
+        self.assertIn("LARGE_FILE_BYTES : new -> 2000000000 bytes", self.refused(*permit))
+
+    def test_a_new_limit_in_a_renamed_script_needs_approval(self):
+        self.rename_script("import sys\n\nLARGE_FILE_BYTES = 1000000000\nprint(sys.argv, LARGE_FILE_BYTES)\n"
+                           "GUIDE_WORD_LIMIT = 900\n")
+        permit, draft = self.saved_draft()
+        draft["tests"]["data/verify_pilot.py"] = [["LARGE_FILE_BYTES", "bytes", "new", 1000000000]]
+        (self.folder / "limits.json").write_text(json.dumps(draft))
+        self.assertIn("GUIDE_WORD_LIMIT : new -> 900 words", self.refused(*permit))
+
     def test_reassignment_of_an_assertion_to_an_existing_limit(self):
         shared = "STEP_WORD_LIMIT = 483\nBRIEF_WORD_LIMIT = 679\nself.assertLessEqual(len(brief.split()), "
         data = self.limit_change(shared + "STEP_WORD_LIMIT)", shared + "BRIEF_WORD_LIMIT)")

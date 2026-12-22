@@ -401,6 +401,10 @@ and checks that the yes answers the list for this PR and head. The worker
 checks the meaning of later messages. The hook requires the resulting
 permit for that PR and head when the comparison covers changed tests.
 
+A file that a change only renames, with the same bytes, holds no new limit, so
+the comparison leaves it out. A renamed file with any other edit stays in the
+comparison as a new file.
+
 After a rebase, the comparison starts at the merge base of the head and the
 default branch, when the comparison commit is an ancestor of that merge base
 ([#1135](https://github.com/aeghnnsw/cc-toolkit/issues/1135)). Limits that
