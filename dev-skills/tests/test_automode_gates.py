@@ -38,11 +38,18 @@ class AutomodeGatesTests(StepScriptCase):
                 "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": checks("SUCCESS")}}]}}
         return {**pull, **changes}
 
+    def move_pull(self, head: str) -> None:
+        """Give PR #30 a new head, with its review record and passed checks at that head."""
+        pull = self.pulls[30]
+        pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
+        pull["commits"]["nodes"][0]["commit"]["oid"] = head
+        self.github()
+
     def limit_change(self, before="STEP_WORD_LIMIT = 483\nlimit = STEP_WORD_LIMIT\n",
                      after='STEP_WORD_LIMIT = 483\nlimit = 679 if name == "brief" else STEP_WORD_LIMIT\n', name="test_steps.py"):
         path = self.repo / name
         path.write_text(before)
-        self.git("add", path.name)
+        self.git("add", name)
         self.git("commit", "-qm", "shared limit")
         self.head = self.git("rev-parse", "HEAD")
         self.git("update-ref", "refs/remotes/origin/master", self.head)
@@ -79,10 +86,7 @@ class AutomodeGatesTests(StepScriptCase):
             self.assertIn("PASS: merge permit", self.run_script(*permit, "--limits", str(path)).stdout, answer)
         self.git("commit", "--allow-empty", "-qm", "new head")
         head = self.git("rev-parse", "HEAD")
-        pull = self.pulls[30]
-        pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
-        pull["commits"]["nodes"][0]["commit"]["oid"] = head
-        self.github()
+        self.move_pull(head)
         self.assertIn(head, self.refused(*permit, "--limits", str(path)))
         data["head"] = head
         path.write_text(json.dumps(data))
@@ -157,10 +161,7 @@ class AutomodeGatesTests(StepScriptCase):
             (self.repo / "test_steps.py").write_text(f"STEP_WORD_LIMIT = 483\nPLAIN_WORDS = {value}\n")
             self.git("commit", "-qam", value)
             head = data["head"] = self.git("rev-parse", "HEAD")
-            pull = self.pulls[30]
-            pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
-            pull["commits"]["nodes"][0]["commit"]["oid"] = head
-            self.github()
+            self.move_pull(head)
             path.write_text(json.dumps(data))
             self.assertIn("unresolved limit for test_steps.py PLAIN_WORDS",
                           self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)), value)
@@ -196,6 +197,49 @@ class AutomodeGatesTests(StepScriptCase):
         path = self.folder / "limits.json"
         path.write_text(json.dumps(data))
         self.assertIn("900", self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
+
+    def rename_script(self, extra: str = "", limit: int = 1000000000, old: str = "verify_pilot.py",
+                      path: str = "data/verify_pilot.py") -> str:
+        """Move a script that holds a limit from old to path in PR #30, and return path."""
+        script = "import sys\n\nLARGE_FILE_BYTES = {}\nprint(sys.argv, LARGE_FILE_BYTES)\n"
+        before = script.format(1000000000)
+        for name in (old, path):
+            (self.repo / name).parent.mkdir(exist_ok=True)
+        self.limit_change(before, before + "# reviewed\n", name=old)
+        self.git("mv", old, path)
+        (self.repo / path).write_text(script.format(limit) + extra)
+        self.git("commit", "-qam", "move the script")
+        self.move_pull(self.git("rev-parse", "HEAD"))
+        return path
+
+    def test_an_unchanged_limit_in_a_script_that_only_moves_needs_no_approval(self):
+        # #1178: the agent still compares the moved file, but its limit is not new.
+        path = self.rename_script()
+        permit, draft = self.saved_draft()
+        self.assertEqual(draft["tests"], {path: [], "verify_pilot.py": []})
+        self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+
+    def test_a_raised_limit_in_a_renamed_script_needs_approval(self):
+        self.rename_script(limit=2000000000)
+        permit, _ = self.saved_draft()
+        self.assertIn("LARGE_FILE_BYTES : new -> 2000000000 bytes", self.refused(*permit))
+
+    def test_a_new_limit_in_a_renamed_script_needs_approval(self):
+        path = self.rename_script(extra="GUIDE_WORD_LIMIT = 900\n")
+        permit, draft = self.saved_draft()
+        draft["tests"][path] = [["LARGE_FILE_BYTES", "bytes", "new", 1000000000]]
+        (self.folder / "limits.json").write_text(json.dumps(draft))
+        self.assertIn("GUIDE_WORD_LIMIT : new -> 900 words", self.refused(*permit))
+
+    def test_a_limit_in_a_script_that_a_move_makes_a_test_needs_approval(self):
+        self.rename_script(path="tests/verify_pilot.py")
+        permit, _ = self.saved_draft()
+        self.assertIn("LARGE_FILE_BYTES : new -> 1000000000 bytes", self.refused(*permit))
+
+    def test_a_limit_in_a_script_that_gets_the_name_of_a_test_needs_approval(self):
+        self.rename_script(old="tests/pilot.py", path="tests/test_pilot.py")
+        permit, _ = self.saved_draft()
+        self.assertIn("LARGE_FILE_BYTES : new -> 1000000000 bytes", self.refused(*permit))
 
     def test_reassignment_of_an_assertion_to_an_existing_limit(self):
         shared = "STEP_WORD_LIMIT = 483\nBRIEF_WORD_LIMIT = 679\nself.assertLessEqual(len(brief.split()), "
@@ -269,10 +313,7 @@ class AutomodeGatesTests(StepScriptCase):
         self.git("checkout", "-q", "master")
         self.git("rebase", "-q", merged)
         head = self.git("rev-parse", "HEAD")
-        pull = self.pulls[30]
-        pull["headRefOid"] = pull["reviews"]["nodes"][0]["commit"]["oid"] = head
-        pull["commits"]["nodes"][0]["commit"]["oid"] = head
-        self.github()
+        self.move_pull(head)
 
         permit = ("ticket", "permit", "10", "--pr", "30")
         reason = self.refused(*permit)
