@@ -2139,7 +2139,7 @@ qualifying fix. It cannot approve a merge, a limit or a deletion.
 
 ## Only the user ends the lead state
 
-An empty queue does not mean that the project is done: the lead state holds
+Settled tasks do not mean that the project is done: the lead state holds
 only the recorded tasks. A due line and the `report` step sent the lead to
 `finish` when each task was settled, so leads deleted the dashboard and the
 history of active projects, and no copy exists. Now no due line or step

@@ -83,7 +83,6 @@ class LeadViewTests(LeadStateTestCase):
 
     def test_due_lines_name_the_next_mechanical_steps(self) -> None:
         self.ok("init", "demo")
-        # A lead finishes only after the user named the work (#545).
         self.ok("outcome", "Ship it.")
         self.ok("task", "add", "a", "Title of a")
         self.ok("task", "start", "a", *worker_args("a"))
@@ -132,7 +131,7 @@ class LeadViewTests(LeadStateTestCase):
         self.assertIn(done, view)
         self.assertNotIn(due, view)
         self.ok("task", "settled", "discover")
-        # A settled discovery task does not finish a lead whose user has not named the work.
+        # No due line directs the lead to finish, before or after the user names the work (#1183).
         view = self.ok("start")
         self.assertIn(done, view)
         self.assertNotIn("run t3_project_lead.py finish", view)
