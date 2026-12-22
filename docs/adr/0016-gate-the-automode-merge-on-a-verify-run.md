@@ -25,7 +25,7 @@
 > [A plain reply to a limit question](#a-plain-reply-to-a-limit-question).
 >
 > **Superseded in part (2026-12-22, issue #1180).** A yes to a limit
-> question can name the item number that the question message shows. Read
+> question can name the item number that labels the question. Read
 > [A yes that names its item](#a-yes-that-names-its-item).
 
 Slice A of the enforced matt-automode workflow made `matt_automode.py` keep the run
@@ -446,13 +446,17 @@ item 110`, `approve 110`, `110 yes`, or `yes, D110`. The reply holds nothing
 else, so a condition, a change, a question, a no, or a second number still
 fails. `#110` fails too, because it names an issue or a PR.
 
-The printed question holds no item number, so the check reads the rest of
-the message that the user answered. The number counts only when it is the
-one item number there: `Item 110`, `Decision 110`, `D110`, or `110.` at the
-start of a line. With no number or with more than one, the check cannot know
-which item the yes means, so only a plain reply approves. The check does not
-use the `number` line of a relay, because the lead writes that line and the
-user does not see it.
+The printed question holds no item number, so the number comes from its
+label: the line directly above the question, or above its code fence. The
+label is `Item 110: limit approval`, and it can end in `for PR #30`.
+`Decision 110`, `D110`, or `110.` can stand for `Item 110`. Without this
+label, only a plain reply approves.
+
+The check does not search the rest of the message for a number. The lead
+lists several items in one message, in many forms, so a search could take
+the number of another item and approve the limit with it. The check also does
+not use the `number` line of a relay, because the lead writes that line and
+the user does not see it.
 
 A direct reply follows the same rule. Its `question` can be the whole
 message of the agent, as in a relay.

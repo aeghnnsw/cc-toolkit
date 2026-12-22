@@ -18,12 +18,11 @@ from dev_skills_lib.automode.state import IMPLEMENTING, Refused
 FIRST_LINE = "Reply with exactly: yes"
 # A plain reply with no condition approves (#1138). A reply with more words, such as "yes if CI passes", does not.
 PLAIN_YES = {"yes", "ok", "okay", "approve", "approved", "go with recommended"}
-# The yes can also name the item number that the question message shows, such as "yes, for item 110" (#1180).
+# The yes can also name the item number that labels the question, such as "yes, for item 110" (#1180).
 YES, ITEM = "|".join(sorted(PLAIN_YES)), r"(?:for )?(?:item |decision |d)?([0-9]+)"
 ITEM_YES = re.compile(f"(?:{YES})[,:]? {ITEM}|{ITEM}[,:]? (?:{YES})")
-# "Item 110", "D110", or "110." at the start of a line. A list, such as "items 110 and 111", equals no one number.
-SHOWN_ITEM = re.compile(r"\b(?:items? |decisions? |D)([0-9]+(?:(?:, ?| ?[-–/&] ?|,? (?:and|or|to) )D?[0-9]+)*)\b"
-                        r"|^\W*([0-9]+)[.:)]", re.I | re.M)
+# The line directly above the question. Another line can name another item, so its number never counts.
+LABEL = re.compile(r"\W*(?:item |decision |D)?(?<!#)([0-9]+)\W+limit approval(?: for PR #([0-9]+))?\W*", re.I)
 
 
 def limit_base(tree, default, comparison, head):
@@ -209,22 +208,23 @@ def changes_for(test, rows):
         yield Change(*row)
 
 
-def approves(asked, answer, question):
-    """Return whether the answer to the asked message is a yes to the printed question in it."""
+def approves(asked, answer, question, pr):
+    """Return whether the answer to the asked message is a yes to the printed question for the PR in it."""
     if not isinstance(asked, str) or not isinstance(answer, str) or question not in asked:
         return False
     reply = " ".join(answer.lower().split()).rstrip(".!").strip()
     named = ITEM_YES.fullmatch(reply)
     if not named:
         return reply in PLAIN_YES
-    shown = {"".join(found) for found in SHOWN_ITEM.findall(asked.replace(question, "\n"))}
-    return shown == {named[1] or named[2]}
+    above = [line for line in asked.partition(question)[0].splitlines() if line.strip("` ")]
+    label = LABEL.fullmatch(above[-1]) if above else None
+    return label is not None and label[1] == (named[1] or named[2]) and label[2] in (None, str(pr))
 
 
 def approved(data, question, pr, head):
     if "relay" not in data:
         direct = data.get("direct")
-        return isinstance(direct, dict) and approves(direct.get("question"), direct.get("answer"), question)
+        return isinstance(direct, dict) and approves(direct.get("question"), direct.get("answer"), question, pr)
     if "direct" in data:
         return False
     relay = data["relay"]
@@ -250,7 +250,7 @@ def approved(data, question, pr, head):
         asked, reply = messages[index:index + 2]
         later = [item for item in messages[index + 2:] if item["type"] == "user_message"]
         # The question message can add a heading, a code fence, and the lead's status line (#1138).
-        return (reply["itemId"] == fields["item"] and approves(asked["text"], reply["text"], question)
+        return (reply["itemId"] == fields["item"] and approves(asked["text"], reply["text"], question, pr)
                 and all(item["textTruncated"] is False for item in later)
                 and [item["itemId"] for item in later] == relay.get("unchanged", []))
     except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, AttributeError):

@@ -1161,8 +1161,8 @@ or "moved" for each added or moved steering file entry. Include both paths.
 For each new or higher limit and each such entry, post the printed question.
 A plain yes, approve or "go with recommended" approves; a condition, an issue,
 brief, review or check does not. The yes can name the item, such as "yes, for
-item 110", when the message shows that one item number outside the question.
-Repeat for a new head.
+item 110", when the line directly above the question is "Item 110: limit
+approval" or "Item 110: limit approval for PR #<N>". Repeat for a new head.
 For a direct reply, copy your whole message with the question and the user's
 whole answer into "direct" with keys "question" and "answer".
 For an approval relay, follow approval_relay.py --help. After ACCEPT use "relay"
