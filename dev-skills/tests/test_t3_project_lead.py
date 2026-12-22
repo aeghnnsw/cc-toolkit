@@ -630,8 +630,8 @@ REQUIRED = {
                "then resume only the worker that the merge-order due line tells you to resume. The others do "
                "not rebase until their turn.",
                # Only the user settles the lead thread (#645).
-               "When a due line says to run finish, first add each such decision. Run finish only when "
-               "nothing waits. Leave this thread open: only the user settles or archives the lead thread.",
+               "Run finish only when the user asks you to delete the lead state. Leave this thread open: only "
+               "the user settles or archives the lead thread.",
                "Next: after a wake or a user message, t3_project_lead.py start.",
                "Make no promise that needs a signal from the middle of a worker's run."],
 }
@@ -812,6 +812,8 @@ class SkillCopyTests(unittest.TestCase):
         for host in HOSTS:
             with self.subTest(host=host):
                 self.assertIn("Delete the lead thread only after `finish`.", shared_text(host))
+                self.assertIn("Run `finish` only when the user asks you to delete the lead state",
+                              shared_text(host))
 
     def test_skill_leaves_the_lead_thread_to_the_user(self) -> None:
         # Only the user settles or archives the lead thread (#645, #659).

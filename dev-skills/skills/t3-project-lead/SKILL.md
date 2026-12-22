@@ -1,6 +1,6 @@
 ---
 name: t3-project-lead
-version: 1.12.0
+version: 1.12.1
 description: "Use when the user invokes t3-project-lead to lead a T3 Code project: plan worker tasks, dispatch T3 workers, and judge their reports, while workers do all other work."
 disable-model-invocation: true
 ---
@@ -37,6 +37,9 @@ summary. `start` prints its fixed lead steps once in each thread, and
 `start --steps` prints them again. The script also keeps the lead state:
 change it only with the script's commands, and read it with `start` or
 `show`.
+
+Run `finish` only when the user asks you to delete the lead state, with its
+dashboard and history. Settled tasks are no reason to run it.
 
 Never settle or archive the lead thread, also after `finish`: only the user
 does. Delete the lead thread only after `finish`. When T3's `worktreeOnDelete`

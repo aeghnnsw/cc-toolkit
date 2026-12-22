@@ -497,9 +497,8 @@ lines of its item.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
 Then add --capture.
-When a due line says to run finish, first add each such decision. Run finish
-only when nothing waits. Leave this thread open: only the user settles or
-archives the lead thread.
+Run finish only when the user asks you to delete the lead state. Leave this
+thread open: only the user settles or archives the lead thread.
 Use the status line while lead state exists. "Blocked on you"
 counts blocked tasks; "decisions for you", waiting items. The count marked
 "new" includes waiting items added or changed since the last accepted report.

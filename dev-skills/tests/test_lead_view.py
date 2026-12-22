@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from t3_project_lead_support import (
-    FINISH_LINE, LEAD, LONG_WORKER, LeadStateTestCase, UTC, WORKER, gh_issue, worker_args, words)
+    LEAD, LONG_WORKER, LeadStateTestCase, UTC, WORKER, gh_issue, worker_args, words)
 
 # The byte limit of the start output of a lead state with 10 running or pr-open tasks and 10 waiting items,
 # after the lead steps were shown once.
@@ -83,7 +83,6 @@ class LeadViewTests(LeadStateTestCase):
 
     def test_due_lines_name_the_next_mechanical_steps(self) -> None:
         self.ok("init", "demo")
-        # A lead finishes only after the user named the work (#545).
         self.ok("outcome", "Ship it.")
         self.ok("task", "add", "a", "Title of a")
         self.ok("task", "start", "a", *worker_args("a"))
@@ -114,8 +113,7 @@ class LeadViewTests(LeadStateTestCase):
                       self.ok("show"))
         self.ok("task", "settled", "a")
         self.ok("task", "settled", "close-1")
-        self.assertIn(FINISH_LINE,
-                      self.ok("show"))
+        self.assertNotIn("run t3_project_lead.py finish", self.ok("show"))
 
     def test_a_state_without_an_outcome_names_the_discover_step(self) -> None:
         # A wake after the discovery worker reports leads to the discover step (#545).
@@ -133,14 +131,14 @@ class LeadViewTests(LeadStateTestCase):
         self.assertIn(done, view)
         self.assertNotIn(due, view)
         self.ok("task", "settled", "discover")
-        # A settled discovery task does not finish a lead whose user has not named the work.
+        # No due line directs the lead to finish, before or after the user names the work (#1183).
         view = self.ok("start")
         self.assertIn(done, view)
         self.assertNotIn("run t3_project_lead.py finish", view)
         self.ok("outcome", "Fix the audit themes.")
         view = self.ok("start")
         self.assertNotIn("No outcome yet", view)
-        self.assertIn(FINISH_LINE, view)
+        self.assertNotIn("run t3_project_lead.py finish", view)
 
     def test_show_tasks_lists_only_task_names_and_states_with_300_decisions(self) -> None:
         self.ok("init", "demo")

@@ -369,7 +369,7 @@ def parser() -> argparse.ArgumentParser:
     show.add_argument("--tasks", action="store_true", help="list only the name and state of every task")
     waiting = commands.add_parser("waiting", help="print what waits on the user")
     waiting.add_argument("--full", action="store_true", help="include details of unchanged items")
-    commands.add_parser("finish", help="delete the lead state when the project is done")
+    commands.add_parser("finish", help="delete the lead state and its history, when the user asks")
     commands.add_parser("takeover", help="make this T3 thread the owner of the lead state")
     commands.add_parser("unmark", help="in a thread that is not the lead, such as a worker, remove the "
                                        "hook's lead record of this session")

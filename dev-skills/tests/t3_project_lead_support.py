@@ -69,9 +69,6 @@ LONG_WORKER = ("t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/thread:deleg
 # The T3 thread of the lead in each check, and another thread, such as a fork (#544).
 OWNER = "thread-lead"
 OTHER = "thread-fork"
-# The due line of a finished lead names the report rule for decisions first (#567).
-FINISH_LINE = ("Every task is settled and nothing waits. Add each decision that only the user can make "
-               "with wait, as t3_project_lead.py report says; then run t3_project_lead.py finish.")
 # A fake gh that answers `issue view N --json number,title,state,url` from issues.json next to it, as gh 2.105.0
 # does, and logs each call. It writes an answer that is a string as it is, as bytes, and fails when GH_REPO names
 # another repository. It answers the lookup of start (#800), `issue list --label needs-triage --state open --json
