@@ -6,6 +6,7 @@ that `find` runs (`invocation_segments`), the code that a shell, `eval`,
 string, and the code that runs beside the words (`nested_commands`).
 """
 import os
+import re
 import shlex
 from collections import namedtuple
 
@@ -21,7 +22,7 @@ from core_hooks_lib.heredoc_lexer import (
     HERE_STRING_RE, heredoc_operator, heredoc_operators, heredoc_ranges, placed_heredoc_bodies,
 )
 from core_hooks_lib.shell_lexer import (
-    PATTERN_WORD_RE, PIPE_OPERATORS, SUBSTITUTION_WORD, body_substitutions,
+    PATTERN_WORD_RE, PIPE_OPERATORS, body_substitutions,
     bounded_segments, command_segments, command_substitutions, redirection_readings,
     remove_line_continuations, shell_tokens, strip_shell_comments,
 )
@@ -30,8 +31,13 @@ from core_hooks_lib.substitution_ends import find_substitution_end
 
 # The options of a shell call; see `shell_call`.
 ShellCall = namedtuple(
-    "ShellCall", "has_command command operand startup_files reads_stdin hides_code"
+    "ShellCall", "has_command command operand startup_files reads_stdin"
 )
+
+# A word that is only a variable, or the SUBSTITUTION_WORD. `${X:+sudo -n}`
+# outside quotes is two words, so the first has no `}`.
+VARIABLE_WORD_RE = re.compile(r"\$(?:\w+|\{[^}]*\}?)")
+DURATION_RE = re.compile(r"[0-9.]+[smhd]?")
 
 
 def holds_expansion(text, replaced=(), *, literal=False):
@@ -42,15 +48,6 @@ def holds_expansion(text, replaced=(), *, literal=False):
     return (not literal and ("$" in text or "`" in text)) or any(
         pattern.search(text) for pattern in replaced
     )
-
-
-def expands(word):
-    """Report whether the shell can split or match `word`. A word that is not
-    a `ShellWord`, as of an `env -S` string, counts by its text."""
-    value = getattr(word, "expands", None)
-    if value is None:
-        return "$" in word or matches(word)
-    return value
 
 
 def matches(word):
@@ -81,13 +78,10 @@ def shell_call(program, arguments):
     Each `o` or `O` of a short option, as in `-o errexit` or `-eo errexit`,
     takes the next word, and so does a fish `C`. `--init-file` and
     `--rcfile` name a startup file, and a fish `--init-command` takes a
-    value. `-s` reads the commands from standard input. `hides_code` is true
-    when an option, its value, the command string, or an operand that starts
-    with `$`, `*`, `?`, `[`, or `{` holds a `$`, glob, or brace pattern
-    outside quotes: the shell can expand it to `-c` and code (#927).
+    value. `-s` reads the commands from standard input.
     """
     value_letters = "oOC" if program == "fish" else "oO"
-    has_command = reads_stdin = may_be_option = False
+    has_command = reads_stdin = False
     startup_files = []
     index = 0
     while index < len(arguments):
@@ -107,7 +101,6 @@ def shell_call(program, arguments):
                 has_command = True
             continue
         if argument[:1] not in ("-", "+") or len(argument) == 1:
-            may_be_option = argument[:1] in "$*?[{"
             index -= 1
             break
         letters = argument[1:]
@@ -115,11 +108,9 @@ def shell_call(program, arguments):
         reads_stdin = reads_stdin or "s" in letters
         index += sum(letter in value_letters for letter in letters)
     word = arguments[index] if index < len(arguments) else None
-    end = index + 1 if has_command or may_be_option else index
-    hides_code = any(expands(argument) for argument in arguments[:end])
     if has_command:
-        return ShellCall(True, word, None, startup_files, reads_stdin, hides_code)
-    return ShellCall(False, None, word, startup_files, reads_stdin, hides_code)
+        return ShellCall(True, word, None, startup_files, reads_stdin)
+    return ShellCall(False, None, word, startup_files, reads_stdin)
 
 
 def reads_input_path(word):
@@ -306,9 +297,24 @@ def command_index(segment):
     return index
 
 
+def variable_program_readings(segment):
+    """Yield `segment`, then the command after each program word that is only
+    a variable, such as `$SUDO`: it can be empty or hold a wrapper (#1057).
+    That command starts after the options of `sudo` and a `timeout` duration."""
+    while segment:
+        yield segment
+        index = command_index(segment)
+        if index >= len(segment) or not VARIABLE_WORD_RE.fullmatch(segment[index]):
+            return
+        index = skip_wrapper_options(segment, index + 1, SUDO_VALUE_OPTIONS)
+        if DURATION_RE.fullmatch("".join(segment[index:index + 1])):
+            index += 1
+        segment = segment[index:]
+
+
 def invocation_segments(segment):
-    """Yield `segment`, then each command that its `find` runs: the words
-    after an `-exec`, `-execdir`, `-ok`, or `-okdir` word, up to the next
+    """Yield `segment`, then the `variable_program_readings` of each command
+    that its `find` runs: the words after an `-exec`, `-execdir`, `-ok`, or `-okdir` word, up to the next
     `;` or `+`.
 
     Each such word starts a command, also one inside an earlier command or
@@ -326,7 +332,7 @@ def invocation_segments(segment):
         command_end = marker_index + 1
         while command_end < len(segment) and segment[command_end] not in {";", "+"}:
             command_end += 1
-        yield segment[marker_index + 1:command_end]
+        yield from variable_program_readings(segment[marker_index + 1:command_end])
 
 
 def _fish_shell_commands(segment):
@@ -380,25 +386,21 @@ def shell_code_strings(segment):
             yield from _fish_shell_commands(segment)
         elif call.command is not None:
             yield call.command
-        if call.hides_code:
-            yield SUBSTITUTION_WORD
+        elif getattr(call.operand, "expands", False) and (
+            VARIABLE_WORD_RE.fullmatch(call.operand)
+        ):
+            # `$FLAGS` can hold options, as in `bash $FLAGS -c CMD`.
+            rest = segment.index(call.operand, index + 1) + 1
+            yield from shell_code_strings([program, *segment[rest:]])
     elif program == "watch":
         yield segment[-1]
     elif program == "eval":
         yield " ".join(segment[index + 1:])
-        # A `$`, glob, or brace pattern can turn the words into other code.
-        if any(expands(word) for word in segment[index + 1:]):
-            yield SUBSTITUTION_WORD
     elif program == "trap":
         # The shells run the first word after one `--`, but a word that the
         # guard reads in another way, such as `{fd}` of zsh's `{fd}>f`, moves
-        # it, so each word is code. A word with an unquoted `$`, glob, or brace
-        # pattern, or an expanded leading `~`, can hide code (#913).
-        for word in segment[index + 1:]:
-            hidden = getattr(word, "expands", True) or (
-                word.startswith("~") and not word.single_quoted
-            )
-            yield SUBSTITUTION_WORD if hidden else word
+        # it, so each word is code (#913).
+        yield from segment[index + 1:]
 
 
 def launcher_templates(segment):
@@ -473,7 +475,9 @@ def env_split_invocations(segment):
         # not in single quotes. Each check reads both splits: it fails closed.
         with_escapes = split_string.split("\\c")[0].replace("\\_", " ")
         for text in dict.fromkeys((split_string, with_escapes)):
-            yield shlex.split(text, posix=True) + segment[remaining_index:]
+            yield from variable_program_readings(
+                shlex.split(text, posix=True) + segment[remaining_index:]
+            )
 
 
 def _reads_code(code):
@@ -489,22 +493,29 @@ def _reads_code(code):
         )
     except ValueError:
         return True
-    for segment in command_segments(tokens):
-        index = command_index(segment)
-        if index < len(segment) and (
-            "/" in segment[index]
-            or program_name(segment[index]) in CODE_READERS
+    return any(
+        "/" in program or program_name(program) in CODE_READERS
+        for segment in command_segments(tokens)
+        for program, _ in _variable_programs(segment)
+    )
+
+
+def _variable_programs(command):
+    """Yield the program and arguments of `command`, and those of each shell,
+    `eval`, or `source` after a program word that is only a variable. Another
+    word there can be an argument, as in `$PY ./x.py`."""
+    for words in variable_program_readings(command):
+        index = command_index(words)
+        if index < len(words) and (
+            words is command or program_name(words[index]) in CODE_READERS
         ):
-            return True
-    return False
+            yield words[index], words[index + 1:]
 
 
 def _heredoc_programs(words):
     """Yield the program and arguments of each invocation."""
     for command in invocation_segments(words):
-        position = command_index(command)
-        if position < len(command):
-            yield command[position], command[position + 1:]
+        yield from _variable_programs(command)
 
 
 def _script_files(program, args, depth=0):

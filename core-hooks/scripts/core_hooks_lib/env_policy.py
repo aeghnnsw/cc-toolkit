@@ -14,10 +14,11 @@ from core_hooks_lib.shell_commands import (
     command_analysis, command_index,
     env_split_invocations, invocation_segments, nested_commands,
     nested_launcher_commands, program_name, skip_wrapper_options,
+    variable_program_readings,
 )
 from core_hooks_lib.shell_lexer import (
     PIPE_OPERATORS, bounded_segments, is_redirection, redirection_readings,
-    shell_tokens, without_quote_characters,
+    shell_tokens, without_quote_characters, without_substitutions,
 )
 
 
@@ -158,6 +159,10 @@ def prints_environment(command, depth=0, names_only=False):
     if any(prints_environment(nested, depth + 1) for nested in nested_commands(command)):
         return True
     text = executable_text(command)
+    # A substitution outside quotes splits `find $(pwd) -exec env \;` below.
+    plain = without_substitutions(text)
+    if plain != text and prints_environment(plain, depth, names_only):
+        return True
     try:
         segments = list(bounded_segments(shell_tokens(text)))
     except ValueError:
@@ -177,7 +182,8 @@ def prints_environment(command, depth=0, names_only=False):
         for words in redirection_readings(segment):
             if any(
                 _invocation_prints_environment(invocation, depth, output_names_only)
-                for invocation in invocation_segments(words)
+                for reading in variable_program_readings(words)
+                for invocation in invocation_segments(reading)
             ):
                 return True
     return False

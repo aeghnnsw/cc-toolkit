@@ -4,7 +4,7 @@ allows."""
 
 import unittest
 
-from safety_guard_support import HIDDEN_CODE, HIDDEN_PROGRAM, SafetyGuardTestCase
+from safety_guard_support import SafetyGuardTestCase
 
 
 class EnvPolicyTests(SafetyGuardTestCase):
@@ -142,7 +142,6 @@ class EnvPolicyTests(SafetyGuardTestCase):
             "ssh -p 2222 host env",
             "docker exec -u root box env",
         ))
-        self.assert_blocked('noglob "$PY" x.py', HIDDEN_PROGRAM)
 
     def test_reads_the_commands_of_other_find_programs(self):
         self.assert_prints_environment((
@@ -154,7 +153,6 @@ class EnvPolicyTests(SafetyGuardTestCase):
         self.assert_blocked(
             "gfind ~ -maxdepth 0 -exec rm -rf {} +", "home directory target"
         )
-        self.assert_blocked("bfs . -exec sh -c 'cat {}' \\;", HIDDEN_CODE)
 
     def test_allows_commands_that_print_no_value_or_names_only(self):
         for command in (

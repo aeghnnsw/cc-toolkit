@@ -15,7 +15,7 @@ from core_hooks_lib.hidden_policy import DEFAULT_PLACEHOLDER_RE, replacement_pat
 from core_hooks_lib.shell_commands import (
     command_index, env_split_invocations,
     holds_expansion, invocation_segments, matches, nested_commands,
-    nested_launcher_commands, program_name,
+    nested_launcher_commands, program_name, variable_program_readings,
 )
 from core_hooks_lib.shell_lexer import (
     PROCESS_SUBSTITUTION_WORD, UnreadableCommand, command_segments, shell_tokens,
@@ -80,11 +80,14 @@ def _find_substituted_rm_targets(segment):
     invocations = invocation_segments(segment)
     next(invocations)  # The `find` command itself.
     for invocation in invocations:
-        arguments = _rm_arguments(invocation)
-        if arguments is not None and any(
-            target.startswith("{}") for target in _rm_targets(arguments)
-        ):
-            yield from find_paths
+        # `find` also replaces `{}` in the code of `sh -c 'rm -rf {}'`.
+        code = "\n".join(nested_launcher_commands(invocation))
+        for words in [invocation, *command_segments(shell_tokens(executable_text(code)))]:
+            arguments = _rm_arguments(words)
+            if arguments is not None and any(
+                target.startswith("{}") for target in _rm_targets(arguments)
+            ):
+                yield from find_paths
 
 
 def _rm_targets(arguments):
@@ -192,8 +195,9 @@ def _dangerous_target_reason(target, replaced=(), *, from_find=False):
     return None
 
 
-def _dangerous_segment_reason(segment, depth):
-    """Return the rm block reason of one command segment, or None."""
+def _dangerous_segment_reason(segment, depth, outer=()):
+    """Return the rm block reason of one command segment, or None. `outer`
+    holds the `replacement_patterns` of the commands that run it."""
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
     for target in _find_substituted_rm_targets(segment):
@@ -202,28 +206,28 @@ def _dangerous_segment_reason(segment, depth):
             return reason
     for invocation in invocation_segments(segment):
         arguments = _rm_arguments(invocation)
+        replaced = (DEFAULT_PLACEHOLDER_RE, *outer, *replacement_patterns(invocation))
         if arguments is not None:
-            replaced = (DEFAULT_PLACEHOLDER_RE,) + replacement_patterns(invocation)
             for target in _rm_targets(arguments):
                 reason = _dangerous_target_reason(target, replaced)
                 if reason:
                     return reason
         for nested_invocation in env_split_invocations(invocation):
-            reason = _dangerous_segment_reason(nested_invocation, depth + 1)
+            reason = _dangerous_segment_reason(nested_invocation, depth + 1, replaced)
             if reason:
                 return reason
         for nested_command in nested_launcher_commands(invocation):
-            reason = _dangerous_rm_reason(nested_command, depth + 1)
+            reason = _dangerous_rm_reason(nested_command, depth + 1, replaced)
             if reason:
                 return reason
     return None
 
 
-def _dangerous_rm_reason(command, depth):
+def _dangerous_rm_reason(command, depth, outer=()):
     if depth > MAX_NESTED_SHELL_DEPTH:
         return "unparseable rm command"
     for nested_command in nested_commands(command):
-        reason = _dangerous_rm_reason(nested_command, depth + 1)
+        reason = _dangerous_rm_reason(nested_command, depth + 1, outer)
         if reason:
             return reason
 
@@ -234,9 +238,10 @@ def _dangerous_rm_reason(command, depth):
     try:
         tokens = shell_tokens(without_substitutions(text))
         for segment in command_segments(tokens):
-            reason = _dangerous_segment_reason(segment, depth)
-            if reason:
-                return reason
+            for words in variable_program_readings(segment):
+                reason = _dangerous_segment_reason(words, depth, outer)
+                if reason:
+                    return reason
     except ValueError:
         # The tokenizer reports malformed input, usually an unbalanced quote,
         # as a ValueError. Block only when the command text can still invoke

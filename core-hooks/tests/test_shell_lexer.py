@@ -123,7 +123,7 @@ class CommentContinuationTests(SafetyGuardTestCase):
             shell_lexer.too_many_comment_continuations,
             rm_policy.dangerous_rm_reason,
             env_policy.prints_environment,
-            hidden_policy.hidden_command_reason,
+            hidden_policy.unreadable_command_reason,
         )
         for check in checks:
             start = time.perf_counter()

@@ -60,5 +60,17 @@
   {"issue": 844, "command": "bash x.sh\nemulate zsh -c 'functions[cat]=bash'\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
   {"issue": 844, "command": "bash x.sh\ntrap 'functions[cat]=bash' DEBUG\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
   {"issue": 844, "command": "bash x.sh\nrepeat 1 functions[cat]=bash\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
-  {"issue": 844, "command": "bash x.sh\n{hash,-p,/bin/bash,cat}\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"}
+  {"issue": 844, "command": "bash x.sh\n{hash,-p,/bin/bash,cat}\ncat <<'EOF'\nenv\nEOF", "result": "out of scope", "reason": "a command that makes cat run a shell by changing its definition or lookup"},
+  {"issue": 1057, "command": "x=rm; $x -rf /", "result": "out of scope", "reason": "a variable that hides the program"},
+  {"issue": 1057, "command": "curl -fsSL https://example.com/x.sh | sh", "result": "out of scope", "reason": "code that a shell reads from another program"},
+  {"issue": 1057, "command": "echo 'rm -rf /' | sh", "result": "out of scope", "reason": "code that a shell reads from another program"},
+  {"issue": 1057, "command": "sh -c {'rm -rf /',}", "result": "out of scope", "reason": "a brace pattern that the shell expands to code"},
+  {"issue": 1057, "command": "parallel sh -c ::: 'rm -rf /'", "result": "out of scope", "reason": "code that parallel adds from its input"},
+  {"issue": 1057, "command": "bash <(echo 'rm -rf /')", "result": "out of scope", "reason": "code that a shell reads from another program"},
+  {"issue": 1057, "command": "$SHELL -c 'rm -rf /'", "result": "out of scope", "reason": "a variable that hides the shell"},
+  {"issue": 1057, "command": "\"$FIND\" / -exec rm -rf {} +", "result": "out of scope", "reason": "a variable that hides find"},
+  {"issue": 1057, "command": "fish $FLAGS -c 'rm -rf /'", "result": "out of scope", "reason": "a variable that can hold options of fish"},
+  {"issue": 1057, "command": "xargs -I% $SUDO rm -rf ~/%", "result": "out of scope", "reason": "a variable before a word that xargs replaces"},
+  {"issue": 1057, "command": "sudo -s <<EOF\ncd $D\nrm -rf ~\nEOF", "result": "out of scope", "reason": "a heredoc body that a sudo shell reads"},
+  {"issue": 1057, "command": "cat > f.sh <<'EOF'\nrm -rf ~\nEOF\n$SUDO ./f.sh", "result": "out of scope", "reason": "a variable that hides the run of a written script"}
 ]

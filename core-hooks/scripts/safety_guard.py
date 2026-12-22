@@ -3,7 +3,7 @@
 # requires-python = ">=3.8"
 # ///
 """Block dangerous `rm` commands, commands that print every variable, and
-commands whose program or code the guard cannot read.
+commands that the guard cannot split into words.
 
 The checks are in helper modules of `core_hooks_lib`. When a helper module
 does not import, the guard cannot check the call, so it blocks on each host.
@@ -16,7 +16,7 @@ try:
     from core_hooks_lib.shell_commands import remove_data_heredoc_bodies
     from core_hooks_lib.env_policy import prints_environment
     from core_hooks_lib.heredoc_lexer import code_readings
-    from core_hooks_lib.hidden_policy import hidden_command_reason
+    from core_hooks_lib.hidden_policy import unreadable_command_reason
     from core_hooks_lib.hook_errors import exit_after_error, exit_blocked
     from core_hooks_lib.rm_policy import dangerous_rm_reason
     from core_hooks_lib.shell_lexer import UNREADABLE_REASON, UnreadableCommand
@@ -58,21 +58,16 @@ def block_on_error(error, host, input_data):
     exit_after_error("safety guard", error, host)
 
 
-def exit_hidden_command(reason, host):
-    """Block a command whose program or code the guard cannot read."""
+def exit_unreadable_command(reason, host):
+    """Block a command that the guard cannot split into words."""
     exit_blocked(
         host,
-        "BLOCKED: The core-hooks safety guard cannot read a program or code "
-        "that this command runs, so it cannot tell whether the command "
-        "removes files or prints every variable.\n"
+        "BLOCKED: The core-hooks safety guard cannot read this command, so it "
+        "cannot tell whether the command removes files or prints every "
+        "variable.\n"
         f"Reason: {reason}\n"
-        "Write the program and its code in the command itself: run "
-        "`python3 x.py`, not `\"$PY\" x.py`, and run the commands of an "
-        "`eval` or `sh -c` string directly, and give `trap` a function, as in "
-        "`cleanup() { rm -rf \"$tmp\"; }; trap cleanup EXIT`. To run a "
-        "downloaded script, save it to a file, read the file, and then run "
-        "it. With `find -exec`, `xargs`, or `parallel`, give `{}` to a "
-        "program as an argument, not inside `sh -c` code.",
+        "Close each quote and substitution, or write the code to a file and "
+        "run the file.",
     )
 
 
@@ -90,7 +85,7 @@ def main():
         # UnreadableCommand, before the rm check can give its reason.
         readings = code_readings(command) if command else []
         if readings is None:
-            exit_hidden_command(UNREADABLE_REASON, host)
+            exit_unreadable_command(UNREADABLE_REASON, host)
 
         reason = next(filter(None, map(dangerous_rm_reason, readings)), None)
         if reason:
@@ -112,14 +107,14 @@ def main():
                 "`printenv NAME`.",
             )
 
-        reason = next(filter(None, map(hidden_command_reason, readings)), None)
+        reason = next(filter(None, map(unreadable_command_reason, readings)), None)
         if reason:
-            exit_hidden_command(reason, host)
+            exit_unreadable_command(reason, host)
 
         sys.exit(0)
 
     except UnreadableCommand:
-        exit_hidden_command(UNREADABLE_REASON, host)
+        exit_unreadable_command(UNREADABLE_REASON, host)
     except Exception as error:
         block_on_error(error, host, input_data)
 
