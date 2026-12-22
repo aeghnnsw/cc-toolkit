@@ -32,13 +32,20 @@ def limit_base(tree, default, comparison, head):
 
 
 def changed_tests(tree, comparison, head):
-    # A byte-identical rename changes no limit (#1178). A rename with an edit stays listed as an added file.
-    diff = ("diff", "--name-only", "-z", "--find-renames=100%", "--diff-filter=r", "--no-ext-diff")
+    diff = ("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff")
     paths = gate_git(tree, *diff, comparison, head, "--")
     # A test can import a budget from outside the test tree.
     helpers = gate_git(tree, *diff, "-G(WORDS?|BYTES?|LINES?|WIDTH|BUDGET|LIMIT)(_|[^A-Z]|$)", comparison, head, "--")
     return sorted({path for path in paths.split("\0") if path and test_path(path)}
                   | {path for path in helpers.split("\0") if path})
+
+
+def exact_renames(tree, comparison, head):
+    """Return the new paths of byte-identical renames that make no file a test, by its folder or by its name."""
+    fields = gate_git(tree, "diff", "--name-status", "-z", "--find-renames=100%", "--diff-filter=R", "--no-ext-diff",
+                      comparison, head, "--").split("\0")
+    return {new for old, new in zip(fields[1::3], fields[2::3])
+            if test_path(old) == test_path(new) and test_path(Path(old).name) == test_path(Path(new).name)}
 
 
 class Change(NamedTuple):
@@ -135,7 +142,9 @@ def ceilings(source):
 
 def check_sources(tree, comparison, head, tests, rows):
     """Catch omitted values even when a report lists every test path."""
-    paths = [path for path in tests if path.endswith(".py")]
+    # A limit in a file that only moved is not new (#1178). The agent still traces the file for a change of scope.
+    moved = exact_renames(tree, comparison, head)
+    paths = [path for path in tests if path.endswith(".py") and path not in moved]
     before, after = (object_ids(tree, commit, paths) for commit in (comparison, head))
     for path in paths:
         old, new = (ceilings(gate_git(tree, "cat-file", "blob", oid)) if oid != DELETED else {}
