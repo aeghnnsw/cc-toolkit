@@ -215,7 +215,7 @@ def preserved(file: dict) -> bool:
 
 
 def evidence_refusal(state: dict, worker: str | None) -> str | None:
-    """T3 can remove the worktree as soon as the lead unpins the worker."""
+    """Return why the lead cannot release the worker yet: T3 can remove the worktree at any time."""
     if not worker:
         return None
     if not isinstance(state.get("items"), list):

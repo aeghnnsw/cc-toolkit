@@ -201,7 +201,7 @@ class MergeOrderTests(LeadStateTestCase):
             self.ok("task", "start", name, *worker_args(name))
             self.ok("task", "pr", name, number, "--package", "dev-skills")
         self.ok("task", "cancel", "a")
-        # The settle after the cancel put PR #1188 back into the order (#1191).
+        # The settle changes the state of the cancelled task, and its PR must stay out.
         for command in (None, ("task", "settled", "a")):
             with self.subTest(command=command):
                 if command:

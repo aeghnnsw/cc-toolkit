@@ -267,6 +267,25 @@ class CloseoutTests(LeadStateTestCase):
         second = self.merged_task_in_worktree("b", "6", batch="2")
         self.ok("task", "settled", "a", "b")
         self.assertEqual(self.cleanup_line(), ended_line(first, second, finished=()))
+        # A new task opens batch 2 again, so its retrospective is still due.
+        self.ok("task", "add", "c", "Task c", "--batch", "2")
+        self.assertEqual(self.cleanup_line(), ended_line(first, second, finished=(first,)))
+
+    def test_the_shared_logs_of_the_main_checkout_still_need_a_question(self) -> None:
+        self.ok("init", "demo")
+        linked = self.merged_task_in_worktree("a", "5")
+        self.merged_task("b", "6", worktree=str(self.repo))
+        self.ok("task", "settled", "a", "b")
+        self.assertEqual(self.cleanup_line(), ended_line(linked, self.repo, finished=(linked,)))
+
+    def test_evidence_without_a_saved_copy_keeps_its_worktree_off_the_list(self) -> None:
+        self.ok("init", "demo")
+        path = self.merged_task_in_worktree("a", "5")
+        self.ok("task", "settled", "a")
+        self.ok("wait", "Choose a plan.")
+        (path / "plan.md").write_text("Plan.", encoding="utf-8")
+        self.ok("task", "evidence", "a", "1", "plan.md")
+        self.assertEqual(self.cleanup_line(), ended_line(path, finished=()))
 
     def test_a_close_out_started_before_the_settles_lists_none_of_its_worktrees(self) -> None:
         # R2-8 of #820: a close-out that started while the workers of its batch were not settled lists none of them.

@@ -8,8 +8,8 @@ description: This skill should be used when the user asks to "clean up merged br
 Clean repository state against the Default Branch and its configured upstream
 remote. Reconcile completed issues associated with the work being cleaned.
 Within scope, proceed without confirmation unless the caller requires it.
-Unless the caller's brief allows it, ask before deleting the only copy of
-data, in a separate numbered decision with the exact command.
+Unless a close-out's cleanup line allows it, ask before deleting an only
+copy, in a separate numbered decision with the exact command.
 
 ## Make the plan
 

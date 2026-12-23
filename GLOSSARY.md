@@ -407,8 +407,9 @@ and then repo-cleanup. The project lead settles the batch's workers before it
 starts the close-out worker: a settled thread stays readable, and its session
 logs stay on disk, so the retrospective still reads them. The lead names each
 worktree that only settled tasks record, and the close-out worker passes it to
-repo-cleanup as ended. Its cleanup removes only what the plan removes, and
-nothing that an unsettled T3 Code thread uses.
+repo-cleanup as ended. Its cleanup removes only what the plan removes, and the
+hook logs and planning folders of the merged or accepted tasks that the lead
+names. It removes nothing that an unsettled T3 Code thread uses.
 _Avoid_: Cleanup worker, retro worker
 
 **Task**:
