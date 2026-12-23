@@ -3,6 +3,10 @@
 > **Superseded in part (2026-12-20, issue #1154).** A settled worktree
 > with ignored logs stays. Read [Ignored logs](#ignored-logs).
 
+> **Superseded in part (2026-12-23, issue #1191).** A close-out also deletes
+> the hook logs and planning folders of finished tasks. Read
+> [ADR 0021, D9](0021-let-workers-proceed-within-a-routine-allowance.md#d9-hook-logs-and-planning-folders-of-finished-tasks).
+
 [ADR 0008](0008-keep-project-lead-state-in-a-cli.md) put batch rules of
 t3-project-lead into repo-cleanup: session logs do not keep the worktree of
 an accepted task
@@ -53,7 +57,9 @@ Decisions:
 Decisions 1, 2, and 5 change repo-cleanup
 ([#819](https://github.com/aeghnnsw/cc-toolkit/issues/819)), and with them
 the close-out rule of the `closeout` step: the close-out acts only on the
-plan's REMOVE lines. Decisions 3 and 4 change t3-project-lead
+plan's REMOVE lines. (Superseded in part by
+[ADR 0021, D9](0021-let-workers-proceed-within-a-routine-allowance.md#d9-hook-logs-and-planning-folders-of-finished-tasks).)
+Decisions 3 and 4 change t3-project-lead
 ([#820](https://github.com/aeghnnsw/cc-toolkit/issues/820)), and need
 `--ended`. Until decisions 3 and 4 are in place, a close-out keeps the
 worktrees of its batch, because their tasks are not `settled` while it runs.

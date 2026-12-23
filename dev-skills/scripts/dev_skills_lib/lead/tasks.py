@@ -215,7 +215,7 @@ def preserved(file: dict) -> bool:
 
 
 def evidence_refusal(state: dict, worker: str | None) -> str | None:
-    """T3 can remove the worktree as soon as the lead unpins the worker."""
+    """Return why the lead cannot release the worker yet: T3 can remove the worktree at any time."""
     if not worker:
         return None
     if not isinstance(state.get("items"), list):
@@ -469,8 +469,8 @@ def next_place(state: dict) -> int:
 
 def merge_order(state: dict, package: str) -> list[tuple[dict, dict]]:
     """Return the open PRs of `package`, with their tasks, in merge order (#660). A PR of a cancelled task
-    has no place."""
-    prs = [(task, pr) for task in state["tasks"] if task["state"] != CANCELLED for pr in task["prs"]
+    has no place, also after the settle changes the state of the task (#1191)."""
+    prs = [(task, pr) for task in state["tasks"] if not task.get("cancelled") for pr in task["prs"]
            if not pr["merged"] and pr.get("package") == package]
     return sorted(prs, key=lambda item: item[1]["place"])
 

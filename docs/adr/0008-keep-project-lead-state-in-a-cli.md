@@ -2037,6 +2037,7 @@ files into the lead folder. The lead state keeps the copies until `finish`.
 Before unpin, settle or archive, the hook compares decoded thread IDs
 without regard to case. It checks the saved file against its digest and
 the original if still present. If the check fails, keep the worker pinned.
+A pin does not keep the worktree, so also run `task preserve` again.
 The refusal names the evidence check. Do not give the settle to the user.
 If a copy goes stale after that request, the waiting list tells the user
 to keep the pin. The step script also checks before it

@@ -17,10 +17,22 @@ T3_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with inc
             "and read the worktreePath of each listed thread with t3_thread_read and limit 1. Remove no linked "
             "worktree that such a thread uses, and nothing in it: report it as kept.")
 NO_ENDED = T3_CHECK + ' Run repo-cleanup."'
-ENDED = T3_CHECK + " Run repo-cleanup with --ended <path> for each path of this list that no such thread uses: "
+# The hook logs and planning folders of merged or accepted tasks need no question (#1191).
+FINISHED = (" Then, in each of these worktrees of merged or accepted tasks that no such thread uses ({}), list the "
+            "content of logs/ and of the planning folder under .scratch/. Without asking, delete logs/ when it holds "
+            "only ignored hook logs, such as post_tool_use.jsonl and hook_errors.log, and the planning folder when it "
+            "holds only planning files. Otherwise keep the folder and ask.")
+ENDED = " Run repo-cleanup with --ended <path> for each path of this list that no such thread uses: "
 # What closeout prints in place of the cleanup line while a worker of the batch has a settle due.
 SETTLE_FIRST = ("Cleanup line: none until the settles. Settle the workers of {} as the due lines say, then run "
                 "t3_project_lead.py closeout again.")
+
+
+def ended_line(*paths: Path, finished: tuple[Path, ...] | None = None) -> str:
+    """Return the cleanup line for `paths`; `finished` are those whose logs and planning folders need no question."""
+    finished = paths if finished is None else finished
+    return (T3_CHECK + (FINISHED.format(" ".join(map(str, finished))) if finished else "")
+            + ENDED + " ".join(map(str, paths)) + '"')
 
 
 class CloseoutTests(LeadStateTestCase):
@@ -146,7 +158,7 @@ class CloseoutTests(LeadStateTestCase):
                      reason="batch 1 has a settle due for c: unpin and settle each worker that a due line lists")
         self.ok("task", "settled", "c")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
-        self.assertEqual(self.cleanup_line(), ENDED + " ".join(map(str, paths)) + '"')
+        self.assertEqual(self.cleanup_line(), ended_line(*paths))
 
     def test_a_worker_that_waits_on_the_user_keeps_its_worktree(self) -> None:
         # R2-2 of #820: a verified worker whose item waits on the user (#744) has no settle due line, so
@@ -176,13 +188,13 @@ class CloseoutTests(LeadStateTestCase):
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         close = self.worktree("wt-close-1")
         self.ok("task", "start", "close-1", WORKER.format("close-1"), "--worktree", str(close))
-        self.assertEqual(self.cleanup_line(), ENDED + f'{first}"')
+        self.assertEqual(self.cleanup_line(), ended_line(first))
         self.publish_retro(5)
         self.ok("task", "verified", "close-1", "--result", "Passed.", "--decisions", "0", "--no-pr")
         self.ok("task", "settled", "close-1")
         second = self.merged_task_in_worktree("b", "6", batch="2")
         self.ok("task", "settled", "b")
-        self.assertEqual(self.cleanup_line(), ENDED + f'{first} {close} {second}"')
+        self.assertEqual(self.cleanup_line(), ended_line(first, close, second))
         # R2-9: only a settled worker is never reused.
         self.ok("task", "add", "c", "Task c")
         self.refused("task", "start", "c", WORKER.format("a"),
@@ -197,7 +209,7 @@ class CloseoutTests(LeadStateTestCase):
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout")
         self.assertEqual(self.cleanup_line(), NO_ENDED)
         self.ok("done", "1")
-        self.assertEqual(self.cleanup_line(), ENDED + f'{path}"')
+        self.assertEqual(self.cleanup_line(), ended_line(path))
 
     def test_a_worker_kept_for_a_failed_start_does_not_hold_the_close_out(self) -> None:
         # R2-6 of #820: while a failed thread start is open, the lead keeps its idle workers for the next tasks
@@ -236,7 +248,44 @@ class CloseoutTests(LeadStateTestCase):
         (self.tmp / "link-b").symlink_to(second)
         self.merged_task("b", "7", batch="2", worktree=str(self.tmp / "link-b"))
         self.ok("task", "settled", "b")
-        self.assertEqual(self.cleanup_line(), ENDED + f'{first} {second}"')
+        self.assertEqual(self.cleanup_line(), ended_line(first, second))
+
+    def test_the_logs_of_a_cancelled_task_still_need_a_question(self) -> None:
+        self.ok("init", "demo")
+        done = self.merged_task_in_worktree("a", "5")
+        dropped = self.worktree("wt-b")
+        self.ok("task", "add", "b", "Task b", "--batch", "1")
+        self.ok("task", "start", "b", WORKER.format("b"), "--worktree", str(dropped))
+        self.ok("task", "cancel", "b")
+        self.ok("task", "settled", "a", "b")
+        self.assertEqual(self.cleanup_line(), ended_line(done, dropped, finished=(done,)))
+
+    def test_logs_stay_while_a_retrospective_of_their_batch_can_be_due(self) -> None:
+        # Two batches wait for a close-out, and the line does not know which of them this brief is for.
+        self.ok("init", "demo")
+        first = self.merged_task_in_worktree("a", "5")
+        second = self.merged_task_in_worktree("b", "6", batch="2")
+        self.ok("task", "settled", "a", "b")
+        self.assertEqual(self.cleanup_line(), ended_line(first, second, finished=()))
+        # A new task opens batch 2 again, so its retrospective is still due.
+        self.ok("task", "add", "c", "Task c", "--batch", "2")
+        self.assertEqual(self.cleanup_line(), ended_line(first, second, finished=(first,)))
+
+    def test_the_shared_logs_of_the_main_checkout_still_need_a_question(self) -> None:
+        self.ok("init", "demo")
+        linked = self.merged_task_in_worktree("a", "5")
+        self.merged_task("b", "6", worktree=str(self.repo))
+        self.ok("task", "settled", "a", "b")
+        self.assertEqual(self.cleanup_line(), ended_line(linked, self.repo, finished=(linked,)))
+
+    def test_evidence_without_a_saved_copy_keeps_its_worktree_off_the_list(self) -> None:
+        self.ok("init", "demo")
+        path = self.merged_task_in_worktree("a", "5")
+        self.ok("task", "settled", "a")
+        self.ok("wait", "Choose a plan.")
+        (path / "plan.md").write_text("Plan.", encoding="utf-8")
+        self.ok("task", "evidence", "a", "1", "plan.md")
+        self.assertEqual(self.cleanup_line(), ended_line(path, finished=()))
 
     def test_a_close_out_started_before_the_settles_lists_none_of_its_worktrees(self) -> None:
         # R2-8 of #820: a close-out that started while the workers of its batch were not settled lists none of them.
@@ -248,7 +297,7 @@ class CloseoutTests(LeadStateTestCase):
         self.assertIn(SETTLE_FIRST.format("a"), closeout)
         self.assertNotIn("Cleanup line: \"", closeout)
         self.ok("task", "settled", "a")
-        self.assertEqual(self.cleanup_line(), ENDED + f'{path}"')
+        self.assertEqual(self.cleanup_line(), ended_line(path))
 
 
 if __name__ == "__main__":

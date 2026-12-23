@@ -6,6 +6,10 @@
 > [Launches that no allowance covers](#d7-launches-that-no-allowance-covers)
 > and [Copied files, paid work and running workers](#d8-copied-files-paid-work-and-running-workers).
 
+> **Superseded in part (2026-12-23, issue #1191).** A close-out deletes hook
+> logs and planning folders of finished tasks without a question. Read
+> [Hook logs and planning folders of finished tasks](#d9-hook-logs-and-planning-folders-of-finished-tasks).
+
 A routine grant lets a worker start a CPU check without asking the
 user twice. The
 [user's decisions](https://github.com/aeghnnsw/cc-toolkit/issues/1137#issuecomment-7893750541)
@@ -144,7 +148,8 @@ to each qualifying PR.
 
 A worker always asks before deleting the only copy of data, even within
 its worktree and the agreed scope. Each such deletion needs a separate
-numbered decision with the exact command.
+numbered decision with the exact command. (Superseded in part by
+[D9](#d9-hook-logs-and-planning-folders-of-finished-tasks).)
 
 Git can remove a clean worktree that holds ignored files. The
 [cleanup plan](0018-let-the-project-lead-own-the-batch-cleanup.md#ignored-logs)
@@ -222,3 +227,16 @@ for a launch keeps it.
   `routine grant` with a new key, and sends the printed lines to that
   worker. They count as in the brief. A grant from any other thread does
   not count.
+
+## D9. Hook logs and planning folders of finished tasks
+
+After its retrospective, a close-out deletes the hook logs and the planning
+folder of each merged or accepted task without a question. The user decided
+this because the question often had no effect: T3 Code's setting "Delete
+merged worktrees" removes such files on its own, and ignored files do not
+stop it.
+
+The cleanup line of the `closeout` step lists the worktrees. It leaves out
+the main checkout and each worktree of a cancelled task. When a folder holds
+anything else, the worker keeps it and asks. All other logs and only copies
+still need the user's yes, and the cleanup plan does not change.
