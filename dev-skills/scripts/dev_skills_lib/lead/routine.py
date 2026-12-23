@@ -18,6 +18,16 @@ KINDS = ("research", "validation", "confirmation")
 METERS = ("wallMinutes", "cpuCores", "gpus", "storageGB", "paidUSD")
 USAGE = ("cpu-core-hours", "gpu-hours", "storage-gb", "paid-usd")
 FIELDS = {"kinds", "targets", "perLaunch", "retries", "concurrent"}
+OFFER = (
+    "Offer rule: Before you ask about a launch that no allowance covers, read the user's own messages. When they "
+    "name the launch, its target and the number of runs, send them as an approval relay and do not ask. A request "
+    "for an outcome names no launch.\n"
+    "Otherwise add one waiting item of your own with wait '<text>' --link <worker link>. It takes the place of the "
+    "item for the worker's launch question. Give two choices: this launch only, or an allowance for this launch and "
+    "later ones. Show each routine set value in your message, with retries, and storageGB for copied files. Say that "
+    "the amounts apply to every target. Make no second offer while one waits. When the user declines, record the "
+    "values with decision add and do not offer them again.\n"
+    "After a yes to the allowance, run routine set and routine grant, and send a running worker the grant lines.")
 
 
 def unique(pairs):
@@ -207,7 +217,12 @@ def grant_instructions(grant):
     return "\n".join([
         grant_line(grant),
         "Proceed without asking only for reversible work in scope. Write only in your worktree, the temporary "
-        "folder or this target's own output. Missing amounts are zero. Paid work needs positive paidUSD.",
+        "folder or this target's own output. Missing amounts are zero.",
+        "You may also copy this launch's own scripts, settings and synthetic test data into a new private folder of "
+        "your task on the target. Overwrite nothing, and count the files as storage. This copy is no live write. "
+        "Copy no other data to the target, such as study data, without the user's yes.",
+        "Paid means money, such as a cloud or API bill. Paid work needs positive paidUSD. Hours of a cluster "
+        "allocation are not paid: the amounts for each launch limit them.",
         "No grant covers live writes, publishing, shared data changes, settings, installs, merges or deletions.",
         "Before each launch, check capacity read-only. Never duplicate open work. When busy, wait or report "
         "BLOCKED for capacity. Retry only after failure with the same inputs. Count each retry as a launch.",
@@ -335,7 +350,8 @@ def show():
     lines = [grant_line(g) for i, g in view.grants.items() if i not in view.uses]
     if lines and (view.warning or view.summary.startswith("No routine")):
         lines.insert(0, "Open grants for accounting only. Do not launch.")
-    return "\n".join([view.summary, *lines])
+    # The dashboard shows the summary to the user, so only the lead's view holds the offer.
+    return "\n".join([view.summary, *lines, *([] if view.warning else [OFFER])])
 
 
 def dashboard(view, state, history):
@@ -395,8 +411,10 @@ def transaction(state, args, time, pending):
         granting = args.label == "routine grant"
         if setting:
             path.parent.mkdir(parents=True, exist_ok=True)
+        elif not (path.exists() or ledger_path(path).exists() or any(task.get("routine") for task in state["tasks"])):
+            raise Refused(no_allowance(path))
         elif not path.parent.exists():
-            raise Refused(no_allowance(path) if granting else f"cannot read {ledger_path(path)}")
+            raise Refused(f"cannot read {ledger_path(path)}")
         with jsonstate.locked(str(path.parent), ".routine.lock"):
             if setting:
                 yield set_allowance(state, args, time, key, path)

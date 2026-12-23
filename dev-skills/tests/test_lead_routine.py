@@ -38,6 +38,23 @@ class RoutineTests(LeadStateTestCase):
         self.assertIn(show, self.ok("dispatch"))
         self.assertFalse((self.config / "projects").exists())
 
+    def test_the_lead_reads_when_to_offer_an_allowance_and_the_dashboard_does_not_show_it(self):
+        for allowance in (False, True):
+            with self.subTest(allowance=allowance):
+                if allowance:
+                    self.set_allowance()
+                show = self.ok("routine", "show")
+                for term in ("Offer rule:", "the user's own messages", "approval relay",
+                             "A request for an outcome names no launch", "one waiting item",
+                             "wait '<text>' --link <worker link>", "this launch only", "takes the place of the item",
+                             "retries", "storageGB", "every target", "no second offer while one waits",
+                             "decision add", "send a running worker"):
+                    self.assertIn(term, show)
+                self.assertIn(show, self.ok("dispatch"))
+                self.ok("report")
+                for file in ("dashboard.md", "history.md"):
+                    self.assertNotIn("one waiting item", (self.folder() / file).read_text())
+
     def test_only_the_owner_sets_the_allowance_with_a_quote_and_sees_each_raise(self):
         self.set_allowance()
         path, = self.config.glob("projects/*/routine.json")
@@ -76,6 +93,15 @@ class RoutineTests(LeadStateTestCase):
         self.ok("task", "start", "check-x", *worker_args("x"))
         self.assertIn("0 decisions for you · 0 new", self.ok("report"))
         self.assertNotIn("wait", [event["command"] for event in self.events()])
+
+    def test_a_grant_covers_only_the_launch_files_and_counts_allocation_hours_as_unpaid(self):
+        self.set_allowance()
+        grant = self.grant()
+        for term in ("this launch's own scripts, settings and synthetic test data", "new private folder",
+                     "Overwrite nothing", "count the files as storage", "no live write",
+                     "Copy no other data to the target, such as study data, without the user's yes",
+                     "Paid means money", "Hours of a cluster allocation are not paid"):
+            self.assertIn(term, grant)
 
     def test_project_reservations_span_worktrees_until_usage_is_recorded(self):
         self.set_allowance()
@@ -159,6 +185,21 @@ class RoutineTests(LeadStateTestCase):
                 self.refused("task", "cancel", "check-x", reason=str(path))
                 self.assertIn(str(path), self.ok("dispatch"))
                 self.assertIn("0 decisions for you", self.ok("report"))
+
+    def test_use_without_an_allowance_names_the_missing_allowance_but_a_lost_ledger_stays_an_error(self):
+        use = ("routine", "use", "check-x", "--outcome", "Passed")
+        self.refused(*use, reason="No routine allowance at")
+        # Provider tiers use the same project folder.
+        key_folder = self.config / "projects" / self.ok("routine", "show").split("/projects/")[1].split("/")[0]
+        key_folder.mkdir(parents=True)
+        self.refused(*use, reason="No routine allowance at")
+        self.set_allowance()
+        self.grant()
+        for file in ("routine-ledger.jsonl", "routine.json"):
+            (key_folder / file).unlink()
+            for command in (use, ("task", "cancel", "check-x")):
+                self.assertNotIn("No routine allowance", self.run_lead(*command).stderr)
+                self.refused(*command, reason="routine-ledger.jsonl")
 
     def test_overruns_or_ambiguous_requests_never_reserve_anything(self):
         command = ("routine", "grant", "check-x", "--key", "x", "--target", "slurm-cpu", "--kind", "validation")

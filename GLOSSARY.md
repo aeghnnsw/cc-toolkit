@@ -425,7 +425,7 @@ _Avoid_: Routine limit, routine budget, standing approval for routine work, rout
 
 **Routine grant**:
 The share of a routine allowance that the project lead reserves for one
-task and copies into the worker's brief.
+task and gives to its worker, in the brief or in a later message.
 _Avoid_: Routine permit
 
 **Routine launch**:

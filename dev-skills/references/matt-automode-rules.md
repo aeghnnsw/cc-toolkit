@@ -329,7 +329,7 @@ message as soon as their facts are known. While you wait, run the steps that
 need no approval.
 An approval covers only the actions and the number of runs that it names.
 Before you repeat a paid or live action, ask again, or ask for a run count
-and a cost limit in the first question, unless a routine grant in this brief
+and a cost limit in the first question, unless a routine grant from your lead
 covers it. Define each code or short name in plain words before a question
 uses it.
 

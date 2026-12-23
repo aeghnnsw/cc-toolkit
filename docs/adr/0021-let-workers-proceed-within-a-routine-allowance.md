@@ -1,5 +1,11 @@
 # Let workers proceed within a routine allowance
 
+> **Superseded in part (2026-12-23, issue #1189).** A grant also covers a
+> copy of the launch's own files to the target, it can reach a worker that
+> already runs, and "paid" means money. Read
+> [Launches that no allowance covers](#d7-launches-that-no-allowance-covers)
+> and [Copied files, paid work and running workers](#d8-copied-files-paid-work-and-running-workers).
+
 A routine grant lets a worker start a CPU check without asking the
 user twice. The
 [user's decisions](https://github.com/aeghnnsw/cc-toolkit/issues/1137#issuecomment-7893750541)
@@ -35,7 +41,8 @@ and `routine use`.
 ## D2. Amounts for one launch
 
 The lead reserves work for a task with `routine grant`. It copies the
-printed grant word for word into the instructions from `brief`. The
+printed grant word for word into the instructions from `brief`.
+(Superseded in part by [D8](#d8-copied-files-paid-work-and-running-workers).) The
 task must serve the user's outcome. The allowance must include the
 `--target` and the `--kind` of work (research, validation or confirmation).
 
@@ -43,6 +50,7 @@ Each launch must fit the grant for wall time, CPU cores, GPUs, new storage
 kept and paid cost. The grant uses the allowance's `perLaunch` amounts
 unless the lead requests less with `--amounts`. In either JSON object a
 missing amount counts as zero. Paid work needs a positive `paidUSD`.
+([D8](#d8-copied-files-paid-work-and-running-workers) defines paid work.)
 Usage has no cumulative maximum or time window.
 
 The required `--key` identifies the work and its inputs. Each open grant
@@ -72,7 +80,8 @@ permissions and classifier checks still apply. If the host declines, the
 worker asks the user directly. A grant cannot serve as an approval relay.
 
 The work must be reversible. It can write only in the worker's worktree,
-the temporary folder or the target's own output. A grant never authorizes
+the temporary folder or the target's own output. (Superseded by
+[D8](#d8-copied-files-paid-work-and-running-workers).) A grant never authorizes
 live writes, publication, shared data changes, deletions, user or host
 settings changes, plugin installs or merges. Existing hook blocks,
 [limit approval and merge permits](0016-gate-the-automode-merge-on-a-verify-run.md#limit-approval)
@@ -146,3 +155,60 @@ The check ignores case because Git can match a directory such as
 logs remain. A failed check keeps the item. Other caches alone do not
 keep it. The close-out reports the reason. The user can remove the
 worktree later or authorize that action separately.
+
+## D7. Launches that no allowance covers
+
+An allowance helps only a project that has one, and nothing told a lead to
+propose it. One lead without an allowance asked the user 23 times in three
+days to approve a launch or a transfer. The user refused none. Five of the
+questions were for the same three-minute test on one CPU.
+
+Before the lead asks about a launch that no allowance covers, it reads the
+user's own messages. When they already name the launch, its target and the
+number of runs, the lead sends them to the worker as an
+[approval relay](0014-relay-the-users-answer-to-any-decision.md) and asks
+nothing. A request for an outcome, such as "benchmark on the cluster",
+names no launch, so it approves none.
+
+Otherwise the lead asks once, in one waiting item with two choices: this
+launch only, or an allowance with exact values for this launch and later
+ones. This item takes the place of the item for the worker's launch
+question, so that the user answers once. The user sees each value before the
+yes, and can change it. The offer says that one set of amounts applies to
+every target of the project. It names a retry count, because a connection
+that fails also uses a launch. The lead makes no second offer while one
+waits. When the user declines, the lead records the values and does not
+offer them again.
+
+`routine show` and `dispatch` print this rule, so that the lead reads it
+when it needs it. The dashboard does not print it.
+
+Rejected alternatives:
+
+- **The user's request for the work approves its launches.** An agent would
+  then choose the size and the number of launches.
+- **Only a request that names each input and limit approves a launch.** The
+  two cases that led to this decision had no such request, so both
+  questions would remain.
+
+Consequence: one yes to an allowance covers many later launches. The amounts
+have no total, so a repair loop can start many small launches. The notices
+and the dashboard show each one. A project rule that names its own approval
+for a launch keeps it.
+
+## D8. Copied files, paid work and running workers
+
+- **Copied files.** A launch on another host often needs its files there
+  first. A grant covers a copy of the launch's own scripts, settings and
+  synthetic test data into a new private folder of the task on the target.
+  The copy overwrites nothing and counts as `storageGB`. It is no live
+  write. A copy of any other data, such as study data, needs its own yes.
+  The folder stays on the target, because its deletion also needs a yes.
+- **Paid work.** Paid means money, such as a cloud or API bill. Hours of a
+  cluster allocation are not paid work. The time, CPU and GPU amounts limit
+  them for each launch, and the worker reports its use. No total stops many
+  launches from using up an allocation.
+- **Running workers.** A repair changes the inputs, so its next launch needs
+  a new grant, often for the same worker. The lead sends the printed grant
+  lines to that worker, and they count as in the brief. A grant from any
+  other thread does not count.

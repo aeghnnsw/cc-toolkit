@@ -516,7 +516,7 @@ def parser() -> argparse.ArgumentParser:
                          'retries and concurrent. The user chooses all amounts.')
     setting.add_argument("--lead", action=Once, required=True, help="owner thread link")
     setting.add_argument("--quote", action=Once, required=True, help="the user's exact words")
-    grant = actions.add_parser("grant", help="reserve one place and print the grant for a task's brief")
+    grant = actions.add_parser("grant", help="reserve one place and print the grant for a task's worker")
     grant.add_argument("task")
     grant.add_argument("--target", action=Once, required=True)
     grant.add_argument("--kind", action=Once, choices=routine.KINDS, required=True)

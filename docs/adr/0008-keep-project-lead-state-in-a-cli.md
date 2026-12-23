@@ -2121,6 +2121,10 @@ allowance, so the lead adds no waiting item. The hook still restricts
 `t3_pending_request` to `list` and `read`. A host refusal still requires
 the worker to ask the user directly.
 
+If no allowance covers the launch, the lead's own item with the
+[allowance offer](0021-let-workers-proceed-within-a-routine-allowance.md#d7-launches-that-no-allowance-covers)
+takes the place of the item for the worker's question.
+
 The step script also writes the project's routine allowance and ledger.
 It validates every transition before charging unreported grants. It
 holds the project lock inside the lead lock through one lead state save.
