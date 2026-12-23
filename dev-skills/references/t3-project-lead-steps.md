@@ -270,7 +270,7 @@ panel check of the worker's plan or decision, as verify says.
 Before task cancel, record usage as verify says. Only when the user cancels
 its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Never answer other questions via t3_pending_request or otherwise,
-or repeat them. Keep only the worker's
+or repeat them, except limit questions. Keep only the worker's
 Recommended lines. The dashboard links to the worker's thread.
 Direct the user to answer there. If this thread does not continue after the
 worker finishes, ask the user to write here.
@@ -282,7 +282,8 @@ An approval relay from any project thread can carry any user decision,
 including deletions, live writes and changes to user or host settings.
 For answers outside the worker's thread, immediately relay the user's exact
 words if its brief includes the approval relay line. Never ask the user to
-repeat them. Put "Item <N>: limit approval" directly above limit questions;
+repeat them. Until answered, show each limit question whole, word for word,
+in each final message, directly below "Item <N>: limit approval";
 "yes" or "approve <N>" approves. A message that another session sends to this
 thread, such as a voice approval, counts as the user's answer for the item or
 action it names. If a host gate such as the auto-mode classifier declines, the worker asks
@@ -301,10 +302,9 @@ lines with t3_thread_send:
   question: <itemId of the message that the user answered, in the thread of the user's message>; optional
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-Leave out question and number for a question of another thread, such as a
-worker's question that the user answers here. python3 {relay} --help prints
-the form of the newest installed copy. A worker's check runs that copy,
-unless an older dev-skills version wrote its brief.
+A limit approval needs question: cite that message. Leave out question and
+number when the question is only in another thread. python3 {relay} --help
+prints the form that a worker's check reads.
 When a worker's brief lacks the approval relay line, ask the user to type the
 answer in that thread.
 For provider questions, ask separately about the worker's provider instance
@@ -504,7 +504,8 @@ counts blocked tasks; "decisions for you", waiting items. The count marked
 "new" includes waiting items added or changed since the last accepted report.
 Run report again after any change. In Antigravity, run report --record once
 just before sending. End the turn with the exact status line, including the
-Dashboard link. For a routine update, send only that line.
+Dashboard link. For a routine update, send only that line. Show limit
+questions as answer says.
 Answer user questions before that line. Do not repeat the waiting list.
 Use show or waiting [--full] for lookup.
 Never edit dashboard.md or history.md. If the panel looks stale, suggest

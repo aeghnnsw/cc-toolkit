@@ -168,7 +168,9 @@ Decisions:
    and the check refused them. The form now says that the question is in
    the thread of the user's message, and the `answer` step says to leave
    out `question` and `number` for an answer to a question of another
-   thread.
+   thread. A limit approval needs `question` (#1185): the lead shows the
+   whole printed question in its own thread and cites that message. Read
+   [ADR 0016](0016-gate-the-automode-merge-on-a-verify-run.md#a-plain-reply-to-a-limit-question).
 
 Rejected alternatives:
 

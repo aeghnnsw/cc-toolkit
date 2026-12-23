@@ -73,6 +73,10 @@ The cited message can be one that the user typed, or one that another
 session sent, such as a voice approval. For a step that the user or your
 brief marks direct-only, pass --direct-only, or ask the user directly.
 
+A limit approval of matt_automode.py ticket permit needs the question line.
+It cites the message directly before the answer, in the same thread, which
+shows the whole printed question, word for word, with the full head SHA.
+
 Relay form, one field on each line:
   Approval relay
   action: <the action, in a few words>

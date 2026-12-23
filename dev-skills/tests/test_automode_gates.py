@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -300,6 +301,36 @@ class AutomodeGatesTests(StepScriptCase):
                                          quote=reply))
             source_page.write_text(json.dumps(page(question(posted), answer(reply))))
             self.assertIn("PASS: merge permit", self.run_script(*permit).stdout, reply)
+
+    def test_a_relay_made_as_the_leads_answer_step_says_gets_the_permit(self):
+        # #1185: the step told the lead to leave the question out of the relay, so the permit refused each yes.
+        from test_approval_relay import PROJECT, answer, merge_relay, page, question
+
+        step = " ".join(subprocess.run([sys.executable, str(SCRIPTS / "t3_project_lead.py"), "answer"], cwd=self.tmp,
+                                       env=self.env, capture_output=True, text=True, check=True).stdout.split())
+        shows = ("show each limit question whole, word for word, in each final message, directly below "
+                 '"Item <N>: limit approval"') in step
+        cites = "A limit approval needs question: cite that message." in step
+        data = self.limit_change()
+        prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        summary = "Item 7: limit approval\n\nRaise the brief to 679 words, and merge #30?"
+        whole = f"Item 7: limit approval\n\n{prompt}\n\n1 running, 1 waiting"
+        path, saved, source_page = (self.folder / name for name in ("limits.json", "relay.txt", "page.json"))
+        data["relay"] = {"project": PROJECT, "message": str(saved), "page": str(source_page)}
+        path.write_text(json.dumps(data))
+        permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
+        for asked, cited, reply, passes in (
+                (whole if shows else summary, cites, "yes", True), (whole if shows else summary, cites, "approve 7", True),
+                (whole, False, "yes", False), (summary, True, "yes", False),
+                (whole.replace(data["head"], data["head"][:8]), True, "yes", False)):
+            with self.subTest(asked=asked, cited=cited, reply=reply):
+                saved.write_text(merge_relay(action="merge #30", target="#30", head=data["head"],
+                                             question="q" if cited else None, quote=reply))
+                source_page.write_text(json.dumps(page(question(asked), answer(reply))))
+                if passes:
+                    self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+                else:
+                    self.assertIn(prompt, self.refused(*permit))
 
     def test_a_yes_can_name_the_item_number_that_labels_the_question(self):
         # #1180: the number comes from the line directly above the question, not from the relay's number line.

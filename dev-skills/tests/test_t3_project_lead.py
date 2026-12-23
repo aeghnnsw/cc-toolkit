@@ -439,7 +439,8 @@ REQUIRED = {
                "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
                "says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
-               "it. Never answer other questions via t3_pending_request or otherwise, or repeat them.",
+               "it. Never answer other questions via t3_pending_request or otherwise, or repeat them, except limit "
+               "questions.",
                "Direct the user to answer there. If this thread does not continue after the worker finishes, "
                "ask the user to write here.",
                "In this turn, run wait --task <name> --decisions <N>,",
@@ -451,8 +452,9 @@ REQUIRED = {
                "For answers outside the worker's thread, immediately relay the user's exact words if its brief "
                "includes the approval relay line. Never ask the user to repeat them.",
                # A plain reply approves a limit approval (#1138), also with the item number that labels it (#1180).
-               "Put \"Item <N>: limit approval\" directly above limit questions; \"yes\" or \"approve <N>\" "
-               "approves.",
+               # The check needs the whole question directly before the yes (#1185).
+               "Until answered, show each limit question whole, word for word, in each final message, directly "
+               "below \"Item <N>: limit approval\"; \"yes\" or \"approve <N>\" approves.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
                "A message that another session sends to this thread, such as a voice approval, counts as the "
                "user's answer for the item or action it names.",
@@ -1147,10 +1149,9 @@ class StepTests(unittest.TestCase):
         text = words(step("answer"))
         self.assertIn("question: <itemId of the message that the user answered, in the thread of the user's "
                       "message>; optional", text)
-        self.assertIn("Leave out question and number for a question of another thread, such as a worker's "
-                      "question that the user answers here.", text)
-        match = re.search(r"python3 (\S+) --help prints the form of the newest installed copy\. A worker's check "
-                          r"runs that copy, unless an older dev-skills version wrote its brief\.", text)
+        self.assertIn("A limit approval needs question: cite that message. Leave out question and number when the "
+                      "question is only in another thread.", text)
+        match = re.search(r"python3 (\S+) --help prints the form that a worker's check reads\.", text)
         self.assertIsNotNone(match, text)
         (path,) = shlex.split(match.group(1))
         self.assertEqual(Path(path), RELAY_SCRIPT)
