@@ -507,7 +507,7 @@ def change_task_later(state, args, time):
     user, so that the next PR can merge."""
     task = find_task(state, args.name)
     pr = next((pr for pr in task["prs"] if pr["number"] == args.number and not pr["merged"]), None)
-    if pr is None or task["state"] == CANCELLED:
+    if pr is None or task.get("cancelled"):
         raise Refused(f"PR #{args.number} is not an open PR of {task['name']}")
     if not pr.get("package"):
         raise Refused(f"PR #{args.number} has no package, so it has no merge order; add it with task pr "

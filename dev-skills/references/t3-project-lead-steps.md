@@ -87,11 +87,12 @@ PR of the highest batch merged.
 A triage that needs issue text is a read-only task: its worker recommends
 labels; another worker sets them.
 Decide reversible points yourself. Record the plan with these commands. Text
-is at most 200 characters; quote it with single quotes.
+is at most 200 characters; use single quotes.
 init <slug>, once, on the first start; add --also only after the user
 confirms a second lead state; outcome <text>, after the user names the work;
 criteria <text>; task add <name> <title> [--batch N] [--after NAME]
-[--kind work|check|closeout] [--of NAME] [--issue N] [--scientific] [--talk] [--writes-git];
+[--kind work|check|closeout] [--of NAME, required for check] [--issue N]
+[--scientific] [--talk] [--writes-git];
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
 D7: the script prints its ID; cite that ID. Record a user rule with rule add
@@ -118,8 +119,8 @@ replacement or settle, check all waiting items, including other tasks'.
 For each required file run task evidence <name> <item> <path>... with the
 source task, waiting item number and paths relative to its worktree.
 Exclude disposable scratch files. Run task preserve <name> to save copies
-in the lead folder. If unsure or a check fails, keep the worker pinned.
-T3 can remove its worktree automatically.
+in the lead folder. If unsure or a check fails, run it again.
+T3 can remove a pinned worker's worktree.
 Next: t3_project_lead.py dispatch.
 
 ## dispatch
@@ -536,8 +537,8 @@ Close-out rule:
 In repo-cleanup, report each KEEP line and preserve its item.
 Always ask before deleting the only copy of data, including logs anywhere
 in scope or in your worktree. Give each such deletion its own numbered
-decision with the exact command. Otherwise act on REMOVE without asking,
-except where the cleanup line says to keep.
+decision with the exact command. Otherwise act on REMOVE without asking.
+Where the cleanup line says to keep or delete, follow it instead.
 Ask before changing user or host settings. Give exact commands.
 Put each run outside the sandbox or process restart that needs a yes in
 its own numbered decision, with its exact command.

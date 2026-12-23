@@ -34,6 +34,11 @@ from dev_skills_lib.lead.tasks import (
 CLEANUP_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with includeSubagents true and '
                  "settled false, and read the worktreePath of each listed thread with t3_thread_read and limit 1. "
                  "Remove no linked worktree that such a thread uses, and nothing in it: report it as kept.")
+# The user needs no question about the hook logs and planning folders of merged or accepted tasks (#1191).
+CLEANUP_FINISHED = (" Then, in each of these worktrees of merged or accepted tasks that no such thread uses ({}), "
+                    "list the content of logs/ and of the planning folder under .scratch/. Without asking, delete "
+                    "logs/ when it holds only ignored hook logs, such as post_tool_use.jsonl and hook_errors.log, and "
+                    "the planning folder when it holds only planning files. Otherwise keep the folder and ask.")
 CLEANUP_ENDED = " Run repo-cleanup with --ended <path> for each path of this list that no such thread uses: {}\""
 CLEANUP_PLAIN = ' Run repo-cleanup."'
 # What closeout prints in place of the cleanup line while a task of a batch has a settle due: a list from before
@@ -565,6 +570,15 @@ def ended_worktrees(state: dict, top: str) -> list[str]:
     return [listed[real] for real, ended in all_settled.items() if ended and real in listed]
 
 
+def finished_worktrees(state: dict, ended: list[str], batches: list[int]) -> list[str]:
+    """Return the paths of `ended` whose logs need no question (#1191): no cancelled task records them. While more
+    than one batch needs a close-out, a retrospective of each can still be due, so their worktrees stay out."""
+    waiting = batches if len(batches) > 1 else []
+    kept = {os.path.realpath(path) for task in state["tasks"] if task.get("cancelled") or task["batch"] in waiting
+            for path in task.get("worktrees") or []}
+    return [path for path in ended if os.path.realpath(path) not in kept]
+
+
 def cleanup_lines(state: dict, folder: str, batches: list[int]) -> list[str]:
     """Return the cleanup line of the close-out brief for the batches that need a close-out, or the line
     that names the settles that come first."""
@@ -577,8 +591,9 @@ def cleanup_lines(state: dict, folder: str, batches: list[int]) -> list[str]:
         # An empty list only keeps more worktrees.
         return [f"Git cannot list the worktrees ({error}), so the cleanup line names no ended worktree.",
                 CLEANUP_CHECK + CLEANUP_PLAIN]
-    paths = " ".join(shlex.quote(path) for path in ended)
-    return [CLEANUP_CHECK + (CLEANUP_ENDED.format(paths) if ended else CLEANUP_PLAIN)]
+    finished = finished_worktrees(state, ended, batches)
+    return [CLEANUP_CHECK + (CLEANUP_FINISHED.format(shlex.join(finished)) if finished else "")
+            + (CLEANUP_ENDED.format(shlex.join(ended)) if ended else CLEANUP_PLAIN)]
 
 
 def closeout_prs(state: dict, folder: str, batch: int) -> list[dict]:

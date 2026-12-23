@@ -261,7 +261,8 @@ NOT_FOUND_LINE = '"For missing items, name every place searched and show that ea
 # close-outs (#693).
 CLEANUP_RULE = ('Close-out rule: "Ask here in plain text without question tools. End your turn for the reply. '
                 "In repo-cleanup, report each KEEP line and preserve its item. "
-                f"{ONLY_COPY} Otherwise act on REMOVE without asking, except where the cleanup line says to keep. "
+                f"{ONLY_COPY} Otherwise act on REMOVE without asking. Where the cleanup line says to keep or delete, "
+                "follow it instead. "
                 "Ask before changing user or host settings. Give exact commands. "
                 f"{OWN_DECISION} {RELAY_RULE} Get the user's yes before filing proposals or commenting with evidence "
                 "on existing issues. Give each decision its action and target and a line "
@@ -328,6 +329,10 @@ REQUIRED = {
              "A batch (--batch) only decides when its workers are settled and closed out.",
              "Mark each task that commits, fetches, pushes, or otherwise writes shared Git state with --writes-git.",
              "Text is at most 200 characters",
+             # A pin does not stop T3 Code's cleanup of merged or inactive worktrees (#1191).
+             "Run task preserve <name> to save copies in the lead folder. If unsure or a check fails, run it again. "
+             "T3 can remove a pinned worker's worktree.",
+             "[--kind work|check|closeout] [--of NAME, required for check]",
              # init runs on the first start, before the discovery task; outcome waits for the user (#545).
              "init <slug>, once, on the first start;",
              "outcome <text>, after the user names the work;",
