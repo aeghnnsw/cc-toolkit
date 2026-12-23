@@ -1156,6 +1156,8 @@ Use [] only after checking that the test changes no limit. Example:
  "test_size.py":[["a.md to b.md","words",1600,1600,"moved"]]}}
 
 An unchanged limit in a file that only moves is not new. Trace its use.
+A new fixed record size is no limit when code only checks that a length equals
+it, such as assert len(record) == RECORD_BYTES. A raised size is a limit.
 Use words, bytes, lines or width. Mark a new limit with "new". Append "added"
 or "moved" for each added or moved steering file entry. Include both paths.
 For each new or higher limit and each such entry, post the printed question.

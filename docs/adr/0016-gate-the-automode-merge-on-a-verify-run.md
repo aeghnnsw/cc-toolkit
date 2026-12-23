@@ -410,6 +410,14 @@ new, so the permit asks for no yes for them. The agent still compares the
 file, because a move can change which limit applies. A renamed file with any
 other edit counts as a new file. So does a file that the move makes a test.
 
+A new fixed size of a record is no limit, because it allows no growth
+([#1187](https://github.com/aeghnnsw/cc-toolkit/issues/1187)). The permit asks
+for no yes for a new `_BYTES` constant when code only defines it, imports it,
+and fails unless `len(<value>)` equals it: `assert ==`, `assertEqual`, or
+`if !=: raise`. Each other mention in the repository can be a limit, so it
+keeps the question. So do a raised size, a size that replaces a limit, a name
+that states a limit, such as `MAX`, and a size in words, lines or width.
+
 After a rebase, the comparison starts at the merge base of the head and the
 default branch, when the comparison commit is an ancestor of that merge base
 ([#1135](https://github.com/aeghnnsw/cc-toolkit/issues/1135)). Limits that

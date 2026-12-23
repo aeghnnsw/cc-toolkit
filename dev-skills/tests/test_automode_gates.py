@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 
 from matt_automode_support import COMMAND, SCRIPTS, StepScriptCase
 
@@ -241,6 +242,50 @@ class AutomodeGatesTests(StepScriptCase):
         self.rename_script(old="tests/pilot.py", path="tests/test_pilot.py")
         permit, _ = self.saved_draft()
         self.assertIn("LARGE_FILE_BYTES : new -> 1000000000 bytes", self.refused(*permit))
+
+    def record_size(self, *versions: str, before: str = "") -> Iterator[tuple[str, ...]]:
+        """Yield the permit with an empty comparison for each version of a test that sets a size and uses it."""
+        data = self.limit_change(before, before + "# reviewed\n")
+        for version in versions:
+            (self.repo / "test_steps.py").write_text(f"RECORD_BYTES = 16\n{version}\n")
+            self.git("add", "-A")
+            self.git("commit", "-qm", f"size {version}")
+            data["head"] = self.git("rev-parse", "HEAD")
+            self.move_pull(data["head"])
+            (self.folder / "limits.json").write_text(json.dumps(dict(data, tests=dict.fromkeys(
+                ("test_steps.py", "reader.py"), []))))
+            yield "ticket", "permit", "10", "--pr", "30", "--limits", str(self.folder / "limits.json")
+
+    def test_a_new_size_that_code_only_checks_as_exact_needs_no_approval(self):
+        # #1187: a fixed record size allows no growth, so it is no limit.
+        (self.repo / "reader.py").write_text("import test_steps\nfrom test_steps import RECORD_BYTES\n"
+                                             "if len(record) != RECORD_BYTES:\n    raise ValueError(record)\n"
+                                             "assert test_steps.RECORD_BYTES == len(record)\n")
+        for permit in self.record_size("assert len(record) == RECORD_BYTES", "self.assertEqual(len(record), RECORD_BYTES)"):
+            self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+
+    def test_a_new_size_with_a_use_that_can_be_a_limit_needs_approval(self):
+        exact = "assert len(record) == RECORD_BYTES\n"
+        uses = ["", "assert len(record) <= RECORD_BYTES", "assert len(record) < RECORD_BYTES", "size = max(8, RECORD_BYTES)",
+                "if len(record) == RECORD_BYTES:\n    stop()", "while len(record) != RECORD_BYTES:\n    grow()",
+                "assert tool.most == RECORD_BYTES", "check(ready and len(record) == RECORD_BYTES)",
+                "assert len(text.encode()) == RECORD_BYTES", "record = read(RECORD_BYTES)"]
+        for use, permit in zip(uses, self.record_size("", *(exact + use for use in uses[1:]))):
+            self.assertIn("RECORD_BYTES : new -> 16 bytes", self.refused(*permit), use)
+
+    def test_an_exact_size_that_another_file_uses_as_a_limit_needs_approval(self):
+        (self.repo / "reader.py").write_text("from test_steps import RECORD_BYTES\nassert len(record) <= RECORD_BYTES\n")
+        for permit in self.record_size("assert len(record) == RECORD_BYTES"):
+            self.assertIn("missing effective limit for ", self.refused(*permit))
+
+    def test_a_raised_exact_size_needs_approval(self):
+        exact = "assert len(record) == RECORD_BYTES\n"
+        for permit in self.record_size(exact, before=f"RECORD_BYTES = 8\n{exact}"):
+            self.assertIn("RECORD_BYTES : 8 -> 16 bytes", self.refused(*permit))
+
+    def test_an_exact_size_that_replaces_a_limit_needs_approval(self):
+        for permit in self.record_size("assert len(record) == RECORD_BYTES", before="OLD_BYTES = 8\n"):
+            self.assertIn("RECORD_BYTES : 8 -> 16 bytes", self.refused(*permit))
 
     def test_reassignment_of_an_assertion_to_an_existing_limit(self):
         shared = "STEP_WORD_LIMIT = 483\nBRIEF_WORD_LIMIT = 679\nself.assertLessEqual(len(brief.split()), "
