@@ -425,7 +425,7 @@ _Avoid_: Routine limit, routine budget, standing approval for routine work, rout
 
 **Routine grant**:
 The share of a routine allowance that the project lead reserves for one
-task and copies into the worker's brief.
+task and gives to its worker, in the brief or in a later message.
 _Avoid_: Routine permit
 
 **Routine launch**:
@@ -514,10 +514,11 @@ _Avoid_: Open item, pending item
 
 **Approval relay**:
 A message to a worker that carries the user's answer to one decision from
-another T3 Code thread of the same project. It cites the message with the
-answer: one that the user typed, or one that another session sent, such as a
-voice approval. The worker acts on it only after the check of that message
-passes, and asks the user otherwise. Any decision can take an approval relay.
+another T3 Code thread of the same project. The answer can be a request from
+before the question. The relay cites the message with the answer: one that the
+user typed, or one that another session sent, such as a voice approval. The
+worker acts on it only after the check of that message passes, and asks the
+user otherwise. Any decision can take an approval relay.
 _Avoid_: Forwarded yes, passed-on approval
 
 ## Lean-tests language

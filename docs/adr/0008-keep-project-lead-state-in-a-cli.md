@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-23, issue #1189).** The lead can show an
+> allowance offer with a worker's question about a launch. Read
+> [Routine grants](#routine-grants).
+
 > **Superseded in part (2026-12-20, issue #1154).** The lead can also
 > answer a question about making a small fix or opening its PR. Read
 > [Small fixes](#small-fixes).
@@ -1541,7 +1545,8 @@ decision, and the waiting list prints each line under the item.
 (Superseded in part by [#1013](#short-waiting-list).) The lead
 copies each line word for word, and the script removes a leading
 "Recommended:". A worker item still refuses a text and a link, so the lead
-does not restate a worker's question (#554). The lines are optional: a
+does not restate a worker's question (#554). (Superseded in part by
+[Routine grants](#routine-grants).) The lines are optional: a
 worker that wrote no line does not make the lead write one. A worker item
 keeps its lines in a field of its own, `recommend_lines`, so that an older
 copy of the script, such as another host's copy after the lead thread
@@ -2120,6 +2125,11 @@ the lead resumes the worker with the grant ID. The user already chose the
 allowance, so the lead adds no waiting item. The hook still restricts
 `t3_pending_request` to `list` and `read`. A host refusal still requires
 the worker to ask the user directly.
+
+If no allowance covers the launch, the worker's question gets its usual
+item. The lead's message also names the launch and shows the
+[allowance offer](0021-let-workers-proceed-within-a-routine-allowance.md#d7-launches-that-no-allowance-covers)
+below the number of that item, until the user answers.
 
 The step script also writes the project's routine allowance and ledger.
 It validates every transition before charging unreported grants. It

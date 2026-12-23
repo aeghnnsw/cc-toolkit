@@ -199,7 +199,7 @@ its own numbered decision with the exact command.
 Put each run outside the sandbox or process restart that needs a yes in its
 own numbered decision, with its exact command.
 When the sandbox blocks the project's tests, you need no yes to run them again
-outside the sandbox. A launch that a routine grant in this brief covers needs
+outside the sandbox. A launch that a routine grant from your lead covers needs
 no yes to run outside the sandbox. Other launches outside the sandbox need
 approval. No grant covers live writes, publishing,
 shared data changes, settings, installs, merges or deletions.
@@ -211,7 +211,7 @@ are known. While you wait, run the steps that need no approval, in the order
 of your skill's phases. An approval
 covers only the actions and the number of runs that it names. Before you
 repeat a paid or live action, ask again, or ask for a run count and a cost
-limit in the first question, unless a routine grant in this brief covers it.
+limit in the first question, unless a routine grant from your lead covers it.
 Number only viable options. Explain expected failures separately.
 Read-only workers report small in-scope fixes as unnumbered findings with
 file and line. If edits are allowed, check each small fix before editing and
@@ -264,6 +264,7 @@ only when the worker confirms all four conditions.
 Resume either via t3_thread_send without waiting items.
 Neither covers host refusals, direct-only steps, merges,
 limit approvals, deletions or approval relays.
+Uncovered launches: follow routine show's offer rule.
 Other questions, BLOCKED reports and failures without a flag or usage limit
 wait on the user. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says.
@@ -272,14 +273,14 @@ its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Never answer other questions via t3_pending_request or otherwise,
 or, except limit questions, repeat them. Keep only the worker's
 Recommended lines. The dashboard links to the worker's thread.
-Direct the user to answer there. If this thread does not continue after the
+Send the user there. If this thread does not continue after the
 worker finishes, ask the user to write here.
 In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
 for each line "Recommended: ..." of the worker, copied word for word, unless
 the task is scientific. When the worker resumes or finishes, run done
 <number>...
 An approval relay from any project thread can carry any user decision,
-including deletions, live writes and changes to user or host settings.
+including deletions, live writes and settings.
 For answers outside the worker's thread, immediately relay the user's exact
 words if its brief includes the approval relay line. Never ask the user to
 repeat them. Until answered, show each limit question whole, word for word,
@@ -492,8 +493,8 @@ before the status line. Add no item.
 For a direct-only step of a worker,
 run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
 The discovery list is not a waiting item. Write no other list of decisions for
-the user. Name no detail of a worker's decisions other than the Recommended
-lines of its item.
+the user. Name no detail of a worker's decisions except its Recommended
+lines and an allowance offer.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
 Then add --capture.

@@ -18,6 +18,23 @@ KINDS = ("research", "validation", "confirmation")
 METERS = ("wallMinutes", "cpuCores", "gpus", "storageGB", "paidUSD")
 USAGE = ("cpu-core-hours", "gpu-hours", "storage-gb", "paid-usd")
 FIELDS = {"kinds", "targets", "perLaunch", "retries", "concurrent"}
+OFFER = (
+    "Offer rule, for a worker's question about a launch that its open grant does not cover:\n"
+    "- The allowance covers the launch, and no grant of the task had these inputs: do not ask. Close the task's "
+    "finished grant with routine use, run routine grant with a new key, and send a running worker the grant lines.\n"
+    "- No allowance covers the launch: read the user's own messages. Send them as an approval relay, and do not ask, "
+    "only when they name this launch, its target and the number of runs, nothing in the launch has changed since, and "
+    "runs are left. Name the runs left in the action line, and record them with decision add. A request for an "
+    "outcome names no launch.\n"
+    "- In each other or unclear case, the question waits on the user with wait --task. When no allowance covers the "
+    "launch, show an offer in each final message until the user answers, directly below 'Item <N>: routine "
+    "allowance'. Give two choices: this launch only, or an allowance for this launch and later ones. Show each routine "
+    "set value, with retries, and storageGB for copied files. Say that the amounts apply to every target. Make no "
+    "second offer while one waits. When the user declines, record the values with decision add and do not offer them "
+    "again.\n"
+    "After a yes to the allowance, run routine set with the accepted values, then routine grant, and send a running "
+    "worker the grant lines. When the yes has a condition, ask about the condition first.")
+NO_OFFER = "Make no allowance offer until the user fixes it: a question about an uncovered launch waits on the user."
 
 
 def unique(pairs):
@@ -124,6 +141,15 @@ def ledger_path(path):
     return path.with_name("routine-ledger.jsonl")
 
 
+def missing(path):
+    # Path.exists() also returns False for a path that this user may not read.
+    try:
+        path.stat()
+        return False
+    except FileNotFoundError:
+        return True
+
+
 def check_grant(entry, key):
     check_fields(entry, ("id", "project", "task", "time", "key", "target", "kind", "scope",
                          "how", "launches", "perLaunch"))
@@ -207,7 +233,12 @@ def grant_instructions(grant):
     return "\n".join([
         grant_line(grant),
         "Proceed without asking only for reversible work in scope. Write only in your worktree, the temporary "
-        "folder or this target's own output. Missing amounts are zero. Paid work needs positive paidUSD.",
+        "folder or this target's own output. Missing amounts are zero.",
+        "You may also copy this launch's own scripts, settings and synthetic test data into a new private folder of "
+        "your task on the target. Overwrite nothing, and count the files as storage. This copy is no live write. "
+        "Copy no other data to the target, such as study data, without the user's yes.",
+        "Paid means money, such as a cloud or API bill. Paid work needs positive paidUSD. Hours of a cluster "
+        "allocation without a bill are not paid: the amounts for each launch limit them.",
         "No grant covers live writes, publishing, shared data changes, settings, installs, merges or deletions.",
         "Before each launch, check capacity read-only. Never duplicate open work. When busy, wait or report "
         "BLOCKED for capacity. Retry only after failure with the same inputs. Count each retry as a launch.",
@@ -335,7 +366,8 @@ def show():
     lines = [grant_line(g) for i, g in view.grants.items() if i not in view.uses]
     if lines and (view.warning or view.summary.startswith("No routine")):
         lines.insert(0, "Open grants for accounting only. Do not launch.")
-    return "\n".join([view.summary, *lines])
+    # The dashboard shows the summary to the user, so only the lead's view holds the offer.
+    return "\n".join([view.summary, *lines, NO_OFFER if view.warning else OFFER])
 
 
 def dashboard(view, state, history):
@@ -395,8 +427,11 @@ def transaction(state, args, time, pending):
         granting = args.label == "routine grant"
         if setting:
             path.parent.mkdir(parents=True, exist_ok=True)
-        elif not path.parent.exists():
-            raise Refused(no_allowance(path) if granting else f"cannot read {ledger_path(path)}")
+        elif (missing(path) and missing(ledger_path(path))
+              and not any(task.get("routine") for task in state["tasks"])):
+            raise Refused(no_allowance(path))
+        elif missing(path.parent):
+            raise Refused(f"cannot read {ledger_path(path)}")
         with jsonstate.locked(str(path.parent), ".routine.lock"):
             if setting:
                 yield set_allowance(state, args, time, key, path)

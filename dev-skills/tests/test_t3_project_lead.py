@@ -223,7 +223,7 @@ SMALL_FIX = (
 # matt-automode has the same sentence.
 APPROVAL_SCOPE = ("An approval covers only the actions and the number of runs that it names. Before you repeat a "
                   "paid or live action, ask again, or ask for a run count and a cost limit in the first question, "
-                  "unless a routine grant in this brief covers it.")
+                  "unless a routine grant from your lead covers it.")
 # A worker offered the user an option that it expected to fail, because the brief named it.
 OPTIONS_RULE = "Number only viable options. Explain expected failures separately."
 # A yes without the exact command did not satisfy the auto-mode classifier for sandbox reruns or restarts.
@@ -234,7 +234,7 @@ OWN_DECISION = ("Put each run outside the sandbox or process restart that needs 
 # needs no yes. The sentence names no file of one project, because the brief serves every project.
 TEST_RERUN_RULE = ("When the sandbox blocks the project's tests, you need no yes to run them again outside the "
                    "sandbox.")
-ROUTINE_SANDBOX = "A launch that a routine grant in this brief covers needs no yes to run outside the sandbox."
+ROUTINE_SANDBOX = "A launch that a routine grant from your lead covers needs no yes to run outside the sandbox."
 GRANT_EXCLUSIONS = ("No grant covers live writes, publishing, shared data changes, settings, installs, merges or "
                     "deletions.")
 WORKER_QUESTIONS = ('"Ask the user here in plain text without question tools. End your turn for the reply. '
@@ -432,7 +432,8 @@ REQUIRED = {
                "Check routine show and notices before citing an open grant ID for a covered launch. "
                "For a small fix or opening its PR, cite the brief rule only when the worker confirms all four conditions. "
                "Resume either via t3_thread_send without waiting items. Neither covers host refusals, direct-only "
-               "steps, merges, limit approvals, deletions or approval relays.",
+               "steps, merges, limit approvals, deletions or approval relays. "
+               "Uncovered launches: follow routine show's offer rule.",
                "Other questions, BLOCKED reports and failures without a flag or usage limit wait on the user.",
                "Before task cancel, record usage as verify says.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
@@ -441,14 +442,14 @@ REQUIRED = {
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Never answer other questions via t3_pending_request or otherwise, or, except limit questions, "
                "repeat them.",
-               "Direct the user to answer there. If this thread does not continue after the worker finishes, "
+               "Send the user there. If this thread does not continue after the worker finishes, "
                "ask the user to write here.",
                "In this turn, run wait --task <name> --decisions <N>,",
                "When the worker resumes or finishes, run done <number>...",
                # The user's answer to any decision reaches a worker as an approval relay (#693). No step is banned
                # (#727): the lead had refused to pass on a yes for a Slurm job, and the user typed it twice.
                "An approval relay from any project thread can carry any user decision, including deletions, live "
-               "writes and changes to user or host settings.",
+               "writes and settings.",
                "For answers outside the worker's thread, immediately relay the user's exact words if its brief "
                "includes the approval relay line. Never ask the user to repeat them.",
                # A plain reply approves a limit approval (#1138), also with the item number that labels it (#1180).
@@ -1007,7 +1008,7 @@ class StepTests(unittest.TestCase):
                        "copied word for word, unless the task is scientific. The script adds them as one waiting "
                        "item."],
             "report": ["such as an approval, access, a triage, or a step that cannot be undone:",
-                       "Name no detail of a worker's decisions other than the Recommended lines of its item."],
+                       "Name no detail of a worker's decisions except its Recommended lines and an allowance offer."],
             "closeout": ["When the close-out files issues in this project after the user's yes, plan one read-only "
                          "triage task for them, with --issue for each."],
         }
