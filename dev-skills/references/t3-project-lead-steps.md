@@ -493,8 +493,8 @@ before the status line. Add no item.
 For a direct-only step of a worker,
 run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
 The discovery list is not a waiting item. Write no other list of decisions for
-the user. Name no detail of a worker's decisions other than the Recommended
-lines of its item.
+the user. Name no detail of a worker's decisions except its Recommended
+lines and an allowance offer.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
 Then add --capture.

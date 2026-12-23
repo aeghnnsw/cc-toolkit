@@ -44,16 +44,21 @@ class RoutineTests(LeadStateTestCase):
                 if allowance:
                     self.set_allowance()
                 show = self.ok("routine", "show")
-                for term in ("Offer rule:", "the user's own messages", "approval relay",
-                             "A request for an outcome names no launch", "one waiting item",
-                             "wait '<text>' --link <worker link>", "this launch only", "takes the place of the item",
+                for term in ("Offer rule", "the user's own messages", "approval relay",
+                             "A request for an outcome names no launch", "In each other or unclear case",
+                             "below 'Item <N>: routine allowance'", "this launch only",
                              "retries", "storageGB", "every target", "no second offer while one waits",
-                             "decision add", "send a running worker"):
+                             "decision add", "send a running worker",
+                             # A repeated relay of one message would renew runs that another worker used.
+                             "nothing in the launch has changed since, and runs are left", "Name the runs left",
+                             # A repair needs a new grant, not a question.
+                             "no grant of the task had these inputs: do not ask", "with a new key",
+                             "When the yes has a condition"):
                     self.assertIn(term, show)
                 self.assertIn(show, self.ok("dispatch"))
                 self.ok("report")
                 for file in ("dashboard.md", "history.md"):
-                    self.assertNotIn("one waiting item", (self.folder() / file).read_text())
+                    self.assertNotIn("Offer rule", (self.folder() / file).read_text())
 
     def test_only_the_owner_sets_the_allowance_with_a_quote_and_sees_each_raise(self):
         self.set_allowance()
@@ -100,7 +105,7 @@ class RoutineTests(LeadStateTestCase):
         for term in ("this launch's own scripts, settings and synthetic test data", "new private folder",
                      "Overwrite nothing", "count the files as storage", "no live write",
                      "Copy no other data to the target, such as study data, without the user's yes",
-                     "Paid means money", "Hours of a cluster allocation are not paid"):
+                     "Paid means money", "Hours of a cluster allocation without a bill are not paid"):
             self.assertIn(term, grant)
 
     def test_project_reservations_span_worktrees_until_usage_is_recorded(self):
@@ -163,6 +168,9 @@ class RoutineTests(LeadStateTestCase):
                     self.assertEqual(len(errors), 1, command)
                     self.assertIn(str(path), errors[0])
                     self.assertIn("work as without an allowance", errors[0])
+                show = self.ok("routine", "show")
+                self.assertIn("Make no allowance offer", show)
+                self.assertNotIn("Offer rule", show)
                 self.refused("routine", "grant", "check-x", "--target", "slurm-cpu", "--key", "x",
                              "--kind", "validation", reason=str(path))
 
@@ -194,6 +202,12 @@ class RoutineTests(LeadStateTestCase):
         key_folder.mkdir(parents=True)
         self.refused(*use, reason="No routine allowance at")
         self.set_allowance()
+        key_folder.chmod(0)
+        try:
+            if not os.access(key_folder, os.R_OK):  # The superuser can read each folder.
+                self.refused(*use, reason="Permission denied")
+        finally:
+            key_folder.chmod(0o755)
         self.grant()
         for file in ("routine-ledger.jsonl", "routine.json"):
             (key_folder / file).unlink()

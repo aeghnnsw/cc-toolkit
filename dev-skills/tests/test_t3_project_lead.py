@@ -1008,7 +1008,7 @@ class StepTests(unittest.TestCase):
                        "copied word for word, unless the task is scientific. The script adds them as one waiting "
                        "item."],
             "report": ["such as an approval, access, a triage, or a step that cannot be undone:",
-                       "Name no detail of a worker's decisions other than the Recommended lines of its item."],
+                       "Name no detail of a worker's decisions except its Recommended lines and an allowance offer."],
             "closeout": ["When the close-out files issues in this project after the user's yes, plan one read-only "
                          "triage task for them, with --issue for each."],
         }

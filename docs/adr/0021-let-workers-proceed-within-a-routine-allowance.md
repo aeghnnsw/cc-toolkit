@@ -80,7 +80,7 @@ permissions and classifier checks still apply. If the host declines, the
 worker asks the user directly. A grant cannot serve as an approval relay.
 
 The work must be reversible. It can write only in the worker's worktree,
-the temporary folder or the target's own output. (Superseded by
+the temporary folder or the target's own output. (Superseded in part by
 [D8](#d8-copied-files-paid-work-and-running-workers).) A grant never authorizes
 live writes, publication, shared data changes, deletions, user or host
 settings changes, plugin installs or merges. Existing hook blocks,
@@ -167,24 +167,32 @@ Before the lead asks about a launch that no allowance covers, it reads the
 user's own messages. When they already name the launch, its target and the
 number of runs, the lead sends them to the worker as an
 [approval relay](0014-relay-the-users-answer-to-any-decision.md) and asks
-nothing. A request for an outcome, such as "benchmark on the cluster",
-names no launch, so it approves none.
+nothing. This needs a launch that has not changed since, and runs that no
+worker has used. The lead records the runs, because the relay check shows
+the message but not what agents did after it. A request for an outcome, such
+as "benchmark on the cluster", names no launch, so it approves none.
 
-Otherwise the lead asks once, in one waiting item with two choices: this
+In each other or unclear case, the question waits on the user in the usual
+worker item. The lead adds an offer to its message, below the number of
+that item, so that the user answers once. The offer has two choices: this
 launch only, or an allowance with exact values for this launch and later
-ones. This item takes the place of the item for the worker's launch
-question, so that the user answers once. The user sees each value before the
-yes, and can change it. The offer says that one set of amounts applies to
-every target of the project. It names a retry count, because a connection
-that fails also uses a launch. The lead makes no second offer while one
-waits. When the user declines, the lead records the values and does not
-offer them again.
+ones. The user sees each value before the yes, and can change it. The offer
+says that one set of amounts applies to every target of the project. It
+names a retry count, because a connection that fails also uses a launch.
+The lead repeats the offer in each final message until the user answers,
+and makes no second offer in that time. When the user declines, the lead
+records the values and does not offer them again.
 
 `routine show` and `dispatch` print this rule, so that the lead reads it
-when it needs it. The dashboard does not print it.
+when it needs it. The dashboard does not print it. While the allowance or
+its ledger is unreadable, they print instead that the lead makes no offer,
+because `routine grant` refuses.
 
 Rejected alternatives:
 
+- **An item of the lead in place of the worker's item.** Its text has room
+  for no values, and the status line would count the waiting worker as
+  running.
 - **The user's request for the work approves its launches.** An agent would
   then choose the size and the number of launches.
 - **Only a request that names each input and limit approves a launch.** The
@@ -205,10 +213,12 @@ for a launch keeps it.
   write. A copy of any other data, such as study data, needs its own yes.
   The folder stays on the target, because its deletion also needs a yes.
 - **Paid work.** Paid means money, such as a cloud or API bill. Hours of a
-  cluster allocation are not paid work. The time, CPU and GPU amounts limit
-  them for each launch, and the worker reports its use. No total stops many
-  launches from using up an allocation.
+  cluster allocation without a bill are not paid work. The time, CPU and GPU
+  amounts limit them for each launch, and the worker reports its use. No
+  total stops many launches from using up an allocation.
 - **Running workers.** A repair changes the inputs, so its next launch needs
-  a new grant, often for the same worker. The lead sends the printed grant
-  lines to that worker, and they count as in the brief. A grant from any
-  other thread does not count.
+  a new grant, often for the same worker. When the allowance covers the
+  launch, the lead does not ask. It records the use of the old grant, runs
+  `routine grant` with a new key, and sends the printed lines to that
+  worker. They count as in the brief. A grant from any other thread does
+  not count.
