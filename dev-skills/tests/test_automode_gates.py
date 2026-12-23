@@ -310,7 +310,7 @@ class AutomodeGatesTests(StepScriptCase):
                                        env=self.env, capture_output=True, text=True, check=True).stdout.split())
         shows = ("show each limit question whole, word for word, in each final message, directly below "
                  '"Item <N>: limit approval"') in step
-        cites = "A limit approval needs question: cite that message." in step
+        cites = "A limit approval needs question: cite its last copy." in step
         data = self.limit_change()
         prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
         summary = "Item 7: limit approval\n\nRaise the brief to 679 words, and merge #30?"

@@ -433,9 +433,7 @@ in lowercase and without a final `.` or `!`, it is `yes`, `ok`, `okay`,
 such as `yes if CI passes`, still fails. (Superseded for an item number: read
 [A yes that names its item](#a-yes-that-names-its-item).) The yes must still
 be the next message after the question, and later user messages must leave it
-intact. So the lead shows the whole question in each final message until the
-user answers, and the relay cites the last of them
-([#1185](https://github.com/aeghnnsw/cc-toolkit/issues/1185)).
+intact.
 
 ## A yes that names its item
 

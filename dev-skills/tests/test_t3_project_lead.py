@@ -439,8 +439,8 @@ REQUIRED = {
                "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
                "says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
-               "it. Never answer other questions via t3_pending_request or otherwise, or repeat them, except limit "
-               "questions.",
+               "it. Never answer other questions via t3_pending_request or otherwise, or, except limit questions, "
+               "repeat them.",
                "Direct the user to answer there. If this thread does not continue after the worker finishes, "
                "ask the user to write here.",
                "In this turn, run wait --task <name> --decisions <N>,",
@@ -1144,12 +1144,13 @@ class StepTests(unittest.TestCase):
 
     def test_the_answer_step_says_where_the_question_is_and_how_to_read_the_form(self) -> None:
         # The check looks for the question in the thread of the user's message, so a relay of an answer that the
-        # user gives in the lead thread to a worker's question has no question line. The lead reads the form of
+        # user gives in the lead thread to a worker's question has no question line, unless the lead showed the
+        # question there, as it does for a limit approval (#1185). The lead reads the form of
         # the copy that a worker's check runs with --help (#743).
         text = words(step("answer"))
         self.assertIn("question: <itemId of the message that the user answered, in the thread of the user's "
                       "message>; optional", text)
-        self.assertIn("A limit approval needs question: cite that message. Leave out question and number when the "
+        self.assertIn("A limit approval needs question: cite its last copy. Omit question and number when the "
                       "question is only in another thread.", text)
         match = re.search(r"python3 (\S+) --help prints the form that a worker's check reads\.", text)
         self.assertIsNotNone(match, text)

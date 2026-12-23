@@ -270,7 +270,7 @@ panel check of the worker's plan or decision, as verify says.
 Before task cancel, record usage as verify says. Only when the user cancels
 its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Never answer other questions via t3_pending_request or otherwise,
-or repeat them, except limit questions. Keep only the worker's
+or, except limit questions, repeat them. Keep only the worker's
 Recommended lines. The dashboard links to the worker's thread.
 Direct the user to answer there. If this thread does not continue after the
 worker finishes, ask the user to write here.
@@ -302,7 +302,7 @@ lines with t3_thread_send:
   question: <itemId of the message that the user answered, in the thread of the user's message>; optional
   number: <the decision number that the user answered>; only with question
   quote: <the user's exact words>
-A limit approval needs question: cite that message. Leave out question and
+A limit approval needs question: cite its last copy. Omit question and
 number when the question is only in another thread. python3 {relay} --help
 prints the form that a worker's check reads.
 When a worker's brief lacks the approval relay line, ask the user to type the
