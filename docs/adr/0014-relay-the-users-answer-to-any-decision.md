@@ -1,5 +1,9 @@
 # Relay the user's answer to any decision
 
+> **Superseded in part (2026-12-23, issue #1185).** A relay of a limit
+> approval has a `question` line. Read
+> [The question of a limit approval](#the-question-of-a-limit-approval).
+
 [ADR 0013](0013-accept-a-relayed-yes-only-from-a-checked-user-message.md)
 let an approval relay carry six issue and PR actions, in exact forms of a
 yes that the user typed. Every other step kept the direct yes, and the lead
@@ -168,7 +172,8 @@ Decisions:
    and the check refused them. The form now says that the question is in
    the thread of the user's message, and the `answer` step says to leave
    out `question` and `number` for an answer to a question of another
-   thread.
+   thread. (Superseded for a limit approval: read
+   [The question of a limit approval](#the-question-of-a-limit-approval).)
 
 Rejected alternatives:
 
@@ -189,3 +194,16 @@ Consequences:
   version folder counts as the newest installed copy.
 - A copy runs only a higher version. After a downgrade, a brief that names
   the replaced higher copy keeps that copy.
+
+## The question of a limit approval
+
+The merge permit accepts a yes only directly after the whole printed
+question, in one thread. Read
+[A plain reply to a limit question](0016-gate-the-automode-merge-on-a-verify-run.md#a-plain-reply-to-a-limit-question).
+A relay without `question` passed the relay check, but the permit refused
+it, and the user had to answer again.
+
+So the lead shows the whole question, word for word, in each final message
+until the user answers, and the relay cites its last copy. One copy is not
+enough: a later message of the lead would stand between the question and the
+yes. The permit check stays as strict as before.

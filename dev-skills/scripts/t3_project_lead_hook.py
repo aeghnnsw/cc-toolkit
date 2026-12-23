@@ -40,7 +40,8 @@ ANTIGRAVITY = "antigravity"
 CODEX = "codex"
 SESSION_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 RECORD_DAYS = 30
-STOP_REASON = "t3-project-lead: end the turn with this exact status line. Keep the counts and the Dashboard link."
+STOP_REASON = ("t3-project-lead: end the turn with this exact status line. Keep the counts and the Dashboard link. "
+               "Show each open limit question again above it.")
 STOP_ERROR = ("t3-project-lead: the hook could not check or record the status ({error}). "
               'Run python3 "{script}" start. If the problem persists, report the error and pause.')
 BLOCK_LINE = ("BLOCKED: t3-project-lead: This is not a lead action. Give it to a worker with "
