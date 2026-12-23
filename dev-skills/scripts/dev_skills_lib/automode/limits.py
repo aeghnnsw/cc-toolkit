@@ -146,40 +146,30 @@ def ceilings(source):
     return limits
 
 
-def exact_check(node, name):
-    """Return whether node makes the code fail unless the length of a value equals the named size."""
-    test, sides = getattr(node, "test", None), []
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "assertEqual":
-        sides = node.args[:2]
-    elif isinstance(test, ast.Compare) and len(test.ops) == 1 and (
-            isinstance(node, ast.Assert) and isinstance(test.ops[0], ast.Eq)
-            or isinstance(node, ast.If) and isinstance(test.ops[0], ast.NotEq) and isinstance(node.body[0], ast.Raise)):
-        sides = [test.left, test.comparators[0]]
-    # A measured call, such as len(text.encode()), can be the budget of a text.
-    lengths = [side for side in sides if isinstance(side, ast.Call) and ast.unparse(side.func) == "len"
-               and len(side.args) == 1 and not isinstance(side.args[0], ast.Call)]
-    return bool(lengths) and any(ast.unparse(side).split(".")[-1] == name for side in sides)
+def fixed_record_size(tree, comparison, head, paths, name):
+    """Return whether the name is a new record size that code only compares with an exact length (#1187).
 
-
-def exact_size(tree, comparison, head, name):
-    """Return whether a byte size is new and the whole tree only defines, imports and exactly checks it (#1187).
-
-    Each other mention can be a limit, such as `<=`, or `==` in an `if` that stops a loop.
+    Accept only these forms. Any other mention in the repository can be a limit, and a removed line with a number
+    or a comparison can be the limit that the size replaces.
     """
-    if not name.endswith("_BYTES") or re.search("MAX|MIN|LIMIT|BUDGET", name):
+    if not re.fullmatch("(?:[A-Z0-9]+_)*RECORD_BYTES", name) or re.search("MAX|MIN|LIMIT|BUDGET|CAP", name):
         return False
+    diff = gate_git(tree, "diff", "-U0", "--no-renames", "--no-ext-diff", "--no-color", comparison, head, "--", *paths)
+    if re.search(r"^-(?!-- ).*(?:\d|[<>]|==|len\()", diff, re.M):
+        return False
+    size = r"len\([\w.]+\)"
+    check = (rf"assert {size} == {name}(?:, .*)?|self\.assertEqual\({size}, {name}\)"
+             rf"|if {size} != {name}:\s+raise\b.*")
+    other = rf"{name} = [0-9_]+|from [\w.]+ import (?:\w+, )*{name}(?:, \w+)*"
     checks = 0
     for entry in gate_git(tree, "grep", "-lzwF", "-e", name, comparison, head, "--").split("\0")[:-1]:
         if not entry.startswith(head + ":") or not entry.endswith(".py"):
             return False
         source = gate_git(tree, "cat-file", "blob", entry)
-        nodes = list(ast.walk(ast.parse(source)))
-        exact = sum(exact_check(node, name) for node in nodes)
-        named = sum(isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == [name]
-                    or isinstance(node, ast.alias) and node.name == name and not node.asname for node in nodes)
-        if exact + named != len(re.findall(rf"\b{name}\b", source)):
+        found = re.findall(rf"^[ \t]*(?:({check})|{other})[ \t]*(?:#.*)?$", source, re.M)
+        if len(found) != len(re.findall(rf"\b{name}\b", source)):
             return False
-        checks += exact
+        checks += sum(map(bool, found))
     return checks > 0
 
 
@@ -204,8 +194,6 @@ def check_sources(tree, comparison, head, tests, rows):
                 continue
             if previous is None and not target:
                 removed = [old[k] for k in old.keys() - new.keys() if k[2] == unit and not k[1]]
-                if not removed and exact_size(tree, comparison, head, name):
-                    continue
                 if len(removed) == 1:
                     previous = removed[0]
             for row in rows[path]:
@@ -221,6 +209,8 @@ def check_sources(tree, comparison, head, tests, rows):
                 if row.needs_yes() or previous is not None and value <= previous:
                     break
             else:
+                if previous is None and not target and fixed_record_size(tree, comparison, head, paths, name):
+                    continue
                 start = "new" if previous is None else previous
                 raise ValueError(f"missing effective limit for {path} {name} {target}: {start} -> {value} {unit}")
 

@@ -410,13 +410,18 @@ new, so the permit asks for no yes for them. The agent still compares the
 file, because a move can change which limit applies. A renamed file with any
 other edit counts as a new file. So does a file that the move makes a test.
 
-A new fixed size of a record is no limit, because it allows no growth
+A new fixed record size is no limit, because it allows no growth
 ([#1187](https://github.com/aeghnnsw/cc-toolkit/issues/1187)). The permit asks
-for no yes for a new `_BYTES` constant when code only defines it, imports it,
-and fails unless `len(<value>)` equals it: `assert ==`, `assertEqual`, or
-`if !=: raise`. Each other mention in the repository can be a limit, so it
-keeps the question. So do a raised size, a size that replaces a limit, a name
-that states a limit, such as `MAX`, and a size in words, lines or width.
+for no yes for a new constant `RECORD_BYTES`, or with a name that ends in
+`_RECORD_BYTES`, when Python code only defines it, imports it, and compares
+it with the exact length of a variable. The accepted checks are `assert
+len(record) == RECORD_BYTES`, `self.assertEqual(len(record), RECORD_BYTES)`,
+and `if len(record) != RECORD_BYTES:` before a `raise`. Any other mention in
+the repository keeps the question. So do a raised size, a name that states a
+limit, such as `MAX`, and a change that removes a line with a number or a
+comparison from a compared Python file, because the size can replace a limit.
+Other names keep the question, because an exact size can also be the size
+budget of a text, and the check cannot tell them apart.
 
 After a rebase, the comparison starts at the merge base of the head and the
 default branch, when the comparison commit is an ancestor of that merge base

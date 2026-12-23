@@ -256,36 +256,45 @@ class AutomodeGatesTests(StepScriptCase):
                 ("test_steps.py", "reader.py"), []))))
             yield "ticket", "permit", "10", "--pr", "30", "--limits", str(self.folder / "limits.json")
 
-    def test_a_new_size_that_code_only_checks_as_exact_needs_no_approval(self):
+    def test_a_new_record_size_that_code_only_checks_as_exact_needs_no_approval(self):
         # #1187: a fixed record size allows no growth, so it is no limit.
-        (self.repo / "reader.py").write_text("import test_steps\nfrom test_steps import RECORD_BYTES\n"
-                                             "if len(record) != RECORD_BYTES:\n    raise ValueError(record)\n"
-                                             "assert test_steps.RECORD_BYTES == len(record)\n")
-        for permit in self.record_size("assert len(record) == RECORD_BYTES", "self.assertEqual(len(record), RECORD_BYTES)"):
+        (self.repo / "reader.py").write_text("from test_steps import OTHER, RECORD_BYTES\n"
+                                             "if len(record) != RECORD_BYTES:\n    raise ValueError(record)\n")
+        for permit in self.record_size('assert len(record) == RECORD_BYTES, "size"  # two integers',
+                                       "self.assertEqual(len(record), RECORD_BYTES)"):
             self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
 
-    def test_a_new_size_with_a_use_that_can_be_a_limit_needs_approval(self):
-        exact = "assert len(record) == RECORD_BYTES\n"
-        uses = ["", "assert len(record) <= RECORD_BYTES", "assert len(record) < RECORD_BYTES", "size = max(8, RECORD_BYTES)",
-                "if len(record) == RECORD_BYTES:\n    stop()", "while len(record) != RECORD_BYTES:\n    grow()",
+    def test_a_new_record_size_with_a_use_that_can_be_a_limit_needs_approval(self):
+        uses = ("assert len(record) <= RECORD_BYTES", "assert len(record) < RECORD_BYTES", "size = max(8, RECORD_BYTES)",
+                "if len(record) == RECORD_BYTES:\n    stop()", "if len(record) != RECORD_BYTES:\n    grow()",
                 "assert tool.most == RECORD_BYTES", "check(ready and len(record) == RECORD_BYTES)",
-                "assert len(text.encode()) == RECORD_BYTES", "record = read(RECORD_BYTES)"]
-        for use, permit in zip(uses, self.record_size("", *(exact + use for use in uses[1:]))):
-            self.assertIn("RECORD_BYTES : new -> 16 bytes", self.refused(*permit), use)
+                "assert len(text.encode()) == RECORD_BYTES", "assert len(record) == RECORD_BYTES or force",
+                "assert len(record) == (9 if big else tool.RECORD_BYTES)", "record = read(RECORD_BYTES)")
+        versions = ["", *("assert len(record) == RECORD_BYTES\n" + use for use in uses)]
+        for version, permit in zip(versions, self.record_size(*versions)):
+            self.assertIn("missing effective limit for test_steps.py ", self.refused(*permit), version)
 
-    def test_an_exact_size_that_another_file_uses_as_a_limit_needs_approval(self):
-        (self.repo / "reader.py").write_text("from test_steps import RECORD_BYTES\nassert len(record) <= RECORD_BYTES\n")
+    def test_a_record_size_that_another_file_uses_as_a_limit_needs_approval(self):
+        (self.repo / "reader.py").write_text("import test_steps\nmost = max(8, test_steps.RECORD_BYTES)\n")
         for permit in self.record_size("assert len(record) == RECORD_BYTES"):
-            self.assertIn("missing effective limit for ", self.refused(*permit))
+            self.assertIn("RECORD_BYTES : new -> 16 bytes", self.refused(*permit))
 
-    def test_a_raised_exact_size_needs_approval(self):
-        exact = "assert len(record) == RECORD_BYTES\n"
-        for permit in self.record_size(exact, before=f"RECORD_BYTES = 8\n{exact}"):
-            self.assertIn("RECORD_BYTES : 8 -> 16 bytes", self.refused(*permit))
+    def test_an_exact_size_of_another_value_needs_approval(self):
+        for permit in self.record_size("GUIDE_BYTES = 6500\nguide = read()\nassert len(guide) == GUIDE_BYTES"):
+            self.assertIn("missing effective limit for test_steps.py ", self.refused(*permit))
 
-    def test_an_exact_size_that_replaces_a_limit_needs_approval(self):
-        for permit in self.record_size("assert len(record) == RECORD_BYTES", before="OLD_BYTES = 8\n"):
-            self.assertIn("RECORD_BYTES : 8 -> 16 bytes", self.refused(*permit))
+    def check_replaced(self, before: str, start: int | str) -> None:
+        for permit in self.record_size("assert len(record) == RECORD_BYTES", before=before):
+            self.assertIn(f"RECORD_BYTES : {start} -> 16 bytes", self.refused(*permit))
+
+    def test_a_raised_record_size_needs_approval(self):
+        self.check_replaced("RECORD_BYTES = 8\nassert len(record) == RECORD_BYTES\n", 8)
+
+    def test_a_record_size_that_replaces_a_literal_limit_needs_approval(self):
+        self.check_replaced("assert len(record) <= 8\n", "new")
+
+    def test_a_record_size_that_replaces_a_size_entry_needs_approval(self):
+        self.check_replaced('SIZE_BYTES = {"record": 8}\n', "new")
 
     def test_reassignment_of_an_assertion_to_an_existing_limit(self):
         shared = "STEP_WORD_LIMIT = 483\nBRIEF_WORD_LIMIT = 679\nself.assertLessEqual(len(brief.split()), "
