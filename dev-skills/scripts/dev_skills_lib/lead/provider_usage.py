@@ -34,6 +34,8 @@ CODEX_DRIVER = "codex"
 CLAUDE_DRIVER = "claudeAgent"
 FIVE_HOUR_MINUTES = 5 * 60
 WEEK_MINUTES = 7 * 24 * 60
+# Five-hour usage comes back soon, so the user prefers accounts with a five-hour limit a little.
+FIVE_HOUR_WEIGHT = 2
 # A window is the weekly window when its length is within 5% of a week, as the Codex terminal labels it. On the
 # plans that the user measured on 2026-12-03, the weekly window was the primary window.
 WEEK_TOLERANCE = 0.05
@@ -59,16 +61,16 @@ class NotRead(Exception):
 
 @dataclasses.dataclass
 class Usage:
-    """The account window with the lowest whole-percent headroom and the latest active limit."""
+    """The score of the account window with the lowest headroom, and the latest active limit."""
 
-    headroom: int | None = None
+    score: float | None = None
     used: int | None = None
     resets: int | None = None
     at_limit: bool = False
     limit_until: int | None = None
     window: str = ""
     model_limits: dict[str, int | None] = dataclasses.field(default_factory=dict)
-    no_headroom: str = "no 5-hour or weekly window"
+    no_score: str = "no 5-hour or weekly window"
 
     def model_limited(self, model: str) -> bool:
         return model_family(model) in self.model_limits
@@ -95,15 +97,16 @@ class Usage:
             return
         if reset is None and used == 0:
             # A window without a reset time at 0% has not started; it starts at the next use (#1048).
-            elapsed = 0
+            left = 1
         elif reset is None:
-            self.no_headroom = f"the {label} window has no reset time"
+            self.no_score = f"the {label} window has no reset time"
             return
         else:
-            elapsed = 1 - (reset - now) / (minutes * 60)
-        score = round(100 * elapsed - used)
-        if self.headroom is None or score < self.headroom:
-            self.headroom, self.used, self.resets, self.window = score, round(used), reset, label
+            left = (reset - now) / (minutes * 60)
+        weight = FIVE_HOUR_WEIGHT if minutes == FIVE_HOUR_MINUTES else 1
+        score = round(weight * (1 - used / 100) / left, 2)
+        if self.score is None or score < self.score:
+            self.score, self.used, self.resets, self.window = score, round(used), reset, label
 
 
 def settings_file() -> str:
@@ -403,9 +406,9 @@ def model_family(model: str) -> str:
 def describe(usage: Usage, model: str = "") -> str:
     """Return the note after a tier target: its headroom, and its usage limit when a window is at 100%."""
     parts = []
-    if usage.headroom is not None:
+    if usage.score is not None:
         resets = "not started" if usage.resets is None else f"resets {utc(usage.resets)}"
-        parts.append(f"{usage.window} headroom {usage.headroom}%: {usage.used}% used, {resets}")
+        parts.append(f"{usage.window} headroom {usage.score:.2f}: {usage.used}% used, {resets}")
     if usage.at_limit:
         parts.append(f"at its usage limit until {utc(usage.limit_until)}")
     family = model_family(model)
@@ -419,8 +422,8 @@ def ordered_groups(tier: list, usage: dict) -> list[list]:
     groups: dict = {}
     for target in tier:
         groups.setdefault(target["providerInstanceId"], []).append(target)
-    scored = [name for name in groups if name in usage and usage[name].headroom is not None]
-    ranked = iter(sorted(scored, key=lambda name: -usage[name].headroom))
+    scored = [name for name in groups if name in usage and usage[name].score is not None]
+    ranked = iter(sorted(scored, key=lambda name: -usage[name].score))
     known = set(scored)
     return [groups[next(ranked) if name in known else name] for name in groups]
 
@@ -528,8 +531,8 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None =
             lines.append(f"{source} usage of {instance} not read: {found}. Its place in the tier order stays.")
             continue
         usage[instance] = found
-        if found.headroom is None:
-            lines.append(f"{source} usage of {instance}: {found.no_headroom}, so its place in the tier order stays.")
+        if found.score is None:
+            lines.append(f"{source} usage of {instance}: {found.no_score}, so its place in the tier order stays.")
     if reused:
         ages = ", ".join(f"{name} ({round(now - at)} s old)" for name, (_, at) in reused.items())
         lines.append(f"Usage reused from reads within the last {REUSE_SECONDS // 60} min: {ages}.")
