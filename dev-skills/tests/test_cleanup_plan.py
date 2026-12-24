@@ -978,29 +978,26 @@ class EndedCases(PlanTestCase):
 
 @NEEDS_LSOF_AND_GIT
 class GoneWorktreeCases(PlanTestCase):
-    """T3 Code or the user deleted merged worktrees, and --ended still names them (#1193)."""
+    """Git removed one merged worktree, as T3 Code does, and the folder of another one was moved (#1193)."""
 
     @classmethod
     def setUpClass(cls):
         repo = cls.repo = cls.make_repo()
-        cls.removed, cls.deleted = repo.worktree("removed"), repo.worktree("deleted")
-        for number, path in enumerate((cls.removed, cls.deleted), start=150):
+        cls.removed, cls.moved = repo.worktree("removed"), repo.worktree("moved")
+        for number, path in enumerate((cls.removed, cls.moved), start=150):
             repo.squash_merge(path.name, number)
+            repo.session_log(path)
         repo.git("worktree", "remove", str(cls.removed))
-        # Git still lists this worktree.
-        shutil.rmtree(cls.deleted)
-        cls.plan = repo.plan("--ended", str(cls.removed), "--ended", str(cls.deleted))
+        cls.moved.rename(repo.tmp / "elsewhere")
+        cls.plan = repo.plan("--ended", str(cls.removed), "--ended", str(cls.moved))
 
-    def test_the_merged_branch_of_a_gone_worktree_gets_the_normal_cleanup(self):
+    def test_the_branch_of_a_removed_worktree_gets_the_normal_cleanup(self):
         for kind, item in (("branch", "removed"), ("remote-branch", "origin/removed")):
             self.assert_removed(kind, item, "merged PR #150")
-        self.assert_removed_with_branches(self.deleted, "merged PR #151")
 
-    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "root reads every folder")
-    def test_a_worktree_that_cannot_be_checked_is_not_gone(self):
-        self.addCleanup(self.deleted.parent.chmod, 0o755)
-        self.deleted.parent.chmod(0)
-        self.assertEqual(self.repo.plan()[("branch", "deleted")][0], "KEEP")
+    def test_a_missing_folder_that_git_still_lists_keeps_its_worktree(self):
+        # The moved folder can hold uncommitted changes that the plan cannot see.
+        self.assert_kept_with_branches(self.moved)
 
 
 @NEEDS_LSOF_AND_GIT
