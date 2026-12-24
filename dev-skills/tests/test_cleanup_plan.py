@@ -977,6 +977,33 @@ class EndedCases(PlanTestCase):
 
 
 @NEEDS_LSOF_AND_GIT
+class GoneWorktreeCases(PlanTestCase):
+    """T3 Code or the user deleted merged worktrees, and --ended still names them (#1193)."""
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        cls.removed, cls.deleted = repo.worktree("removed"), repo.worktree("deleted")
+        for number, path in enumerate((cls.removed, cls.deleted), start=150):
+            repo.squash_merge(path.name, number)
+        repo.git("worktree", "remove", str(cls.removed))
+        # Git still lists this worktree.
+        shutil.rmtree(cls.deleted)
+        cls.plan = repo.plan("--ended", str(cls.removed), "--ended", str(cls.deleted))
+
+    def test_the_merged_branch_of_a_gone_worktree_gets_the_normal_cleanup(self):
+        for kind, item in (("branch", "removed"), ("remote-branch", "origin/removed")):
+            self.assert_removed(kind, item, "merged PR #150")
+        self.assert_removed_with_branches(self.deleted, "merged PR #151")
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "root reads every folder")
+    def test_a_worktree_that_cannot_be_checked_is_not_gone(self):
+        self.addCleanup(self.deleted.parent.chmod, 0o755)
+        self.deleted.parent.chmod(0)
+        self.assertEqual(self.repo.plan()[("branch", "deleted")][0], "KEEP")
+
+
+@NEEDS_LSOF_AND_GIT
 class CurrentWorktreePathCases(PlanTestCase):
     """The session runs in a merged worktree whose folder name ends in a space, and names it with --ended.
 

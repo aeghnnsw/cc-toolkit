@@ -765,7 +765,8 @@ def main() -> None:
                     ": no commit of its own, because it is in the Default Branch"
                     if planner.in_default(head) else ", which is not in the Default Branch"))
             else:
-                status = git(path, "status", "--porcelain", check=False)
+                # A missing folder has no changes. The lead state scan keeps a path that cannot be read.
+                status = git(path, "status", "--porcelain", check=False) if os.path.lexists(path) else ""
                 if status is None:
                     plan[path] = (KEEP, "its status cannot be read")
                 elif status.strip():
@@ -784,7 +785,7 @@ def main() -> None:
     # A lead state or a T3 Code thread that cannot be read may own any worktree.
     for path, (action, _) in plan.items():
         if action == REMOVE:
-            reason = lead_error or thread_error or ignored_log_reason(path)
+            reason = lead_error or thread_error or (ignored_log_reason(path) if os.path.lexists(path) else None)
             if reason:
                 plan[path] = (KEEP, reason)
 

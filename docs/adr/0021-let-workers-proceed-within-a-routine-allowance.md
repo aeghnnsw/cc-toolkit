@@ -240,3 +240,7 @@ The cleanup line of the `closeout` step lists the worktrees. It leaves out
 the main checkout and each worktree of a cancelled task. When a folder holds
 anything else, the worker keeps it and asks. All other logs and only copies
 still need the user's yes, and the cleanup plan does not change.
+
+T3 Code can delete a worktree before or during the close-out. The worker
+reports it, drops an open question about its files, and goes on. The plan
+cleans up its merged branch, also while Git still lists the worktree.
