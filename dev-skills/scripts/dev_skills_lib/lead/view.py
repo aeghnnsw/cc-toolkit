@@ -33,7 +33,9 @@ from dev_skills_lib.lead.tasks import (
 # nothing: a later run removes it. repo-cleanup --ended drops the session-log protection of each listed worktree.
 CLEANUP_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with includeSubagents true and '
                  "settled false, and read the worktreePath of each listed thread with t3_thread_read and limit 1. "
-                 "Remove no linked worktree that such a thread uses, and nothing in it: report it as kept.")
+                 "Remove no linked worktree that such a thread uses, and nothing in it: report it as kept. "
+                 "If a worktree is already gone, report it and go on. If a question about its files is still open, "
+                 "drop the question.")
 # The user needs no question about the hook logs and planning folders of merged or accepted tasks (#1191).
 CLEANUP_FINISHED = (" Then, in each of these worktrees of merged or accepted tasks that no such thread uses ({}), "
                     "list the content of logs/ and of the planning folder under .scratch/. Without asking, delete "

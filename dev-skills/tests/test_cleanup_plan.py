@@ -977,6 +977,30 @@ class EndedCases(PlanTestCase):
 
 
 @NEEDS_LSOF_AND_GIT
+class GoneWorktreeCases(PlanTestCase):
+    """Git removed one merged worktree, as T3 Code does, and the folder of another one was moved (#1193)."""
+
+    @classmethod
+    def setUpClass(cls):
+        repo = cls.repo = cls.make_repo()
+        cls.removed, cls.moved = repo.worktree("removed"), repo.worktree("moved")
+        for number, path in enumerate((cls.removed, cls.moved), start=150):
+            repo.squash_merge(path.name, number)
+            repo.session_log(path)
+        repo.git("worktree", "remove", str(cls.removed))
+        cls.moved.rename(repo.tmp / "elsewhere")
+        cls.plan = repo.plan("--ended", str(cls.removed), "--ended", str(cls.moved))
+
+    def test_the_branch_of_a_removed_worktree_gets_the_normal_cleanup(self):
+        for kind, item in (("branch", "removed"), ("remote-branch", "origin/removed")):
+            self.assert_removed(kind, item, "merged PR #150")
+
+    def test_a_missing_folder_that_git_still_lists_keeps_its_worktree(self):
+        # The moved folder can hold uncommitted changes that the plan cannot see.
+        self.assert_kept_with_branches(self.moved)
+
+
+@NEEDS_LSOF_AND_GIT
 class CurrentWorktreePathCases(PlanTestCase):
     """The session runs in a merged worktree whose folder name ends in a space, and names it with --ended.
 

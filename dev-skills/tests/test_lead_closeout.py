@@ -15,7 +15,8 @@ from t3_project_lead_support import BATCH_ONE_RECORD, LeadStateTestCase, WORKER,
 # the session-log protection of each worktree on the list: each task that records it is settled.
 T3_CHECK = ('Cleanup line: "After the retrospective, run t3_thread_list with includeSubagents true and settled false, '
             "and read the worktreePath of each listed thread with t3_thread_read and limit 1. Remove no linked "
-            "worktree that such a thread uses, and nothing in it: report it as kept.")
+            "worktree that such a thread uses, and nothing in it: report it as kept. If a worktree is already gone, "
+            "report it and go on. If a question about its files is still open, drop the question.")
 NO_ENDED = T3_CHECK + ' Run repo-cleanup."'
 # The hook logs and planning folders of merged or accepted tasks need no question (#1191).
 FINISHED = (" Then, in each of these worktrees of merged or accepted tasks that no such thread uses ({}), list the "
