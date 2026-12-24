@@ -386,11 +386,12 @@ flag on this task.
 _Avoid_: Fallback order, retry order
 
 **Headroom**:
-The percentage of a usage window that has elapsed minus the percentage of
-the limit used, in percentage points. A provider instance uses the lower
-headroom of its five-hour and weekly account windows, or the only known
-value. Negative headroom means usage exceeds an even pace. The instance
-can still have capacity.
+The percentage of a usage limit that is left divided by the percentage of
+its window that is left. A five-hour window counts twice this ratio. A
+provider instance uses the lower headroom of its five-hour and weekly
+account windows, or the only known value. A ratio below 1, before the
+doubling, means usage exceeds an even pace. The instance can still have
+capacity.
 _Avoid_: Remaining quota, usage left
 
 **Brief**:

@@ -258,6 +258,10 @@
 > **Superseded in part (2026-12-22, issue #1183).** No due line or step
 > directs the lead to `finish`: the lead runs it only when the user asks.
 > Read [Only the user ends the lead state](#only-the-user-ends-the-lead-state).
+>
+> **Superseded in part (2026-12-24, issue #1195).** Headroom is a ratio of
+> the limit left to the time left, not a difference. Read
+> [Headroom as a ratio](#headroom-as-a-ratio).
 
 A project lead kept its state in `lead.md`, which it changed by hand with
 Read, Edit, and Write. The `plan` step said that the file "holds current
@@ -1922,6 +1926,8 @@ apply, because either window can stop the worker. A negative score still
 qualifies. Within each tier, rank instances with known scores from highest
 to lowest. Ties keep file order. Instances with no score keep their places.
 Each instance has one place regardless of how many models it offers.
+(The subtraction and the negative score are superseded by #1195. Read
+[Headroom as a ratio](#headroom-as-a-ratio).)
 
 On the first eligible instance, each eligible model in that tier has the
 same chance. `dispatch` and `flag` show the instance order. `tiers` shows
@@ -1947,7 +1953,9 @@ is not an object are not read, and the line names the field.
 A five-hour or weekly window without a reset time at 0% has not started. It
 starts at the next use, so it scores as a window that starts now: headroom
 0%, with the note "not started". A window without a reset time and more
-than 0% used gets no score.
+than 0% used gets no score. (The value 0% is superseded by #1195: such a
+window scores 1, or 2 for a five-hour window. Read
+[Headroom as a ratio](#headroom-as-a-ratio).)
 
 ## Codex reads one after the other
 
@@ -2160,3 +2168,21 @@ task to it.
 The command stays, for a user who asks to delete the lead state, because
 `init` refuses a second lead state in one working tree. A saved copy of the
 deleted state was rejected: a state that stays needs no copy.
+
+## Headroom as a ratio
+
+A difference treats 5 points the same early and late in a window. An account
+with 80% of the window passed and 95% used got -15 and won against one with
+20% passed and 40% used, at -20. But until its reset, the first can run at
+only 5/20 = 0.25 of an even pace, and the second at 60/80 = 0.75.
+
+So the headroom of a window is the percent of the limit left divided by the
+percent of the window left, rounded to two decimals. A five-hour window
+counts twice this ratio: its usage comes back soon, so the user prefers such
+accounts a little. The lower headroom of the two windows still counts. A
+window at or past its reset time gives no score, so the time left is never
+zero.
+
+The lead state keeps each reading for 5 minutes. The stored field is `score`,
+not `headroom`, so the script reads an account again instead of comparing a
+kept difference with a ratio.
