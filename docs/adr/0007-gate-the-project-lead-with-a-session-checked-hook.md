@@ -1,5 +1,9 @@
 # Gate the project lead with a session-checked plugin hook
 
+> **Superseded in part (2026-12-25, issue #1201).** In Claude Code, a prompt
+> of the owner thread also gets the lead reminder in a session without a
+> record. Read [Reminder in a new session](#reminder-in-a-new-session).
+
 > **Superseded in part (2026-12-12, issue #1118).** The Stop hook checks
 > the status line and Dashboard link. Read
 > [Dashboard at Stop](#dashboard-at-stop).
@@ -87,6 +91,7 @@ and file edits outside the lead's actions, and native subagent calls. It also
 reminds the lead to run `start` on each user message (Claude Code and Codex).
 (Superseded in part. Read [Antigravity reminder](#antigravity-reminder).)
 In every other session it exits at once and changes nothing.
+(Superseded in part. Read [Reminder in a new session](#reminder-in-a-new-session).)
 
 The lead may still read its lead folder and T3 attachments, which hold the
 files that the user sends. It may list the names in `.scratch`, to find its
@@ -126,7 +131,8 @@ Consequences:
 
 - Each tool call in each session with dev-skills starts one short process.
 - When a lead changes to another provider, the new session has a new ID, and
-  the hook does not act until that session runs `start`.
+  the hook does not act until that session runs `start`. (Superseded in
+  part. Read [Reminder in a new session](#reminder-in-a-new-session).)
 - Where the hook cannot decide in a recorded session, such as a command with a
   pipe or a path that it cannot resolve, it blocks the call: it fails closed.
 - Antigravity has no prompt event, so it gets the block but not the reminder.
@@ -144,6 +150,35 @@ For a recorded `conversationId`, send the lead reminder as a system message
 in `injectSteps` only when `invocationNum` is the integer 0. This avoids a
 second reminder after a tool result. Comparing `lastUserInput` would miss a
 new turn when the user repeats a message. The tool gate stays on PreToolUse.
+
+## Reminder in a new session
+
+T3 Code can continue the lead thread in a new host session, which has no
+record. In one such session, the first message named a
+skill, and the lead did a worker's job, because nothing told it to run
+`start`.
+
+On a Claude Code `UserPromptSubmit` in a session without a record, the hook
+prints the lead reminder when `T3CODE_THREAD_ID` equals the owner of the lead
+state in the Git working tree of the payload's `cwd`. It writes no record:
+only the steps in [Lead threads only](#lead-threads-only) do that, and the
+gate starts with the record. So the reminder repeats on each message until
+`start` runs.
+
+This check prints nothing when it cannot confirm the owner, unlike the
+record check of `start`, which records the session in doubt. A wrong
+reminder would tell a worker to act as the lead. The check never blocks a
+prompt. It runs Git only for a prompt with `T3CODE_THREAD_ID`, so tool calls
+and sessions outside T3 Code keep the fast exit.
+
+Limits:
+
+- **Codex.** A Codex hook has no `T3CODE_THREAD_ID` of its thread, and the
+  lead state does not yet list the new session. Read
+  [Codex sessions](#codex-sessions).
+- **Antigravity.** The environment of its hooks is not measured.
+
+On both hosts, a new session gets no reminder until it runs `start`.
 
 ## Lead state commands
 

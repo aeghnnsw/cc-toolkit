@@ -118,6 +118,42 @@ class RecordTests(HookCase):
         self.assert_passes(self.run_hook(host, payload, env))
         self.assertEqual((self.state / SESSION).is_file(), recorded)
 
+    def test_a_prompt_of_the_owner_thread_gets_the_reminder_and_records_nothing(self):
+        """T3 Code can continue the lead thread in a new session, which has no record."""
+        prompt = prompt_payload("claude", cwd=self.main)
+        named = dict(prompt, prompt=f"Run {STEP_SCRIPT} start")
+        results = [self.run_hook("claude", payload) for payload in (prompt, named)]
+        self.assertFalse(self.state.exists())
+        self.record()
+        recorded = self.run_hook("claude", prompt)
+        self.assertIn("This is a t3-project-lead session.", recorded.stdout)
+        for result in results:
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, recorded.stdout, ""))
+
+    def test_a_prompt_without_a_confirmed_owner_gets_no_reminder(self):
+        prompt = prompt_payload("claude", cwd=self.main)
+        no_cwd = {key: value for key, value in prompt.items() if key != "cwd"}
+        for payload, env in ((prompt, {"T3CODE_THREAD_ID": WORKER_THREAD}), (prompt, {"T3CODE_THREAD_ID": ""}),
+                             (prompt_payload("claude", cwd=self.dev), {}), (no_cwd, {}),
+                             (prompt_payload("claude", cwd="relative/cwd"), {}), (prompt, {"PATH": "/nonexistent"})):
+            with self.subTest(cwd=payload.get("cwd"), env=env):
+                self.assert_records("claude", payload, env, recorded=False)
+        # Only a Claude Code hook has the thread ID of its own session, and only a prompt gets the reminder.
+        for host, payload in (("codex", prompt), ("antigravity", {"conversationId": SESSION, "cwd": str(self.main),
+                                                                   "hookEventName": "PreInvocation",
+                                                                   "invocationNum": 0}),
+                              ("claude", shell_payload("claude", 'grep "UserPromptSubmit" notes.md', self.main))):
+            with self.subTest(host=host, event=payload.get("hook_event_name")):
+                self.assert_records(host, payload, recorded=False)
+        write_lead_state(self.main, None)
+        self.assert_records("claude", prompt, recorded=False)
+        write_lead_state(self.main, OWNER_THREAD).write_text("{not json", encoding="utf-8")
+        self.assert_records("claude", prompt, recorded=False)
+        write_lead_state(self.main, OWNER_THREAD)
+        second = write_lead_state(self.main, OWNER_THREAD, "20261126-lead-two")
+        self.addCleanup(shutil.rmtree, second.parent, True)
+        self.assert_records("claude", prompt, recorded=False)
+
     def test_a_start_in_another_thread_records_nothing(self):
         """Issue #612: a worker ran start, and the hook blocked its work as a lead's."""
         start = f'python3 "{STEP_SCRIPT}" start'

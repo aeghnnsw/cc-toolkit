@@ -11,7 +11,7 @@ each model call.
   with this hook's sibling t3_project_lead.py or a copy outside every Git work
   tree, records the session in the state folder. `unmark` removes the record
   only when the hook can tell that the thread is not the lead.
-- A session without a record passes: the hook exits 0 with no output.
+- A session without a record passes with exit 0. Only a Claude Code prompt of the owner thread gets the reminder.
 - Gate: a recorded session may run the step-script commands, the gtd-inbox
   calls, and the --help of the relay check. It may read T3 attachments, the
   GTD files, the installed Productivity Skills plugin, the relay check, and
@@ -188,8 +188,10 @@ def main(argv):
         except OSError:
             names = []
         # Fast path, with no JSON import: when no record name is in the
-        # payload, the session has no record, and only a start run matters.
-        if SCRIPT_NAME not in raw and not any(name in raw for name in names):
+        # payload, the session has no record, and only a start run or a
+        # prompt in a T3 thread matters.
+        prompt = host == "claude" and "UserPromptSubmit" in raw and bool(os.environ.get("T3CODE_THREAD_ID"))
+        if SCRIPT_NAME not in raw and not prompt and not any(name in raw for name in names):
             return 0
         import json
 
@@ -198,11 +200,15 @@ def main(argv):
         if session is None:
             return 0
         recorded = os.path.isfile(os.path.join(folder, session))
-        if not recorded and SCRIPT_NAME not in raw:
+        if not recorded and SCRIPT_NAME not in raw and not prompt:
             return 0
     except Exception:
         return 0
     if not recorded:
+        if prompt and payload.get("hook_event_name") == "UserPromptSubmit":
+            if confirmed_owner(payload, session, host):
+                print_prompt_reminder()
+            return 0
         try:
             start_run(payload, host, folder, session)
         except Exception:
@@ -216,8 +222,7 @@ def main(argv):
             print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": reminder()}}]}))
         return 0
     if event == "UserPromptSubmit" and host != ANTIGRAVITY:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                 "additionalContext": reminder()}}))
+        print_prompt_reminder()
         return 0
     if event == "Stop":
         if host != ANTIGRAVITY:
@@ -243,6 +248,13 @@ def reminder():
             "from the report step. Keep the counts and the Dashboard link. If dashboard sync fails, report only "
             "the error and pause. When this thread is not the lead, as in a worker, run "
             f'python3 "{sibling_script()}" unmark instead of these steps.')
+
+
+def print_prompt_reminder():
+    import json
+
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                             "additionalContext": reminder()}}))
 
 
 def stop_check(payload, host, session):
@@ -387,6 +399,20 @@ def owns_lead(cwd, session, host):
         return session_owns_state(lead, lead.load(folder), session, host) is not False
     except Exception:
         return True
+
+
+def confirmed_owner(payload, session, host):
+    """Return whether the hook can tell that the thread owns the lead state in the working tree of the payload's cwd.
+    Unlike owns_lead, each doubt gives False: a worker must not get the lead reminder."""
+    cwd = payload_cwd(payload)
+    if cwd is None:
+        return False
+    try:
+        lead = step_module()
+        folder = lead.find_lead(tree_top(cwd))
+        return folder is not None and session_owns_state(lead, lead.load(folder), session, host) is True
+    except Exception:
+        return False
 
 
 def session_owns_state(lead, state, session, host):
