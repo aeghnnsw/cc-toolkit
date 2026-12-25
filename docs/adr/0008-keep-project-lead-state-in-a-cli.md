@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-25, issue #1203).** The script reads the
+> Claude Code usage limits without the `/usage` command. Read
+> [Claude Code usage without the session scan](#claude-code-usage-without-the-session-scan).
+
 > **Superseded in part (2026-12-25, issue #1198).** The lead state has no
 > routine grants, and the lead makes no allowance offer. Read
 > [Routine grants](#routine-grants) and
@@ -1918,24 +1922,14 @@ task. It tries the worker's tier first, then the other tiers in order.
 `--skip INSTANCE MODEL` excludes a known unavailable target. If no target
 is free, the lead waits. A change in headroom alone never moves a worker.
 
-The script reads Codex rate limits and the Claude Code usage limits for the
-configured provider homes. It respects T3 usage access.
+The script reads Codex rate limits and the structured Claude Code `/usage`
+report for the configured provider homes. It respects T3 usage access.
+(The `/usage` report is superseded by #1203. Read
+[Claude Code usage without the session scan](#claude-code-usage-without-the-session-scan).)
 Claude Code runs in safe mode without tools or session persistence. The
 script prints no credentials or raw reports. An account window at 100%
 excludes the whole instance. A model limit at 100% excludes only the
 affected models on that instance.
-
-The Claude Code read sends the control request `get_usage` with
-`skip_behaviors: true` on standard input. The `/usage` command also scans
-each session file of the last 7 days, for statistics that the script does
-not use. For an account with many session files, that scan took about 17
-seconds, so the read often stopped at its limit of 20 seconds. Without the
-scan, the read took about 1 second and gave the same limits.
-The Claude Agent SDK labels this request experimental, and the official
-documentation does not describe it. If it changes, the lead chooses Claude
-accounts without usage numbers until a repair: the script prints the "not
-read" line, and each account keeps its place in the tier order. There is no
-fallback to `/usage`, because it would bring back the wait.
 
 For each valid five-hour or weekly account window, subtract the percentage
 used from the percentage of time elapsed. Use the lower headroom when both
@@ -2218,3 +2212,17 @@ zero.
 The lead state keeps each reading for 5 minutes. The stored field is `score`,
 not `headroom`, so the script reads an account again instead of comparing a
 kept difference with a ratio.
+
+## Claude Code usage without the session scan
+
+The Claude Code read sends the control request `get_usage` with
+`skip_behaviors: true` on standard input. The `/usage` command also scans
+each session file of the last 7 days, for statistics that the script does
+not use. For an account with many session files, that scan took about 17
+seconds, so the read often stopped at its limit of 20 seconds. Without the
+scan, the read took about 1 second and gave the same limits.
+The Claude Agent SDK labels this request experimental, and the official
+documentation does not describe it. If it changes, the lead chooses Claude
+accounts without usage numbers until a repair: the script prints the "not
+read" line, and each account keeps its place in the tier order. There is no
+fallback to `/usage`, because it would bring back the wait.

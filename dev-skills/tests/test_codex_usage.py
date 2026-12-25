@@ -280,11 +280,12 @@ class CodexUsageTests(unittest.TestCase):
             self.assertIn(f"Tier 1: {best}; {middle}; {last}", result.stdout.splitlines())
         self.assertEqual(self.flag_route()[1:4], self.route(self.claude(best), self.codex(middle), self.claude(last)))
         started = json.loads((folder / "started.json").read_text())
-        # Without skip_behaviors, Claude Code scans each session file of the last 7 days (#1203).
         self.assertEqual(json.loads(started["stdin"]), {
             "type": "control_request", "request_id": "1", "request": {"subtype": "get_usage", "skip_behaviors": True}})
         args = started["args"]
         self.assertNotIn("/usage", args)
+        self.assertEqual(args[-3:], ["--input-format", "stream-json", "-p"])
+        self.assertEqual(args[args.index("--max-budget-usd") + 1], "0.01")
         for flag in ("--safe-mode", "--no-session-persistence", "--strict-mcp-config"):
             self.assertIn(flag, args)
         self.assertEqual(args[args.index("--tools") + 1], "")

@@ -51,8 +51,8 @@ TOKEN_MARGIN = 3600
 REUSE_SECONDS = 300
 USAGE_FILE = "usage.json"
 USAGE_LOCK = "usage.lock"
-# This request gives the usage limits. Without skip_behaviors, Claude Code first scans each session file of the last
-# 7 days, which took about 17 s for an account with many session files (#1203).
+# Without skip_behaviors, Claude Code first scans each session file of the last 7 days, which took about 17 s for an
+# account with many session files (#1203).
 CLAUDE_REQUEST = {"type": "control_request", "request_id": "1",
                   "request": {"subtype": "get_usage", "skip_behaviors": True}}
 NOT_STARTED = "the earlier Codex reads did not end in time, so this read did not start"
