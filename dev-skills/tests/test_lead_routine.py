@@ -9,12 +9,12 @@ from t3_project_lead_support import LeadStateTestCase, OTHER, OWNER, SCRIPT, WOR
 
 LEAD = f"t3-thread://v2/env/{OWNER}"
 QUOTE = "Allow eight cores for each job."
-LIMITS = {
+ALLOWANCE = {
     "targets": {"slurm-cpu": {"how": "sbatch -p cpu"}, "local": {}},
     "perLaunch": {"cpuCores": 8, "storageGB": 0.5},
     "concurrent": 1,
 }
-LIMITS_LINE = ("Project job limits: run only on these targets: slurm-cpu (sbatch -p cpu); local. Each job: "
+ALLOWANCE_LINE = ("Project job limits: run only on these targets: slurm-cpu (sbatch -p cpu); local. Each job: "
                "cpuCores 8, gpus 0, storageGB 0.5. Jobs of the project at the same time: at most 1.")
 REFERENCES = SCRIPT.parent.parent / "references"
 MONEY = re.compile(r"\b(?:paid|cost|costs|price|bill|money|budget)\b|USD|\$\d", re.IGNORECASE)
@@ -60,11 +60,11 @@ class RoutineTests(LeadStateTestCase):
         self.ok("task", "add", "check-x", "Check x")
 
     def set_limits(self, **changes):
-        return self.ok("routine", "set", json.dumps({**LIMITS, **changes}), "--lead", LEAD, "--quote", QUOTE)
+        return self.ok("routine", "set", json.dumps({**ALLOWANCE, **changes}), "--lead", LEAD, "--quote", QUOTE)
 
     def test_a_project_without_a_file_gets_the_job_rule_and_no_limits(self):
         self.config.mkdir(parents=True)
-        (self.config / "routine.json").write_text(json.dumps(LIMITS))
+        (self.config / "routine.json").write_text(json.dumps(ALLOWANCE))
         show = self.ok("routine", "show")
         self.assertIn(JOB_RULE, show)
         self.assertIn("This project has no job limits.", show)
@@ -75,11 +75,11 @@ class RoutineTests(LeadStateTestCase):
         self.set_limits()
         show = self.ok("routine", "show")
         self.assertIn(JOB_RULE, show)
-        self.assertIn(LIMITS_LINE, show.splitlines())
+        self.assertIn(ALLOWANCE_LINE, show.splitlines())
         self.assertIn(show, self.ok("dispatch"))
         self.ok("report")
         for file in ("dashboard.md", "history.md"):
-            self.assertIn(LIMITS_LINE, (self.folder() / file).read_text())
+            self.assertIn(ALLOWANCE_LINE, (self.folder() / file).read_text())
 
     def test_only_the_owner_sets_the_limits_with_a_quote_and_sees_each_raise(self):
         self.set_limits()
@@ -90,7 +90,7 @@ class RoutineTests(LeadStateTestCase):
         self.assertEqual(policy["set"], {"by": LEAD, "at": self.events()[-1]["time"], "quote": QUOTE})
         self.assertEqual(self.events()[-1]["command"], "routine set")
         self.assertEqual(self.events()[-1]["allowance"], policy)
-        command = ("routine", "set", json.dumps(LIMITS), "--lead", LEAD)
+        command = ("routine", "set", json.dumps(ALLOWANCE), "--lead", LEAD)
         self.refused(*command, "--quote", QUOTE, thread=OTHER, reason="owner")
         self.refused(*command, "--quote", " ", reason="quote")
         self.assertIn("--quote", self.run_lead(*command).stderr)
@@ -106,14 +106,14 @@ class RoutineTests(LeadStateTestCase):
         self.set_limits()
         path, = self.config.glob("projects/*/routine.json")
         before = path.read_bytes()
-        good = json.dumps(LIMITS)
+        good = json.dumps(ALLOWANCE)
         for raw, reason in ((good.replace("8", "-8"), "cpuCores"), (good.replace("8", "true"), "cpuCores"),
                             (good.replace("8", "NaN"), "cpuCores"),
                             (good.replace("8", "8.0000000000000001"), "exactly"),
                             (good.replace('"cpuCores": 8', '"cpuCores": 16, "cpuCores": 8'), "duplicate"),
                             (good.replace("cpuCores", "paidUSD"), "unknown"),
-                            (json.dumps({**LIMITS, "retries": 2}), "unknown"),
-                            (json.dumps({**LIMITS, "concurrent": -1}), "concurrent")):
+                            (json.dumps({**ALLOWANCE, "retries": 2}), "unknown"),
+                            (json.dumps({**ALLOWANCE, "concurrent": -1}), "concurrent")):
             with self.subTest(raw=raw):
                 self.refused("routine", "set", raw, "--lead", LEAD, "--quote", QUOTE, reason=reason)
         self.assertEqual(path.read_bytes(), before)
@@ -132,7 +132,7 @@ class RoutineTests(LeadStateTestCase):
         state["tasks"][0].update(routine="a", routine_used=["x"])
         state_file.write_text(json.dumps(state))
         show = self.ok("routine", "show")
-        self.assertIn(LIMITS_LINE, show.splitlines())
+        self.assertIn(ALLOWANCE_LINE, show.splitlines())
         self.assertIsNone(MONEY.search(show))
         self.ok("task", "start", "check-x", *worker_args("x"))
         self.ok("task", "verified", "check-x", "--no-pr", "--decisions", "0", "--result", "Passed")
