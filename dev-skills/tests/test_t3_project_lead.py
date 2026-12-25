@@ -222,8 +222,8 @@ SMALL_FIX = (
 # A worker ran a paid live check twice on a yes for one run, and decided by itself how far the yes reached.
 # matt-automode has the same sentence.
 APPROVAL_SCOPE = ("An approval covers only the actions and the number of runs that it names. Before you repeat a "
-                  "paid or live action, ask again, or ask for a run count and a cost limit in the first question, "
-                  "unless a routine grant from your lead covers it.")
+                  "live action, ask again, or ask for a run count in the first question. "
+                  "The job rule decides this for compute jobs.")
 # A worker offered the user an option that it expected to fail, because the brief named it.
 OPTIONS_RULE = "Number only viable options. Explain expected failures separately."
 # A yes without the exact command did not satisfy the auto-mode classifier for sandbox reruns or restarts.
@@ -234,15 +234,14 @@ OWN_DECISION = ("Put each run outside the sandbox or process restart that needs 
 # needs no yes. The sentence names no file of one project, because the brief serves every project.
 TEST_RERUN_RULE = ("When the sandbox blocks the project's tests, you need no yes to run them again outside the "
                    "sandbox.")
-ROUTINE_SANDBOX = "A launch that a routine grant from your lead covers needs no yes to run outside the sandbox."
-GRANT_EXCLUSIONS = ("No grant covers live writes, publishing, shared data changes, settings, installs, merges or "
-                    "deletions.")
+JOB_SANDBOX = "The job rule in this brief decides when a compute job needs a yes, also outside the sandbox."
+JOB_RULE = (SCRIPT.parents[1] / "references" / "compute-jobs.md").read_text(encoding="utf-8").split(
+    "\n## Job rule\n")[1].strip()
 WORKER_QUESTIONS = ('"Ask the user here in plain text without question tools. End your turn for the reply. '
                     'Ask also before you delete outside your worktree or change user or host settings. '
                     'Give exact commands. '
                     f'{CLEANUP_EXCEPTION} {ONLY_COPY} {OWN_DECISION} {TEST_RERUN_RULE} '
-                    f'{ROUTINE_SANDBOX} Other launches outside the sandbox need approval. '
-                    f'{GRANT_EXCLUSIONS} Ask before uncovered paid or live launches. '
+                    f'{JOB_SANDBOX} Other runs outside the sandbox need approval. '
                     f'{RELAY_RULE} {BRIEF_APPROVALS} {APPROVAL_SCOPE} '
                     f'{OPTIONS_RULE} {SMALL_FIX}"')
 # A worker searched for a module only in a folder that did not exist, and the lead accepted a close on that
@@ -390,9 +389,7 @@ REQUIRED = {
                  "and options. Treat names as task logins only when the user says so.",
                  "Only the owner may run routine set '<json>' --lead LINK --quote '<words>'. Require the user's "
                  "own words approving each change, including each raise, here or by approval relay verified by a read-only worker.",
-                 "Before delegating routine launches, run routine grant TASK --target T --kind K --key KEY. "
-                 "Use the same key for identical inputs. Wait for capacity or duplicates to clear. Copy the "
-                 "grant lines exactly into the brief. Without a grant, keep all approval rules.",
+                 "Copy the job rule and the project job limits or their error below into each brief exactly.",
                  # A lead wrote the brief of a redone task from memory, and the checks of the earlier worker were
                  # lost.
                  "For repeated work, including cancelled tasks, include the earlier worker's thread link in the "
@@ -434,13 +431,12 @@ REQUIRED = {
     # T3 Code moved a flagged session to another model with no question, and the run ended as completed (#999).
     "answer": ["Run flag for a Claude Code question to switch models or any run whose executedModel is set and "
                "differs from model. Reschedule capacity blocks.",
-               "Check routine show and notices before citing an open grant ID for a covered launch. "
+               "For a compute job that needs no yes, cite the job rule of its brief. "
                "For a small fix or opening its PR, cite the brief rule only when the worker confirms all four conditions. "
                "Resume either via t3_thread_send without waiting items. Neither covers host refusals, direct-only "
                "steps, merges, limit approvals, deletions or approval relays. "
-               "Uncovered launches: follow routine show's offer rule.",
+               "When a double check finds a job not useful, drop or change the job yourself.",
                "Other questions, BLOCKED reports and failures without a flag or usage limit wait on the user.",
-               "Before task cancel, record usage as verify says.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
                "says.",
@@ -495,7 +491,7 @@ REQUIRED = {
              "names, then resume the worker. When your own thread hits the limit, wait for its reset too: "
              "nothing can move it.",
              "If the brief has line 1, use the form that the route names.",
-             "Tell replacements how many launches ran. Omit the routine grant if use is unknown.",
+             "Tell replacements which compute jobs ran and which still run.",
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
@@ -554,8 +550,6 @@ REQUIRED = {
                "of start.",
                # A decision that waits on the user is a waiting item, also after a PASS (#567).
                "Then what remains waits on the user: add it with wait. Fix and check nothing yourself.",
-               "Before task verified or task cancel, record reported totals and outcome with routine use TASK "
-               "(see routine use --help). Without a usage report, either command charges the full open grant.",
                "Record merged PRs (task pr, task merged), then run task verified <name> --decisions <N> "
                "--result '<result>'. N counts this project's numbered decisions for the user, or 0.",
                "Give one --result per distinct task in order. Use one line of up to 200 characters. "
@@ -602,7 +596,6 @@ REQUIRED = {
                  "wait --settles <name>. A settled thread stays readable, and its session logs stay on disk.",
                  "Settle the close-out worker when a due line lists it."],
     "report": ["End the turn with the exact status line, including the Dashboard link.",
-               "For a routine update, send only that line.",
                "Answer user questions before that line. Do not repeat the waiting list.",
                # The two labels keep the blocked tasks apart from the waiting items (#1149).
                '"Blocked on you" counts blocked tasks; "decisions for you", waiting items.',
@@ -620,7 +613,7 @@ REQUIRED = {
                # A lead added a waiting item that asked the user to accept the model of a flagged panelist (#999).
                "Add no waiting item for that work or a child thread that was flagged or ran on another model, "
                "including an omitted panelist.",
-               "Qualifying small fixes, covered launches, routine notices, capacity and duplicate checks need no "
+               "Qualifying small fixes, compute jobs that need no yes, and capacity and duplicate checks need no "
                "decision, waiting item or GTD capture. Report allowance errors once per turn before the status "
                "line. Add no item.",
                "The discovery list is not a waiting item. Write no other list of decisions for the user.",
@@ -1013,7 +1006,7 @@ class StepTests(unittest.TestCase):
                        "copied word for word, unless the task is scientific. The script adds them as one waiting "
                        "item."],
             "report": ["such as an approval, access, a triage, or a step that cannot be undone:",
-                       "Name no detail of a worker's decisions except its Recommended lines and an allowance offer."],
+                       "Name no detail of a worker's decisions except its Recommended lines."],
             "closeout": ["When the close-out files issues in this project after the user's yes, plan one read-only "
                          "triage task for them, with --issue for each."],
         }

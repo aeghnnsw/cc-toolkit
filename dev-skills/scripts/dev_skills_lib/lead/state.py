@@ -245,13 +245,13 @@ def sync_dashboard(folder: str, state: dict, *, saved: bool = False, pending: bo
         # A refused command must not persist a migration. Its successful save includes the new fields.
         if migrate_results(folder, state) and not pending:
             jsonstate.write_json(str(path), state)
-        reservations = routine.snapshot(folder)
+        job_limits = routine.snapshot(folder)
         for name in ("history.md", "dashboard.md"):
             path = Path(folder, name)
-            content = "\n".join(dashboard_lines(state, folder, reservations, history=name == "history.md")) + "\n"
+            content = "\n".join(dashboard_lines(state, folder, job_limits, history=name == "history.md")) + "\n"
             if path.is_symlink() or not path.is_file() or path.read_bytes() != content.encode():
                 jsonstate.write_text(str(path), content)
-        return reservations.warning
+        return job_limits.warning
     except (OSError, ValueError) as error:
         reason = error.strerror if isinstance(error, OSError) else str(error)
         action = DashboardError.SAVED if saved else ""

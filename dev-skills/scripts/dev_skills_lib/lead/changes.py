@@ -664,19 +664,6 @@ def prepare_verification(args) -> None:
     args.results = {name: text(value, "result") for name, value in zip(names, args.result)}
 
 
-def unreported_grants(state, results):
-    tasks = [find_task(state, event["task"]) for _, event in results]
-    return [task for task in tasks if task.get("routine")]
-
-
-def charge_unreported(results, charges):
-    for i, (message, event) in enumerate(results):
-        if event["task"] in charges:
-            line, use = charges[event["task"]]
-            results[i] = f"{message} {line}", {**event, **use}
-    return results
-
-
 def change_task_settled(state, args, time):
     task = find_task(state, args.name)
     reason = settle_refusal(state, task)

@@ -462,7 +462,7 @@ def report_lines(state: dict, folder: str) -> list[str]:
     return ([] if is_owner(state) else [NOT_OWNER, ""]) + [status_line(state, folder)]
 
 
-def dashboard_lines(state: dict, folder: str, reservations, *, history: bool) -> list[str]:
+def dashboard_lines(state: dict, folder: str, job_limits, *, history: bool) -> list[str]:
     """Show all waiting items, including those already reported."""
     lines = [f"# {state['slug']} {'history' if history else 'dashboard'}", "",
              file_link(folder, "dashboard.md", "Dashboard") if history else file_link(folder, "history.md", "History")]
@@ -485,7 +485,7 @@ def dashboard_lines(state: dict, folder: str, reservations, *, history: bool) ->
         lines.append(line)
     if not shown:
         lines.append("None.")
-    lines += routine.dashboard(reservations, state, history)
+    lines += routine.dashboard(job_limits)
     decisions = state["decisions"][::-1]
     verified = sorted((task for task in tasks if accepted(task)),
                       key=lambda task: task.get("verified_order", 0), reverse=True)

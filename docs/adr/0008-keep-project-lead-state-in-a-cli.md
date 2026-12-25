@@ -1,5 +1,10 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-25, issue #1198).** The lead state has no
+> routine grants, and the lead makes no allowance offer. Read
+> [Routine grants](#routine-grants) and
+> [ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md).
+
 > **Superseded in part (2026-12-23, issue #1189).** The lead can show an
 > allowance offer with a worker's question about a launch. Read
 > [Routine grants](#routine-grants).
@@ -2128,6 +2133,11 @@ item" and the `wait` and `waiting` commands keep their names: only the text
 that the user reads changes.
 
 ## Routine grants
+
+(Superseded by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md).
+The lead answers a question about a job that needs no yes with the job rule
+of the brief. The dashboard shows the job limits of the project.)
 
 If a worker asks to start a launch that its open routine grant covers,
 the lead resumes the worker with the grant ID. The user already chose the

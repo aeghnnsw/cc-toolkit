@@ -45,6 +45,7 @@ Current decisions:
 - [Limit the safety guard to mistakes of a cooperative agent](../adr/0019-limit-the-safety-guard-to-mistakes-of-a-cooperative-agent.md)
 - [Keep decision packets in an optional queue that no skill fills from sessions](../adr/0020-keep-decision-packets-in-an-optional-queue.md)
 - [Let workers proceed within a routine allowance](../adr/0021-let-workers-proceed-within-a-routine-allowance.md)
+- [Ask the user only before jobs longer than 24 hours](../adr/0022-ask-the-user-only-before-jobs-longer-than-24-hours.md)
 
 ## Host compatibility
 

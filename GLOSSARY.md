@@ -219,7 +219,7 @@ _Avoid_: Study, analysis folder
 
 **Run**:
 One execution of one experiment step, in its own folder in the store.
-_Avoid_: Job, output folder
+_Avoid_: Experiment job, output folder
 
 **Cited run**:
 A run that is read-only and listed under Runs in its experiment README.
@@ -417,29 +417,30 @@ _Avoid_: Cleanup worker, retro worker
 The unit of a project lead's plan: one brief for one worker, with its success
 criteria. A task can cover several issues and pull requests. A close-out, a
 read-only check of another task's result, and the discovery task are tasks too.
-_Avoid_: Job
+_Avoid_: Worker job
 
 **Routine allowance**:
-The user's file for one project that names the kinds of work and targets
-that workers can use without asking. It sets the amounts for each launch,
-the number of retries and the number of launches that can overlap.
-_Avoid_: Routine limit, routine budget, standing approval for routine work, routine policy
+The user's file for one project that sets its job limits: the targets, the
+CPUs, GPUs and storage of each compute job, and the number of jobs that can
+run at the same time.
+_Avoid_: Routine budget, standing approval for routine work, routine policy
 
-**Routine grant**:
-The share of a routine allowance that the project lead reserves for one
-task and gives to its worker, in the brief or in a later message.
-_Avoid_: Routine permit
+**Compute job**:
+One start of a computation, such as a training run or a data check, or one
+submission to a scheduler. Its estimated run time decides if it needs a
+double check or the user's yes. A task can start many compute jobs.
+_Avoid_: Routine launch, routine job
 
-**Routine launch**:
-One start of a command or one submission that a routine grant covers.
-Each retry counts as another launch.
-_Avoid_: Routine job, routine run
+**Double check**:
+A review by a separate read-only agent before a compute job of more than 4
+hours starts. It judges if the job is useful, if it can run faster, and if it
+fully uses its CPUs and GPUs. It is no approval by the user.
+_Avoid_: Job approval
 
-**Routine notice**:
-A line in the worker's thread at the start or end of a routine launch.
-It asks for no answer. The lead dashboard and its history show the grant
-and the use that the worker reports.
-_Avoid_: Routine waiting item, routine agent capture
+**Retry**:
+A start of the same work after it started and failed, with nothing changed.
+A run after a repair is no retry.
+_Avoid_: Rerun after a fix
 
 **Discovery task**:
 A read-only task that collects the open issues, pull requests, unsettled T3
@@ -484,9 +485,9 @@ _Avoid_: lead.md, lead notes
 **Lead dashboard**:
 The view of a project lead's running and pr-open tasks, all waiting items,
 the ten latest verified results and decisions, and the project's routine
-grants and their use. The step script generates it from the lead state and
-the project's routine records. The status line links to it. Its history
-link opens all retained tasks, results, decisions and routine records.
+allowance. The step script generates it from the lead state and
+the allowance file. The status line links to it. Its history
+link opens all retained tasks, results and decisions.
 
 **User rule**:
 A rule that the user gives a project lead for all later work, such as an
