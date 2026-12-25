@@ -1,6 +1,6 @@
 """Read account usage for the provider tiers of t3_project_lead.py.
 
-Use the homes of the T3 instance records for Codex app-server and Claude Code /usage; T3 leaves out each setting at
+Use the homes of the T3 instance records for Codex app-server and Claude Code; T3 leaves out each setting at
 its default value, so a left-out home is the default home (#1048).
 A read fails independently so other accounts can still be ranked.
 
@@ -51,6 +51,10 @@ TOKEN_MARGIN = 3600
 REUSE_SECONDS = 300
 USAGE_FILE = "usage.json"
 USAGE_LOCK = "usage.lock"
+# Without skip_behaviors, Claude Code first scans each session file of the last 7 days, which took about 17 s for an
+# account with many session files (#1203).
+CLAUDE_REQUEST = {"type": "control_request", "request_id": "1",
+                  "request": {"subtype": "get_usage", "skip_behaviors": True}}
 NOT_STARTED = "the earlier Codex reads did not end in time, so this read did not start"
 SANDBOX_HINT = "the lead's commands need write access to {home} and the host chatgpt.com"
 
@@ -331,19 +335,22 @@ def claude_usage(record: dict, time_limit: float) -> Usage:
     if home is not None:
         env.update(CLAUDE_CONFIG_DIR=home)
     args = [binary, "--safe-mode", "--no-session-persistence", "--strict-mcp-config", "--tools", "",
-            "--output-format", "stream-json", "--verbose", "--max-budget-usd", "0.01", "-p", "/usage"]
+            "--output-format", "stream-json", "--verbose", "--max-budget-usd", "0.01",
+            "--input-format", "stream-json", "-p"]
     try:
         with tempfile.TemporaryDirectory(prefix="claude-usage.") as folder:
-            result = subprocess.run(args, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, timeout=time_limit)
+            result = subprocess.run(args, cwd=folder, env=env, input=json.dumps(CLAUDE_REQUEST).encode() + b"\n",
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=time_limit)
     except subprocess.TimeoutExpired:
         raise NotRead(f"no reply within {time_limit:g} s") from None
     if result.returncode:
-        raise NotRead("Claude Code /usage failed")
+        raise NotRead("Claude Code get_usage failed")
     for line in result.stdout.splitlines():
         try:
             event = json.loads(line)
-            meters = event["usage_report"]["rate_limits"]["limits"]
+            if event["type"] != "control_response":
+                continue
+            meters = event["response"]["response"]["rate_limits"]["limits"]
         except (ValueError, KeyError, TypeError):
             continue
         if isinstance(meters, list):
