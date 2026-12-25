@@ -138,11 +138,14 @@ class RecordTests(HookCase):
                              (prompt_payload("claude", cwd="relative/cwd"), {}), (prompt, {"PATH": "/nonexistent"})):
             with self.subTest(cwd=payload.get("cwd"), env=env):
                 self.assert_records("claude", payload, env, recorded=False)
-        # Only a Claude Code hook has the thread ID of its own session, and only a prompt gets the reminder.
+        # The environment of a Codex hook does not name its own thread, and the tool call is no prompt.
+        split = str(STEP_SCRIPT).replace("lead.py", '"lead".py')
         for host, payload in (("codex", prompt), ("antigravity", {"conversationId": SESSION, "cwd": str(self.main),
                                                                    "hookEventName": "PreInvocation",
                                                                    "invocationNum": 0}),
-                              ("claude", shell_payload("claude", 'grep "UserPromptSubmit" notes.md', self.main))):
+                              ("claude", tool_payload("claude", "Bash", {"command": f"python3 {split} start",
+                                                                       "description": "UserPromptSubmit"},
+                                                     self.main))):
             with self.subTest(host=host, event=payload.get("hook_event_name")):
                 self.assert_records(host, payload, recorded=False)
         write_lead_state(self.main, None)

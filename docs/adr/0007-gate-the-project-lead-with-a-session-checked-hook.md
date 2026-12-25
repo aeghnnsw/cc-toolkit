@@ -82,7 +82,8 @@ rule that must always hold belongs in a hook.
 
 dev-skills now ships one hook for Claude Code, Codex, and Antigravity. It
 starts in every session that has dev-skills, but it acts only in a session
-that it has recorded as a project lead. It records a session when that
+that it has recorded as a project lead. (Superseded in part. Read
+[Reminder in a new session](#reminder-in-a-new-session).) It records a session when that
 session runs the `start` step of `t3_project_lead.py` from an installed copy
 of the plugin. (Superseded by #612: only `init`, `takeover`, and a `start` of
 the owner thread record a session; read [Lead threads only](#lead-threads-only).)
@@ -124,7 +125,8 @@ Rejected alternatives:
 
 ADR 0005 rejected a shipped `Stop` hook partly because it would run in every
 session. This hook also runs in every session, but there it only checks for
-a record and exits. No session-only mechanism exists today on Codex and
+a record and exits. (Superseded in part. Read
+[Reminder in a new session](#reminder-in-a-new-session).) No session-only mechanism exists today on Codex and
 Antigravity.
 
 Consequences:
@@ -154,9 +156,8 @@ new turn when the user repeats a message. The tool gate stays on PreToolUse.
 ## Reminder in a new session
 
 T3 Code can continue the lead thread in a new host session, which has no
-record. In one such session, the first message named a
-skill, and the lead did a worker's job, because nothing told it to run
-`start`.
+record. In one such session, the first message named a skill, and the lead
+did a worker's job, because nothing told it to run `start`.
 
 On a Claude Code `UserPromptSubmit` in a session without a record, the hook
 prints the lead reminder when `T3CODE_THREAD_ID` equals the owner of the lead
@@ -178,7 +179,7 @@ Limits:
   [Codex sessions](#codex-sessions).
 - **Antigravity.** The environment of its hooks is not measured.
 
-On both hosts, a new session gets no reminder until it runs `start`.
+On both hosts, a new session gets no reminder until the hook records it.
 
 ## Lead state commands
 

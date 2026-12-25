@@ -1,9 +1,10 @@
 """Shared payloads, constants, and the base test case of the t3-project-lead hook tests.
 
-The hook acts only in a session that ran `t3_project_lead.py start` from the
-hook's own copy or from a copy outside every Git work tree. In that session it
-allows the step script with arguments as one simple shell command and file
-reads in T3 attachments. It blocks every other shell command, file read, file
+The hook records a session that ran `t3_project_lead.py start` from the
+hook's own copy or from a copy outside every Git work tree. A session without a
+record gets only the reminder, on a prompt of the owner thread in Claude Code.
+In a recorded session, the hook allows the step script with arguments as one
+simple shell command and file reads in T3 attachments. It blocks every other shell command, file read, file
 edit, and native subagent call, and it reminds the lead to run `start` on each
 user message. Issue #545 also blocks the T3 Code MCP calls that return issue
 or PR text, in the Claude Code and Codex names. Issue #554 also blocks the

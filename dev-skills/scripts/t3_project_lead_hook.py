@@ -190,8 +190,9 @@ def main(argv):
         # Fast path, with no JSON import: when no record name is in the
         # payload, the session has no record, and only a start run or a
         # prompt in a T3 thread matters.
-        prompt = host == "claude" and "UserPromptSubmit" in raw and bool(os.environ.get("T3CODE_THREAD_ID"))
-        if SCRIPT_NAME not in raw and not prompt and not any(name in raw for name in names):
+        thread_prompt = (host == "claude" and '"UserPromptSubmit"' in raw
+                         and bool(os.environ.get("T3CODE_THREAD_ID")))
+        if SCRIPT_NAME not in raw and not thread_prompt and not any(name in raw for name in names):
             return 0
         import json
 
@@ -200,13 +201,14 @@ def main(argv):
         if session is None:
             return 0
         recorded = os.path.isfile(os.path.join(folder, session))
-        if not recorded and SCRIPT_NAME not in raw and not prompt:
+        thread_prompt = thread_prompt and payload.get("hook_event_name") == "UserPromptSubmit"
+        if not recorded and SCRIPT_NAME not in raw and not thread_prompt:
             return 0
     except Exception:
         return 0
     if not recorded:
-        if prompt and payload.get("hook_event_name") == "UserPromptSubmit":
-            if confirmed_owner(payload, session, host):
+        if thread_prompt:
+            if lead_owner(payload_cwd(payload), session, host) is True:
                 print_prompt_reminder()
             return 0
         try:
@@ -389,30 +391,20 @@ def owns_lead(cwd, session, host):
     (owner_session_ids of the step script), or with a lead state that it cannot read or that has no owner, the
     result is True.
     """
+    return lead_owner(cwd, session, host) is not False
+
+
+def lead_owner(cwd, session, host):
+    """Return whether the session is of the owner of the lead state in the Git working tree of `cwd`, or None when
+    the hook cannot tell."""
     if cwd is None:
-        return True
+        return None
     try:
         lead = step_module()
         folder = lead.find_lead(tree_top(cwd))
-        if folder is None:
-            return False
-        return session_owns_state(lead, lead.load(folder), session, host) is not False
+        return False if folder is None else session_owns_state(lead, lead.load(folder), session, host)
     except Exception:
-        return True
-
-
-def confirmed_owner(payload, session, host):
-    """Return whether the hook can tell that the thread owns the lead state in the working tree of the payload's cwd.
-    Unlike owns_lead, each doubt gives False: a worker must not get the lead reminder."""
-    cwd = payload_cwd(payload)
-    if cwd is None:
-        return False
-    try:
-        lead = step_module()
-        folder = lead.find_lead(tree_top(cwd))
-        return folder is not None and session_owns_state(lead, lead.load(folder), session, host) is True
-    except Exception:
-        return False
+        return None
 
 
 def session_owns_state(lead, state, session, host):
