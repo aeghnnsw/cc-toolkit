@@ -7,4 +7,4 @@ COMMON = "\n".join(line.split('"')[1] for line in (steps.NO_GTD_CAPTURE, steps.H
 REPORT = steps.REPORT_LINE.split('"')[1]
 SUBAGENTS = "You may start your own subagents. Keep your report short, and leave the detail in this thread."
 READ_ONLY = "\n".join(("Audit this change. Edit nothing.", COMMON, steps.WORKER_QUESTIONS.strip('"'),
-                       steps.NOT_FOUND_LINE.strip('"'), SUBAGENTS, REPORT))
+                       steps.NOT_FOUND_LINE.strip('"'), SUBAGENTS, steps.JOB_RULE, REPORT))

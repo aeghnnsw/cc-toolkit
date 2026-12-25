@@ -44,7 +44,7 @@ from dev_skills_lib.lead.changes import (
     change_task_flag, change_task_later, change_task_merged, change_task_pause, change_task_pr, change_task_preserve,
     change_task_resume, change_task_settled, change_task_start,
     change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree,
-    charge_unreported, check_worker_checkout, prepare_verification, task_flag_usage, unreported_grants)
+    check_worker_checkout, prepare_verification, task_flag_usage)
 from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
     capture_guidance,
@@ -127,20 +127,11 @@ def run_change(args) -> str:
         check_owner(state)
         sync_dashboard(folder, state, pending=True)
         time = lead_state.utc_now()
-        results, pending = [], []
-        if args.command != "routine":
-            results = [args.change(state, call, time) for call in calls]
-            if args.label in ("task verified", "task cancel"):
-                pending = unreported_grants(state, results)
-        with routine.transaction(state, args, time, pending) as update:
-            if pending:
-                results = charge_unreported(results, update)
-            elif args.command == "routine":
-                results = [update]
-            messages = [message for message, _ in results]
-            if args.label == "task verified":
-                messages += ready_lines(state)
-            save(folder, state, tuple({"time": time, "command": args.label, **event} for _, event in results))
+        results = [args.change(state, call, time) for call in calls]
+        messages = [message for message, _ in results]
+        if args.label == "task verified":
+            messages += ready_lines(state)
+        save(folder, state, tuple({"time": time, "command": args.label, **event} for _, event in results))
     output = " ".join(messages)
     if args.label == "task pr" and args.package is None:
         package = raised_package(args.number)
@@ -502,36 +493,19 @@ def parser() -> argparse.ArgumentParser:
                       'A Codex target can write the shared .git folder unless "canWriteSharedGit": false stands '
                       'beside "model".')
 
-    allowance = commands.add_parser("routine", help="show or reserve the project routine allowance",
+    allowance = commands.add_parser("routine", help="show the job rule, or set the job limits of the project",
                                     description="Only the lead sets the allowance. Run routine set --help first.")
     actions = allowance.add_subparsers(dest="action", required=True)
-    actions.add_parser("show", help="show the allowance and open grants")
-    setting = actions.add_parser("set", help="replace the allowance only after the user agrees to each amount",
+    actions.add_parser("show", help="show the job rule and the job limits for a worker brief")
+    setting = actions.add_parser("set", help="replace the job limits only after the user agrees to each one",
                                  description="Only after the user's own words for each raise, directly or by "
                                              "a relay checked by a read-only worker. Copy your lead link "
                                              "from t3_thread_read.")
-    setting.add_argument("allowance", help='JSON object with kinds (research, validation or confirmation), '
-                         'targets (e.g. {"local": {}} or {"cpu": {"how": "sbatch -p cpu"}}), perLaunch '
-                         '(wallMinutes, cpuCores, gpus, storageGB, paidUSD, each omitted amount is zero), '
-                         'retries and concurrent. The user chooses all amounts.')
+    setting.add_argument("allowance", help='JSON object with targets (e.g. {"local": {}} or {"cpu": {"how": "sbatch -p cpu"}}), '
+                         'perLaunch (the cpuCores, gpus and storageGB of each job, each omitted amount is zero) '
+                         'and concurrent (jobs at the same time). The user chooses all limits.')
     setting.add_argument("--lead", action=Once, required=True, help="owner thread link")
     setting.add_argument("--quote", action=Once, required=True, help="the user's exact words")
-    grant = actions.add_parser("grant", help="reserve one place and print the grant for a task's worker")
-    grant.add_argument("task")
-    grant.add_argument("--target", action=Once, required=True)
-    grant.add_argument("--kind", action=Once, choices=routine.KINDS, required=True)
-    grant.add_argument("--key", action=Once, required=True,
-                       help="stable identifier for the work and its inputs across tasks")
-    grant.add_argument("--launches", action=Once, type=int,
-                       help="total including retries, default one plus allowed retries")
-    grant.add_argument("--amounts", action=Once, help="perLaunch JSON, omitted meters count as zero. "
-                                                      "Omit this option for the full per-launch amounts.")
-    use = actions.add_parser("use", help="close a grant with actual totals. Omit all totals to charge it in full.")
-    use.add_argument("task")
-    use.add_argument("--launches", action=Once, type=int)
-    for meter in routine.USAGE:
-        use.add_argument("--" + meter, action=Once)
-    use.add_argument("--outcome", action=Once, required=True)
     return root
 
 
@@ -563,7 +537,7 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(lines))
         else:
             if args.command == "routine":
-                args.label = f"routine {args.action}"
+                args.change, args.label = routine.set_allowance, "routine set"
             elif args.command == "task":
                 args.change, args.label = TASK_CHANGES[args.action], f"task {args.action}"
             elif args.command == "decision":

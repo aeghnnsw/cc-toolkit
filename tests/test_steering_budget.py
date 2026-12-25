@@ -45,7 +45,7 @@ WORDS = {
     'dev-skills/codex-skills/repo-cleanup/SKILL.md': 1768,
     'dev-skills/codex-skills/sci-project-layout/templates/layout-notes.md': 3365,
     'dev-skills/references/matt-automode-rules.md': 3334,
-    'dev-skills/references/t3-project-lead-steps.md': 5608,
+    'dev-skills/references/t3-project-lead-steps.md': 5501,
     'dev-skills/skills/lean-tests/references/check.md': 2186,
     'dev-skills/skills/lean-tests/references/prune.md': 2767,
     'dev-skills/skills/lean-tests/references/review.md': 3310,

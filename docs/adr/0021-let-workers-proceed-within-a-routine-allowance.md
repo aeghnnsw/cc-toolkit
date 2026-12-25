@@ -1,5 +1,12 @@
 # Let workers proceed within a routine allowance
 
+> **Superseded in part (2026-12-25, issue #1198).** Grants, launch counts,
+> retry counts and the ledger are gone. The run time of a job decides if it
+> needs a yes. D1 keeps the allowance as job limits. D2, D3, D4, D7 and D8
+> are replaced, except where a note in them says otherwise. D5, D6 and D9
+> stay. Read
+> [ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md).
+
 > **Superseded in part (2026-12-23, issue #1189).** A grant also covers a
 > copy of the launch's own files to the target, it can reach a worker that
 > already runs, and "paid" means money. Read
@@ -13,9 +20,15 @@
 A routine grant lets a worker start a CPU check without asking the
 user twice. The
 [user's decisions](https://github.com/aeghnnsw/cc-toolkit/issues/1137#issuecomment-7893750541)
-define what a grant can cover.
+define what a grant can cover. (Superseded by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md).)
 
 ## D1. One allowance per project
+
+(Superseded in part by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md):
+the script writes no ledger and refuses no grant. When the allowance cannot
+be read, workers ask only before jobs of more than 4 hours.)
 
 The step script keeps `routine.json` and `routine-ledger.jsonl` next to
 the project's [tiers file](0008-keep-project-lead-state-in-a-cli.md#tiers-for-each-project)
@@ -43,6 +56,9 @@ it cannot tell which grants are open. It refuses both `routine grant`
 and `routine use`.
 
 ## D2. Amounts for one launch
+
+(Superseded by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md).)
 
 The lead reserves work for a task with `routine grant`. It copies the
 printed grant word for word into the instructions from `brief`.
@@ -78,6 +94,11 @@ so the lead can reschedule. Neither check requires a user decision.
 
 ## D3. Host checks still apply
 
+(Superseded by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md), except that a host
+refusal still goes to the user, and hook blocks, limit approvals and merge
+permits still apply.)
+
 A covered launch needs no separate yes to proceed outside the sandbox,
 even if the sandbox blocks it. Targets have no sandbox key. Host
 permissions and classifier checks still apply. If the host declines, the
@@ -93,6 +114,10 @@ still apply. Under the [cooperative agent threat model](0019-limit-the-safety-gu
 the script checks the reservation. The worker checks each command.
 
 ## D4. Questions about covered work
+
+(Superseded by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md), except the paragraph
+on small fixes.)
 
 The [rule on worker questions](0008-keep-project-lead-state-in-a-cli.md#routine-grants)
 has one exception for routine launches. If the worker asks about a launch
@@ -163,6 +188,9 @@ worktree later or authorize that action separately.
 
 ## D7. Launches that no allowance covers
 
+(Superseded by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md).)
+
 An allowance helps only a project that has one, and nothing told a lead to
 propose it. One lead without an allowance asked the user 23 times in three
 days to approve a launch or a transfer. The user refused none. Five of the
@@ -210,6 +238,10 @@ and the dashboard show each one. A project rule that names its own approval
 for a launch keeps it.
 
 ## D8. Copied files, paid work and running workers
+
+(Superseded by
+[ADR 0022](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md), which keeps
+the rule for copied files.)
 
 - **Copied files.** A launch on another host often needs its files there
   first. A grant covers a copy of the launch's own scripts, settings and

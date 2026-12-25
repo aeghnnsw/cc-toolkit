@@ -25,10 +25,10 @@ class BriefTests(HookCase):
         self.assertIn(steps.TEST_RERUN_RULE, lines)
         self.assertNotIn(steps.OWN_DECISION, lines)
 
-    def test_brief_without_a_grant_still_needs_the_routine_rules(self):
+    def test_brief_needs_each_sentence_of_the_job_rule(self):
         self.record()
         self.assert_passes(self.delegate(READ_ONLY))
-        for rule in (steps.ROUTINE_SANDBOX, steps.GRANT_EXCLUSIONS):
+        for rule in (steps.JOB_SANDBOX, *steps.JOB_RULE.splitlines()):
             with self.subTest(rule=rule):
                 lines = self.block_lines("codex", self.delegate(READ_ONLY.replace(rule, "")))
                 self.assertIn("Copy these missing instructions:", lines[-2])
@@ -121,5 +121,7 @@ class BriefTests(HookCase):
         self.assertIn(str(step_file), "\n".join(self.block_lines("codex", delegate(task))))
         text = steps.STEP_FILE.read_text(encoding="utf-8").replace("Add no GTD capture", "Skip GTD capture")
         step_file.write_text(text, encoding="utf-8")
+        self.assertIn("cannot read the job rule", delegate(task).stderr)
+        shutil.copy(steps.STEP_FILE.with_name("compute-jobs.md"), step_file.parent)
         self.assertIn("Skip GTD capture", delegate(task).stderr)
         self.assert_passes(delegate(task.replace("Add no GTD capture", "Skip GTD capture")))

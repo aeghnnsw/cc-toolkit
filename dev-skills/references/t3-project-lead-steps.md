@@ -143,10 +143,8 @@ tiers apply. If access excludes every match, ask for an eligible target.
 Only the owner may run routine set '<json>' --lead LINK --quote '<words>'.
 Require the user's own words approving each change, including each raise,
 here or by approval relay verified by a read-only worker.
-Before delegating routine launches, run routine grant TASK --target T --kind K
---key KEY. Use the same key for identical inputs. Wait for capacity or
-duplicates to clear. Copy the grant lines exactly into the brief. Without
-a grant, keep all approval rules.
+Copy the job rule and the project job limits or their error below into each
+brief exactly.
 Follow t3_project_lead.py brief. Copy quoted lines exactly. Add task,
 criteria, outcome and decisions. Specify each small fix's expected size,
 such as one assertion.
@@ -200,19 +198,17 @@ its own numbered decision with the exact command.
 Put each run outside the sandbox or process restart that needs a yes in its
 own numbered decision, with its exact command.
 When the sandbox blocks the project's tests, you need no yes to run them again
-outside the sandbox. A launch that a routine grant from your lead covers needs
-no yes to run outside the sandbox. Other launches outside the sandbox need
-approval. No grant covers live writes, publishing,
-shared data changes, settings, installs, merges or deletions.
-Ask before uncovered paid or live launches.
+outside the sandbox. The job rule in this brief decides when a compute job
+needs a yes, also outside the sandbox. Other runs outside the sandbox need
+approval.
 The user's answer in an approval relay counts when
 python3 {relay} accepts it; its --help says how. When a task needs several
 approvals, ask for all of them in one numbered message as soon as their facts
 are known. While you wait, run the steps that need no approval, in the order
 of your skill's phases. An approval
 covers only the actions and the number of runs that it names. Before you
-repeat a paid or live action, ask again, or ask for a run count and a cost
-limit in the first question, unless a routine grant from your lead covers it.
+repeat a live action, ask again, or ask for a run count in the first question.
+The job rule decides this for compute jobs.
 Number only viable options. Explain expected failures separately.
 Read-only workers report small in-scope fixes as unnumbered findings with
 file and line. If edits are allowed, check each small fix before editing and
@@ -259,17 +255,17 @@ Next: t3_project_lead.py dispatch.
 
 Run flag for a Claude Code question to switch models or any run whose
 executedModel is set and differs from model. Reschedule capacity blocks.
-Check routine show and notices before citing an open grant ID for a
-covered launch. For a small fix or opening its PR, cite the brief rule
-only when the worker confirms all four conditions.
+For a compute job that needs no yes, cite the job rule of its brief. For a
+small fix or opening its PR, cite the brief rule only when the worker confirms
+all four conditions.
 Resume either via t3_thread_send without waiting items.
 Neither covers host refusals, direct-only steps, merges,
 limit approvals, deletions or approval relays.
-Uncovered launches: follow routine show's offer rule.
+When a double check finds a job not useful, drop or change the job yourself.
 Other questions, BLOCKED reports and failures without a flag or usage limit
 wait on the user. Before the user answers, you can start a
 panel check of the worker's plan or decision, as verify says.
-Before task cancel, record usage as verify says. Only when the user cancels
+Only when the user cancels
 its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Never answer other questions via t3_pending_request or otherwise,
 or, except limit questions, repeat them. Keep only the worker's
@@ -338,9 +334,9 @@ When the flagged worker still runs, stop it with task_cancel and the taskId
 of its delegate_task run. Start a new worker on the target that the route
 names, with delegate_task, isolation "worktree", and no role. Give it the
 same brief, the branch, PR, and issue from start and pull_request_list, and
-"Continue from this state." Tell replacements how many launches ran. Omit the
-routine grant if use is unknown. If the brief has line 1, use the form that the
-route names. Do not read the flagged thread or give its link.
+"Continue from this state." Tell replacements which compute jobs ran and
+which still run. If the brief has line 1, use the form that the route names.
+Do not read the flagged thread or give its link.
 Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
 that it names. When the route is used up, task flag adds the item for the
@@ -391,9 +387,6 @@ Exclude small in-scope findings from --decisions. Then what
 remains waits on the user: add it with wait. Fix and check nothing yourself.
 A finding of another project gets no follow-up worker and no wait item:
 follow lead action 9 of start.
-Before task verified or task cancel, record reported totals and outcome with
-routine use TASK (see routine use --help). Without a usage report, either
-command charges the full open grant.
 Record merged PRs (task pr, task merged), then run task verified <name>
 --decisions <N> --result '<result>'. N counts this project's numbered
 decisions for the user, or 0. Add --recommend '<line>' for each line
@@ -487,7 +480,7 @@ wait <text> [--link URL] [--recommend TEXT]. For work reported or filed in
 another project, give its link in one line. Add no waiting item for that work
 or a child thread that was flagged or ran on another model, including an
 omitted panelist.
-Qualifying small fixes, covered launches, routine notices, capacity and
+Qualifying small fixes, compute jobs that need no yes, and capacity and
 duplicate checks need no decision, waiting item or GTD capture.
 Report allowance errors once per turn
 before the status line. Add no item.
@@ -495,7 +488,7 @@ For a direct-only step of a worker,
 run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
 The discovery list is not a waiting item. Write no other list of decisions for
 the user. Name no detail of a worker's decisions except its Recommended
-lines and an allowance offer.
+lines.
 Run done <number> when the user decides an item. When your instructions ask
 for agent captures, keep one for each waiting item.
 Then add --capture.
@@ -506,7 +499,7 @@ counts blocked tasks; "decisions for you", waiting items. The count marked
 "new" includes waiting items added or changed since the last accepted report.
 Run report again after any change. In Antigravity, run report --record once
 just before sending. End the turn with the exact status line, including the
-Dashboard link. For a routine update, send only that line. Show limit
+Dashboard link. Show limit
 questions as answer says.
 Answer user questions before that line. Do not repeat the waiting list.
 Use show or waiting [--full] for lookup.

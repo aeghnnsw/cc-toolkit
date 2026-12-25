@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from dev_skills_lib.lead import routine
+
 SKILL = re.compile(r"(?<![\w/])(?:[/$]dev-skills:|/)(matt-automode|grill-with-research|panel-review)\b")
 
 
@@ -63,6 +65,7 @@ def missing_lines(lead, task: str) -> list[str]:
         if skill and skill[1] != "panel-review":
             required.append(quoted(brief, "Line 2:"))
         required.append(search)
+        required.extend(routine.job_rule().splitlines())
         required.extend(report_lines(steps, text))
 
     # Name each omitted sentence in the question block, including the relay and
