@@ -2166,6 +2166,16 @@ with `t3_thread_send` only when the worker confirms all four conditions.
 It records no judgment or waiting item for a
 qualifying fix. It cannot approve a merge, a limit or a deletion.
 
+## Alternatives for blocked work
+
+The user wants no question about a reversible design choice. When a `PASS`
+or `BLOCKED` report leaves work blocked and numbers no decision for the
+user, the lead picks an alternative, records it with `decision add` and
+resumes the worker. The alternative is in scope and reversible, needs no new
+access or data use, and changes no user decision and no required check. In
+each other case, the question waits on the user. Only the step text states
+these conditions, because no script can check them.
+
 ## Only the user ends the lead state
 
 Settled tasks do not mean that the project is done: the lead state holds

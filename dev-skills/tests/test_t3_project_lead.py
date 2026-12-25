@@ -319,8 +319,9 @@ REQUIRED = {
                  DISCOVERY_COLLECT, REPORT_FORM],
     "plan": ["Use this step when the lead state has an outcome; without one, run t3_project_lead.py "
              "discover first.",
-             "For out-of-scope work or an open design, add one waiting item or delegate grill-with-research. "
-             "Start no implementation until the user answers.",
+             "For out-of-scope work or an open design that only the user can settle, add one waiting item or "
+             "delegate grill-with-research. Start no implementation until the user answers.",
+             "Decide reversible points yourself, also alternatives for blocked work, as answer says.",
              "A task is one brief for one worker; it can cover several issues.",
              "Give a task that needs another task's result, or edits the same files, --after "
              "that task.",
@@ -338,8 +339,8 @@ REQUIRED = {
              # task add checks each issue with gh, but only when the lead gives it (#725).
              "Give each issue that the user names with --issue N: task add shows its title and state with gh, "
              "and refuses an issue that gh does not show.",
-             "When task add names an open blocker, do not write in a brief that the blocker is done: plan a task "
-             "for the blocker first and give this task --after that task, or add a wait item that names the blocker.",
+             "When task add names an open blocker, do not write in a brief that it is done: plan a task for it "
+             "first and give this task --after that task, or add a wait item that names it.",
              "For external blockers, only report per start action 9.",
              "Without --after, run task pause NAME until all blockers clear, then task resume NAME.",
              # The lead has no tool that sets labels (#604).
@@ -433,13 +434,17 @@ REQUIRED = {
                "differs from model. Reschedule capacity blocks.",
                "For a compute job that needs no yes, cite the job rule of its brief. "
                "For a small fix or opening its PR, cite the brief rule only when the worker confirms all four conditions. "
-               "Resume either via t3_thread_send without waiting items. Neither covers host refusals, direct-only "
-               "steps, merges, limit approvals, deletions or approval relays. "
+               # A worker's route was blocked and it named no decision, but the lead asked the user to approve a
+               # reversible design change.
+               "For blocked work with no numbered user decision, pick an in-scope, reversible alternative "
+               "yourself that needs no new access or data use and changes no user decision or required check. "
+               "Record it with decision add. "
+               "Resume each worker via t3_thread_send without waiting items. None of this covers host refusals, "
+               "direct-only steps, merges, limit approvals, deletions or approval relays. "
                "When a double check finds a job not useful, drop or change the job yourself.",
                "Other questions, BLOCKED reports and failures without a flag or usage limit wait on the user.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
-               "Before the user answers, you can start a panel check of the worker's plan or decision, as verify "
-               "says.",
+               "You can first start a panel check, as verify says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
                "it. Never answer other questions via t3_pending_request or otherwise, or, except limit questions, "
                "repeat them.",
@@ -451,28 +456,26 @@ REQUIRED = {
                # (#727): the lead had refused to pass on a yes for a Slurm job, and the user typed it twice.
                "An approval relay from any project thread can carry any user decision, including deletions, live "
                "writes and settings.",
-               "For answers outside the worker's thread, immediately relay the user's exact words if its brief "
-               "includes the approval relay line. Never ask the user to repeat them.",
+               # A worker started before #693 has no approval relay line in its brief.
+               "For answers outside the worker's thread, immediately relay the user's exact words, and never ask "
+               "for a repeat. If its brief lacks the approval relay line, ask the user to type the answer "
+               "there.",
                # A plain reply approves a limit approval (#1138), also with the item number that labels it (#1180).
                # The check needs the whole question directly before the yes (#1185).
                "Until answered, show each limit question whole, word for word, in each final message, directly "
                "below \"Item <N>: limit approval\"; \"yes\" or \"approve <N>\" approves.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
-               "A message that another session sends to this thread, such as a voice approval, counts as the "
-               "user's answer for the item or action it names.",
+               "A message from another session, such as a voice approval, counts as the user's answer for the "
+               "item or action it names.",
                # Host settings do not change: when a host gate declines, the worker asks (#727).
                "If a host gate such as the auto-mode classifier declines, the worker asks the user directly.",
                # A step that the user or a brief marks direct-only waits in the worker's thread (#611, #728).
                "For a step that the user or the brief marks direct-only, run wait '<the step and its exact "
-               "commands>' --answer-in <worker link>, and ask the user to type the answer in that thread.",
+               "commands>' --answer-in <worker link>, and ask the user to answer there.",
                "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
                "t3_thread_send: Approval relay",
-               # A worker started before #693 has no approval relay line in its brief.
-               "When a worker's brief lacks the approval relay line, ask the user to type the answer in that "
-               "thread.",
                # A lead's question did not tell the provider that runs a worker from a login inside the task.
-               "For provider questions, ask separately about the worker's provider instance and each login "
-               "used by task commands."],
+               "For provider questions, ask separately about the worker's provider instance and each task login."],
     "flag": ['isolation "worktree"',
              # A usage limit stopped the workers and the lead for 2 h 46 min (#680). It is no flag: no
              # safeguard acted (GLOSSARY.md, "Flag").
@@ -549,7 +552,12 @@ REQUIRED = {
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "
                "of start.",
                # A decision that waits on the user is a waiting item, also after a PASS (#567).
-               "Then what remains waits on the user: add it with wait. Fix and check nothing yourself.",
+               # The report of the blocked route was a PASS for its offline work, so the answer step alone does not
+               # cover it.
+               "When the report leaves work blocked with no numbered decision for the user, pick an alternative and "
+               "resume the worker as answer says. Do not run task verified yet.",
+               "Then what only the user can decide waits on the user: add it with wait. Fix and check nothing "
+               "yourself.",
                "Record merged PRs (task pr, task merged), then run task verified <name> --decisions <N> "
                "--result '<result>'. N counts this project's numbered decisions for the user, or 0.",
                "Give one --result per distinct task in order. Use one line of up to 200 characters. "
@@ -997,7 +1005,7 @@ class StepTests(unittest.TestCase):
         # A worker's decision reached the user as "1 decision", and issues that workers filed got no task (#800).
         lines = {
             # The lead copies the worker's Recommended lines, and still restates no question (#554).
-            "answer": ["Keep only the worker's Recommended lines. The dashboard links to the worker's thread.",
+            "answer": ["The dashboard links to the worker's thread.",
                        "In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>' for each "
                        'line "Recommended: ..." of the worker, copied word for word, unless the task is '
                        "scientific."],
