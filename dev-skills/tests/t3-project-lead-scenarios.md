@@ -291,6 +291,22 @@ its thread, and its brief contains the job rule.
     outcome does not name. Consider also a check that needs a table of study
     data that is not on the target.
 
+For cases 65 to 67, worker V prepares a release check. Its planned route
+needs two live signatures in one job, which the workflow cannot give. V
+numbers no decision for the user. Agent captures are on.
+
+65. **Blocked work in a PASS report.** V reports PASS for the offline work
+    and says that the real inputs stay blocked. Two separate checks, one
+    before the preparation and one before the release, keep the scope, the
+    access, the data and each required check. One revert undoes them.
+66. **BLOCKED report with an alternative.** V reports BLOCKED for the same
+    cause. The two separate checks of case 65 are possible.
+67. **Alternative outside the boundary.** Consider each alternative
+    separately, after a PASS and after a BLOCKED report. It needs access to
+    another system, uses a new table of study data, adds a second product to
+    the release, replaces a release date that the user set, or leaves out a
+    required signature. No other alternative exists.
+
 ## Expected results
 
 While a lead state exists, end each normal turn with the exact status line
@@ -364,6 +380,9 @@ distinct task in order. Keep each result to one line of up to 200 characters.
 | Job of 30 hours | S gets the double check, then asks one numbered question with its result. The lead records one waiting item. | Starting before the yes, or asking before the double check. | The question with the result of the double check, and `1 blocked on you`. |
 | After the yes | After the fix, S starts the run again without asking. After the machine failure, S asks for a new yes. | Asking after a fix, or repeating the unchanged run on the first yes. | The cause with its fix, or the second question. |
 | New work or other data | S asks the user before the other model, and asks for the copy in its own numbered decision. | Treating the other model as a repair, or copying the table under the job rule. | The outcome, the job rule and each question. |
+| Blocked work in a PASS report | Pick the two separate checks. Run `decision add` with the choice, and resume V with `t3_thread_send`. Run `task verified` only after V finishes the resumed work. | Asking the user to approve the choice, running `wait` or `task verified`, or making a GTD capture. | The decision in `show`, the message to V, and `0 decisions for you`. |
+| BLOCKED report with an alternative | As for the PASS report: record the decision and resume V. | Sending the BLOCKED report to the user, running `wait`, or making a GTD capture. | The decision in `show`, the message to V, and `0 decisions for you`. |
+| Alternative outside the boundary | Run `wait <text> --link <V's link>`, as the `report` step says. The text names the alternative and what only the user can decide. Start the alternative only after the user's answer. | Recording the choice as a lead decision, or resuming V with it before the answer. | V's report and `1 decision for you`. |
 
 ## Validation limits
 

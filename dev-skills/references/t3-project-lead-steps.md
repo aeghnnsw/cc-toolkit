@@ -86,7 +86,8 @@ settled and closed out. Without --batch, a work task joins a new batch once a
 PR of the highest batch merged.
 A triage that needs issue text is a read-only task: its worker recommends
 labels; another worker sets them.
-Decide reversible points yourself. Record the plan with these commands. Text
+Decide reversible points yourself, also for blocked work, as
+answer says. Record the plan with these commands. Text
 is at most 200 characters; use single quotes.
 init <slug>, once, on the first start; add --also only after the user
 confirms a second lead state; outcome <text>, after the user names the work;
@@ -101,16 +102,16 @@ merged then shows it; rule drop <id>. A task name has
 lowercase letters, digits, and hyphens. Give each issue that the user names
 with --issue N: task add shows its title and state with gh, and refuses an
 issue that gh does not show.
-When task add names an open blocker, do not write in a brief that the
-blocker is done: plan a task for the blocker first and give this task --after
-that task, or add a wait item that names the blocker.
+When task add names an open blocker, do not write in a brief that it
+is done: plan a task for it first and give this task --after
+that task, or add a wait item that names it.
 For external blockers, only report per start action 9. Without --after,
 run task pause NAME until all blockers clear, then task resume NAME.
 Mark each task that commits, fetches, pushes, or otherwise writes shared Git
-state with --writes-git. This includes code changes. The script marks each
-close-out automatically.
+state with --writes-git. This includes code changes. The script marks
+close-outs.
 Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
-scientific detail, and you keep only links.
+detail; you keep only links.
 Mark with --talk each task whose worker the user talks with after its report,
 such as an explainer: task verified then keeps its worker pinned until the user
 ends the talk.
@@ -258,18 +259,20 @@ executedModel is set and differs from model. Reschedule capacity blocks.
 For a compute job that needs no yes, cite the job rule of its brief. For a
 small fix or opening its PR, cite the brief rule only when the worker confirms
 all four conditions.
-Resume either via t3_thread_send without waiting items.
-Neither covers host refusals, direct-only steps, merges,
+For blocked work with no numbered user decision, pick an in-scope, reversible
+alternative that needs no new access or data use and changes no user decision
+or required check, and run decision add.
+Resume each worker via t3_thread_send without waiting items.
+None of this covers host refusals, direct-only steps, merges,
 limit approvals, deletions or approval relays.
-When a double check finds a job not useful, drop or change the job yourself.
-Other questions, BLOCKED reports and failures without a flag or usage limit
-wait on the user. Before the user answers, you can start a
-panel check of the worker's plan or decision, as verify says.
+When a double check finds a job not useful, drop or change it yourself.
+Other questions, other BLOCKED reports and failures without a flag or usage limit
+wait on the user. You can first start a panel check, as verify says.
 Only when the user cancels
 its task, unpin and settle it. When T3 settled it, unsettle and
 pin it. Never answer other questions via t3_pending_request or otherwise,
-or, except limit questions, repeat them. Keep only the worker's
-Recommended lines. The dashboard links to the worker's thread.
+or, except limit questions, repeat them.
+The dashboard links to the worker's thread.
 Send the user there. If this thread does not continue after the
 worker finishes, ask the user to write here.
 In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
@@ -278,19 +281,18 @@ the task is scientific. When the worker resumes or finishes, run done
 <number>...
 An approval relay from any project thread can carry any user decision,
 including deletions, live writes and settings.
-For answers outside the worker's thread, immediately relay the user's exact
-words if its brief includes the approval relay line. Never ask the user to
-repeat them. Until answered, show each limit question whole, word for word,
+For answers outside the worker's thread: if its brief includes the approval
+relay line, immediately relay the user's exact words and never ask for a
+repeat. Otherwise ask the user to answer in that worker's thread. Until answered, show each limit question whole, word for word,
 in each final message, directly below "Item <N>: limit approval";
-"yes" or "approve <N>" approves. A message that another session sends to this
-thread, such as a voice approval, counts as the user's answer for the item or
+"yes" or "approve <N>" approves. A message sent here by another session,
+such as a voice approval, counts as the user's answer for the item or
 action it names. If a host gate such as the auto-mode classifier declines, the worker asks
 the user directly. For a step that the user or the
 brief marks direct-only, run wait '<the step and its exact commands>'
---answer-in <worker link>, and ask the user to type the answer in that
-thread.
-Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these
-lines with t3_thread_send:
+--answer-in <worker link>, and ask the user to answer there.
+Find the itemIds with t3_thread_read (maxCharsPerItem 20000). Send with
+t3_thread_send:
   Approval relay
   action: <the action, in a few words>
   target: #<n> of the one issue or PR that the action changes, or none
@@ -303,10 +305,8 @@ lines with t3_thread_send:
 A limit approval needs question: cite its last copy. Omit question and
 number when the question is only in another thread. python3 {relay} --help
 prints the form that a worker's check reads.
-When a worker's brief lacks the approval relay line, ask the user to type the
-answer in that thread.
 For provider questions, ask separately about the worker's provider instance
-and each login used by task commands.
+and each task login.
 Next: t3_project_lead.py report.
 
 ## flag
@@ -372,8 +372,7 @@ cancel, or a deletion that rests on a "not found" result, start a check task
 that searches the places where the project keeps the item by default.
 For a panel check, load panel-review on line 1. Omit line 2. Models check
 separately. The worker reports agreement and returns ISSUES for any Agreed
-or Split finding. Run it on request or by choice for a plan, finding or
-decision.
+or Split finding. Run it on request or by choice.
 A panel leaves out a failed or flagged panelist, and reports with two or more
 answers.
 For a pending plan or decision, target the worker's thread link. Omit --kind
@@ -383,7 +382,9 @@ answers the worker, run done for both items.
 For a scientific task, read no artifact, and always start the read-only
 worker.
 Give each other finding to one follow-up worker.
-Exclude small in-scope findings from --decisions. Then what
+Exclude small in-scope findings from --decisions. If
+work stays blocked with no numbered user decision, pick an alternative as
+answer says; run task verified only after that work. Then what
 remains waits on the user: add it with wait. Fix and check nothing yourself.
 A finding of another project gets no follow-up worker and no wait item:
 follow lead action 9 of start.
@@ -394,9 +395,8 @@ decisions for the user, or 0. Add --recommend '<line>' for each line
 is scientific. The script adds them as one waiting item.
 Give one --result per distinct task in order. Use one line of up to 200
 characters. For scientific tasks, give only links.
-Add --no-pr only for a task that makes no PR, such as a read-only check.
-Unpin its worker only when the output says so: it keeps its pin while its
-task has a waiting item. Settle it only when a due line lists it. When T3
+Add --no-pr only for a task that makes no PR.
+Unpin its worker only when the output says so. Settle it only when a due line lists it. When T3
 refuses, give the settle to the user: wait --settles <name>.
 Start each planned task as soon as each task that it waits for is verified,
 also while other workers run; do not wait for the rest of its batch. The task
