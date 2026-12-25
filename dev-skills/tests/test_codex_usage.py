@@ -64,16 +64,25 @@ for line in sys.stdin:
 '''
 
 
+# A fake `claude`: it records its arguments and its standard input. It answers the `get_usage` control request with
+# reply.json of its home when that file exists, else with the limits of meters.json. A reply can be "hang".
 FAKE_CLAUDE = r'''#!{python}
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-(home / "started.json").write_text(json.dumps(sys.argv[1:]))
+request = sys.stdin.read()
+(home / "started.json").write_text(json.dumps({"args": sys.argv[1:], "stdin": request}))
 assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} & os.environ.keys()
-print(json.dumps({"type": "system", "token": "private-value"}))
-print(json.dumps({"type": "assistant", "usage_report": {"rate_limits": {
-    "limits": json.loads((home / "meters.json").read_text())}}}))
-print(json.dumps({"type": "result", "local_command": "usage", "total_cost_usd": 0}))
+print(json.dumps({"type": "system", "token": "private-value"}), flush=True)
+if json.loads(request)["request"]["subtype"] == "get_usage":
+    if (home / "reply.json").exists():
+        reply = json.loads((home / "reply.json").read_text())
+        if reply == "hang":
+            time.sleep(60)
+    else:
+        limits = json.loads((home / "meters.json").read_text())
+        reply = {"subtype": "success", "request_id": "1", "response": {"rate_limits": {"limits": limits}}}
+    print(json.dumps({"type": "control_response", "response": reply}))
 '''
 
 
@@ -270,8 +279,12 @@ class CodexUsageTests(unittest.TestCase):
             self.assertNotIn("private-value", result.stdout + result.stderr)
             self.assertIn(f"Tier 1: {best}; {middle}; {last}", result.stdout.splitlines())
         self.assertEqual(self.flag_route()[1:4], self.route(self.claude(best), self.codex(middle), self.claude(last)))
-        args = json.loads((folder / "started.json").read_text())
-        self.assertEqual(args[-2:], ["-p", "/usage"])
+        started = json.loads((folder / "started.json").read_text())
+        # Without skip_behaviors, Claude Code scans each session file of the last 7 days (#1203).
+        self.assertEqual(json.loads(started["stdin"]), {
+            "type": "control_request", "request_id": "1", "request": {"subtype": "get_usage", "skip_behaviors": True}})
+        args = started["args"]
+        self.assertNotIn("/usage", args)
         for flag in ("--safe-mode", "--no-session-persistence", "--strict-mcp-config"):
             self.assertIn(flag, args)
         self.assertEqual(args[args.index("--tools") + 1], "")
@@ -369,6 +382,24 @@ class CodexUsageTests(unittest.TestCase):
             "Claude Code usage of relative not read: the homePath claude-homes/relative is not an absolute path. "
             "Its place in the tier order stays.",
             "Claude Code usage of garbled not read: the config is not an object. Its place in the tier order stays."])
+
+    def test_a_claude_reply_without_limits_keeps_the_place_of_the_account(self) -> None:
+        busy, idle = window(40, 3.5), window(20, 3.5)
+        self.claude_instance("busy", meter("weekly_all", busy))
+        replies = {"refused": {"subtype": "error", "request_id": "1", "error": "private-value"},
+                   "empty": {"subtype": "success", "request_id": "1", "response": {"rate_limits": None}}}
+        for name, reply in replies.items():
+            (self.claude_instance(name) / "reply.json").write_text(json.dumps(reply))
+        self.claude_instance("idle", meter("weekly_all", idle))
+        self.set_tiers(["busy", "refused", "empty", "idle"])
+        lines = self.step_lines("dispatch")
+        self.assertEqual([line for line in lines if " usage of " in line], [
+            f"Claude Code usage of {name} not read: no structured usage report. Its place in the tier order stays."
+            for name in replies])
+        self.assertIn(f"Tier 1: {self.entry('idle', f'weekly headroom 1.60: 20% used, resets {when(idle)}')}; "
+                      f"{self.entry('refused')}; {self.entry('empty')}; "
+                      f"{self.entry('busy', f'weekly headroom 1.20: 40% used, resets {when(busy)}')}", lines)
+        self.assertNotIn("private-value", " ".join(lines))
 
     def test_each_failed_read_keeps_the_place_and_names_its_reason(self) -> None:
         idle = window(10, 3.5)
@@ -697,6 +728,30 @@ class ReadTimeLimitTests(unittest.TestCase):
         self.assertEqual(usage, {})
         self.assertEqual(lines, ["Codex usage of codex not read: no reply within 0.5 s. "
                                  "Its place in the tier order stays."])
+
+    def test_a_silent_claude_read_ends_at_its_time_limit_and_keeps_the_place(self) -> None:
+        provider_usage = self.load()
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            claude = home / "claude"
+            claude.write_text(FAKE_CLAUDE.replace("{python}", sys.executable), encoding="utf-8")
+            claude.chmod(0o755)
+            (home / "reply.json").write_text(json.dumps("hang"))
+            (home / "userdata").mkdir()
+            record = {"driver": "claudeAgent", "usageAccess": "allowed", "config": {"homePath": temp}}
+            (home / "userdata/settings.json").write_text(json.dumps({"providerInstances": {"silent": record}}))
+            tier = [target(name) for name in ("busy", "silent", "idle")]
+            with mock.patch.dict(os.environ, PATH=temp, T3CODE_HOME=temp):
+                began = time.monotonic()
+                usage, lines = provider_usage.read_tiers([tier], time_limit=0.5)
+                spent = time.monotonic() - began
+        self.assertEqual(usage, {})
+        self.assertEqual(lines, ["Claude Code usage of silent not read: no reply within 0.5 s. "
+                                 "Its place in the tier order stays."])
+        self.assertLess(spent, 5)
+        usage.update(busy=provider_usage.Usage(score=1.2), idle=provider_usage.Usage(score=1.6))
+        self.assertEqual([entry["providerInstanceId"] for entry in provider_usage.order(tier, usage)],
+                         ["idle", "silent", "busy"])
 
     def test_a_read_without_a_reply_ends_at_its_time_limit(self) -> None:
         provider_usage = self.load()

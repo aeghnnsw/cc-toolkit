@@ -1918,12 +1918,24 @@ task. It tries the worker's tier first, then the other tiers in order.
 `--skip INSTANCE MODEL` excludes a known unavailable target. If no target
 is free, the lead waits. A change in headroom alone never moves a worker.
 
-The script reads Codex rate limits and the structured Claude Code `/usage`
-report for the configured provider homes. It respects T3 usage access.
+The script reads Codex rate limits and the Claude Code usage limits for the
+configured provider homes. It respects T3 usage access.
 Claude Code runs in safe mode without tools or session persistence. The
 script prints no credentials or raw reports. An account window at 100%
 excludes the whole instance. A model limit at 100% excludes only the
 affected models on that instance.
+
+The Claude Code read sends the control request `get_usage` with
+`skip_behaviors: true` on standard input. The `/usage` command also scans
+each session file of the last 7 days, for statistics that the script does
+not use. For an account with many session files, that scan took about 17
+seconds, so the read often stopped at its limit of 20 seconds. Without the
+scan, the read took about 1 second and gave the same limits.
+The Claude Agent SDK labels this request experimental, and the official
+documentation does not describe it. If it changes, the lead chooses Claude
+accounts without usage numbers until a repair: the script prints the "not
+read" line, and each account keeps its place in the tier order. There is no
+fallback to `/usage`, because it would bring back the wait.
 
 For each valid five-hour or weekly account window, subtract the percentage
 used from the percentage of time elapsed. Use the lower headroom when both
