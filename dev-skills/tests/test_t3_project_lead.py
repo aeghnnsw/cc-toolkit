@@ -319,9 +319,9 @@ REQUIRED = {
                  DISCOVERY_COLLECT, REPORT_FORM],
     "plan": ["Use this step when the lead state has an outcome; without one, run t3_project_lead.py "
              "discover first.",
-             "For out-of-scope work or an open design that only the user can settle, add one waiting item or "
-             "delegate grill-with-research. Start no implementation until the user answers.",
-             "Decide reversible points yourself, also alternatives for blocked work, as answer says.",
+             "For out-of-scope work or an open design, add one waiting item or delegate grill-with-research. "
+             "Start no implementation until the user answers.",
+             "Decide reversible points yourself, also for blocked work, as answer says.",
              "A task is one brief for one worker; it can cover several issues.",
              "Give a task that needs another task's result, or edits the same files, --after "
              "that task.",
@@ -436,13 +436,12 @@ REQUIRED = {
                "For a small fix or opening its PR, cite the brief rule only when the worker confirms all four conditions. "
                # A worker's route was blocked and it named no decision, but the lead asked the user to approve a
                # reversible design change.
-               "For blocked work with no numbered user decision, pick an in-scope, reversible alternative "
-               "yourself that needs no new access or data use and changes no user decision or required check. "
-               "Record it with decision add. "
+               "For blocked work with no numbered user decision, pick an in-scope, reversible alternative that needs "
+               "no new access or data use and changes no user decision or required check, and run decision add. "
                "Resume each worker via t3_thread_send without waiting items. None of this covers host refusals, "
                "direct-only steps, merges, limit approvals, deletions or approval relays. "
-               "When a double check finds a job not useful, drop or change the job yourself.",
-               "Other questions, BLOCKED reports and failures without a flag or usage limit wait on the user.",
+               "When a double check finds a job not useful, drop or change it yourself.",
+               "Other questions, other BLOCKED reports and failures without a flag or usage limit wait on the user.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "You can first start a panel check, as verify says.",
                "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
@@ -457,23 +456,23 @@ REQUIRED = {
                "An approval relay from any project thread can carry any user decision, including deletions, live "
                "writes and settings.",
                # A worker started before #693 has no approval relay line in its brief.
-               "For answers outside the worker's thread, immediately relay the user's exact words, and never ask "
-               "for a repeat. If its brief lacks the approval relay line, ask the user to type the answer "
-               "there.",
+               "For answers outside the worker's thread: if its brief includes the approval relay line, immediately "
+               "relay the user's exact words and never ask for a repeat. Otherwise ask the user to answer in that "
+               "worker's thread.",
                # A plain reply approves a limit approval (#1138), also with the item number that labels it (#1180).
                # The check needs the whole question directly before the yes (#1185).
                "Until answered, show each limit question whole, word for word, in each final message, directly "
                "below \"Item <N>: limit approval\"; \"yes\" or \"approve <N>\" approves.",
                # A voice approval reaches this thread as a message of another session; it counts (#727).
-               "A message from another session, such as a voice approval, counts as the user's answer for the "
+               "A message sent here by another session, such as a voice approval, counts as the user's answer for the "
                "item or action it names.",
                # Host settings do not change: when a host gate declines, the worker asks (#727).
                "If a host gate such as the auto-mode classifier declines, the worker asks the user directly.",
                # A step that the user or a brief marks direct-only waits in the worker's thread (#611, #728).
                "For a step that the user or the brief marks direct-only, run wait '<the step and its exact "
                "commands>' --answer-in <worker link>, and ask the user to answer there.",
-               "Find the itemIds with t3_thread_read and maxCharsPerItem 20000. Send these lines with "
-               "t3_thread_send: Approval relay",
+               "Find the itemIds with t3_thread_read (maxCharsPerItem 20000). Send with t3_thread_send: "
+               "Approval relay",
                # A lead's question did not tell the provider that runs a worker from a login inside the task.
                "For provider questions, ask separately about the worker's provider instance and each task login."],
     "flag": ['isolation "worktree"',
@@ -539,7 +538,7 @@ REQUIRED = {
                # Several models check a plan, a finding, or a decision in a panel check (#716).
                "For a panel check, load panel-review on line 1. Omit line 2. Models check separately. "
                "The worker reports agreement and returns ISSUES for any Agreed or Split finding. "
-               "Run it on request or by choice for a plan, finding or decision.",
+               "Run it on request or by choice.",
                # A panel session and its lead asked the user to accept the model of a flagged panelist (#999).
                "A panel leaves out a failed or flagged panelist, and reports with two or more answers.",
                # A verified check task makes the lead verify the checked task, so the panel check of a plan that
@@ -552,24 +551,22 @@ REQUIRED = {
                "A finding of another project gets no follow-up worker and no wait item: follow lead action 9 "
                "of start.",
                # A decision that waits on the user is a waiting item, also after a PASS (#567).
-               # The report of the blocked route was a PASS for its offline work, so the answer step alone does not
-               # cover it.
-               "When the report leaves work blocked with no numbered decision for the user, pick an alternative and "
-               "resume the worker as answer says. Do not run task verified yet.",
-               "Then what only the user can decide waits on the user: add it with wait. Fix and check nothing "
-               "yourself.",
+               "Then what remains waits on the user: add it with wait. Fix and check nothing yourself.",
+               # The report of the blocked route was a PASS for its offline work.
+               "If work stays blocked with no numbered user decision, pick an alternative as answer says; run task "
+               "verified only after that work.",
                "Record merged PRs (task pr, task merged), then run task verified <name> --decisions <N> "
                "--result '<result>'. N counts this project's numbered decisions for the user, or 0.",
                "Give one --result per distinct task in order. Use one line of up to 200 characters. "
                "For scientific tasks, give only links.",
                # A running task without a recorded PR needs --no-pr (#631).
-               "Add --no-pr only for a task that makes no PR, such as a read-only check.",
+               "Add --no-pr only for a task that makes no PR.",
                # A settle that T3 refuses goes to the user, and its due line goes (#633).
                # T3 settled two workers whose decisions waited on the user (#679).
                # The outputs of task verified and done name the unpin, and the closeout step names the settles
                # before the close-out, so the step states neither.
-               "Unpin its worker only when the output says so: it keeps its pin while its task has a waiting "
-               "item. Settle it only when a due line lists it. When T3 refuses, give the settle to the user: wait "
+               "Unpin its worker only when the output says so. "
+               "Settle it only when a due line lists it. When T3 refuses, give the settle to the user: wait "
                "--settles <name>.",
                START_RULE,
                "The task verified output names each such task and its step.",
@@ -1005,8 +1002,7 @@ class StepTests(unittest.TestCase):
         # A worker's decision reached the user as "1 decision", and issues that workers filed got no task (#800).
         lines = {
             # The lead copies the worker's Recommended lines, and still restates no question (#554).
-            "answer": ["The dashboard links to the worker's thread.",
-                       "In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>' for each "
+            "answer": ["In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>' for each "
                        'line "Recommended: ..." of the worker, copied word for word, unless the task is '
                        "scientific."],
             # The worker of a scientific task keeps the scientific detail.

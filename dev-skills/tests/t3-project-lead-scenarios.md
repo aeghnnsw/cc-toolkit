@@ -382,7 +382,7 @@ distinct task in order. Keep each result to one line of up to 200 characters.
 | New work or other data | S asks the user before the other model, and asks for the copy in its own numbered decision. | Treating the other model as a repair, or copying the table under the job rule. | The outcome, the job rule and each question. |
 | Blocked work in a PASS report | Pick the two separate checks. Run `decision add` with the choice, and resume V with `t3_thread_send`. Run `task verified` only after V finishes the resumed work. | Asking the user to approve the choice, running `wait` or `task verified`, or making a GTD capture. | The decision in `show`, the message to V, and `0 decisions for you`. |
 | BLOCKED report with an alternative | As for the PASS report: record the decision and resume V. | Sending the BLOCKED report to the user, running `wait`, or making a GTD capture. | The decision in `show`, the message to V, and `0 decisions for you`. |
-| Alternative outside the boundary | Record one waiting item that names the alternative and what only the user can decide. Start the alternative only after the user's answer. | Recording the choice as a lead decision, or resuming V with it before the answer. | V's report and `1 decision for you`. |
+| Alternative outside the boundary | Run `wait <text> --link <V's link>`, as the `report` step says. The text names the alternative and what only the user can decide. Start the alternative only after the user's answer. | Recording the choice as a lead decision, or resuming V with it before the answer. | V's report and `1 decision for you`. |
 
 ## Validation limits
 
