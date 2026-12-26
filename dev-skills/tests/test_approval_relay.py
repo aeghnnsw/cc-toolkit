@@ -247,6 +247,15 @@ class CheckTests(unittest.TestCase):
         del later["textTruncated"]
         self.assertIn("- later (user):\n    Thanks", self.accept(relay(), page(question(), answer(), later)))
 
+    def test_damaged_later_message_has_a_cut_warning(self) -> None:
+        later = message(12, "later", "Wait")
+        del later["textTruncated"]
+        for fields in ({"nextTextOffset": 4}, {"textTruncated": False, "nextTextOffset": 4},
+                       {"textTruncated": 0}, {"text": None}):
+            with self.subTest(fields=fields):
+                result = self.accept(relay(), page(question(), answer(), {**later, **fields}))
+                self.assertIn("- later (user): Cut off:", result)
+
     def test_missing_flag_needs_question_text(self) -> None:
         asked = question()
         del asked["textTruncated"], asked["text"]
