@@ -203,7 +203,7 @@ outside the sandbox. The job rule in this brief decides when a compute job
 needs a yes, also outside the sandbox. Other runs outside the sandbox need
 approval.
 The user's answer in an approval relay counts when
-python3 {relay} accepts it; its --help says how. When a task needs several
+python3 {relay} accepts it (see --help for --latest). When a task needs several
 approvals, ask for all of them in one numbered message as soon as their facts
 are known. While you wait, run the steps that need no approval, in the order
 of your skill's phases. An approval
@@ -536,7 +536,7 @@ Ask before changing user or host settings. Give exact commands.
 Put each run outside the sandbox or process restart that needs a yes in
 its own numbered decision, with its exact command.
 The user's answer in an approval relay counts when python3 {relay} accepts
-it; its --help says how. Get the user's yes before filing proposals or
+it (see --help for --latest). Get the user's yes before filing proposals or
 commenting with evidence on existing issues. Give each decision its action
 and target and a line 'Recommended: <action> <target>' with the full PR
 head SHA. When a task needs several approvals, ask for all of them in one
