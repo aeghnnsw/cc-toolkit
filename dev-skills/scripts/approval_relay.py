@@ -6,7 +6,7 @@ answer to any decision, given in another T3 thread of the same project, reach
 the worker: a message that cites the message with the answer. The cited
 message can be one that the user typed, or one that another session sent to
 that thread, such as a voice approval (#727). The worker saves the relay and
-one read of the source thread to files. It runs this script by the absolute
+the source page and any project evidence. It runs this script by the absolute
 path that its brief gives, from its repository checkout.
 
 The script shows which message the answer came from, and that a PR target
@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -57,7 +58,10 @@ Procedure:
    itemId, and maxCharsPerItem 20000. This read is not the page.
 3. Read the source thread once with t3_thread_read: afterPosition = the
    start position minus 1, limit 100, and maxCharsPerItem 20000.
-4. Save the result, as it is, to a page file.
+4. Save the result unchanged as PAGE. If thread.projectId is absent, use
+   t3_thread_read on the same thread and environment with limit 1 and no
+   position or itemId. Save that result unchanged and add --latest FILE
+   to the command below. Never add projectId to PAGE.
 5. Take your T3 project id from the projectId of t3_thread_list.
 6. Run this script by the absolute path that your brief gives, from your
    repository checkout:
@@ -221,9 +225,17 @@ def message_lines(item: dict, bullet: str) -> list[str]:
     return lines + [f"    {line}" for line in text_of(item).splitlines() or [""]]
 
 
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key in T3 result")
+    return result
+
+
 # The check.
 
-def check(relay_text: str, page: object, project: str, facts: dict | None, direct_only: bool = False) -> str:
+def check(relay_text: str, page: object, project: str, facts: dict | None, direct_only: bool = False,
+          latest: object = None) -> str:
     """Return the ACCEPT text for a relay, or raise Refusal with the first reason that fails.
 
     `page` is the one t3_thread_read result of the source thread. `facts` are the target facts that read_facts
@@ -259,9 +271,30 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
     for item in (user, question):
         if item is not None and not has_complete_text(item):
             raise Refusal("incomplete", f"Item {item['itemId']} is cut off. Read it with maxCharsPerItem 20000.")
-    if page["thread"].get("projectId") != project:
-        raise Refusal("other project", f"Thread {fields['thread']} is in project {page['thread'].get('projectId')}, "
-                                       f"not in {project}.")
+    source = page["thread"]
+    if "projectId" not in source and latest is None:
+        raise Refusal("other project", "Supply --latest FILE from t3_thread_read of this thread with limit 1 "
+                                       "and no position or itemId. Leave PAGE unchanged.")
+    if page.get("hasMore") is not False or latest is not None:
+        # T3 omits projectId on a partial forward page. Never accept a field pasted into that page.
+        if page.get("hasMore") is not True or "projectId" in source:
+            raise Refusal("other project", "Use the original partial page without a projectId.")
+        newest = read_page(latest, fields["thread"])
+        if latest.get("hasMore") is not False or len(newest) != 1 or newest[0]["position"] <= items[-1]["position"]:
+            raise Refusal("incomplete", "Read the latest message with limit 1 and no position or itemId.")
+        environment = None
+        link = r"\[.*\]\(t3-thread://v2/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/" + re.escape(fields["thread"]) + r"\)"
+        for record in (source, latest["thread"]):
+            value = record.get("link")
+            match = isinstance(value, str) and value.count("t3-thread://") == 1 and re.fullmatch(link, value)
+            if not match or record.get("environmentId", match[1]) != match[1]:
+                raise Refusal("other project", "Missing or inconsistent T3 thread link.")
+            if environment and environment != match[1]:
+                raise Refusal("other project", "The two T3 environments differ.")
+            environment = match[1]
+        source = latest["thread"]
+    if not project.strip() or source.get("projectId") != project:
+        raise Refusal("other project", f"The thread must belong to project {project}.")
     # The user typed it, or another session sent it, such as a voice approval (#727); a reply of an agent is no
     # answer of the user.
     if user.get("type") != "user_message":
@@ -387,13 +420,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", required=True, metavar="PROJECT_ID", help="your own T3 project id")
     parser.add_argument("--direct-only", action="store_true",
                         help="the user or the brief marks the step direct-only: refuse")
+    parser.add_argument("--latest", metavar="FILE", help="latest T3 read for a partial PAGE")
     parser.add_argument("page", metavar="PAGE", help="the one t3_thread_read result of the source thread, as JSON")
     args = parser.parse_args(argv)
     try:
         with open(args.relay, encoding="utf-8") as file:
             relay_text = file.read()
         with open(args.page, encoding="utf-8") as file:
-            page = json.load(file)
+            page = json.load(file, object_pairs_hook=unique)
+        latest = json.loads(Path(args.latest).read_bytes(), object_pairs_hook=unique) if args.latest else None
     except (OSError, ValueError) as error:
         parser.error(str(error))
     try:
@@ -406,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
                 facts = read_facts(number)
             except GhError as error:
                 raise Refusal("target unread", f"gh could not read #{number}: {error}.") from error
-        print(check(relay_text, page, args.project, facts, args.direct_only))
+        print(check(relay_text, page, args.project, facts, args.direct_only, latest))
         return 0
     except Refusal as refusal:
         print(refusal)

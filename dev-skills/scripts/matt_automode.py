@@ -1167,6 +1167,7 @@ For a direct reply, copy your whole message with the question and the user's
 whole answer into "direct" with keys "question" and "answer".
 For an approval relay, follow approval_relay.py --help. After ACCEPT use "relay"
 with "project" (your project ID) and absolute file paths "message" and "page".
+The page must reach the end of the thread. --latest cannot replace that check.
 Cite the question directly before the yes. Read all later user messages. Only
 if they leave the yes intact, list their IDs in "unchanged" in order. Honor
 direct-only instructions. Stop and ask again if you cannot verify the yes.""")

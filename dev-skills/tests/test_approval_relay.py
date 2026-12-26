@@ -173,11 +173,6 @@ class CheckTests(unittest.TestCase):
             "- voice (agent): Cut off: read it with maxCharsPerItem 20000.",
             "    The user said to hold the run."]), result)
 
-    def test_a_page_that_does_not_reach_the_end_accepts_with_a_note(self) -> None:
-        # The later messages are for the worker to read, so a page with more items is no refusal (#727).
-        result = self.accept(relay(), page(question(), answer(), more=True))
-        self.assertIn("The page does not reach the end of the thread: read the rest before you act.", result)
-
     def test_a_merge_at_the_current_head_prints_the_pinned_merge_command(self) -> None:
         # A relay on a PR is bound to the head that the relay names (#693).
         result = self.accept(merge_relay(), page(answer(f"merge #690 at {HEAD}")), pr_facts())
@@ -384,6 +379,75 @@ class CommandLineTests(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stdout.startswith(f"REFUSE ({reason}): "), result.stdout)
+
+    def older_page(self):
+        source = page(question(), answer(), more=True)
+        del source["thread"]["projectId"]
+        source["thread"]["link"] = f"[Old title](t3-thread://v2/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/{THREAD})"
+        return source
+
+    def with_latest(self, source, **changes):
+        latest = page()
+        latest["items"] = [message(50, "new", "Later", kind="assistant_message", by="agent")]
+        latest["nextPosition"] = 50
+        latest["thread"]["link"] = self.older_page()["thread"]["link"].replace("Old title", "New title")
+        latest["thread"].update(changes)
+        if changes.get("projectId") == "":
+            del latest["thread"]["projectId"]
+        path = self.tmp / "latest.json"
+        path.write_text(json.dumps(latest), encoding="utf-8")
+        self.write(relay(), source)
+        return self.run_script("--latest", str(path))
+
+    def test_an_older_page_accepts_with_a_note_and_separate_project_evidence(self):
+        result = self.with_latest(self.older_page())
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue(result.stdout.startswith("ACCEPT: "), result.stdout)
+        self.assertIn("The page does not reach the end of the thread: read the rest before you act.", result.stdout)
+
+    def test_an_older_page_needs_the_latest_read(self):
+        self.write(relay(), self.older_page())
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("t3_thread_read", result.stdout)
+        self.assertIn("--latest", result.stdout)
+
+    def test_an_inserted_project_id_does_not_replace_the_latest_read(self):
+        source = self.older_page()
+        source["thread"]["projectId"] = PROJECT
+        self.write(relay(), source)
+        self.assert_refuses("other project")
+        self.assertEqual(self.with_latest(source).returncode, 1)
+        source["hasMore"] = 1
+        self.write(relay(), source)
+        self.assert_refuses("other project")
+
+    def test_an_older_page_refuses_inconsistent_or_missing_evidence(self):
+        source = self.older_page()
+        link = source["thread"]["link"]
+        for changes in (dict(threadId="elsewhere"), dict(projectId="another"), dict(projectId=""),
+                        dict(link=link.replace("aaaaaaaa", "bbbbbbbb")), dict(link=link.replace(THREAD, "other")),
+                        dict(link=None), dict(link="bad"), dict(environmentId="wrong"),
+                        dict(link=link.replace("aaaaaaaa", "bbbbbbbb") + link)):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.with_latest(source, **changes).returncode, 1)
+        for changes in (dict(text="Something else"), dict(textTruncated=True)):
+            with self.subTest(changes=changes):
+                source = self.older_page()
+                source["items"][1].update(changes)
+                self.assertEqual(self.with_latest(source).returncode, 1)
+
+    def test_an_older_page_refuses_an_ambiguous_thread_or_a_partial_latest_read(self):
+        source = self.older_page()
+        self.with_latest(source)
+        path = self.tmp / "latest.json"
+        data = path.read_text(encoding="utf-8")
+        for edited in (data.replace('"threadId":', '"threadId": "wrong", "threadId":'),
+                       data.replace('"hasMore": false', '"hasMore": true'),
+                       data.replace('"position": 50', '"position": 1')):
+            with self.subTest(edited=edited):
+                path.write_text(edited, encoding="utf-8")
+                self.assertNotEqual(self.run_script("--latest", str(path)).returncode, 0)
 
     def test_a_valid_relay_exits_0_with_accept(self) -> None:
         result = self.run_script()
