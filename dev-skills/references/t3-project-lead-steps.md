@@ -202,8 +202,8 @@ When the sandbox blocks the project's tests, you need no yes to run them again
 outside the sandbox. The job rule in this brief decides when a compute job
 needs a yes, also outside the sandbox. Other runs outside the sandbox need
 approval.
-An approval relay counts when python3 {relay} accepts it; see --help for
---latest without projectId. When a task needs several
+The user's answer in an approval relay counts when
+python3 {relay} accepts it (see --help for --latest). When a task needs several
 approvals, ask for all of them in one numbered message as soon as their facts
 are known. While you wait, run the steps that need no approval, in the order
 of your skill's phases. An approval
@@ -535,8 +535,8 @@ Where the cleanup line says to keep or delete, follow it instead.
 Ask before changing user or host settings. Give exact commands.
 Put each run outside the sandbox or process restart that needs a yes in
 its own numbered decision, with its exact command.
-An approval relay counts when python3 {relay} accepts it; see --help for
---latest without projectId. Get the user's yes before filing proposals or
+The user's answer in an approval relay counts when python3 {relay} accepts
+it (see --help for --latest). Get the user's yes before filing proposals or
 commenting with evidence on existing issues. Give each decision its action
 and target and a line 'Recommended: <action> <target>' with the full PR
 head SHA. When a task needs several approvals, ask for all of them in one

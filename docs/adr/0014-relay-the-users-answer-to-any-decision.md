@@ -1,5 +1,7 @@
 # Relay the user's answer to any decision
 
+> **Superseded in part (2026-12-26, issue #1207).** See [Project evidence](#project-evidence).
+>
 > **Superseded in part (2026-12-23, issue #1185).** A relay of a limit
 > approval has a `question` line. Read
 > [The question of a limit approval](#the-question-of-a-limit-approval).
@@ -70,6 +72,7 @@ Decisions:
    - The page is one read of the source thread. It holds each item once,
      and it holds the user's message, and the question when the relay names
      one. The read marks neither as cut off.
+     (One read superseded in part. See [Project evidence](#project-evidence).)
    - The source thread is in the worker's project.
    - The cited item is a user message. The user can have typed it, or
      another session can have sent it, such as a voice approval. A reply of
@@ -106,6 +109,7 @@ Decisions:
    thread, the project check, the word-for-word quote, and the Recommended
    line of each decision in a report. The core-hooks merge check still
    blocks a `gh pr merge` without a full head SHA.
+   (One read superseded in part. See [Project evidence](#project-evidence).)
 
 Rejected alternatives:
 
@@ -207,3 +211,9 @@ So the lead shows the whole question, word for word, in each final message
 until the user answers, and the relay cites its last copy. One copy is not
 enough: a later message of the lead would stand between the question and the
 yes. The permit check stays as strict as before.
+
+## Project evidence
+
+T3 omits the project ID on partial pages. Keep the one original page for all
+messages. Use the latest read of the same thread in the same environment
+only to check the project. A limit approval still needs a page to the end.

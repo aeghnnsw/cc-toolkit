@@ -444,6 +444,9 @@ class CommandLineTests(unittest.TestCase):
         data = path.read_text(encoding="utf-8")
         for edited in (data.replace('"threadId":', '"threadId": "wrong", "threadId":'),
                        data.replace('"hasMore": false', '"hasMore": true'),
+                       data.replace('"itemId": "new"', '"itemId": "u"'),
+                       data.replace('"itemId": "new"', '"itemId": ""'),
+                       data.replace('"itemId": "new"', '"itemId": "  "'),
                        data.replace('"position": 50', '"position": 1')):
             with self.subTest(edited=edited):
                 path.write_text(edited, encoding="utf-8")
@@ -565,9 +568,8 @@ class NewestCopyTests(unittest.TestCase):
         if text is None:
             shutil.copy2(SCRIPT, path)
             package = path.parent / "dev_skills_lib"
-            package.mkdir()
-            for name in ("__init__.py", "relay.py"):
-                shutil.copy2(SCRIPT.parent / package.name / name, package)
+            shutil.copytree(SCRIPT.parent / package.name, package, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copy2(SCRIPT.parent / "phase_gate.py", path.parent)
         else:
             path.write_text(text, encoding="utf-8")
         if orphaned:

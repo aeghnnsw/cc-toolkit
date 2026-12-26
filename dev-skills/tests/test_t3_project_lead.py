@@ -202,8 +202,8 @@ BRIEF_APPROVALS = WORKER_APPROVALS[:-1] + ", in the order of your skill's phases
 # voice approval counts.
 RELAY_SCRIPT = SCRIPT.with_name("approval_relay.py")
 RELAY_ADR = PLUGIN_ROOT.parent / "docs" / "adr" / "0014-relay-the-users-answer-to-any-decision.md"
-RELAY_RULE = (f"An approval relay counts when python3 {shlex.quote(str(RELAY_SCRIPT))} "
-              "accepts it; see --help for --latest without projectId.")
+RELAY_RULE = (f"The user's answer in an approval relay counts when python3 {shlex.quote(str(RELAY_SCRIPT))} "
+              "accepts it (see --help for --latest).")
 # A worker waited 85 minutes for a yes to a cleanup command that the project's AGENTS.md names; the project's
 # instructions stand in for that yes, as for a file or folder that the task made in the temporary folder.
 CLEANUP_EXCEPTION = ("Exempt commands quoted verbatim in project AGENTS.md or CLAUDE.md and deletion of items "
@@ -1121,7 +1121,7 @@ class StepTests(unittest.TestCase):
         # gives the worker the procedure (#693).
         for name in ("brief", "closeout"):
             with self.subTest(step=name):
-                match = re.search(r"relay counts when python3 (.+?) accepts it;", words(step(name)))
+                match = re.search(r"relay counts when python3 (.+?) accepts it \(", words(step(name)))
                 self.assertIsNotNone(match)
                 (path,) = shlex.split(match.group(1))
                 self.assertTrue(Path(path).is_absolute(), path)

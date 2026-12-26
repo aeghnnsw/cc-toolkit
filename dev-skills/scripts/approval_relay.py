@@ -48,6 +48,7 @@ import re
 import subprocess
 import sys
 
+from dev_skills_lib.automode.limits import unique
 from dev_skills_lib.relay import has_complete_text
 
 PROCEDURE = """\
@@ -58,10 +59,9 @@ Procedure:
    itemId, and maxCharsPerItem 20000. This read is not the page.
 3. Read the source thread once with t3_thread_read: afterPosition = the
    start position minus 1, limit 100, and maxCharsPerItem 20000.
-4. Save the result unchanged as PAGE. If thread.projectId is absent, use
-   t3_thread_read on the same thread and environment with limit 1 and no
-   position or itemId. Save that result unchanged and add --latest FILE
-   to the command below. Never add projectId to PAGE.
+4. Save PAGE unchanged. If thread.projectId is absent, run t3_thread_read
+   on the same thread and environment with limit 1 and no position or itemId.
+   Save that result unchanged and pass it with --latest FILE.
 5. Take your T3 project id from the projectId of t3_thread_list.
 6. Run this script by the absolute path that your brief gives, from your
    repository checkout:
@@ -225,13 +225,6 @@ def message_lines(item: dict, bullet: str) -> list[str]:
     return lines + [f"    {line}" for line in text_of(item).splitlines() or [""]]
 
 
-def unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate key in T3 result")
-    return result
-
-
 # The check.
 
 def check(relay_text: str, page: object, project: str, facts: dict | None, direct_only: bool = False,
@@ -273,25 +266,26 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
             raise Refusal("incomplete", f"Item {item['itemId']} is cut off. Read it with maxCharsPerItem 20000.")
     source = page["thread"]
     if "projectId" not in source and latest is None:
-        raise Refusal("other project", "Supply --latest FILE from t3_thread_read of this thread with limit 1 "
+        raise Refusal("other project", "Missing --latest FILE from t3_thread_read of this thread with limit 1 "
                                        "and no position or itemId. Leave PAGE unchanged.")
     if page.get("hasMore") is not False or latest is not None:
-        # T3 omits projectId on a partial forward page. Never accept a field pasted into that page.
+        # T3 omits projectId on a partial forward page.
         if page.get("hasMore") is not True or "projectId" in source:
             raise Refusal("other project", "Use the original partial page without a projectId.")
         newest = read_page(latest, fields["thread"])
-        if latest.get("hasMore") is not False or len(newest) != 1 or newest[0]["position"] <= items[-1]["position"]:
+        if (latest.get("hasMore") is not False or len(newest) != 1 or newest[0]["position"] <= items[-1]["position"]
+                or not newest[0]["itemId"].strip() or newest[0]["itemId"] in by_id):
             raise Refusal("incomplete", "Read the latest message with limit 1 and no position or itemId.")
-        environment = None
+        environments = set()
         link = r"\[.*\]\(t3-thread://v2/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/" + re.escape(fields["thread"]) + r"\)"
         for record in (source, latest["thread"]):
             value = record.get("link")
             match = isinstance(value, str) and value.count("t3-thread://") == 1 and re.fullmatch(link, value)
             if not match or record.get("environmentId", match[1]) != match[1]:
                 raise Refusal("other project", "Missing or inconsistent T3 thread link.")
-            if environment and environment != match[1]:
-                raise Refusal("other project", "The two T3 environments differ.")
-            environment = match[1]
+            environments.add(match[1])
+        if len(environments) != 1:
+            raise Refusal("other project", "The two T3 environments differ.")
         source = latest["thread"]
     if not project.strip() or source.get("projectId") != project:
         raise Refusal("other project", f"The thread must belong to project {project}.")
