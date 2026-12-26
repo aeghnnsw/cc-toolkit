@@ -47,6 +47,8 @@ import re
 import subprocess
 import sys
 
+from dev_skills_lib.relay import has_complete_text
+
 PROCEDURE = """\
 Procedure:
 1. Save the relay message to a file.
@@ -214,7 +216,7 @@ def altered_quote_detail(quote: str, text: str) -> str:
 
 def message_lines(item: dict, bullet: str) -> list[str]:
     """Return the whole text of a message, under a line that names it."""
-    note = " Cut off: read it with maxCharsPerItem 20000." if item.get("textTruncated") is not False else ""
+    note = " Cut off: read it with maxCharsPerItem 20000." if not has_complete_text(item) else ""
     lines = [f"{bullet}{item['itemId']} ({item.get('createdBy')}):{note}"]
     return lines + [f"    {line}" for line in text_of(item).splitlines() or [""]]
 
@@ -255,7 +257,7 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
         raise Refusal("incomplete", f"The page does not hold the question {fields['question']}. Read the thread "
                                     "from its position.")
     for item in (user, question):
-        if item is not None and item.get("textTruncated") is not False:
+        if item is not None and not has_complete_text(item):
             raise Refusal("incomplete", f"Item {item['itemId']} is cut off. Read it with maxCharsPerItem 20000.")
     if page["thread"].get("projectId") != project:
         raise Refusal("other project", f"Thread {fields['thread']} is in project {page['thread'].get('projectId')}, "

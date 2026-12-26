@@ -280,6 +280,16 @@ class AutomodeGatesTests(StepScriptCase):
         path.write_text(json.dumps(data))
         self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
 
+        later = message(12, "later", "Thanks")
+        del later["textTruncated"]
+        source_page.write_text(json.dumps(page(question(prompt), answer("yes"), later)))
+        self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+        for markers in ({"textTruncated": True}, {"nextTextOffset": 20},
+                        {"textTruncated": False, "nextTextOffset": 20}, {"textTruncated": 0}):
+            with self.subTest(markers=markers):
+                source_page.write_text(json.dumps(page(question(prompt), answer("yes"), {**later, **markers})))
+                self.assertIn(prompt, self.refused(*permit))
+
     def test_relay_accepts_a_plain_reply_to_the_question_inside_the_leads_formatted_message(self):
         # #1138: the lead posts the question with a heading, a code fence, and its status line and Dashboard link.
         from test_approval_relay import PROJECT, answer, merge_relay, page, question

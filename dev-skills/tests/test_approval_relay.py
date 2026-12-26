@@ -23,7 +23,11 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "approval_relay.py"
 _SPEC = importlib.util.spec_from_file_location("approval_relay_under_test", SCRIPT)
 RELAY = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(RELAY)
+sys.path.insert(0, str(SCRIPT.parent))
+try:
+    _SPEC.loader.exec_module(RELAY)
+finally:
+    sys.path.pop(0)
 
 PROJECT = "project-1"
 THREAD = "thread-lead"
@@ -233,9 +237,31 @@ class CheckTests(unittest.TestCase):
     def test_a_pr_whose_head_changed_refuses(self) -> None:
         self.refuse("stale", merge_relay(), page(answer(f"merge #690 at {HEAD}")), pr_facts(OTHER_HEAD))
 
+    def test_complete_question_and_answer_without_flags_accept(self) -> None:
+        asked, reply = question(), answer()
+        del asked["textTruncated"], reply["textTruncated"]
+        self.accept(relay(), page(asked, reply))
+
+    def test_later_message_without_flags_has_no_cut_warning(self) -> None:
+        later = message(12, "later", "Thanks")
+        del later["textTruncated"]
+        self.assertIn("- later (user):\n    Thanks", self.accept(relay(), page(question(), answer(), later)))
+
+    def test_missing_flag_needs_question_text(self) -> None:
+        asked = question()
+        del asked["textTruncated"], asked["text"]
+        self.refuse("incomplete", relay(), page(asked, answer()))
+
+    def test_invalid_truncation_markers_refuse(self) -> None:
+        for markers in ({"textTruncated": True, "nextTextOffset": 20}, {"nextTextOffset": 20},
+                        {"textTruncated": False, "nextTextOffset": None}, {"textTruncated": None},
+                        {"textTruncated": 0}, {"textTruncated": "false"}):
+            with self.subTest(markers=markers):
+                reply = answer()
+                del reply["textTruncated"]
+                self.refuse("incomplete", relay(), page(question(), {**reply, **markers}))
+
     def test_an_incomplete_page_refuses(self) -> None:
-        no_flag = answer()
-        del no_flag["textTruncated"]
         cases = {
             "no page": ({"items": []}, relay()),
             "two pages": ([page(question(), answer())] * 2, relay()),
@@ -246,8 +272,6 @@ class CheckTests(unittest.TestCase):
                                          "items": [{"itemId": "u"}], "hasMore": False}, relay()),
             "cut-off answer": (page(question(), answer(truncated=True)), relay()),
             "cut-off question": (page(question(truncated=True), answer()), relay()),
-            # A read that does not say that the text is whole fails closed.
-            "no textTruncated": (page(question(), no_flag), relay()),
             # One read holds each item once; the review made an assistant item and a user item share an itemId.
             "an itemId twice": (page(message(3, "u", FREE_YES, kind="assistant_message", by="agent"), question(),
                                      answer()), relay()),
@@ -467,6 +491,10 @@ class NewestCopyTests(unittest.TestCase):
         path.parent.mkdir(parents=True)
         if text is None:
             shutil.copy2(SCRIPT, path)
+            package = path.parent / "dev_skills_lib"
+            package.mkdir()
+            for name in ("__init__.py", "relay.py"):
+                shutil.copy2(SCRIPT.parent / package.name / name, package)
         else:
             path.write_text(text, encoding="utf-8")
         if orphaned:
