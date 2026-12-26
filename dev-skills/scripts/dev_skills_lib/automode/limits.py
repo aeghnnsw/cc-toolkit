@@ -14,6 +14,7 @@ from typing import NamedTuple
 import phase_gate
 from dev_skills_lib.automode.gates import DELETED, PR_NUMBER, gate_git, object_ids, test_path, ticket_permits
 from dev_skills_lib.automode.state import IMPLEMENTING, Refused
+from dev_skills_lib.relay import has_complete_text
 
 FIRST_LINE = "Reply with exactly: yes"
 # A plain reply with no condition approves (#1138). A reply with more words, such as "yes if CI passes", does not.
@@ -251,7 +252,7 @@ def approved(data, question, pr, head):
         later = [item for item in messages[index + 2:] if item["type"] == "user_message"]
         # The question message can add a heading, a code fence, and the lead's status line (#1138).
         return (reply["itemId"] == fields["item"] and approves(asked["text"], reply["text"], question, pr)
-                and all(item["textTruncated"] is False for item in later)
+                and all(has_complete_text(item) for item in later)
                 and [item["itemId"] for item in later] == relay.get("unchanged", []))
     except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, AttributeError):
         return False
