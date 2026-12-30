@@ -251,7 +251,7 @@ class AutomodeGatesTests(StepScriptCase):
         self.assertIn("679", self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
 
     def test_relay_needs_the_question_and_a_verified_yes_for_this_pr(self):
-        from test_approval_relay import PROJECT, answer, merge_relay, message, page, question
+        from test_approval_relay import answer, merge_relay, message, page, question
 
         data = self.limit_change()
         prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
@@ -260,7 +260,7 @@ class AutomodeGatesTests(StepScriptCase):
         relay = merge_relay(action="merge #30", target="#30", head=data["head"], question="q", quote="yes")
         saved, source_page = self.folder / "relay.txt", self.folder / "page.json"
         saved.write_text(relay)
-        data["relay"] = {"project": PROJECT, "message": str(saved), "page": str(source_page)}
+        data["relay"] = {"message": str(saved), "page": str(source_page)}
         path.write_text(json.dumps(data))
         for source in (page(question(prompt), answer("yes", by="user"), message(12, "later", "stop")),
                        page(question(prompt), answer("yes if approved")), page(question("File it?"), answer("yes")),
@@ -268,13 +268,13 @@ class AutomodeGatesTests(StepScriptCase):
                        page(question("\n".join(reversed(prompt.splitlines()))), answer("yes")),
                        page(question(prompt.replace("\nMerge", "\nNot yet.\nMerge")), answer("yes")),
                        page(question(prompt), answer("yes if CI passes")), page(question(prompt), answer("no")),
-                       page(question(prompt), answer("yes"), project="another"),
                        page(question(prompt), message(11, "earlier", "no"),
                             message(12, "other", "Close instead?", "assistant_message"), answer("yes", 13))):
             source_page.write_text(json.dumps(source))
             self.assertIn(prompt, self.refused(*permit))
-        source_page.write_text(json.dumps(page(question(prompt), answer("yes"))))
-        self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
+        for project in ("project-1", "project-2"):  # The lead's thread can be in any project (#1209).
+            source_page.write_text(json.dumps(page(question(prompt), answer("yes"), project=project)))
+            self.assertIn("PASS: merge permit", self.run_script(*permit).stdout)
         source_page.write_text(json.dumps(page(question(prompt), answer("yes"), message(12, "later", "Thanks"))))
         data["relay"]["unchanged"] = ["later"]
         path.write_text(json.dumps(data))
@@ -292,7 +292,7 @@ class AutomodeGatesTests(StepScriptCase):
 
     def test_relay_accepts_a_plain_reply_to_the_question_inside_the_leads_formatted_message(self):
         # #1138: the lead posts the question with a heading, a code fence, and its status line and Dashboard link.
-        from test_approval_relay import PROJECT, answer, merge_relay, page, question
+        from test_approval_relay import answer, merge_relay, page, question
 
         data = self.limit_change()
         listed = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
@@ -303,7 +303,7 @@ class AutomodeGatesTests(StepScriptCase):
         posted = (f"## D162: limit approval for PR #30\n\n```\n{prompt}\n```\n\n"
                   "Status: 1 task running, 1 decision waits on you. [Dashboard](https://example.com/dashboard)")
         saved, source_page = self.folder / "relay.txt", self.folder / "page.json"
-        data["relay"] = {"project": PROJECT, "message": str(saved), "page": str(source_page)}
+        data["relay"] = {"message": str(saved), "page": str(source_page)}
         path.write_text(json.dumps(data))
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         for reply in ("yes", "Yes", "approve", "go with recommended"):
@@ -314,7 +314,7 @@ class AutomodeGatesTests(StepScriptCase):
 
     def test_a_relay_made_as_the_leads_answer_step_says_gets_the_permit(self):
         # #1185: the step told the lead to leave the question out of the relay, so the permit refused each yes.
-        from test_approval_relay import PROJECT, answer, merge_relay, page, question
+        from test_approval_relay import answer, merge_relay, page, question
 
         step = " ".join(subprocess.run([sys.executable, str(SCRIPTS / "t3_project_lead.py"), "answer"], cwd=self.tmp,
                                        env=self.env, capture_output=True, text=True, check=True).stdout.split())
@@ -326,7 +326,7 @@ class AutomodeGatesTests(StepScriptCase):
         summary = "Item 7: limit approval\n\nRaise the brief to 679 words, and merge #30?"
         whole = f"Item 7: limit approval\n\n{prompt}\n\n1 running, 1 waiting"
         path, saved, source_page = (self.folder / name for name in ("limits.json", "relay.txt", "page.json"))
-        data["relay"] = {"project": PROJECT, "message": str(saved), "page": str(source_page)}
+        data["relay"] = {"message": str(saved), "page": str(source_page)}
         path.write_text(json.dumps(data))
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         for asked, cited, reply, passes in (
@@ -344,7 +344,7 @@ class AutomodeGatesTests(StepScriptCase):
 
     def test_a_yes_can_name_the_item_number_that_labels_the_question(self):
         # #1180: the number comes from the line directly above the question, not from the relay's number line.
-        from test_approval_relay import PROJECT, answer, merge_relay, page, question
+        from test_approval_relay import answer, merge_relay, page, question
 
         data = self.limit_change()
         prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
@@ -368,7 +368,7 @@ class AutomodeGatesTests(StepScriptCase):
                 saved.write_text(merge_relay(action="merge #30", target="#30", head=data["head"], question="q",
                                              number="110", quote=reply))
                 source_page.write_text(json.dumps(page(question(asked), answer(reply))))
-                relay = {"project": PROJECT, "message": str(saved), "page": str(source_page)}
+                relay = {"message": str(saved), "page": str(source_page)}
                 # One rule reads both sources, so the relay runs only the first refused case.
                 sources = ({"direct": {"question": asked, "answer": reply}}, {"relay": relay})
                 for source in sources if passes or not index else sources[:1]:

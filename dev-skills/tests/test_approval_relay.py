@@ -1,8 +1,8 @@
 """Checks of approval_relay.py, which a t3-project-lead worker runs on an approval relay (#693, #727).
 
-`check` is the test seam: it takes the relay text, the one page of the source thread, the project id, the
-target facts, and the direct-only flag, and returns the ACCEPT text or raises a refusal with one reason. The
-command-line tests run the script with a stand-in gh first on PATH. No test reads or changes GitHub or T3.
+`check` is the test seam: it takes the relay text, the one page of the source thread, the target facts, and
+the direct-only flag, and returns the ACCEPT text or raises a refusal with one reason. The command-line tests
+run the script with a stand-in gh first on PATH. No test reads or changes GitHub or T3.
 
 The user decided in the design review of #727: a relay carries the answer to any decision, in the user's own
 words, also from a message that another session sent, such as a voice approval. The check shows which message
@@ -108,13 +108,13 @@ def pr_facts(head: str = HEAD) -> dict:
 
 class CheckTests(unittest.TestCase):
     def accept(self, text: str, source: dict, target=UNSET, direct_only: bool = False) -> str:
-        result = RELAY.check(text, source, PROJECT, None if target is UNSET else target, direct_only)
+        result = RELAY.check(text, source, None if target is UNSET else target, direct_only)
         self.assertTrue(result.startswith("ACCEPT: "), result)
         return result
 
     def refuse(self, reason: str, text: str, source, target=UNSET, direct_only: bool = False) -> str:
         with self.assertRaises(RELAY.Refusal) as caught:
-            RELAY.check(text, source, PROJECT, None if target is UNSET else target, direct_only)
+            RELAY.check(text, source, None if target is UNSET else target, direct_only)
         self.assertEqual(caught.exception.reason, reason, str(caught.exception))
         self.assertTrue(str(caught.exception).startswith(f"REFUSE ({reason}): "))
         self.assertTrue(str(caught.exception).endswith("Ask the user in this thread for a direct answer."))
@@ -289,9 +289,6 @@ class CheckTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.refuse("incomplete", text, source)
 
-    def test_a_thread_of_another_project_refuses(self) -> None:
-        self.refuse("other project", relay(), page(question(), answer(), project="project-2"))
-
     def test_an_item_that_is_no_user_message_refuses(self) -> None:
         # An agent's own reply is no answer of the user, also when it quotes one (#727).
         reply = message(11, "u", f"The user said: {FREE_YES}", kind="assistant_message", by="agent")
@@ -372,90 +369,77 @@ class CommandLineTests(unittest.TestCase):
 
     def run_script(self, *extra: str) -> subprocess.CompletedProcess[str]:
         (self.tmp / "gh.json").write_text(json.dumps(self.data), encoding="utf-8")
-        return subprocess.run([sys.executable, str(SCRIPT), "--relay", str(self.tmp / "relay.txt"), "--project",
-                               PROJECT, *extra, str(self.tmp / "page.json")],
+        return subprocess.run([sys.executable, str(SCRIPT), "--relay", str(self.tmp / "relay.txt"), *extra,
+                               str(self.tmp / "page.json")],
                               capture_output=True, text=True, env=self.env, cwd=self.tmp, check=False)
 
     def gh_calls(self) -> list:
         log = self.tmp / "gh.json.log"
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
-    def assert_refuses(self, reason: str) -> None:
-        result = self.run_script()
+    def assert_refuses(self, reason: str, *extra: str) -> None:
+        result = self.run_script(*extra)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stdout.startswith(f"REFUSE ({reason}): "), result.stdout)
 
-    def older_page(self):
-        source = page(question(), answer(), more=True)
-        del source["thread"]["projectId"]
-        source["thread"]["link"] = f"[Old title](t3-thread://v2/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/{THREAD})"
-        return source
+    def test_a_relay_from_a_thread_of_any_project_accepts(self) -> None:
+        # The user decided that the project of the source thread does not matter (#1209). T3 also leaves the
+        # project id out of a partial page.
+        for project in (PROJECT, "project-2", "", None):
+            for more in (False, True):
+                with self.subTest(project=project, more=more):
+                    source = page(question(), answer(), project=project, more=more)
+                    if project is None:
+                        del source["thread"]["projectId"]
+                    self.write(relay(), source)
+                    # A brief from before #1209, and an older copy, still pass --project.
+                    for args in (("--project", PROJECT), ()):
+                        result = self.run_script(*args)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertTrue(result.stdout.startswith("ACCEPT: "), result.stdout)
+                        self.assertTrue(result.stdout.endswith(HOST_REFUSAL + "\n"), result.stdout)
+                        self.assertEqual("The page does not reach the end of the thread: read the rest before you "
+                                         "act." in result.stdout, more)
 
-    def with_latest(self, source, **changes):
-        latest = page()
-        latest["items"] = [message(50, "new", "Later", kind="assistant_message", by="agent")]
-        latest["nextPosition"] = 50
-        latest["thread"]["link"] = self.older_page()["thread"]["link"].replace("Old title", "New title")
-        latest["thread"].update(changes)
-        if changes.get("projectId") == "":
-            del latest["thread"]["projectId"]
-        path = self.tmp / "latest.json"
-        path.write_text(json.dumps(latest), encoding="utf-8")
-        self.write(relay(), source)
-        return self.run_script("--latest", str(path))
+    def test_the_latest_read_of_an_older_brief_changes_nothing(self) -> None:
+        latest = ("--project", PROJECT, "--latest", str(self.tmp / "missing.json"))
+        self.write(relay(), page(question(), answer(), project="project-2"))
+        self.assertEqual(self.run_script(*latest).returncode, 0)
+        self.write(relay(quote="no"), page(question(), answer(), project="project-2"))
+        self.assert_refuses("altered", *latest)
 
-    def test_an_older_page_accepts_with_a_note_and_separate_project_evidence(self):
-        result = self.with_latest(self.older_page())
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertTrue(result.stdout.startswith("ACCEPT: "), result.stdout)
-        self.assertIn("The page does not reach the end of the thread: read the rest before you act.", result.stdout)
+    def test_a_thread_of_another_project_keeps_each_other_check(self) -> None:
+        # Only the project check went away (#1209).
+        def source(*items, **changes):
+            return page(*(items or (question(), answer())), project="project-2", **changes)
 
-    def test_an_older_page_needs_the_latest_read(self):
-        self.write(relay(), self.older_page())
-        result = self.run_script()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("t3_thread_read", result.stdout)
-        self.assertIn("--latest", result.stdout)
+        agent = message(11, "u", FREE_YES, kind="assistant_message", by="agent")
+        no_thread = source()
+        del no_thread["thread"]
+        for name, reason, text, read in (
+                ("no source in the relay", "malformed", relay(thread=None), source()),
+                ("no source in the page", "incomplete", relay(), no_thread),
+                ("another source thread", "incomplete", relay(), source(thread="thread-other")),
+                ("no cited message", "incomplete", relay(item="missing"), source()),
+                ("a cut-off message", "incomplete", relay(), source(question(), answer(truncated=True))),
+                ("an agent's reply", "not a user message", relay(), source(question(), agent)),
+                ("a changed quote", "altered", relay(quote="yes, delete it"), source()),
+                ("a later question", "no question", relay(), source(question(position=12), answer()))):
+            with self.subTest(name=name):
+                self.write(text, read)
+                self.assert_refuses(reason)
+        self.write(relay(), source())
+        self.assert_refuses("direct-only", "--direct-only")
+        self.data = {"issue": {"number": 690, "pull_request": {}},
+                     "pull": {"number": 690, "head": {"sha": OTHER_HEAD}}}
+        self.write(merge_relay(), source(answer(f"merge #690 at {HEAD}")))
+        self.assert_refuses("stale")
 
-    def test_an_inserted_project_id_does_not_replace_the_latest_read(self):
-        source = self.older_page()
-        source["thread"]["projectId"] = PROJECT
-        self.write(relay(), source)
-        self.assert_refuses("other project")
-        self.assertEqual(self.with_latest(source).returncode, 1)
-        source["hasMore"] = 1
-        self.write(relay(), source)
-        self.assert_refuses("other project")
-
-    def test_an_older_page_refuses_inconsistent_or_missing_evidence(self):
-        source = self.older_page()
-        link = source["thread"]["link"]
-        for changes in (dict(threadId="elsewhere"), dict(projectId="another"), dict(projectId=""),
-                        dict(link=link.replace("aaaaaaaa", "bbbbbbbb")), dict(link=link.replace(THREAD, "other")),
-                        dict(link=None), dict(link="bad"), dict(environmentId="wrong"),
-                        dict(link=link.replace("aaaaaaaa", "bbbbbbbb") + link)):
-            with self.subTest(changes=changes):
-                self.assertEqual(self.with_latest(source, **changes).returncode, 1)
-        for changes in (dict(text="Something else"), dict(textTruncated=True)):
-            with self.subTest(changes=changes):
-                source = self.older_page()
-                source["items"][1].update(changes)
-                self.assertEqual(self.with_latest(source).returncode, 1)
-
-    def test_an_older_page_refuses_an_ambiguous_thread_or_a_partial_latest_read(self):
-        source = self.older_page()
-        self.with_latest(source)
-        path = self.tmp / "latest.json"
-        data = path.read_text(encoding="utf-8")
-        for edited in (data.replace('"threadId":', '"threadId": "wrong", "threadId":'),
-                       data.replace('"hasMore": false', '"hasMore": true'),
-                       data.replace('"itemId": "new"', '"itemId": "u"'),
-                       data.replace('"itemId": "new"', '"itemId": ""'),
-                       data.replace('"itemId": "new"', '"itemId": "  "'),
-                       data.replace('"position": 50', '"position": 1')):
-            with self.subTest(edited=edited):
-                path.write_text(edited, encoding="utf-8")
-                self.assertNotEqual(self.run_script("--latest", str(path)).returncode, 0)
+    def test_a_page_with_a_thread_id_twice_is_a_usage_error(self) -> None:
+        path = self.tmp / "page.json"
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            '"threadId":', '"threadId": "thread-other", "threadId":'), encoding="utf-8")
+        self.assertEqual(self.run_script().returncode, 2)
 
     def test_a_valid_relay_exits_0_with_accept(self) -> None:
         result = self.run_script()
@@ -530,12 +514,12 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
         for line in ("afterPosition = the start position minus 1, limit 100, and maxCharsPerItem 20000",
-                     "projectId of t3_thread_list", "--relay FILE --project PROJECT_ID PAGE",
+                     "of any project", "--relay FILE PAGE",
                      "by the absolute path that your brief gives",
                      "On ACCEPT, read the cited message and the later user messages that it prints.",
                      "Change no issue or PR other than the target of the relay.",
                      "Merge a PR only at the head that the script prints.",
-                     "On REFUSE, ask the user in your own thread.", "9. " + HOST_REFUSAL,
+                     "On REFUSE, ask the user in your own thread.", "8. " + HOST_REFUSAL,
                      "the user's answer to any decision", "such as a voice approval", "--direct-only",
                      "Approval relay", "action: <the action, in a few words>",
                      "target: #<n> of the one issue or PR that the action changes, or none",
@@ -543,7 +527,7 @@ class CommandLineTests(unittest.TestCase):
                      "number: <the decision number that the user answered>; only with question",
                      "quote: <the user's exact words>",
                      # The reasons name each refusal, also a gh failure, in the order of the checks.
-                     "direct-only, malformed, target unread, no head, stale, incomplete, other project, "
+                     "direct-only, malformed, target unread, no head, stale, incomplete, "
                      "not a user message, altered, no question."):
             with self.subTest(line=line):
                 self.assertIn(line, text)
