@@ -32,11 +32,12 @@ reads the history, so it finds an end from before the start.
 A process on a host without a scheduler has no history. Start it like this, and
 watch it as --kind process <ID>=<absolute path of run.log>:
   rm -f run.log.exit
-  nohup bash -c '<command> > run.log 2>&1; echo $? > run.log.exit' > /dev/null &
+  nohup bash -c '<command> > run.log 2>&1; echo $? > run.log.exit' > /dev/null 2>&1 &
   echo $!
 The watch reads the exit status from run.log.exit. Without that file, it says
-that the exit status is unknown: read the output. ps must be able to run, so
-start the watch outside a sandbox that blocks it.
+that the exit status is unknown: read the output. A system uses an ID again, so
+watch a new process with a new state file. ps must be able to run, so start the
+watch outside a sandbox that blocks it.
 
 How to wait:
 - Claude Code: run the command in the background with a timeout of 7200000 ms.
@@ -76,7 +77,7 @@ def parser():
     result.add_argument("--quiet", type=minutes, metavar="MIN",
                         help="the longest normal time without output; needed when a job has an output file")
     result.add_argument("--limit", type=minutes, default=110, metavar="MIN",
-                        help="end after this time without an event (default: 110)")
+                        help="end after this time without an event (default: 110; stay below 120 in Claude Code)")
     result.add_argument("jobs", nargs="+", metavar="JOB[=FILE]",
                         help="a job ID, and the absolute path of its output file on the host")
     return result
@@ -101,7 +102,7 @@ def main(argv=None, clock=time.time, sleep=time.sleep):
     try:
         with watch.opened():
             watch.run(args.limit * 60)
-    except (Refused, schedulers.NoCommand) as error:
+    except Refused as error:
         print(f"job_watch.py: {error}", file=sys.stderr)
         return 2
     return 0

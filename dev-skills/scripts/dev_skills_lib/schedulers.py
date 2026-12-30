@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import calendar
+import contextlib
 import os
 import re
 import shlex
 import signal
 import subprocess
+import tempfile
 import time
 from typing import NamedTuple
 
@@ -19,6 +21,8 @@ SLURM_ID = re.compile(r"\d+(?:_\d+)?")
 SLURM_WAITING = {"PENDING", "CONFIGURING", "REQUEUED", "REQUEUE_FED", "REQUEUE_HOLD", "RESV_DEL_HOLD", "SPECIAL_EXIT"}
 SLURM_ENDED = {"BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED",
                "REVOKED", "TIMEOUT"}
+# Slurm can put a job with these ends back in the queue, and shows it as COMPLETING until then.
+SLURM_AGAIN = {"BOOT_FAIL", "NODE_FAIL", "PREEMPTED", "REVOKED"}
 SLURM_HELD = {"REQUEUE_HOLD", "RESV_DEL_HOLD", "SPECIAL_EXIT"}
 # The reasons that slurm.schedmd.com/job_reason_codes.html describes as a hold, or as a request that breaks a rule.
 # Left out, because each can clear by itself: PartitionNodeLimit (also down nodes), PartitionConfig, ReqNodeNotAvail,
@@ -60,10 +64,6 @@ class LoginRefused(CheckFailed):
     pass
 
 
-class NoCommand(Exception):
-    """The command is missing or may not run, as ps in a sandbox, so no later check can succeed."""
-
-
 def slurm_commands(jobs):
     ids = ",".join(jobs)
     # -r lists each waiting element of an array. squeue fails for one ended ID after -j, so it lists all own jobs.
@@ -90,15 +90,18 @@ def slurm_job(job, queue, history):
     done = bool(ended) and len(ended) == len(mine(history))
     # A job that Slurm put back in the queue has a live row and an old end in the history. A completing job has both
     # too, and is over.
+    over = done and not SLURM_AGAIN & {state for state, _ in ended}
     live = [(state, reason) for _, state, reason in mine(queue)
-            if state not in SLURM_ENDED and not (state == "COMPLETING" and done)]
+            if state not in SLURM_ENDED and not (state == "COMPLETING" and over)]
     if live:
         stuck = next((reason if SLURM_STUCK.fullmatch(reason) else state for state, reason in live
                       if state in SLURM_WAITING and (SLURM_STUCK.fullmatch(reason) or state in SLURM_HELD)), "")
-        waiting = all(state in SLURM_WAITING for state, _ in live)
+        # An array with an ended element has started, also while each other element waits.
+        others = {row[0] for row in mine(history)} - {row[0] for row in mine(queue)}
+        waiting = all(state in SLURM_WAITING for state, _ in live) and not others
         return Job(WAITING if waiting else RUNNING, live[0][1], stuck)
     if done:
-        return Job(ENDED, count([text for _, text in ended]))
+        return Job(ENDED, summary([text for _, text in ended]))
     text = "unknown to the scheduler"
     return Job(UNKNOWN, f"{text}, but its history still says {mine(history)[0][1]}" if mine(history) else text)
 
@@ -162,14 +165,16 @@ def process_jobs(jobs, parts, starts):
 
 
 def process_job(row, code, known):
+    """An ended job has a start time only when a later process has its ID now."""
+    start = None
     if row:
         start = calendar.timegm(time.strptime(" ".join(row[3].split()), "%a %b %d %H:%M:%S %Y"))
         if known is None or abs(start - known) <= START_SLACK:
             return Job(RUNNING, start=start)
     if code.isdigit():
-        return Job(ENDED, f"{'COMPLETED' if code == '0' else 'FAILED'}, exit {code}")
+        return Job(ENDED, f"{'COMPLETED' if code == '0' else 'FAILED'}, exit {code}", start=start)
     if known is not None:
-        return Job(ENDED, "ended, exit status unknown")
+        return Job(ENDED, "ended, exit status unknown", start=start)
     return Job(UNKNOWN, "no process has this ID")
 
 
@@ -181,7 +186,7 @@ def last(lines):
     return next((line.strip() for line in reversed(lines) if line.strip()), "")
 
 
-def count(texts):
+def summary(texts):
     """One text for a job, or each text with its count for the elements of an array."""
     if len(texts) == 1:
         return texts[0]
@@ -191,18 +196,20 @@ def count(texts):
 def run(host, script):
     """Run the script in one shell, on the host or here. A login shell finds the scheduler on a remote host."""
     command = [*SSH, host, "bash", "-l", "-s"] if host else ["bash", "-s"]
-    # A command that hangs keeps the output pipe open, so the time limit stops the whole process group.
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               encoding="utf-8", errors="replace", start_new_session=True)
-    try:
-        output, errors = process.communicate(script, timeout=CHECK_SECONDS)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
-        raise CheckFailed(f"no answer in {CHECK_SECONDS} s") from None
-    except BaseException:
-        os.killpg(process.pid, signal.SIGKILL)
-        raise
+    # The output goes to files: a child that outlives ssh, such as a shared connection, would keep a pipe open.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
+        try:
+            process.communicate(script.encode(), timeout=CHECK_SECONDS)
+        except BaseException as stop:
+            with contextlib.suppress(OSError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.kill()
+            process.wait()
+            if isinstance(stop, subprocess.TimeoutExpired):
+                raise CheckFailed(f"no answer in {CHECK_SECONDS} s") from None
+            raise
+        output, errors = (file.seek(0) or file.read().decode("utf-8", "replace") for file in (out, err))
     error = last(errors.splitlines())
     if host and process.returncode == 255:
         raise (LoginRefused if LOGIN_REFUSED.search(errors) else CheckFailed)(error or "ssh failed")
@@ -213,7 +220,8 @@ def check(kind, host, jobs, starts):
     """Read all jobs, a map from job ID to output file or None, with one connection. `starts` holds the known start
     time of each process."""
     _, commands, read = KINDS[kind]
-    script = ['echo "@@now $(date +%s)"']
+    # The empty line ends a login banner without a line end.
+    script = ["echo", 'echo "@@now $(date +%s)"']
     for name, command in commands(jobs):
         script += [f"echo '@@part {name}'", f"{command} 2>&1", 'echo "@@status $?"']
     files = [(job, path) for job, path in jobs.items() if path]
@@ -240,7 +248,7 @@ def check(kind, host, jobs, starts):
             parts[name][1].append(line)
     if now is None or "@@done" not in lines:
         raise CheckFailed(error or "the answer is not complete")
-    for status, answer in parts.values():
+    for name, (status, answer) in parts.items():
         if status in (126, 127):
-            raise NoCommand(last(answer))
+            raise CheckFailed(f"the command for the {name} is missing or may not run: {last(answer)}")
     return View(now, read(list(jobs), parts, starts), written)

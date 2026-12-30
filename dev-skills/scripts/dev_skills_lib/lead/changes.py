@@ -225,7 +225,7 @@ def change_task_start(state, args, time):
     add_worktree(task, worktree)
     task["started"] = time
     event = move(task, RUNNING, time, worker=task["worker"], branch=task["branch"], worktree=worktree)
-    # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668).
+    # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668) or has a marked wait.
     return (f"{task['name']} is running. Pin its worker with t3_thread_organize."
             f"{note_new_thread(state, worker, task, time, event)}{record_mode(task, args, event)}"
             f"{due_rules(state, 'task-start')}"), event

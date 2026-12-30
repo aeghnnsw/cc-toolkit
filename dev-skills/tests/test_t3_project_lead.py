@@ -375,7 +375,7 @@ REQUIRED = {
                  "Then run task start <name> <worker link> --worktree <path> [--branch NAME]. Take the link "
                  "and the path from the delegate_task result, or from link and worktreePath of t3_thread_read.",
                  # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668) or has a
-                 # marked wait. The limit of 7 days without activity is only for threads that the user started.
+                 # marked wait.
                  "Pin each worker with t3_thread_organize: T3 settles a worker when its turn ends, also while "
                  "it waits on the user, unless it is pinned or marks a wait. Its threadId is the end of its link.",
                  # A failed thread start has a record and a line (#602).
@@ -446,7 +446,7 @@ REQUIRED = {
                "Other questions, other BLOCKED reports and failures without a flag or usage limit wait on the user.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "You can first start a panel check, as verify says.",
-               "Only when the user cancels its task, unpin and settle it. When T3 settled it, unsettle and pin "
+               "Only when the user cancels its task, run task cancel first. When T3 settled it, unsettle and pin "
                "it. Never answer other questions via t3_pending_request or otherwise, or, except limit questions, "
                "repeat them.",
                "Send the user there. If this thread does not continue after the worker finishes, "

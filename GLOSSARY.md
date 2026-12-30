@@ -357,7 +357,7 @@ _Avoid_: Orchestrator, director, coordinator
 A T3 Code child thread that a project lead starts for one task, in its own
 worktree. The user can write to it. T3 Code settles a worker by itself when
 its turn ends, also while it waits on the user, unless the thread is pinned
-or its job watch is open. So the lead pins each worker until its task is
+or has a marked wait for its job watch. So the lead pins each worker until its task is
 verified or cancelled, and keeps the pin while a waiting item of its thread
 is open. When a worker finishes, the lead settles its thread in T3, before
 the close-out of its batch. Only while a failed thread start is open, the
@@ -462,8 +462,8 @@ acceptance or the start of a job is no job event.
 _Avoid_: Job notice, status update
 
 **Stuck job**:
-A compute job that waits to start and cannot, or that waits longer than its
-job owner accepts. It has not run yet, unlike a stalled job.
+A compute job that waits to start and cannot, or that waits longer than the
+job watch allows. It does not run, unlike a stalled job.
 _Avoid_: Blocked job
 
 **Stalled job**:

@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "job_watch.py"
 sys.path.insert(0, str(SCRIPT.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_watch  # noqa: E402
+from dev_skills_lib import schedulers  # noqa: E402
 from sandbox_check import require_ps  # noqa: E402
 
 START = 1_800_000_000
@@ -224,6 +226,55 @@ class SlurmTests(Simulation):
         self.assertEqual(self.watch("7", "7_1")[0], "job 7: 2 x COMPLETED, exit 0:0; 1 x FAILED, exit 2:0")
         self.assertEqual(self.minutes, 20)
 
+    def test_a_requeued_job_waits_anew(self):
+        self.running("101")
+        self.at(420, lambda: self.queue.update({"101": "PENDING|BeginTime"}))
+        ends = [self.watch("101")[0] for _ in range(7)]
+        self.assertEqual(ends, 7 * ["Still waiting: no event in 110 min."])
+        self.assertEqual(self.watch("101")[0], "job 101: not started after 6 h: BeginTime")
+        self.assertEqual(self.minutes, 780)
+
+    def test_a_second_hold_after_a_run_is_a_new_event(self):
+        self.queue["101"] = "PENDING|launch failed requeued held"
+        hold = "job 101: waits for a reason that cannot clear: launch failed requeued held"
+        self.assertEqual(self.watch("101")[0], hold)
+        self.at(10, lambda: self.running("101"))
+        self.at(20, lambda: self.queue.update({"101": "PENDING|launch failed requeued held"}))
+        self.assertEqual(self.watch("101")[0], hold)
+        self.assertEqual(self.minutes, 20)
+
+    def test_a_preempted_job_that_completes_can_go_back_to_the_queue(self):
+        self.queue["101"], self.history["101"] = "COMPLETING|None", "PREEMPTED|0:0"
+        self.at(3, lambda: self.queue.update({"101": "PENDING|BeginTime"}))
+        self.assertEqual(self.watch("--limit", "10", "101")[0], "Still waiting: no event in 10 min.")
+
+    def test_an_array_with_an_ended_element_has_started(self):
+        self.end("7_1")
+        self.queue["7_2"] = "PENDING|JobArrayTaskLimit"
+        ends = [self.watch("7")[0] for _ in range(4)]
+        self.assertEqual(ends, 4 * ["Still waiting: no event in 110 min."])
+
+    def test_a_command_that_fails_later_and_a_check_that_hangs_are_outages(self):
+        self.running("101")
+        self.at(3, lambda: (self.sim / "squeue.rc").write_text("127"))
+        self.at(9, lambda: (self.sim / "squeue.rc").unlink())
+        # A child that outlives the command keeps its output open, as a shared SSH connection does.
+        hang = "#!/bin/sh\nsleep 300 &\nexec sleep 300\n"
+        self.at(11, lambda: (self.command("sacct", hang), setattr(schedulers, "CHECK_SECONDS", 1)))
+        self.addCleanup(setattr, schedulers, "CHECK_SECONDS", schedulers.CHECK_SECONDS)
+        self.at(13, lambda: (self.command("sacct", FAKE.replace("{name}", "sacct")),
+                             setattr(schedulers, "CHECK_SECONDS", 90)))
+        self.at(15, lambda: self.end("101"))
+        self.assertEqual(self.watch("101")[0], "job 101: COMPLETED, exit 0:0")
+        self.assertEqual(self.minutes, 16)
+
+    def test_a_child_that_outlives_ssh_does_not_hold_the_check(self):
+        self.running("101")
+        self.command("ssh", "#!/bin/sh\nprintf 'Welcome'\nsleep 5 &\nexec bash -s\n")
+        begin = time.monotonic()
+        self.watch("--host", "login", "--limit", "1", "101")
+        self.assertLess(time.monotonic() - begin, 4)
+
     def outage(self, start, end, text):
         self.at(start, lambda: (self.sim / "ssh.err").write_text(text + "\n"))
         if end:
@@ -428,7 +479,11 @@ class ProcessTests(Simulation):
         process = self.start("read x", wrapper="{}")
         self.assertEqual(self.watch("--limit", "2", str(process.pid))[0], "Still waiting: no event in 2 min.")
         self.state.write_text(re.sub(r'"start": \d+', '"start": 1000000000', self.state.read_text()))
-        self.assertEqual(self.watch(str(process.pid))[0], f"job {process.pid}: ended, exit status unknown")
+        ended = f"job {process.pid}: ended, exit status unknown"
+        self.assertEqual(self.watch(str(process.pid))[0], ended)
+        self.assertEqual(self.watch(str(process.pid)),
+                         [f"job {process.pid}: a later process has its ID; watch a new job with a new state file",
+                          f"Reported before: {ended}", "No job is left to watch."])
 
     def test_an_id_that_no_process_has(self):
         process = self.start("read x")

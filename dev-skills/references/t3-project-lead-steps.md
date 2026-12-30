@@ -269,7 +269,7 @@ When a double check finds a job not useful, drop or change it yourself.
 Other questions, other BLOCKED reports and failures without a flag or usage limit
 wait on the user. You can first start a panel check, as verify says.
 Only when the user cancels
-its task, unpin and settle it. When T3 settled it, unsettle and
+its task, run task cancel first. When T3 settled it, unsettle and
 pin it. Never answer other questions via t3_pending_request or otherwise,
 or, except limit questions, repeat them.
 The dashboard links to the worker's thread.
@@ -472,8 +472,9 @@ For matt-automode, send "Rebase once if needed. Merge when ready. Then run
 matt_automode.py status and follow the remaining steps. Continue with any
 remaining tickets. Run matt_automode.py finish when Next: tells you to."
 A worker's task end wakes you. Promise or request no signal during its run,
-such as a job's end, and no message between workers. When you say where the time of a task went, cite
-the times that show and task verified print, or the worker's report.
+such as a job's end, and no message between workers. When you say where the
+time of a task went, cite the times that show and task verified print, or the
+worker's report.
 Before sending, add each new decision that only the user can make,
 such as an approval, access, a triage, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. For work reported or filed in

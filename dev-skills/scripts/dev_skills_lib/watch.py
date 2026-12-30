@@ -46,7 +46,7 @@ class Watch:
                     data = json.load(handle)
                 if (data["kind"], data["host"]) != (self.kind, self.host):
                     raise Refused(f"{self.path} belongs to {data['kind']} jobs on {data['host'] or 'this machine'}")
-                data["jobs"].items(), data["checked"]
+                data["jobs"].items(), data["checked"]  # A file of another form fails here.
                 self.data = data
             except FileNotFoundError:
                 pass
@@ -58,7 +58,8 @@ class Watch:
         jsonstate.write_json(os.path.abspath(self.path), self.data)
 
     def entry(self, job):
-        return self.data["jobs"].setdefault(job, {"first": self.clock(), "reported": {}})
+        """Return the stored facts of a job, and add the job when it is new."""
+        return self.data["jobs"].setdefault(job, {"reported": {}})
 
     def left(self):
         return [job for job in self.jobs if not {"end", "unknown"} & self.entry(job)["reported"].keys()]
@@ -72,6 +73,8 @@ class Watch:
             self.missing[job] = self.missing[job] + 1 if now.status == schedulers.UNKNOWN else 0
             if now.status == schedulers.ENDED:
                 found.append((job, "end", now.text))
+                if now.start is not None and "end" in reported:
+                    found.append((job, "reused", "a later process has its ID; watch a new job with a new state file"))
                 continue
             if now.status == schedulers.UNKNOWN:
                 if self.missing[job] >= IN_A_ROW and "end" not in reported:
@@ -84,9 +87,13 @@ class Watch:
                 found.append((job, f"stuck {now.stuck.lower()}", f"waits for a reason that cannot clear: {now.stuck}"))
             if now.status == schedulers.WAITING:
                 entry.pop("running", None)
-                if self.clock() - entry["first"] >= START_LIMIT:
+                if self.clock() - entry.setdefault("waiting", self.clock()) >= START_LIMIT:
                     found.append((job, "late", f"not started after {START_LIMIT // 3600} h: {now.text}".rstrip(": ")))
                 continue
+            # The job ran, so a later wait after a requeue is new, with its own events.
+            if entry.pop("waiting", None) is not None:
+                for key in [key for key in reported if key == "late" or key.startswith("stuck ")]:
+                    del reported[key]
             entry.setdefault("running", view.now)
             if now.start is not None:
                 entry.setdefault("start", now.start)
