@@ -319,8 +319,6 @@ HOST_LINES = {
 -python3 "<plugin-root>/scripts/resolve_skill.py" --model-invoked \
 +python3 "<plugin-root>/scripts/resolve_skill.py" --host antigravity --model-invoked \
 -- The Skill tool refuses a Matt skill.
--Otherwise, follow the resolved `SKILL.md`.
-+Otherwise, read and follow each resolved `SKILL.md`.
 ''',
     'dev-skills/codex-skills/doc-update/SKILL.md': r'''
 # The instruction files that the request can name.

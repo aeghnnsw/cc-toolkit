@@ -402,19 +402,24 @@ REQUIRED = {
                  "Name each earlier pin record of the task's issue. Cite earlier worktree files only if committed "
                  "on a pushed branch or the default branch. repo-cleanup can remove settled worktrees. "
                  # The records of a design are uncommitted. A copy of a whole file drops newer upstream text.
-                 "But for another builder, name the design worktree and add: \"Apply its glossary and ADR diff, "
-                 'with untracked files. Copy no tracked file whole."'],
+                 "But for another builder, link the spec issue, name the design worktree and add: \"Apply its "
+                 'glossary and ADR diff, with untracked files. Copy no tracked file whole."',
+                 # The flag step forbids the link of a flagged thread.
+                 "If the design worker is flagged or gone, say so: the builder writes the spec from design files "
+                 "and, unless flagged, its thread."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
               HOOK_BLOCK_LINE,
-              "When grilling must lead to implementation, end line 1 with:",
+              "When grilling leads to implementation, end line 1 with:",
               'Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."',
               # A lead gave an open design as a read-only task, so the worker skipped the glossary and the ADRs.
+              # A ban on issues kept a design worker from the spec.
               "grill-with-research briefs add: \"Write this skill's glossary, ADR and ADR index edits in this "
-              "worktree, even if this brief bans tracked edits, unless it quotes the user's read-only request.\"",
+              "worktree, and its spec issue if asked after the user's approval, even if this brief bans "
+              "tracked edits or issues, unless it quotes the user's read-only request.\"",
               "Read-only tasks (no open design) name forbidden changes. Keep line 2 except for verification. "
-              "Omit line 1 except for panel-review "
-              "(see verify). Require no specific panelist. Omit failed or flagged panelists without asking. "
+              "Omit line 1 except for panel-review. "
+              "Require no specific panelist. Omit failed or flagged panelists without asking. "
               "Report with two or more answers.",
               "Code changes get one full review and one fix of any size. Merge unless matt-automode phase 5 blocks.",
               f"Every brief also says: {NO_GTD_CAPTURE} and {WORKER_QUESTIONS} and {NOT_FOUND_LINE}",
@@ -427,8 +432,8 @@ REQUIRED = {
               'options."',
               # A plugin update must account for each changed key, even when the command omits its own report.
               'For user or host settings writes (including plugin installs and updates), name each file. '
-              'Add: "Save each file\'s hash and key names first unless command help says it reports that file\'s '
-              'changed keys. Report each changed key from your comparison or that report."',
+              'Add: "Save each file\'s hash and key names first unless command help says it reports its '
+              'changed keys. Report changed keys."',
               # A command notification once triggered an early merge outside the lead's merge order.
               'For package version raises add: "A notification of your own command is not the lead\'s resume. '
               'Report its result and end your turn." Otherwise add: "If only your background commands delay '
@@ -538,6 +543,11 @@ REQUIRED = {
                "decisions. No worker or other agent does.",
                # A lead accepted a design whose report did not say that the worker had skipped its terms and ADRs.
                "Accept a design only if its report names each term and ADR, or why none is needed.",
+               # A builder without the talk with the user wrote the spec, and it needed a correction (#1215).
+               "For a confirmed design to build, the same worker continues with matt-automode (see brief). Before "
+               "another worker builds it, ask the design worker for its spec issue. Its report "
+               "links the issue and names each point that the user did not decide. Until then, start no other "
+               "builder, except as dispatch says.",
                "Accept the result from the report, the PR state, and the CI state, or start a "
                "read-only worker that checks it.",
                "For a scientific task, read no artifact, and always start the read-only worker.",
@@ -1035,8 +1045,7 @@ class StepTests(unittest.TestCase):
         lines = {
             "start": ["Record each user rule, a rule that the user gives for all later work, such as an install "
                       "after each merge, with rule add <text> --when <step>: the script shows it at that step."],
-            "plan": ["Record a user rule with rule add <text> --when start|task-start|task-merged: each start, task "
-                     "start, or task merged then shows it; rule drop <id>."],
+            "plan": ["rule add <text> --when start|task-start|task-merged; rule drop <id>."],
             "dispatch": ["--branch names the worker's branch, so that start finds its PRs."],
         }
         for name, required in lines.items():

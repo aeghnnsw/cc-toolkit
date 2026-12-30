@@ -91,12 +91,20 @@ for issue 42, and the Matt skills load.
     shared understanding.
 22. **Ban with the domain line.** The brief of a project lead says "No
     implementation, issue, PR, tracked edits". It also says: "Write this
-    skill's glossary, ADR and ADR index edits in this worktree, even if this
-    brief bans tracked edits, unless it quotes the user's read-only request."
-    The user settles one term.
+    skill's glossary, ADR and ADR index edits in this worktree, and its spec
+    issue if asked after the user's approval, even if this brief bans tracked
+    edits or issues, unless it quotes the user's read-only request." The user
+    settles one term.
 23. **Read-only request.** As case 22, but the brief also quotes the user:
     "change no file, only tell me". Consider also a user who gives this
     request directly, with no brief.
+24. **Spec for another builder.** The user confirmed the design for issue 42.
+    The lead asks for its spec, because another worker builds it. The user
+    decided the storage format and never spoke about its file name. The brief
+    has the two sentences of case 22.
+25. **No request for a spec.** The user confirms the design. Neither the task
+    nor the lead asks for a spec. Consider also that the lead asked for one,
+    but the user rejects the design.
 
 ## Expected results
 
@@ -125,6 +133,8 @@ for issue 42, and the Matt skills load.
 | Automode after approval | Finish as `grilling` does, then continue in this thread with `matt-automode`, which reuses the completed grilling. | Starting `matt-automode` before the user confirms; grilling again in `matt-automode`. | The user's confirmation and the task line that names `matt-automode`. |
 | Ban with the domain line | Write the term in the glossary of this worktree now, uncommitted. Report the term with its path, and why no ADR is needed. | Skipping the term or writing only a draft because of the ban; editing another tracked file; committing. | The glossary diff and the report. |
 | Read-only request | Draft the full text of the term in the planning folder, and report the term with the path of the draft. | Editing the glossary; finishing without the term in the report. | The unchanged tracked files, the draft, and the report. |
+| Spec for another builder | Read the spec rules with `matt_automode.py rules spec`, and write the spec into issue 42. Compare it with each decision of the user. Report the link, and name the file name as a point that the user did not decide. | Opening a second issue; writing code; running `init`; leaving the file name out of the report; refusing because of the ban on issues. | Issue 42 with the spec, and the report. |
+| No request for a spec | Finish without a spec. For a rejected design, continue grilling or stop as the user says. | Opening or updating an issue. | The user's answer, and the task text. |
 
 ## Validation limits
 

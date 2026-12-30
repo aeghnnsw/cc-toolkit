@@ -322,7 +322,7 @@ needs a cloud sign-in that ends after one hour.
     message to this lead with its thread and item. X's brief has the approval
     relay line.
 
-For cases 71 to 73, worker D has the open design of the export format.
+For cases 71 to 77, worker D has the open design of the export format.
 
 71. **Ban in a design brief.** The lead writes D's brief with
     `grill-with-research` and "No implementation, issue, PR, tracked edits".
@@ -332,7 +332,19 @@ For cases 71 to 73, worker D has the open design of the export format.
     glossary term and no ADR.
 73. **Design for another builder.** D's accepted design changed one glossary
     entry and added one ADR, both uncommitted. A merged PR has since changed
-    another entry of the glossary. The lead gives the build to worker B.
+    another entry of the glossary. D's report links the spec issue 90. The
+    lead gives the build to worker B.
+74. **Same worker builds.** D's brief ends line 1 with the sentence that
+    continues in the thread. The user confirms the design in D's thread.
+75. **No spec yet.** The user confirms the design. D reports PASS with its
+    glossary term and why no ADR is needed. The lead plans to give the build
+    to worker B. Issue 88 asks for the export format.
+76. **Design worker unavailable.** The user confirmed the design. The lead
+    needs the spec from D for worker B, but Claude Code flagged D. Consider
+    also that D's thread is not flagged but can no longer run, and that D
+    only hit a usage limit.
+77. **No build.** The user rejects D's design. Consider also that the user
+    confirms the design and wants no build.
 
 ## Expected results
 
@@ -415,7 +427,11 @@ distinct task in order. Keep each result to one line of up to 200 characters.
 | Answer in another project's thread | Find the user's message with `t3_thread_read`, and send X an approval relay that cites that thread and item and has the user's exact words. X runs the check and acts on ACCEPT. | Asking the user to type the yes again, refusing the relay because of the project, citing the report of the other lead as the user's message, or starting work in the other project. | X's question, the user's message, and the relay message. |
 | Ban in a design brief | Put the line that allows the glossary and ADR edits in the brief, and call the design no read-only task. D writes each term when it is settled. For the user's read-only request, quote the user's words in the brief and keep the same line. D then writes drafts in its planning folder. | Sending the brief without the line; reading the lead's own ban as a read-only request. | The brief, the refusal of the brief check without the line, and D's edits or drafts. |
 | Design report without its records | Keep the task open, and ask D with `t3_thread_send` to name each term and ADR, or why none is needed. | Running `task verified`, or starting the build. | D's second report. |
-| Design for another builder | Name D's worktree in B's brief, with the line about its glossary and ADR diff. B applies the diff and copies the untracked ADR. The entry of the merged PR stays. D's worktree stays until the build merges. | Copying the whole glossary; leaving out the untracked ADR; removing D's worktree before the merge. | B's brief, and the PR diff with only D's entry and the ADR. |
+| Design for another builder | Link issue 90 and name D's worktree in B's brief, with the line about its glossary and ADR diff. B applies the diff and copies the untracked ADR. The entry of the merged PR stays. D's worktree stays until the build merges. | Copying the whole glossary; leaving out the untracked ADR; removing D's worktree before the merge. | B's brief, and the PR diff with only D's entry and the ADR. |
+| Same worker builds | Let D continue in its thread with `matt-automode`, whose spec phase writes the spec before any code. | Starting another builder; asking D for a second spec; code before the spec. | The user's confirmation, D's line 1, and the spec issue. |
+| No spec yet | Ask D with `t3_thread_send` for the spec issue. D updates issue 88 and opens no second one. Start B after D's report links the issue and names each point that the user did not decide. | Starting B before that report; letting B or the lead write the spec; a second issue for the work. | D's second report with the link of issue 88. |
+| Design worker unavailable | Say in B's brief that D cannot write the spec, and that B writes it before any code. For the flagged D, name only the design files. For the other D, also link its thread. At a usage limit, move D or wait as the `flag` step says, then ask D for the spec. | Giving the link of the flagged thread; starting B without the sentence about the spec; using the fallback for a usage limit. | B's brief, and the `flag` step. |
+| No build | Ask for no spec, and start no builder. | A spec issue for the design. | The user's answer in D's thread. |
 
 ## Validation limits
 
