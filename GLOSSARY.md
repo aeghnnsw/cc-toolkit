@@ -394,6 +394,14 @@ doubling, means usage exceeds an even pace. The instance can still have
 capacity.
 _Avoid_: Remaining quota, usage left
 
+**Usage setting**:
+The user's choice, for one Codex provider instance, of whether a project
+lead reads its usage: allow, deny, or inherit. Without a choice, the
+instance inherits the usage access that the user gave in T3 Code. An allow
+counts only for the login that the instance had when the user chose. A deny
+also stops the read of each other instance with that login.
+_Avoid_: Usage preference, usage opt-in
+
 **Brief**:
 The prompt that starts a worker: a line that loads a skill, the task, its
 success criteria, the lead's decisions, and the form of the worker's report.

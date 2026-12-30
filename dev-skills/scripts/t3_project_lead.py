@@ -498,6 +498,15 @@ def parser() -> argparse.ArgumentParser:
                       '"claudeAgent_3", "model": "claude-opus-5-6", "options": {"effort": "xhigh"}}. '
                       'A Codex target can write the shared .git folder unless "canWriteSharedGit": false stands '
                       'beside "model".')
+    usage = tiers_actions.add_parser(
+        "usage", help="show or set whether the lead reads the usage of each Codex instance",
+        description="Without arguments, show the T3 usage access, the usage setting, and the result for each Codex "
+                    "instance. No form of this command reads usage. Set or clear a setting only after the user "
+                    "agrees. It counts for each project of the user.")
+    usage.add_argument("setting", nargs="?", choices=("allow", "deny", "inherit"),
+                       help="allow: read this login also when T3 denies usage access; deny: never read it; inherit: "
+                            "clear the setting and follow T3")
+    usage.add_argument("instance", nargs="?", metavar="INSTANCE", help="the providerInstanceId of a Codex instance")
 
     allowance = commands.add_parser("routine", help="show the job rule, or set the job limits of the project",
                                     description="Only the lead sets the allowance. Run routine set --help first.")

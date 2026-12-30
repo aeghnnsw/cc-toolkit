@@ -120,6 +120,28 @@ view, use **Refresh workspace files**. The step script regenerates both
 files from the lead state. `finish` deletes them with the lead state, and the
 lead runs it only when you ask.
 
+**t3-project-lead Codex usage:** The lead reads the usage of your Codex
+accounts to choose the account for a worker. Without a setting of your own,
+it follows `usageAccess` of each provider instance in T3. To decide apart
+from T3, ask the lead to run one of these commands, or run it yourself with
+`python3 <dev-skills folder>/scripts/t3_project_lead.py`:
+
+| Command | Effect |
+| --- | --- |
+| `tiers usage` | Show the T3 value, your setting, and the result for each Codex instance. It reads no usage, so use it to check a change. |
+| `tiers usage allow codex_2` | Read the usage of `codex_2` also when T3 denies it. |
+| `tiers usage deny codex_2` | Never read the usage of `codex_2`, also when T3 allows it. |
+| `tiers usage inherit codex_2` | Clear your setting and follow T3 again. |
+
+A setting counts for all your projects, from the next choice on. An `allow`
+counts only for the login file that the instance has when you set it. After
+you give the instance another Codex home, set it again. A `deny` also stops
+the other instances that use the same login. The settings are in
+`~/.config/cc-toolkit/t3-project-lead/usage-setting.json`. When this file is
+not valid, the lead reads no Codex usage until you correct or delete it. An
+account that is not read keeps its place in the tier order. Claude Code
+accounts follow T3 only.
+
 **t3-project-lead threads:** The lead state belongs to one T3 thread, the lead thread. Only the user settles or archives the lead thread; in Claude Code and Codex, a dev-skills hook blocks the lead's settle or archive of it. The lead pins each worker until its task is verified or cancelled and no waiting item of its thread is open, because T3 settles a worker by itself when its turn ends, also while it waits on the user, unless the worker is pinned or has a marked wait for its compute jobs. Delete the lead thread only after `finish`: when T3's `worktreeOnDelete` setting is on, T3 removes a thread's worktree, and the lead state in it, when the thread is deleted. A provider or model change keeps the thread, so the lead needs no step. Run `takeover` once in a fork of the lead thread, or in a new thread bound to the lead's worktree; not after a provider change. When `start` finds no lead state in its own worktree, it lists the lead states of the other worktrees; continue that lead in its own worktree. When the lead thread is flagged:
 
 1. Start a new thread bound to the lead's worktree, with `t3_thread_launch` and `workspaceStrategy` `existing_worktree`, on another model.
