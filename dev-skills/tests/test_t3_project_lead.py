@@ -203,7 +203,7 @@ BRIEF_APPROVALS = WORKER_APPROVALS[:-1] + ", in the order of your skill's phases
 RELAY_SCRIPT = SCRIPT.with_name("approval_relay.py")
 RELAY_ADR = PLUGIN_ROOT.parent / "docs" / "adr" / "0014-relay-the-users-answer-to-any-decision.md"
 RELAY_RULE = (f"The user's answer in an approval relay counts when python3 {shlex.quote(str(RELAY_SCRIPT))} "
-              "accepts it (see --help for --latest).")
+              "accepts it.")
 # A worker waited 85 minutes for a yes to a cleanup command that the project's AGENTS.md names; the project's
 # instructions stand in for that yes, as for a file or folder that the task made in the temporary folder.
 CLEANUP_EXCEPTION = ("Exempt commands quoted verbatim in project AGENTS.md or CLAUDE.md and deletion of items "
@@ -453,8 +453,9 @@ REQUIRED = {
                "When the worker resumes or finishes, run done <number>...",
                # The user's answer to any decision reaches a worker as an approval relay (#693). No step is banned
                # (#727): the lead had refused to pass on a yes for a Slurm job, and the user typed it twice.
-               "An approval relay from any project thread can carry any user decision, including deletions, live "
-               "writes and settings.",
+               # The project of the source thread does not matter (#1209).
+               "An approval relay from any project's thread can carry any user decision, including deletions, "
+               "live writes and settings.",
                # A worker started before #693 has no approval relay line in its brief.
                "For answers outside the worker's thread: if its brief includes the approval relay line, immediately "
                "relay the user's exact words and never ask for a repeat. Otherwise ask the user to answer in that "
@@ -1121,7 +1122,7 @@ class StepTests(unittest.TestCase):
         # gives the worker the procedure (#693).
         for name in ("brief", "closeout"):
             with self.subTest(step=name):
-                match = re.search(r"relay counts when python3 (.+?) accepts it \(", words(step(name)))
+                match = re.search(r"relay counts when python3 (.+?) accepts it\.", words(step(name)))
                 self.assertIsNotNone(match)
                 (path,) = shlex.split(match.group(1))
                 self.assertTrue(Path(path).is_absolute(), path)

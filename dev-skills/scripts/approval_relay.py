@@ -2,26 +2,26 @@
 """Check an approval relay before a t3-project-lead worker acts on it (issues #693, #727).
 
 A worker asks the user in its own thread. An approval relay lets the user's
-answer to any decision, given in another T3 thread of the same project, reach
-the worker: a message that cites the message with the answer. The cited
+answer to any decision, given in another T3 thread of any project (#1209),
+reach the worker: a message that cites the message with the answer. The cited
 message can be one that the user typed, or one that another session sent to
 that thread, such as a voice approval (#727). The worker saves the relay and
-the source page and any project evidence. It runs this script by the absolute
-path that its brief gives, from its repository checkout.
+the source page. It runs this script by the absolute path that its brief
+gives, from its repository checkout.
 
 The script shows which message the answer came from, and that a PR target
-did not change. It accepts when the cited message is a user message in a
-thread of the worker's project, the quote is word for word in it, and a PR
+did not change. It accepts when the cited message is a user message in the
+thread that the relay names, the quote is word for word in it, and a PR
 target still has the head of the relay. It does not read the wording of the
 action or of the answer: on ACCEPT it prints the cited message, the later
 user messages of the source thread, and the one issue or PR that the relay
 can change, its target. The worker reads them.
 
 The checks run in this order, and the first failure gives the reason:
-direct-only, malformed, target unread, no head, stale, incomplete, other
-project, not a user message, altered, no question. Target unread is any gh
-failure, or gh output that is not the facts of the target. A head line for
-an issue target is malformed too, after the read of the target.
+direct-only, malformed, target unread, no head, stale, incomplete, not a
+user message, altered, no question. Target unread is any gh failure, or gh
+output that is not the facts of the target. A head line for an issue target
+is malformed too, after the read of the target.
 
 The script reads the target with gh in the current checkout and changes
 nothing. It prints the ACCEPT text, or one REFUSE line. Exit status: 0 for
@@ -43,7 +43,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
@@ -59,20 +58,17 @@ Procedure:
    itemId, and maxCharsPerItem 20000. This read is not the page.
 3. Read the source thread once with t3_thread_read: afterPosition = the
    start position minus 1, limit 100, and maxCharsPerItem 20000.
-4. Save PAGE unchanged. If thread.projectId is absent, run t3_thread_read
-   on the same thread and environment with limit 1 and no position or itemId.
-   Save that result unchanged and pass it with --latest FILE.
-5. Take your T3 project id from the projectId of t3_thread_list.
-6. Run this script by the absolute path that your brief gives, from your
+4. Save PAGE unchanged. The thread can be of any project.
+5. Run this script by the absolute path that your brief gives, from your
    repository checkout:
-   python3 <absolute path> --relay FILE --project PROJECT_ID PAGE
-7. On ACCEPT, read the cited message and the later user messages that it
+   python3 <absolute path> --relay FILE PAGE
+6. On ACCEPT, read the cited message and the later user messages that it
    prints. When a later message changes the answer, or a condition in the
    words does not hold, ask the user. Otherwise do only that action, once.
    Change no issue or PR other than the target of the relay. Merge a PR
    only at the head that the script prints.
-8. On REFUSE, ask the user in your own thread.
-9. If a host gate, such as the auto-mode classifier, refuses the action
+7. On REFUSE, ask the user in your own thread.
+8. If a host gate, such as the auto-mode classifier, refuses the action
    after ACCEPT, do not repeat it in any form. Report the refusal in your
    own thread, ask the user there, and wait for the direct answer.
    Another relay is not a direct answer.
@@ -98,7 +94,7 @@ Relay form, one field on each line:
   quote: <the user's exact words>
 """
 
-# Step 9 of PROCEDURE, printed again on ACCEPT, directly before the worker does the action.
+# Step 8 of PROCEDURE, printed again on ACCEPT, directly before the worker does the action.
 HOST_REFUSAL = ("If a host gate, such as the auto-mode classifier, refuses the action after ACCEPT, do not repeat it "
                 "in any form. Report the refusal in your own thread, ask the user there, and wait for the direct "
                 "answer. Another relay is not a direct answer.")
@@ -183,7 +179,7 @@ def read_page(page: object, thread: str) -> list[dict]:
     """Return the items of one t3_thread_read result of the thread, sorted by position."""
     source = page.get("thread") if isinstance(page, dict) else None
     items = page.get("items") if isinstance(page, dict) else None
-    if not isinstance(source, dict) or not isinstance(items, list):
+    if not isinstance(source, dict) or not isinstance(items, list) or type(page.get("hasMore")) is not bool:
         raise Refusal("incomplete", "The page is not one t3_thread_read result.")
     if source.get("threadId") != thread:
         raise Refusal("incomplete", f"The page is of thread {source.get('threadId')}, not of {thread}.")
@@ -234,8 +230,7 @@ def message_lines(item: dict, bullet: str) -> list[str]:
 
 # The check.
 
-def check(relay_text: str, page: object, project: str, facts: dict | None, direct_only: bool = False,
-          latest: object = None) -> str:
+def check(relay_text: str, page: object, facts: dict | None, direct_only: bool = False) -> str:
     """Return the ACCEPT text for a relay, or raise Refusal with the first reason that fails.
 
     `page` is the one t3_thread_read result of the source thread. `facts` are the target facts that read_facts
@@ -271,31 +266,6 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
     for item in (user, question):
         if item is not None and not has_complete_text(item):
             raise Refusal("incomplete", f"Item {item['itemId']} is cut off. Read it with maxCharsPerItem 20000.")
-    source = page["thread"]
-    if "projectId" not in source and latest is None:
-        raise Refusal("other project", "Missing --latest FILE from t3_thread_read of this thread with limit 1 "
-                                       "and no position or itemId. Leave PAGE unchanged.")
-    if page.get("hasMore") is not False or latest is not None:
-        # T3 omits projectId on a partial forward page.
-        if page.get("hasMore") is not True or "projectId" in source:
-            raise Refusal("other project", "Use the original partial page without a projectId.")
-        newest = read_page(latest, fields["thread"])
-        if (latest.get("hasMore") is not False or len(newest) != 1 or newest[0]["position"] <= items[-1]["position"]
-                or not newest[0]["itemId"].strip() or newest[0]["itemId"] in by_id):
-            raise Refusal("incomplete", "Read the latest message with limit 1 and no position or itemId.")
-        environments = set()
-        link = r"\[.*\]\(t3-thread://v2/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/" + re.escape(fields["thread"]) + r"\)"
-        for record in (source, latest["thread"]):
-            value = record.get("link")
-            match = isinstance(value, str) and value.count("t3-thread://") == 1 and re.fullmatch(link, value)
-            if not match or record.get("environmentId", match[1]) != match[1]:
-                raise Refusal("other project", "Missing or inconsistent T3 thread link.")
-            environments.add(match[1])
-        if len(environments) != 1:
-            raise Refusal("other project", "The two T3 environments differ.")
-        source = latest["thread"]
-    if not project.strip() or source.get("projectId") != project:
-        raise Refusal("other project", f"The thread must belong to project {project}.")
     # The user typed it, or another session sent it, such as a voice approval (#727); a reply of an agent is no
     # answer of the user.
     if user.get("type") != "user_message":
@@ -419,10 +389,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, epilog=PROCEDURE,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--relay", required=True, metavar="FILE", help="the relay message, saved to a file")
-    parser.add_argument("--project", required=True, metavar="PROJECT_ID", help="your own T3 project id")
+    # An older copy and an older brief still pass these two (#742).
+    parser.add_argument("--project", metavar="PROJECT_ID", help="not used; for older briefs")
+    parser.add_argument("--latest", metavar="FILE", help="not used; for older briefs")
     parser.add_argument("--direct-only", action="store_true",
                         help="the user or the brief marks the step direct-only: refuse")
-    parser.add_argument("--latest", metavar="FILE", help="latest T3 read for a partial PAGE")
     parser.add_argument("page", metavar="PAGE", help="the one t3_thread_read result of the source thread, as JSON")
     args = parser.parse_args(argv)
     try:
@@ -430,7 +401,6 @@ def main(argv: list[str] | None = None) -> int:
             relay_text = file.read()
         with open(args.page, encoding="utf-8") as file:
             page = json.load(file, object_pairs_hook=unique)
-        latest = json.loads(Path(args.latest).read_bytes(), object_pairs_hook=unique) if args.latest else None
     except (OSError, ValueError) as error:
         parser.error(str(error))
     try:
@@ -443,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
                 facts = read_facts(number)
             except GhError as error:
                 raise Refusal("target unread", f"gh could not read #{number}: {error}.") from error
-        print(check(relay_text, page, args.project, facts, args.direct_only, latest))
+        print(check(relay_text, page, facts, args.direct_only))
         return 0
     except Refusal as refusal:
         print(refusal)

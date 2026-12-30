@@ -4,8 +4,8 @@
 > carries the user's answer to any decision, in the user's own words, also
 > from a message that another session sent, such as a voice approval. No
 > step is banned from a relay. The check keeps the relay form, the head of a
-> PR target, the read of the source thread, the project, and the
-> word-for-word quote. Read
+> PR target, the read of the source thread, and the word-for-word quote.
+> Since issue #1209, the source thread can be in any project. Read
 > [ADR 0014](0014-relay-the-users-answer-to-any-decision.md).
 
 A t3-project-lead worker asks the user in its own thread
@@ -81,6 +81,8 @@ Decisions:
      comment or review by an account other than the one that `gh` uses. Its
      head is the head of the relay, and its state fits the action.
    - The source thread is in the worker's project.
+     (Superseded: the check does not read the project. Read
+     [Any project](0014-relay-the-users-answer-to-any-decision.md#any-project).)
 
    Otherwise it refuses with one reason, and the worker asks the user in its
    own thread. A `gh` failure refuses with the reason `target unread`. The

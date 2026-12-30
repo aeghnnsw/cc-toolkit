@@ -1,6 +1,7 @@
 # Relay the user's answer to any decision
 
-> **Superseded in part (2026-12-26, issue #1207).** See [Project evidence](#project-evidence).
+> **Superseded in part (2026-12-30, issue #1209).** A relay counts from a
+> thread of any project. Read [Any project](#any-project).
 >
 > **Superseded in part (2026-12-23, issue #1185).** A relay of a limit
 > approval has a `question` line. Read
@@ -72,8 +73,8 @@ Decisions:
    - The page is one read of the source thread. It holds each item once,
      and it holds the user's message, and the question when the relay names
      one. The read marks neither as cut off.
-     (One read superseded in part. See [Project evidence](#project-evidence).)
    - The source thread is in the worker's project.
+     (Superseded: the project does not matter. Read [Any project](#any-project).)
    - The cited item is a user message. The user can have typed it, or
      another session can have sent it, such as a voice approval. A reply of
      an agent is no user message.
@@ -109,7 +110,7 @@ Decisions:
    thread, the project check, the word-for-word quote, and the Recommended
    line of each decision in a report. The core-hooks merge check still
    blocks a `gh pr merge` without a full head SHA.
-   (One read superseded in part. See [Project evidence](#project-evidence).)
+   (The project check is superseded. Read [Any project](#any-project).)
 
 Rejected alternatives:
 
@@ -131,7 +132,8 @@ Rejected alternatives:
 Consequences:
 
 - The user answers each decision once, in any thread of the project, also
-  by voice through another session.
+  by voice through another session. (Superseded in part: in any thread of
+  any project. Read [Any project](#any-project).)
 - A message that an agent sends to a thread now counts as a source. The
   check cannot tell a voice approval from another agent's claim, so a wrong
   claim in such a message reaches the worker.
@@ -214,6 +216,50 @@ yes. The permit check stays as strict as before.
 
 ## Project evidence
 
+(Superseded in part: the check needs no project evidence. The page rule of a
+limit approval stays. Read [Any project](#any-project).)
+
 T3 omits the project ID on partial pages. Keep the one original page for all
 messages. Use the latest read of the same thread in the same environment
 only to check the project. A limit approval still needs a page to the end.
+
+## Any project
+
+The user typed a request in the lead thread of another project. The receiving
+lead checked the message and relayed it, but the worker refused it with the
+reason `other project`, and the user had to answer again
+([#1209](https://github.com/aeghnnsw/cc-toolkit/issues/1209)). No earlier
+decision gives a reason for the project check. The user decided on
+2026-12-30:
+
+> For 1209 I would say make that approval and restriction relaxed not strict
+> so that's fine, no need to check if the approval come from the same project
+
+Decisions:
+
+1. **The check does not read the project.** The refusal reason
+   `other project` and the second thread read of
+   [Project evidence](#project-evidence) are gone. The worker again reads one
+   page. The `relay` record of a limit approval has no `project` key, and its
+   page still reaches the end of the thread.
+2. **Each other check stays**, for a source thread of any project: the named
+   source thread, the user message, the word-for-word quote, complete text,
+   the target and its head, and direct-only. A host refusal after ACCEPT
+   still needs the user's direct answer.
+3. **The old command line works.** The check accepts `--project` and
+   `--latest` and ignores them, because an older copy and an older brief pass
+   them.
+4. **A lead still works only in its own project.** This decision changes
+   where an answer can come from, not where work can start.
+
+Rejected alternatives:
+
+- Keep the check, and tell the lead to send the user to the worker's thread.
+  The user chose the relaxed check.
+- Accept another project only for a message that the user typed and that
+  names the worker's project, action, and target. The user asked for no such
+  condition, and a voice approval from another session would not count.
+
+Consequence: a short answer such as "yes" can be about other work in the
+source thread. The check cannot tell. The worker reads the printed message,
+and a `question` line shows what the user answered.

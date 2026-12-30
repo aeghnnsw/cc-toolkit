@@ -230,13 +230,11 @@ def approved(data, question, pr, head):
         return False
     relay = data["relay"]
     try:
-        message, page, project = Path(relay["message"]), Path(relay["page"]), relay["project"]
-        if not isinstance(project, str) or not project.strip():
-            return False
+        message, page = Path(relay["message"]), Path(relay["page"])
         # Run the public checker so a replaced plugin uses the newest installed relay rules.
         script = Path(__file__).resolve().parents[2] / "approval_relay.py"
-        result = subprocess.run([sys.executable, str(script), "--relay", str(message.resolve()), "--project",
-                                 project, str(page.resolve())], capture_output=True, timeout=250)
+        result = subprocess.run([sys.executable, str(script), "--relay", str(message.resolve()),
+                                 str(page.resolve())], capture_output=True, timeout=250)
         if result.returncode:
             return False
         fields = {key.strip().lower(): value.strip() for key, value in

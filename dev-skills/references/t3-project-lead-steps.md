@@ -203,12 +203,12 @@ outside the sandbox. The job rule in this brief decides when a compute job
 needs a yes, also outside the sandbox. Other runs outside the sandbox need
 approval.
 The user's answer in an approval relay counts when
-python3 {relay} accepts it (see --help for --latest). When a task needs several
-approvals, ask for all of them in one numbered message as soon as their facts
-are known. While you wait, run the steps that need no approval, in the order
-of your skill's phases. An approval
-covers only the actions and the number of runs that it names. Before you
-repeat a live action, ask again, or ask for a run count in the first question.
+python3 {relay} accepts it. When a task needs several approvals, ask for all
+of them in one numbered message as soon as their facts are known. While you
+wait, run the steps that need no approval, in the order of your skill's
+phases. An approval covers only the actions and the number of runs that it
+names. Before you repeat a live action, ask again, or ask for a run count in
+the first question.
 The job rule decides this for compute jobs.
 Number only viable options. Explain expected failures separately.
 Read-only workers report small in-scope fixes as unnumbered findings with
@@ -279,7 +279,7 @@ In this turn, run wait --task <name> --decisions <N>, with --recommend '<line>'
 for each line "Recommended: ..." of the worker, copied word for word, unless
 the task is scientific. When the worker resumes or finishes, run done
 <number>...
-An approval relay from any project thread can carry any user decision,
+An approval relay from any project's thread can carry any user decision,
 including deletions, live writes and settings.
 For answers outside the worker's thread: if its brief includes the approval
 relay line, immediately relay the user's exact words and never ask for a
@@ -536,8 +536,8 @@ Ask before changing user or host settings. Give exact commands.
 Put each run outside the sandbox or process restart that needs a yes in
 its own numbered decision, with its exact command.
 The user's answer in an approval relay counts when python3 {relay} accepts
-it (see --help for --latest). Get the user's yes before filing proposals or
-commenting with evidence on existing issues. Give each decision its action
+it. Get the user's yes before filing proposals or commenting with evidence
+on existing issues. Give each decision its action
 and target and a line 'Recommended: <action> <target>' with the full PR
 head SHA. When a task needs several approvals, ask for all of them in one
 numbered message as soon as their facts are known. While you wait, run the
