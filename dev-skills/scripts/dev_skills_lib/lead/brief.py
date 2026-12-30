@@ -64,6 +64,8 @@ def missing_lines(lead, task: str) -> list[str]:
     else:
         if skill and skill[1] != "panel-review":
             required.append(quoted(brief, "Line 2:"))
+        if skill and skill[1] == "grill-with-research":
+            required.append(quoted(brief, "grill-with-research briefs add:"))
         required.append(search)
         required.extend(routine.job_rule().splitlines())
         required.extend(report_lines(steps, text))

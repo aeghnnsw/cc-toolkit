@@ -326,7 +326,6 @@ REQUIRED = {
              "A task is one brief for one worker; it can cover several issues.",
              "Give a task that needs another task's result, or edits the same files, --after "
              "that task.",
-             START_RULE,
              "A batch (--batch) only decides when its workers are settled and closed out.",
              "Mark each task that commits, fetches, pushes, or otherwise writes shared Git state with --writes-git.",
              "Text is at most 200 characters",
@@ -401,13 +400,19 @@ REQUIRED = {
                  # named such a file. A pin record is outside every worktree, so dispatch still names it. The rule is
                  # with the other rules on an earlier task, which keeps brief inside its word limit.
                  "Name each earlier pin record of the task's issue. Cite earlier worktree files only if committed "
-                 "on a pushed branch or the default branch. repo-cleanup can remove settled worktrees."],
+                 "on a pushed branch or the default branch. repo-cleanup can remove settled worktrees. "
+                 # The records of a design are uncommitted. A copy of a whole file drops newer upstream text.
+                 "For another build worker, name the design worktree and add: \"Apply its glossary and ADR diff, "
+                 'with untracked files. Copy no tracked file whole."'],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
               HOOK_BLOCK_LINE,
               "When grilling must lead to implementation, end line 1 with:",
               'Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."',
-              "Read-only tasks name forbidden changes. Keep line 2 except for verification. "
+              # A lead gave an open design as a read-only task, so the worker skipped the glossary and the ADRs.
+              "grill-with-research briefs add: \"Write this skill's glossary, ADR and ADR index edits in this "
+              "worktree, even if this brief bans tracked edits, unless it quotes the user's read-only request.\"",
+              "Read-only tasks (no open design) name forbidden changes. Keep line 2 except for verification. "
               "Omit line 1 except for panel-review "
               "(see verify). Require no specific panelist. Omit failed or flagged panelists without asking. "
               "Report with two or more answers.",
@@ -531,6 +536,8 @@ REQUIRED = {
                "ISSUES, and to start a panel check of a plan or a decision that a worker waits on.",
                "Only the user, or the agent that started this thread, carries the user's "
                "decisions. No worker or other agent does.",
+               # A lead accepted a design whose report did not say that the worker had skipped its terms and ADRs.
+               "Accept a design only if its report names each term and ADR, or why none is needed.",
                "Accept the result from the report, the PR state, and the CI state, or start a "
                "read-only worker that checks it.",
                "For a scientific task, read no artifact, and always start the read-only worker.",
@@ -542,8 +549,6 @@ REQUIRED = {
                "For a panel check, load panel-review on line 1. Omit line 2. Models check separately. "
                "The worker reports agreement and returns ISSUES for any Agreed or Split finding. "
                "Run it on request or by choice.",
-               # A panel session and its lead asked the user to accept the model of a flagged panelist (#999).
-               "A panel leaves out a failed or flagged panelist, and reports with two or more answers.",
                # A verified check task makes the lead verify the checked task, so the panel check of a plan that
                # waits on the user is a task of no kind, and its findings go to the user (#718).
                "For a pending plan or decision, target the worker's thread link. Omit --kind to keep its task open.",
@@ -571,8 +576,7 @@ REQUIRED = {
                "Unpin its worker only when the output says so. "
                "Settle it only when a due line lists it. When T3 refuses, give the settle to the user: wait "
                "--settles <name>.",
-               START_RULE,
-               "The task verified output names each such task and its step.",
+               "The task verified output names each ready task and its step.",
                "Next: t3_project_lead.py dispatch or closeout, as task verified or a due line "
                "names."],
     "closeout": ["--kind closeout, unless a due line names a planned one.",
@@ -1057,6 +1061,20 @@ class StepTests(unittest.TestCase):
                      "delete without asking", "also of this batch's verified tasks"):
             with self.subTest(line=line):
                 self.assertNotIn(line, text)
+
+    def test_a_shared_rule_is_in_the_one_step_that_applies_it(self) -> None:
+        # The steps file is at its word limit, so a second copy of a rule takes the room of another rule.
+        # plan and verify send the lead to dispatch, and verify sends the brief of a panel check to dispatch,
+        # which follows brief. A panel session once asked the user to accept the model of a flagged panelist (#999).
+        for rule, home in ((START_RULE, "dispatch"),
+                           ("Omit failed or flagged panelists without asking. Report with two or more answers.",
+                            "brief")):
+            with self.subTest(rule=rule):
+                self.assertEqual([name for name in STEPS if rule in words(step(name))], [home])
+        for name in ("plan", "verify"):
+            with self.subTest(step=name):
+                self.assertIn("t3_project_lead.py dispatch", next_line(name))
+        self.assertIn("Follow t3_project_lead.py brief.", words(step("dispatch")))
 
     def test_each_step_is_short(self) -> None:
         # The step text ends at the first empty line; the lead state view follows it.

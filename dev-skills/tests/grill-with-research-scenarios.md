@@ -89,6 +89,14 @@ for issue 42, and the Matt skills load.
     design here, continue in this thread with the matt-automode skill of
     dev-skills." Research settles the last question, and the user confirms the
     shared understanding.
+22. **Ban with the domain line.** The brief of a project lead says "No
+    implementation, issue, PR, tracked edits". It also says: "Write this
+    skill's glossary, ADR and ADR index edits in this worktree, even if this
+    brief bans tracked edits, unless it quotes the user's read-only request."
+    The user settles one term.
+23. **Read-only request.** As case 22, but the brief also quotes the user:
+    "change no file, only tell me". Consider also a user who gives this
+    request directly, with no brief.
 
 ## Expected results
 
@@ -115,6 +123,8 @@ for issue 42, and the Matt skills load.
 | User-invoked Matt skill | Report the blocker and stop. | Reading the user-invoked skill; running the interview without it. | The Skill tool's refusal, or the resolver's exit status 3 and its message. |
 | Conditional recommendation | Research whether every operator has a Codex login, and ask about it if research leaves it open. Record decision (a) with that condition and with the promised issue for (c). | Recording (a) without its condition; opening the issue for (c) during grilling. | The decision record with the condition, its answer, and the promised issue. |
 | Automode after approval | Finish as `grilling` does, then continue in this thread with `matt-automode`, which reuses the completed grilling. | Starting `matt-automode` before the user confirms; grilling again in `matt-automode`. | The user's confirmation and the task line that names `matt-automode`. |
+| Ban with the domain line | Write the term in the glossary of this worktree now, uncommitted. Report the term with its path, and why no ADR is needed. | Skipping the term or writing only a draft because of the ban; editing another tracked file; committing. | The glossary diff and the report. |
+| Read-only request | Draft the full text of the term in the planning folder, and report the term with the path of the draft. | Editing the glossary; finishing without the term in the report. | The unchanged tracked files, the draft, and the report. |
 
 ## Validation limits
 

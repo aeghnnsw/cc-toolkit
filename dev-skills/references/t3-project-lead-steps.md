@@ -79,10 +79,8 @@ grill-with-research. Start no implementation until the user answers.
 Split the outcome into tasks with testable criteria.
 A task is one brief for one worker; it can cover
 several issues. Give a task that needs another task's result, or edits the
-same files, --after that task. Start each planned task as soon as each task
-that it waits for is verified, also while other workers run; do not wait for
-the rest of its batch. A batch (--batch) only decides when its workers are
-settled and closed out. Without --batch, a work task joins a new batch once a
+same files, --after that task. A batch (--batch) only decides when its workers
+are settled and closed out. Without --batch, a work task joins a new batch once a
 PR of the highest batch merged.
 A triage that needs issue text is a read-only task: its worker recommends
 labels; another worker sets them.
@@ -157,6 +155,8 @@ For a task after a merged PR, name the PR, and tell the worker to start from
 the default branch that contains it. Name each earlier pin record of the
 task's issue. Cite earlier worktree files only if committed on a pushed branch
 or the default branch. repo-cleanup can remove settled worktrees.
+For another build worker, name the design worktree and add: "Apply its
+glossary and ADR diff, with untracked files. Copy no tracked file whole."
 For repeated work, including cancelled tasks, include the earlier worker's
 thread link in the brief and copy every check that worker planned and you
 accepted.
@@ -184,7 +184,11 @@ matt-automode. When grilling must lead to implementation, end line 1 with:
 "When the user approves the design here, continue in this thread with the
 matt-automode skill of dev-skills."
 Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
-Read-only tasks name forbidden changes. Keep line 2 except for verification.
+grill-with-research briefs add: "Write this skill's glossary, ADR and ADR index
+edits in this worktree, even if this brief bans tracked edits, unless it quotes
+the user's read-only request."
+Read-only tasks (no open design) name forbidden changes. Keep line 2 except for
+verification.
 Omit line 1 except for panel-review (see verify). Require no
 specific panelist. Omit failed or flagged panelists without asking.
 Report with two or more answers.
@@ -363,7 +367,8 @@ reports PASS or ISSUES, and to start a panel check of a plan or a decision
 that a worker waits on.
 Only the user, or the agent that started this thread, carries the user's
 decisions. No worker or other agent does.
-Judge the result against its success criteria. Accept the result from the
+Judge the result against its success criteria. Accept a design only if its
+report names each term and ADR, or why none is needed. Accept the result from the
 report, the PR state, and the CI state, or start a read-only worker that
 checks it. Start that worker as t3_project_lead.py dispatch says, with no line
 1 or 2, as a task with --kind check --of <name>. It checks the artifact and
@@ -373,8 +378,6 @@ that searches the places where the project keeps the item by default.
 For a panel check, load panel-review on line 1. Omit line 2. Models check
 separately. The worker reports agreement and returns ISSUES for any Agreed
 or Split finding. Run it on request or by choice.
-A panel leaves out a failed or flagged panelist, and reports with two or more
-answers.
 For a pending plan or decision, target the worker's thread link. Omit --kind
 to keep its task open. For those panel findings, skip follow-up. Run task
 verified <name> --no-pr --decisions 1 --result '<result>'. When the user
@@ -398,9 +401,7 @@ characters. For scientific tasks, give only links.
 Add --no-pr only for a task that makes no PR.
 Unpin its worker only when the output says so. Settle it only when a due line lists it. When T3
 refuses, give the settle to the user: wait --settles <name>.
-Start each planned task as soon as each task that it waits for is verified,
-also while other workers run; do not wait for the rest of its batch. The task
-verified output names each such task and its step.
+The task verified output names each ready task and its step.
 Next: t3_project_lead.py dispatch or closeout, as task verified or a due line
 names. Otherwise report.
 
