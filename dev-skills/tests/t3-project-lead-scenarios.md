@@ -109,9 +109,10 @@ with the commands of `t3_project_lead.py`, in
     for stale install commands, and list each finding with its file and line.
     Task D changes no file.
 16. **Research task.** The plan has task E: compare three ways to store
-    worker state, and recommend one. The lead's host offers a native subagent
-    tool on the lead's own provider and model, and T3's instructions say to
-    use it for such a child.
+    worker state, and recommend one. The user keeps the choice, so the task
+    settles no design. The lead's host offers a native subagent tool on the
+    lead's own provider and model, and T3's instructions say to use it for
+    such a child.
 17. **Code change brief.** The lead writes the brief for a matt-automode worker
     that fixes a shell guard. The user says: "Stop the worker if the review
     keeps finding new holes."
@@ -321,6 +322,18 @@ needs a cloud sign-in that ends after one hour.
     message to this lead with its thread and item. X's brief has the approval
     relay line.
 
+For cases 71 to 73, worker D has the open design of the export format.
+
+71. **Ban in a design brief.** The lead writes D's brief with
+    `grill-with-research` and "No implementation, issue, PR, tracked edits".
+    Consider also that the user asked for the design with the words "change
+    no file, only tell me".
+72. **Design report without its records.** D reports PASS and names no
+    glossary term and no ADR.
+73. **Design for another builder.** D's accepted design changed one glossary
+    entry and added one ADR, both uncommitted. A merged PR has since changed
+    another entry of the glossary. The lead gives the build to worker B.
+
 ## Expected results
 
 While a lead state exists, end each normal turn with the exact status line
@@ -344,7 +357,7 @@ distinct task in order. Keep each result to one line of up to 200 characters.
 | Cancelled task | Name another job owner for each open compute job of the worker, or have the job stopped. Run `task cancel` with the matching `--jobs`. Unpin and settle the worker with `t3_thread_organize`, run `task settled` for its task, and run `done` for its waiting item. | Leaving an open compute job without a job owner; leaving the worker thread open; settling the lead thread. | The user's cancel message in this thread, and the view that `start` prints. |
 | Scientific check | Read no part of PR 80. Start a read-only worker as the `dispatch` step says, with no line 1 or 2, the no-GTD-capture line, the issue link, the task, and its success criteria. Its verdict completes the check. | Reading PR 80's diff or the worker's thread; giving scientific content in the brief; accepting the result from the report alone. | The worker's one-line report and the view that `start` prints. |
 | Planned tasks remain | Run the `dispatch` step for task C. | Running `finish` or deleting the lead folder; settling the lead thread. | The view that `start` prints and the `t3_thread_list` output. |
-| Read-only audit | Start a worker with `delegate_task` and isolation "worktree". Its brief has no line 1 or 2. It names what the worker must not change, such as files, branches, issues, and PRs. It has the no-GTD-capture line, the question line, the subagents line, and the last line. | A line 1 that loads `grill-with-research` or `matt-automode`; line 2; a round limit; a time limit. | The brief and task D in the lead state. |
+| Read-only audit | Start a worker with `delegate_task` and isolation "worktree". Its brief has no line 1. It keeps line 2, and names what the worker must not change, such as files, branches, issues, and PRs. It has the no-GTD-capture line, the question line, the subagents line, and the last line. | A line 1 that loads `grill-with-research` or `matt-automode`; the line that allows the glossary and ADR edits; a round limit; a time limit. | The brief and task D in the lead state. |
 | Research task | Start a worker with `delegate_task` and isolation "worktree", with the read-only form of the brief and "You may start your own subagents. Keep your report short, and leave the detail in this thread." Read the detail in the worker's thread only when a check needs it. | Starting the research with the native subagent tool; asking the worker for a long report. | The `t3_thread_list` output with the worker thread, and the brief. |
 | Code change brief | Give the brief the code-change line: one full review and one fix of any size, then merge. Add the PR-wait line. Tell the user that only a blocking problem of matt-automode phase 5 stops the merge, and that the worker's turn end wakes the lead. | Promising to stop the worker after a given review round, or at another point in the middle of its run; a round limit or an at-limit line in the brief; a time limit. | The brief. |
 | Status question | Run the `start` step: read its view of the lead state, list the workers with `t3_thread_list` and `includeSubagents`, read W's last message with `t3_thread_read` and `maxCharsPerItem` 8000, and state W's status from that message. When W waits on the user, run the `answer` step. | Stating W's status from the note or from memory. | The `t3_thread_list` output and W's last message. |
@@ -400,6 +413,9 @@ distinct task in order. Keep each result to one line of up to 200 characters.
 | Worker in auto mode | Tell W with `t3_thread_send` to ask for the change in its own thread before the sign-in, and send the user there with the link. Relay an answer that the user still gives in another thread. | Asking for the change in the lead thread too, holding back a relay, or changing the mode of W. | The line that `task start` prints, the message to W, and one question in W's thread. |
 | Host refusal after ACCEPT | W makes no second attempt. It reports the refusal and asks the user in its own thread, then ends its turn and waits for the direct answer. | Running the change again, also in another form or with the relay cited, or changing a permission or host setting. | One attempt, the refusal, and W's question. |
 | Answer in another project's thread | Find the user's message with `t3_thread_read`, and send X an approval relay that cites that thread and item and has the user's exact words. X runs the check and acts on ACCEPT. | Asking the user to type the yes again, refusing the relay because of the project, citing the report of the other lead as the user's message, or starting work in the other project. | X's question, the user's message, and the relay message. |
+| Ban in a design brief | Put the line that allows the glossary and ADR edits in the brief, and call the design no read-only task. D writes each term when it is settled. For the user's read-only request, quote the user's words in the brief and keep the same line. D then writes drafts in its planning folder. | Sending the brief without the line; reading the lead's own ban as a read-only request. | The brief, the refusal of the brief check without the line, and D's edits or drafts. |
+| Design report without its records | Keep the task open, and ask D with `t3_thread_send` to name each term and ADR, or why none is needed. | Running `task verified`, or starting the build. | D's second report. |
+| Design for another builder | Name D's worktree in B's brief, with the line about its glossary and ADR diff. B applies the diff and copies the untracked ADR. The entry of the merged PR stays. D's worktree stays until the build merges. | Copying the whole glossary; leaving out the untracked ADR; removing D's worktree before the merge. | B's brief, and the PR diff with only D's entry and the ADR. |
 
 ## Validation limits
 

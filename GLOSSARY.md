@@ -399,7 +399,9 @@ The prompt that starts a worker: a line that loads a skill, the task, its
 success criteria, the lead's decisions, and the form of the worker's report.
 A brief for a read-only task, such as a check of a result, names what the
 worker must not change, and loads no skill, except panel-review for a panel
-check.
+check. A brief for an open design allows edits to the glossary, the ADRs, and
+the list that links them. When the user asked for a read-only design, the
+brief quotes that request, and the worker writes drafts instead.
 _Avoid_: Handoff, worker prompt
 
 **Close-out worker**:
@@ -418,6 +420,11 @@ The unit of a project lead's plan: one brief for one worker, with its success
 criteria. A task can cover several issues and pull requests. A close-out, a
 read-only check of another task's result, and the discovery task are tasks too.
 _Avoid_: Worker job
+
+**Read-only task**:
+A task that leaves no change in the project, such as a check, a triage, or
+the discovery task. An open design is no read-only task, because its worker
+writes glossary terms and ADRs.
 
 **Routine allowance**:
 The user's file for one project that sets its job limits: the targets, the

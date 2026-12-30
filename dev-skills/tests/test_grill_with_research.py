@@ -44,6 +44,14 @@ PLAIN_WORDS_RULE = "Define each code or short name in plain words before a quest
 # Issue #1172: a triage searched only the name of a replaced rule, so text in the old wording stayed false.
 RESEARCH_HEADING = "## Research"
 OLD_WORDING_RULE = "Also search for each replaced rule's old wording."
+# A design worker skipped the terms and ADRs, because its brief banned tracked edits, and did not report it.
+RECORDS_HEADING = "## Domain records"
+RECORDS_RULES = (
+    "Unlike research, domain modeling edits tracked files: write settled terms, agreed ADRs, and index links in "
+    "this worktree, uncommitted.",
+    "If forbidden, draft the full text in the planning folder.",
+    "Before finishing, report each term and ADR with its path, or why none is needed.",
+)
 
 
 def split_skill(path: Path) -> tuple[dict[str, str], str]:
@@ -164,6 +172,14 @@ class GrillWithResearchTest(unittest.TestCase):
             section = " ".join(sections(wrapper(host)[1])[RESEARCH_HEADING].split())
             with self.subTest(host=host):
                 self.assertIn(OLD_WORDING_RULE, section)
+
+    def test_each_copy_writes_or_drafts_the_domain_records_and_reports_them(self) -> None:
+        for host in HOSTS:
+            found = {name: " ".join(text.split()) for name, text in sections(wrapper(host)[1]).items()}
+            with self.subTest(host=host):
+                self.assertIn("Research never edits tracked files", found[RESEARCH_HEADING])
+                for rule in RECORDS_RULES:
+                    self.assertIn(rule, found.get(RECORDS_HEADING, ""))
 
     def test_each_body_stays_within_the_word_limit(self) -> None:
         for host in HOSTS:

@@ -5,7 +5,9 @@ import re
 
 from dev_skills_lib.lead import routine
 
-SKILL = re.compile(r"(?<![\w/])(?:[/$]dev-skills:|/)(matt-automode|grill-with-research|panel-review)\b")
+SKILL = re.compile(r"(?<![\w/])[/$](?:dev-skills:)?(matt-automode|grill-with-research|panel-review)\b")
+# The title of a worker thread can quote the first line of its brief.
+THREAD_LINK = re.compile(r"\[[^\]]*\]\(t3-thread:[^)]*\)")
 
 
 def quoted(text: str, label: str) -> str:
@@ -54,7 +56,8 @@ def missing_lines(lead, task: str) -> list[str]:
 
     # T3 receives the brief before task start, without a task kind. A verification
     # or panel check can omit line 2. A close-out has its own questions and report.
-    skill = SKILL.search(text.partition(". ")[0])
+    commands = THREAD_LINK.sub("", text)
+    skill = SKILL.search(commands.partition(". ")[0])
     closeout = quoted(steps["CLOSEOUT_RULE"], "Close-out rule:")
     directions = closeout_lines(steps["closeout"])
     cleanup = next(line for line in sentences(closeout) if "repo-cleanup" in line)
@@ -62,8 +65,13 @@ def missing_lines(lead, task: str) -> list[str]:
         questions = closeout
         required.extend(directions)
     else:
-        if skill and skill[1] != "panel-review":
+        # Text before the skill must not hide an open design, so its check reads the whole brief.
+        first = SKILL.search(commands)
+        design = first and first[1] == "grill-with-research"
+        if design or (skill and skill[1] != "panel-review"):
             required.append(quoted(brief, "Line 2:"))
+        if design:
+            required.append(quoted(brief, "grill-with-research briefs add:"))
         required.append(search)
         required.extend(routine.job_rule().splitlines())
         required.extend(report_lines(steps, text))
