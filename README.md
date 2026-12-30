@@ -134,9 +134,11 @@ from T3, ask the lead to run one of these commands, or run it yourself with
 | `tiers usage inherit codex_2` | Clear your setting and follow T3 again. |
 
 A setting counts for all your projects, from the next choice on. An `allow`
-counts only for the Codex home and login that the instance has when you set
-it. After you give the instance another Codex home, set it again. A `deny` also stops
-the other instances that use the same login. The settings are in
+counts only for the Codex home and login file that the instance has when you
+set it. After you give the instance another Codex home, set it again. The lead
+does not check which account is signed in. When you sign in to another account
+in the same Codex home, the setting still applies: check it then. A `deny`
+also stops the other instances that use the same login file. The settings are in
 `~/.config/cc-toolkit/t3-project-lead/usage-setting.json`. When this file is
 not valid, the lead reads no Codex usage until you correct or delete it. An
 account that is not read keeps its place in the tier order. Claude Code

@@ -398,8 +398,9 @@ _Avoid_: Remaining quota, usage left
 The user's choice, for one Codex provider instance, of whether a project
 lead reads its usage: allow, deny, or inherit. Without a choice, the
 instance inherits the usage access that the user gave in T3 Code. An allow
-counts only for the login that the instance had when the user chose. A deny
-also stops the read of each other instance with that login.
+counts only for the login file that the instance had when the user chose. A
+deny also stops the read of each other instance with that login file. A new
+sign-in to another account in the same file keeps the setting.
 _Avoid_: Usage preference, usage opt-in
 
 **Brief**:
