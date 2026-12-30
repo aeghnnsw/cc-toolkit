@@ -60,10 +60,10 @@ RECORDS_RULES = (
 # A builder without the talk with the user wrote the spec of a finished design, and it needed a correction (#1215).
 SPEC_HEADING = "## Spec"
 SPEC_RULES = (
-    "After the user confirms the design, write its spec if the task or the lead asks, as",
+    "After the user confirms a design to build, write its spec if the task or lead asks, as",
     "Update the work's issue, else open one.",
     "Compare it with each user decision.",
-    "Report its link and each point that the user did not decide.",
+    "Report its link and each point the user did not decide.",
 )
 
 

@@ -405,12 +405,12 @@ REQUIRED = {
                  "But for another builder, link the spec issue, name the design worktree and add: \"Apply its "
                  'glossary and ADR diff, with untracked files. Copy no tracked file whole."',
                  # The flag step forbids the link of a flagged thread.
-                 "If the design worker cannot write the spec, say so: the builder writes it from the design files "
+                 "If the design worker is flagged or gone, say so: the builder writes the spec from the design files "
                  "and, unless flagged, its thread."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
               HOOK_BLOCK_LINE,
-              "When grilling must lead to implementation, end line 1 with:",
+              "When grilling leads to implementation, end line 1 with:",
               'Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."',
               # A lead gave an open design as a read-only task, so the worker skipped the glossary and the ADRs.
               # A ban on issues kept a design worker from the spec.
@@ -427,12 +427,13 @@ REQUIRED = {
               f"Add: {PR_WAIT_WORKER}",
               # A lead guessed the access path to a production database, and the worker offered a path that the
               # project does not document.
-              'For production databases or servers, omit access paths. Add: "Cite the project\'s '
-              'access path (glossary, ADRs, AGENTS.md or CLAUDE.md). If undocumented, ask for it first."',
+              'For production databases or servers, omit access paths. Add: "Find and cite the project\'s '
+              'access path (glossary, ADRs, AGENTS.md or CLAUDE.md). If undocumented, ask for it before offering '
+              'options."',
               # A plugin update must account for each changed key, even when the command omits its own report.
               'For user or host settings writes (including plugin installs and updates), name each file. '
-              'Add: "Save each file\'s hash and key names first unless command help says it reports that file\'s '
-              'changed keys. Report each changed key."',
+              'Add: "Save each file\'s hash and key names first unless command help says it reports its '
+              'changed keys. Report changed keys."',
               # A command notification once triggered an early merge outside the lead's merge order.
               'For package version raises add: "A notification of your own command is not the lead\'s resume. '
               'Report its result and end your turn." Otherwise add: "If only your background commands delay '

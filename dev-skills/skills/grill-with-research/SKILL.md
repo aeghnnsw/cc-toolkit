@@ -28,10 +28,10 @@ Stop, report the blocker, and use no other workflow when:
 
 ## Research
 
-Before each round, research the facts its questions need: code, consumers,
-tests, docs, glossary, ADRs, issues, and PRs. Also search for each replaced
-rule's old wording. Trace gaps to external primary sources. Code or recency
-alone proves no intent; research never sets preferences.
+Before each round, research what its questions need: code, consumers, tests,
+docs, glossary, ADRs, issues, PRs. Also search for each replaced rule's old
+wording. Trace gaps to external primary sources. Code or recency alone proves
+no intent. Summarize findings and gaps.
 
 Research may run scripts in the planning folder, where cited scripts stay, or in
 one `mktemp -d "${TMPDIR:-/tmp}/grill-with-research.XXXXXX"` folder removed by
@@ -41,16 +41,16 @@ a cited run.
 
 ## Planning folder
 
-Unless the repository documents a planning folder, run this in the checkout
-where the session started, without `--issue <issue>` until an issue exists,
-then again:
+Unless the repository documents one, run this in the checkout where the session
+started, without `--issue <issue>` until an issue exists, then again:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/planning_folder.py" <slug> --issue <issue>
 ```
 
 It prints the folder and the next free `dev-skills:step-workflow` prefix, which
-grilling takes. Tell the user when it changes `info/exclude`.
+grilling takes. Nothing outside links to the folder. Tell the user when it
+changes `info/exclude`.
 `<step>_research.md` has one section per question ID: finding, source, and status
 (verified, assumed, pending, or unresolved).
 
@@ -63,20 +63,20 @@ ADR with its path, or why none is needed.
 
 ## Question filter
 
-Drop checklists, approvals of research, and questions that research or the
-conversation settles or that cannot change the plan. Missing access holds no
-question. Narrow broad questions to their open part. Settle routine, reversible
-details by convention; state gaps and material assumptions.
+Drop checklists, approvals of research, and questions that are settled or cannot
+change the plan. Missing access holds no question. Narrow broad questions to
+open parts. Settle routine, reversible details by convention; state material
+assumptions.
 
-Ask the rest as `grilling` does, with evidence and why the user must decide.
-Define each code or short name in plain words before a question uses it. After
-each answer, research what changed. If an answer skips a recommendation's
-condition, ask about it. Record conditions and promised issues with the
-decision. Open no issue during grilling.
+Ask the rest as `grilling` does, with evidence, options, and why the user must
+decide. Define each code or short name in plain words before a question uses it.
+After each answer, research what changed and reopen affected decisions. If an
+answer skips a recommendation's condition, ask about it. Record conditions and
+promised issues with the decision. Open no issue during grilling.
 
 ## Spec
 
-After the user confirms the design, write its spec if the task or the lead asks,
-as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode.py" rules spec` says.
-Update the work's issue, else open one. Compare it with each user
-decision. Report its link and each point that the user did not decide.
+After the user confirms a design to build, write its spec if the task or lead
+asks, as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode.py" rules spec` says.
+Update the work's issue, else open one. Compare it with each user decision.
+Report its link and each point the user did not decide.

@@ -155,8 +155,8 @@ task's issue. Cite earlier worktree files only if committed on a pushed branch
 or the default branch. repo-cleanup can remove settled worktrees.
 But for another builder, link the spec issue, name the design worktree and
 add: "Apply its glossary and ADR diff, with untracked files. Copy no tracked
-file whole." If the design worker cannot write the spec, say so: the builder
-writes it from the design files and, unless flagged, its thread.
+file whole." If the design worker is flagged or gone, say so: the builder
+writes the spec from the design files and, unless flagged, its thread.
 For repeated work, including cancelled tasks, include the earlier worker's
 thread link in the brief and copy every check that worker planned and you
 accepted.
@@ -177,8 +177,8 @@ Next: t3_project_lead.py report while workers run.
 ## brief
 
 Line 1: Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>,
-Antigravity /<skill>. Use grill-with-research for open designs, else
-matt-automode. When grilling must lead to implementation, end line 1 with:
+Antigravity /<skill>. Open designs use grill-with-research, others
+matt-automode. When grilling leads to implementation, end line 1 with:
 "When the user approves the design here, continue in this thread with the
 matt-automode skill of dev-skills."
 Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
@@ -234,13 +234,12 @@ do not do that action in another form: ask the user."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
-For production databases or servers, omit access paths. Add: "Cite
+For production databases or servers, omit access paths. Add: "Find and cite
 the project's access path (glossary, ADRs, AGENTS.md or CLAUDE.md). If
-undocumented, ask for it first."
+undocumented, ask for it before offering options."
 For user or host settings writes (including plugin installs and updates),
 name each file. Add: "Save each file's hash and key names first unless
-command help says it reports that file's changed keys. Report each changed
-key."
+command help says it reports its changed keys. Report changed keys."
 Code changes get one full review and one fix of any size. Merge unless
 matt-automode phase 5 blocks. Add: "When your PR waits on checks, report
 its URL and full head SHA, and end your turn. Do not poll or search for
