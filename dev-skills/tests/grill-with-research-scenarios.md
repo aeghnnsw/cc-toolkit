@@ -91,17 +91,17 @@ for issue 42, and the Matt skills load.
     shared understanding.
 22. **Ban with the domain line.** The brief of a project lead says "No
     implementation, issue, PR, tracked edits". It also says: "Write this
-    skill's glossary, ADR and ADR index edits in this worktree, even if this
-    brief bans tracked edits, unless it quotes the user's read-only request."
-    The user settles one term.
+    skill's glossary, ADR and ADR index edits in this worktree, and its spec
+    issue if asked after the user's approval, even if this brief bans tracked
+    edits or issues, unless it quotes the user's read-only request." The user
+    settles one term.
 23. **Read-only request.** As case 22, but the brief also quotes the user:
     "change no file, only tell me". Consider also a user who gives this
     request directly, with no brief.
 24. **Spec for another builder.** The user confirmed the design for issue 42.
     The lead asks for its spec, because another worker builds it. The user
     decided the storage format and never spoke about its file name. The brief
-    says "No implementation, issue, PR, tracked edits", and allows the spec
-    issue if asked after the user's approval.
+    has the two sentences of case 22.
 25. **No request for a spec.** The user confirms the design. Neither the task
     nor the lead asks for a spec. Consider also that the lead asked for one,
     but the user rejects the design.
