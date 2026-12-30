@@ -29,6 +29,7 @@ import threading
 import time
 
 from dev_skills_lib import jsonstate
+from dev_skills_lib.lead import usage_setting
 
 CODEX_DRIVER = "codex"
 CLAUDE_DRIVER = "claudeAgent"
@@ -440,10 +441,44 @@ def order(tier: list, usage: dict) -> list:
     return [target for group in ordered_groups(tier, usage) for target in group]
 
 
-def record_digest(path: str, record) -> str:
-    """Return a hash of the T3 settings file path and an instance record. The record can hold secrets, so only the
-    hash is kept."""
-    return hashlib.sha256(json.dumps([path, record], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+def codex_access(instance: str, records: dict, path: str,
+                 settings: dict | usage_setting.NotValid) -> tuple[str, str | None]:
+    """Return the usage setting that counts for a Codex instance, and the reason that refuses its read, or None."""
+    if isinstance(settings, usage_setting.NotValid):
+        return usage_setting.DENY, str(settings)
+    accounts, unusable = {}, None
+    for name in {instance, *records}:
+        try:
+            home = codex_home(name, records, path)
+            if home is not None:
+                accounts[name] = usage_setting.account(home)
+        except NotRead as error:
+            unusable = str(error) if name == instance else unusable
+        except ValueError:
+            unusable = f"the Codex home of {name} in {path} is not a usable path" if name == instance else unusable
+    owner = usage_setting.deny_owner(settings, instance, accounts)
+    if owner is not None:
+        also = "" if owner == instance else f", and it covers the login of {instance}"
+        return usage_setting.DENY, f"the usage setting of {owner} is deny{also}"
+    if usage_setting.allows(settings, instance, accounts):
+        return usage_setting.ALLOW, None
+    access = codex_t3_access(records.get(instance))
+    if access == "allowed" or (instance in settings and unusable):
+        return usage_setting.INHERIT, unusable
+    setting = ("the allow counts only for the login from its choice" if instance in settings
+               else "the usage setting is inherit")
+    return usage_setting.INHERIT, f"T3 usageAccess is {json.dumps(access)}, and {setting}"
+
+
+def codex_t3_access(record):
+    """Return the usageAccess of a Codex instance record; T3 can leave it out when it is allowed."""
+    return record.get("usageAccess", "allowed") if isinstance(record, dict) else "allowed"
+
+
+def record_digest(path: str, record, setting: str | None = None) -> str:
+    """Return a hash of the T3 settings file path, an instance record, and the usage setting of a Codex instance.
+    The record can hold secrets, so only the hash is kept."""
+    return hashlib.sha256(json.dumps([path, record, setting], sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
 def recent(entry, now: float) -> bool:
@@ -486,8 +521,19 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None =
     other. Return its usage and any diagnostics. With a lead state `folder`, reuse each reading there that is
     under REUSE_SECONDS old, and keep the new readings, also a failed read, which stays a failure. When the lock
     file cannot be opened, read as without a folder."""
-    path = settings_file()
     ids = [target["providerInstanceId"] for tier in tiers for target in tier]
+    with contextlib.ExitStack() as stack:
+        if folder:
+            try:
+                stack.enter_context(jsonstate.locked(folder, USAGE_LOCK))
+            except OSError:
+                folder = None
+        return read_accounts(ids, time_limit, folder)
+
+
+def read_accounts(ids: list, time_limit: float, folder: str | None) -> tuple:
+    """Do the work of read_tiers under the lock of `folder`. The settings are read here, after a wait for the lock."""
+    path = settings_file()
     try:
         records = settings_records(path)
     except NotRead as error:
@@ -503,37 +549,41 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None =
                 instances[instance] = driver
         elif instance.casefold().startswith(CODEX_DRIVER):
             instances[instance] = CODEX_DRIVER
-    with contextlib.ExitStack() as stack:
-        if folder:
-            try:
-                stack.enter_context(jsonstate.locked(folder, USAGE_LOCK))
-            except OSError:
-                folder = None
-        now = time.time()
-        kept = kept_entries(folder) if folder else {}
-        digests = {instance: record_digest(path, records.get(instance)) for instance in instances}
-        reused = {}
-        for instance in instances:
-            found = kept_reading(kept.get(instance), digests[instance], now)
-            if found is not None:
-                reused[instance] = found
-        fresh = read_instances({name: driver for name, driver in instances.items() if name not in reused},
-                               records, path, time_limit)
-        if folder:
-            entries = {name: entry for name, entry in kept.items() if recent(entry, now)}
-            for name, found in fresh.items():
-                if isinstance(found, NotRead) and str(found) == NOT_STARTED:
-                    entries.pop(name, None)
-                    continue
-                reading = {"failed": str(found)} if isinstance(found, NotRead) else {"usage": dataclasses.asdict(found)}
-                entries[name] = {"at": now, "record": digests[name], **reading}
-            with contextlib.suppress(OSError):
-                jsonstate.write_json(os.path.join(folder, USAGE_FILE), entries)
+    changed, settings = usage_setting.changed(), usage_setting.load_or_error()
+    refused, digests = {}, {}
+    for instance, driver in instances.items():
+        setting = None
+        if driver == CODEX_DRIVER:
+            setting, reason = codex_access(instance, records, path, settings)
+            if reason:
+                refused[instance] = NotRead(reason)
+        digests[instance] = record_digest(path, records.get(instance), setting)
+    now = time.time()
+    # A refused account gives no usage, also from a kept reading, and the refusal is not kept.
+    kept = {name: entry for name, entry in (kept_entries(folder) if folder else {}).items() if name not in refused}
+    reused = {}
+    for instance in instances:
+        found = kept_reading(kept.get(instance), digests[instance], now)
+        # A Codex reading from before a change of the settings file is not used, also when the change was undone.
+        if found is not None and (instances[instance] == CLAUDE_DRIVER or found[1] > changed):
+            reused[instance] = found
+    fresh = read_instances({name: driver for name, driver in instances.items()
+                            if name not in reused and name not in refused}, records, path, time_limit)
+    if folder:
+        entries = {name: entry for name, entry in kept.items() if recent(entry, now)}
+        for name, found in fresh.items():
+            if isinstance(found, NotRead) and str(found) == NOT_STARTED:
+                entries.pop(name, None)
+                continue
+            reading = {"failed": str(found)} if isinstance(found, NotRead) else {"usage": dataclasses.asdict(found)}
+            entries[name] = {"at": now, "record": digests[name], **reading}
+        with contextlib.suppress(OSError):
+            jsonstate.write_json(os.path.join(folder, USAGE_FILE), entries)
     labels = {CLAUDE_DRIVER: "Claude Code", CODEX_DRIVER: "Codex"}
     usage, lines = {}, []
     for instance in instances:
         source = labels[instances[instance]]
-        found = reused[instance][0] if instance in reused else fresh[instance]
+        found = refused.get(instance) or (reused[instance][0] if instance in reused else fresh[instance])
         if isinstance(found, NotRead):
             lines.append(f"{source} usage of {instance} not read: {found}. Its place in the tier order stays.")
             continue
@@ -547,7 +597,8 @@ def read_tiers(tiers: list, time_limit: float = TIME_LIMIT, folder: str | None =
 
 
 def read_instances(instances: dict, records: dict, path: str, time_limit: float) -> dict:
-    """Read each instance of `instances`, by its driver. Return its Usage or NotRead."""
+    """Read each instance of `instances`, by its driver. Return its Usage or NotRead. The caller leaves out each
+    Codex instance that codex_access refuses."""
     results: dict = {}
     # Two Codex app servers at once gave no reply (#1141), so a Codex read holds this lock until its server stops.
     codex_turn = threading.Lock()
@@ -564,11 +615,10 @@ def read_instances(instances: dict, records: dict, path: str, time_limit: float)
             results[instance] = found
 
         try:
-            # Existing Codex records can omit usageAccess. Claude Code requires an explicit grant.
-            default = "allowed" if instances[instance] == CODEX_DRIVER else None
-            if isinstance(record, dict) and record.get("usageAccess", default) != "allowed":
-                raise NotRead("usage access is not allowed")
             if instances[instance] == CLAUDE_DRIVER:
+                # Claude Code requires an explicit grant in T3.
+                if record.get("usageAccess") != "allowed":
+                    raise NotRead("usage access is not allowed")
                 results[instance] = claude_usage(record, time_limit)
             else:
                 home = codex_home(instance, records, path)

@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-30, issue #1220).** The user can allow or
+> deny the usage reads of a Codex account for the lead, apart from T3. Read
+> [Codex usage reads apart from T3](#codex-usage-reads-apart-from-t3).
+
 > **Superseded in part (2026-12-30, issue #1214).** The hook looks for an
 > open design in the whole brief, and only `brief` states the panel rule.
 > Read [Design briefs](#design-briefs).
@@ -1930,6 +1934,8 @@ is free, the lead waits. A change in headroom alone never moves a worker.
 
 The script reads Codex rate limits and the structured Claude Code `/usage`
 report for the configured provider homes. It respects T3 usage access.
+(For Codex, superseded in part by #1220. Read
+[Codex usage reads apart from T3](#codex-usage-reads-apart-from-t3).)
 (The `/usage` report is superseded by #1203. Read
 [Claude Code usage without the session scan](#claude-code-usage-without-the-session-scan).)
 Claude Code runs in safe mode without tools or session persistence. The
@@ -2307,3 +2313,48 @@ edits stopped the glossary terms. So the fixed line of a design brief allows
 both, and the hook refuses a brief without it. The hook does not look for a
 missing spec link in a build brief, for the reasons above: the lead state does
 not record which task is a design, and no pattern decides free text.
+
+## Codex usage reads apart from T3
+
+T3's `usageAccess` controls the usage reports of T3 Code. The lead does not
+use these reports: it asks Codex itself. A user who turned the reports off
+in T3 lost the usage-based choice of the lead too, with no way to keep it.
+
+So a usage setting decides for the lead: `allow`, `deny`, or `inherit`. An
+`allow` permits the read when T3 denies it. A `deny` stops it when T3 allows
+it. Without a setting, the instance inherits `usageAccess`, as before. The
+line of a refused read names the setting that refused it. Claude Code keeps
+the T3 check alone, because its login needs the explicit grant in T3.
+
+The settings are in one file for the user, `usage-setting.json` beside the
+default tiers file. A key in a tiers file was the alternative. But an
+instance can be in several targets and in the files of several projects, so
+one account could have an `allow` and a `deny` at the same time.
+
+The account is the login, and the login is the file `auth.json` in the Codex
+home. The setting records the real paths of the home and of that file with the
+instance ID. An `allow` counts only while both paths are the same, so a new
+home behind an old ID, or a link to another home, is not read. A `deny` counts
+for the instance with any home. It also counts for each instance that shares a
+home or a login file with it, now or at the time of the choice. The script
+compares files and paths, and reads no account name from the login. So a user
+who logs in to another account in the same home must check the setting.
+
+The check fails closed. A settings file that cannot be read or is not valid
+can hold a `deny`, so the script then reads no Codex account. A link without
+its target counts as such a file. The check defends
+against a wrong or old setting, not against a process that changes the file.
+
+The script decides the permission before it looks at the kept readings, under
+the lock of the usage file. A refused account gives no usage, also from a kept
+reading, and its kept reading is dropped. The refusal is not kept. The hash
+of a kept Codex reading includes the setting, and a kept Codex reading from
+before the last change of the settings file is not used. So each change of a
+setting, also one that the user undid, drops the kept usage and the kept
+failure. In T3, only a changed instance record does this: T3 also writes its
+file for other settings. All other rules stay: the token
+check before a read, the order of the reads, and the place of an account
+without a score.
+
+`tiers usage` shows the T3 value, the setting, and whether the lead may read
+each Codex instance, and starts no read.

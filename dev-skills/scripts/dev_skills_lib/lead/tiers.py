@@ -8,14 +8,13 @@ import random
 import sys
 
 from dev_skills_lib import jsonstate
-from dev_skills_lib.lead import provider_usage
+from dev_skills_lib.lead import provider_usage, usage_setting
 from dev_skills_lib.lead.state import (Refused, find_lead, load, outside_work_trees, require_lead, working_tree_top,
                                        worktree_tops)
 from dev_skills_lib.lead.tasks import find_task
 
 # The provider tiers (#682): one tiers file for each project under the home folder, and a default file for a
 # project without one. A tier lists delegate_task targets in the user's order.
-TIERS_FOLDER = os.path.join(".config", "cc-toolkit", "t3-project-lead")
 TIERS_FILE = "tiers.json"
 REQUIRED_KEYS = ("providerInstanceId", "model")
 TARGET_KEYS = REQUIRED_KEYS + ("options",)
@@ -48,7 +47,7 @@ TIERS_RULE = ("Run tiers choose --task TASK for each new task. At a usage limit,
 
 
 def tiers_folder() -> str:
-    return os.path.join(os.path.expanduser("~"), TIERS_FOLDER)
+    return usage_setting.config_folder()
 
 
 def default_tiers_file() -> str:
@@ -303,6 +302,49 @@ def choose_target(tiers: list, args) -> str:
     return "Wait for a reset. No eligible tier target remains."
 
 
+def usage_setting_lines() -> list[str]:
+    """Show for each Codex instance its T3 usage access, its usage setting, and whether the lead may read its usage.
+    Start no usage read."""
+    path = provider_usage.settings_file()
+    settings = usage_setting.load_or_error()
+    lines = [f"Usage settings file: {usage_setting.settings_path()}"]
+    saved = {} if isinstance(settings, usage_setting.NotValid) else settings
+    try:
+        records, missing = provider_usage.settings_records(path), "no Codex instance in T3"
+    except provider_usage.NotRead as error:
+        records, missing = {}, "T3 usageAccess unknown"
+        lines.append(f"No Codex usage is read: {error}")
+    if saved is not settings:
+        lines.append(f"No Codex usage is read: {settings}")
+    codex = [name for name, record in records.items()
+             if isinstance(record, dict) and record.get("driver") == provider_usage.CODEX_DRIVER]
+    for name in codex:
+        _, reason = provider_usage.codex_access(name, records, path, settings)
+        own = saved[name]["setting"] if name in saved else "inherit" if saved is settings else "unknown"
+        lines.append(f"{name}: T3 usageAccess {json.dumps(provider_usage.codex_t3_access(records[name]))}; "
+                     f"usage setting {own}; {f'not read: {reason}' if reason else 'may be read'}")
+    return lines + [f"{name}: {missing}; usage setting {entry['setting']}"
+                    for name, entry in saved.items() if name not in codex]
+
+
+def set_usage_setting(setting: str, instance: str | None) -> None:
+    """Record or clear the usage setting of a Codex instance. Refuse an allow or a deny without a known login."""
+    if instance is None:
+        raise Refused(f"name the instance: tiers usage {setting} INSTANCE")
+    home = None
+    try:
+        if setting != usage_setting.INHERIT:
+            path = provider_usage.settings_file()
+            home = provider_usage.codex_home(instance, provider_usage.settings_records(path), path)
+            if home is None:
+                raise Refused(f"{instance} is no Codex instance in the T3 settings file {path}")
+        usage_setting.save(instance, setting, home)
+    except (provider_usage.NotRead, usage_setting.NotValid) as error:
+        raise Refused(str(error)) from None
+    except (OSError, ValueError) as error:
+        raise Refused(f"cannot write the usage settings file {usage_setting.settings_path()}: {error}") from None
+
+
 def cmd_tiers(args) -> str:
     """Choose one target, or display the configured tiers after an optional update."""
     if args.action == "choose":
@@ -310,6 +352,10 @@ def cmd_tiers(args) -> str:
         if not tiers:
             return "\n".join(source)
         return choose_target(tiers, args)
+    if args.action == "usage":
+        if args.setting:
+            set_usage_setting(args.setting, args.instance)
+        return "\n".join(usage_setting_lines())
     if args.action == "set":
         try:
             tiers = check_tiers(json.loads(args.tiers))
