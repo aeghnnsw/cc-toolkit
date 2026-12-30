@@ -29,15 +29,17 @@ after its end: the state file keeps each reported event, and no event is
 reported twice. Add a new job to the list at any time. The first check also
 reads the history, so it finds an end from before the start.
 
-A process on a host without a scheduler has no history. Start it like this, and
-watch it as --kind process <ID>=<absolute path of run.log>:
-  rm -f run.log.exit
-  nohup bash -c '<command> > run.log 2>&1; echo $? > run.log.exit' > /dev/null 2>&1 &
-  echo $!
+A process on a host without a scheduler has no history. Start it like this. It
+makes a new folder for the output, so it replaces no file, and it prints
+<ID>=<absolute path of run.log> for --kind process:
+  dir=$(mktemp -d "<absolute folder of the job>/run.XXXXXX") && {
+    nohup bash -c '{ <command>; } > "$0/run.log" 2>&1; echo $? > "$0/run.log.exit"' "$dir" > /dev/null 2>&1 &
+    echo "$!=$dir/run.log"; }
 The watch reads the exit status from run.log.exit. Without that file, it says
 that the exit status is unknown: read the output. A system uses an ID again, so
-watch a new process with a new state file. ps must be able to run, so start the
-watch outside a sandbox that blocks it.
+watch a new process with a new state file. ps must be able to run. When a
+sandbox blocks it, the watch stops at once and says so. This text gives no
+permission for a run outside the sandbox: the usual approval applies.
 
 How to wait:
 - Claude Code: run the command in the background with a timeout of 7200000 ms.

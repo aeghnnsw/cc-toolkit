@@ -457,6 +457,25 @@ class ProcessTests(Simulation):
                                  [f"job {process.pid}: {text}, exit {code}", "No job is left to watch."])
                 (self.sim / "run.log.exit").unlink()
 
+    def test_the_start_command_of_the_help_replaces_no_file(self):
+        lines = job_watch.HELP.split("for --kind process:\n")[1].splitlines()[:3]
+        recipe = "\n".join(lines).replace("<command>", "echo out; (exit 3)")
+        kept = [self.sim / "run.log", self.sim / "run.log.exit"]
+        for file in kept:
+            file.write_text("earlier")
+        for folder, started in ((str(self.sim), True), (str(self.sim / "missing"), False)):
+            with self.subTest(folder=folder):
+                text = recipe.replace("<absolute folder of the job>", folder)
+                result = subprocess.run(["bash", "-c", text], cwd=self.sim, capture_output=True, text=True)
+                self.assertEqual(bool(result.stdout), started, result.stderr)
+                if started:
+                    job = result.stdout.strip()
+                    end = time.monotonic() + 20
+                    while not Path(job.split("=")[1] + ".exit").exists() and time.monotonic() < end:
+                        time.sleep(0.05)
+                    self.assertIn("FAILED, exit 3", self.watch("--quiet", "600", job)[0])
+        self.assertEqual([file.read_text() for file in kept], ["earlier"] * 2)
+
     def test_an_end_without_an_exit_file_and_an_end_from_a_gap(self):
         first, second = (self.start("read x", wrapper="{}") for _ in range(2))
         self.at(3, lambda: self.finish(first))

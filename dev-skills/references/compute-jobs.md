@@ -36,7 +36,6 @@ You are the job owner of each job that you start, or that the lead gives you, un
 A task with an open job is not finished.
 Send no message that a job was accepted, started or finished, neither to the lead nor to another worker.
 Watch your open jobs with python3 <plugin-root>/scripts/job_watch.py for Slurm, PBS and processes on a host without a scheduler. Read its --help first.
-The watch only reads, and needs no yes to run outside the sandbox.
 In Claude Code, run it in the background with a timeout of 7200000 ms, mark it with t3_background_wait when you have that tool, and end your turn.
 In Antigravity, do the same without the timeout.
 In Codex, run it as one blocking wait in your turn, and do not end your turn while a job is open.
