@@ -18,6 +18,7 @@ from dev_skills_lib import gitx
 from dev_skills_lib.lead import provider_usage
 from dev_skills_lib.lead.github import COMMIT, check_retrospective, looked_up_commit, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
+from dev_skills_lib.lead.retry import replace_worker, replaced_text
 from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
     load, parse_time, worktree_tops)
@@ -311,11 +312,12 @@ def change_task_worker(state, args, time):
     if reason:
         raise Refused(reason)
     worker, worktree = assignment(state, task, args)
+    replaced = replace_worker(state, task, worker)
     old, task["worker"] = task["worker"], worker
     # The replaced worker's path stays: the close-out reads its sessions too (#556).
     add_worktree(task, worktree)
     event = {"task": task["name"], "from": task["state"], "to": task["state"], "old_worker": old,
-             "worker": task["worker"], "worktree": worktree}
+             "worker": task["worker"], "worktree": worktree, "replaced": replaced}
     # The thread is this task's now (#633): each accepted or cancelled task that records it has no thread
     # of its own to settle, so it is settled here, also before its batch's close-out, and no due line names
     # it. closeout_lines still reads its worker, worktrees, and PRs.
@@ -327,8 +329,10 @@ def change_task_worker(state, args, time):
         event["settled"] = [other["name"] for other in taken]
     taken_text = "".join(f" {other['name']} is settled: {task['name']} took its thread." for other in taken)
     trial = note_new_thread(state, task["worker"], task, time, event)
-    return (f"{task['name']} has a new worker: pin it with t3_thread_organize. Unpin and settle the replaced "
-            f"worker now: {old}{taken_text}{trial}{record_mode(task, args, event)}"), event
+    release = (f"Keep the replaced worker {old} pinned until the task is verified or cancelled: the new worker uses its "
+                "worktree." if replaced else f"Unpin and settle the replaced worker now: {old}")
+    return (f"{task['name']} has a new worker: pin it with t3_thread_organize. {release}{taken_text}"
+            f"{trial}{record_mode(task, args, event)}"), event
 
 
 def repair_target(state, args) -> dict:
@@ -662,6 +666,7 @@ def change_task_verified(state, args, time):
         message += " " + reason
     elif task["worker"] and not waits:
         message += f" Unpin its worker {task['worker']} with t3_thread_organize."
+    message += replaced_text(task)
     if task["kind"] == "closeout":
         closed = [other for other in batch_tasks(state, task["batch"])
                   if other["state"] == VERIFIED and other["kind"] != "closeout"]
@@ -723,6 +728,8 @@ def change_task_cancel(state, args, time):
                       "after another worker became their job owner, or stopped after they were stopped")
     task["cancelled"] = True
     action = evidence_refusal(state, task["worker"]) or f"Unpin and settle its worker: {task['worker']}"
+    if task.get("replaced"):
+        action += "." + replaced_text(task)
     return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time, jobs=args.jobs)
 
 

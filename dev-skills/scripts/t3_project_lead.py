@@ -53,6 +53,7 @@ from dev_skills_lib.lead.items import (
 # t3_project_lead_hook.py and its gate, dev_skills_lib/lead/gate.py, read these names of this script: find_lead, load,
 # lead_folders, current_thread, owner_session_ids, and unmark_refusal of state.py, flagged_keys and thread_key of
 # tasks.py, and the dashboard and status helpers of view.py.
+from dev_skills_lib.lead.retry import change_task_retry
 from dev_skills_lib.lead.state import (
     CONTINUE, DashboardError, Refused, add_owner_session, check_owner, cmd_finish, cmd_init, cmd_takeover, cmd_unmark,
     current_session, current_thread, find_lead, hook_recorded, lead_folders, load, locked, other_lead_lines,
@@ -323,7 +324,7 @@ CHANGES = {
 TASK_CHANGES = {
     "add": change_task_add, "start": change_task_start, "worker": change_task_worker,
     "worktree": change_task_worktree, "evidence": change_task_evidence, "preserve": change_task_preserve,
-    "start-failed": change_task_start_failed, "flag": change_task_flag, "pr": change_task_pr,
+    "start-failed": change_task_start_failed, "flag": change_task_flag, "retry": change_task_retry, "pr": change_task_pr,
     "later": change_task_later,
     "merged": change_task_merged,
     "verified": change_task_verified,
@@ -429,6 +430,14 @@ def parser() -> argparse.ArgumentParser:
     flag.add_argument("name")
     flag.add_argument("instance", help="the providerInstanceId of the flagged worker")
     flag.add_argument("model", help="the model of the flagged worker")
+    retry = task.add_parser("retry", help="record a run of the worker that failed on a provider error, and print the next "
+                                          "action; without options, print the action that is due")
+    retry.add_argument("name")
+    for name, about in (("run", "the runId"), ("started", "the startedAt"), ("ended", "the completedAt"),
+                        ("error", "the error message")):
+        retry.add_argument(f"--{name}", help=f"{about} of the failed run, from t3_thread_read")
+    retry.add_argument("--fixed", action="store_true",
+                       help="after the user fixed the error of a failed worker: resume the same worker")
     failed = task.add_parser("start-failed", help="record a worker thread that did not start")
     failed.add_argument("name")
     failed.add_argument("thread", nargs="?")

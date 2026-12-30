@@ -39,7 +39,8 @@ Watch your open jobs with python3 <plugin-root>/scripts/job_watch.py for Slurm, 
 In Claude Code, run it in the background with a timeout of 7200000 ms, mark it with t3_background_wait when you have that tool, and end your turn.
 In Antigravity, do the same without the timeout.
 In Codex, run it as one blocking wait in your turn, and do not end your turn while a job is open.
-When it ends, handle each event, then run the same command again while a job is open, also after a restart of T3 Code.
+In Codex, wait for it with one tool call, because each return of a tool needs a new model call. Start it with exec_command, then run one exec cell with the first line // @exec: {"yield_time_ms": 3600000} that repeats write_stdin with empty chars and yield_time_ms 300000 until the result has an exit_code. When the cell yields early, continue it with wait and yield_time_ms 3600000.
+When it ends, handle each event, then run the same command again while a job is open, also after a restart of T3 Code or a turn that stopped on a provider error.
 Report once, when the task is done.
 Wake the lead earlier only for a decision that you cannot make: a queue change outside this brief, the same failure after a fix, more compute than approved, or a login that only the user can give.
 Ask for it with one message to the lead's thread with t3_thread_send, and keep the watch. In Codex, watch with --limit 10 until the answer comes, because you read it only between two commands.

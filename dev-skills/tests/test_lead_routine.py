@@ -58,12 +58,16 @@ class JobRuleTests(unittest.TestCase):
                      "Slurm, PBS and processes on a host without a scheduler. Read its --help first.",
                      "In Antigravity, do the same without the timeout.",
                      "In Codex, run it as one blocking wait in your turn, and do not end your turn while a job is open.",
+                     "When it ends, handle each event, then run the same command again while a job is open, also after a "
+                     "restart of T3 Code or a turn that stopped on a provider error.",
                      "Report once, when the task is done."):
             self.assertIn(line, lines)
         # The limit of a Claude Code background command, in the rule and in the help of the script.
         help_text = subprocess.run([sys.executable, str(SCRIPT.with_name("job_watch.py")), "--help"],
                                    capture_output=True, text=True, check=True).stdout
         for text in (JOB_RULE, help_text):
+            for wait in ("yield_time_ms", "3600000", "300000 until", "write_stdin"):  # One Codex tool call, #1213.
+                self.assertIn(wait, " ".join(text.split()))
             self.assertIn("7200000 ms", text)
             self.assertIn("t3_background_wait", text)
 

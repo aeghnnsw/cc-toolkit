@@ -1,8 +1,8 @@
 # t3-project-lead steps
 
-On all hosts, `scripts/t3_project_lead.py` prints the named section.
-Each level 2 heading starts a section. The script skips this introduction.
-It appends DISCOVERY_BRIEF to discover and CLOSEOUT_RULE to closeout.
+On all hosts, `scripts/t3_project_lead.py` prints the named level 2 section
+without this introduction. It appends DISCOVERY_BRIEF to discover and
+CLOSEOUT_RULE to closeout.
 Copy both exactly. The script expands `{relay}` and `{automode}` to the
 paths of `scripts/approval_relay.py` and `scripts/matt_automode.py`.
 
@@ -109,8 +109,7 @@ state with --writes-git. This includes code changes.
 Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
 detail; you keep only links.
 Mark with --talk each task whose worker the user talks with after its report,
-such as an explainer: task verified then keeps its worker pinned until the user
-ends the talk.
+such as an explainer: its worker stays pinned until the user ends the talk.
 Ask workers to name files needed for pending decisions. Before any unpin,
 replacement or settle, check all waiting items, including other tasks'.
 For each required file run task evidence <name> <item> <path>... with the
@@ -268,7 +267,8 @@ Resume each worker via t3_thread_send without waiting items.
 None of this covers host refusals, direct-only steps, merges,
 limit approvals, deletions or approval relays.
 When a double check finds a job not useful, drop or change it yourself.
-Other questions, other BLOCKED reports and failures without a flag or usage limit
+For a failed run, do what task retry <name> prints.
+Other questions, BLOCKED reports and failures with unknown errors
 wait on the user. You can first start a panel check, as verify says.
 Only when the user cancels
 its task, run task cancel first. When T3 settled it, unsettle and
@@ -306,7 +306,7 @@ t3_thread_send:
   quote: <the user's exact words>
 A limit approval needs question: cite its last copy. Omit question and
 number when the question is only in another thread. python3 {relay} --help
-prints the form that a worker's check reads.
+prints this form.
 For provider questions, ask separately about the worker's provider instance
 and each task login.
 Next: t3_project_lead.py report.
@@ -423,7 +423,6 @@ Then add one close-out task for the batch with task add <name> <title> --batch
 N --kind closeout, unless a due line names a planned one. The script refuses it
 until each task of the batch is verified or cancelled, and while a settle of
 the batch is due. Run t3_project_lead.py start before each close-out.
-While another close-out is running or pr-open, leave the new task planned.
 Start its worker as t3_project_lead.py dispatch says only when a due line
 names the task as ready.
 Omit line 1 even when you replace the close-out worker.
@@ -447,8 +446,7 @@ in one line, with links."
 When it reports, run task verified <name> --decisions <N> --no-pr
 --result '<result>' as verify says. The batch's verified tasks are then
 closed out. If verification cannot find the record, have the worker post
-or correct it on the named PR, then retry verification. If the lookup fails,
-retry the lookup first.
+or correct it on the named PR. Then, or after a failed lookup, retry.
 An issue that the retrospective files in another project's tracker belongs
 to that project:
 name its link, and do not triage it or count it as a decision. When the

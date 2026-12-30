@@ -456,8 +456,22 @@ _Avoid_: Job approval
 
 **Retry**:
 A start of the same work after it started and failed, with nothing changed.
-A run after a repair is no retry.
+A run after a repair is no retry. A provider retry is something else: it
+starts no compute job.
 _Avoid_: Rerun after a fix
+
+**Provider retry**:
+A message with which the project lead resumes a worker in the same thread
+after a run of that worker failed on a transient provider error, such as a
+model at capacity. The lead waits before each one, and the wait gets longer. A
+flag, a usage limit, and a permanent error get no provider retry.
+_Avoid_: Automatic restart, resubmission
+
+**Worker replacement**:
+The replacement of a worker whose provider error does not clear. The new
+worker continues the same task and becomes the job owner of the open compute
+jobs. It submits no job again.
+_Avoid_: Worker handoff, failover, job migration
 
 **Job owner**:
 The one worker that watches a compute job and acts on its job events. It is

@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 
 from dev_skills_lib import jsonstate, schedulers
 
@@ -19,40 +20,126 @@ class Refused(Exception):
     """The watch cannot run as asked."""
 
 
+def read_state(path):
+    """Return the content of a state file. A missing file raises FileNotFoundError."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        for name in ("kind", "host", "checked"):
+            data[name]  # A file of another form fails here.
+        for entry in data["jobs"].values():
+            entry["reported"].values()
+        if not isinstance(data.get("owner", ""), str):
+            raise ValueError("the job owner is no text")
+        return data
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Refused(f"cannot read the state file {path}: {error!r}") from None
+
+
+def lock_holder(lock):
+    """Take the lock and return None, or return the process ID of the watch that holds it."""
+    import fcntl
+
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        lock.seek(0)
+        return lock.read().strip() or "unknown"
+
+
+def job_ended(entry):
+    return bool({"end", "unknown"} & entry["reported"].keys())
+
+
+def reported_lines(entries):
+    return [f"job {job}: {text}" for job, entry in entries.items() for text in entry["reported"].values()]
+
+
+def show(path, script, owner, thread):
+    """Return what a new job owner needs to know about a state file, with the full command of its watch. `thread` is
+    the owner that the command takes without --owner."""
+    try:
+        data = read_state(path)
+    except FileNotFoundError:
+        raise Refused(f"no state file at {path}") from None
+    process = None
+    with contextlib.suppress(FileNotFoundError), open(path + ".lock", encoding="utf-8") as lock:
+        process = lock_holder(lock)
+    holder = data.get("owner")
+    command = ["python3", script, "--kind", data["kind"], *(["--host", data["host"]] if data["host"] else []),
+               "--state", os.path.abspath(path), *(["--quiet", str(data["quiet"])] if data.get("quiet") else [])]
+    if not owner or owner != thread:
+        command += ["--owner", owner or "<your label>"]
+    if holder and holder != owner:
+        command += ["--take-over", holder]
+    command += [f"{job}={entry['file']}" if entry.get("file") else job for job, entry in data["jobs"].items()]
+    left = [job for job, entry in data["jobs"].items() if not job_ended(entry)]
+    return [f"Job owner: {holder or 'none'}", f"Watch process: {f'{process} runs' if process else 'none'}",
+            f"Reported: {'; '.join(reported_lines(data['jobs'])) or 'none'}", f"Jobs left: {', '.join(left) or 'none'}",
+            f"{'Your command' if holder and holder == owner else 'Command of a new job owner'}: {shlex.join(command)}"]
+
+
 class Watch:
-    def __init__(self, kind, host, jobs, state, quiet, clock, sleep):
+    def __init__(self, kind, host, jobs, state, quiet, clock, sleep, owner=None, take_over=None):
         self.kind, self.host, self.jobs = kind, host, jobs
         self.path, self.quiet, self.clock, self.sleep = state, quiet, clock, sleep
+        self.owner, self.take_over = owner, take_over
         self.missing = dict.fromkeys(jobs, 0)
         self.data = {"kind": kind, "host": host, "checked": False, "jobs": {}}
 
     @contextlib.contextmanager
     def opened(self):
         """Hold the state file: two watches on one file would each report the same event."""
-        import fcntl
-
         folder = os.path.dirname(os.path.abspath(self.path))
         try:
-            lock = open(self.path + ".lock", "a", encoding="utf-8")
+            lock = open(self.path + ".lock", "a+", encoding="utf-8")
         except OSError as error:
             raise Refused(f"cannot use the state file in {folder}: {error}") from None
         with lock:
+            process = lock_holder(lock)
+            if process:
+                raise Refused(f"another watch uses {self.path}: process {process}. When no turn of yours waits "
+                              "for it, such as after a stopped turn, stop that process, then run this command again")
+            lock.truncate(0)
+            lock.write(str(os.getpid()))
+            lock.flush()
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise Refused(f"another watch uses {self.path}") from None
-            try:
-                with open(self.path, encoding="utf-8") as handle:
-                    data = json.load(handle)
-                if (data["kind"], data["host"]) != (self.kind, self.host):
-                    raise Refused(f"{self.path} belongs to {data['kind']} jobs on {data['host'] or 'this machine'}")
-                data["jobs"].items(), data["checked"]  # A file of another form fails here.
-                self.data = data
-            except FileNotFoundError:
-                pass
-            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-                raise Refused(f"cannot read the state file {self.path}: {error!r}") from None
-            yield
+                self.claim()
+                yield
+            finally:
+                lock.truncate(0)
+
+    def claim(self):
+        """Read the state file, and refuse one of other jobs or of another job owner."""
+        stored = None
+        try:
+            data = read_state(self.path)
+        except FileNotFoundError:
+            if self.take_over:
+                raise Refused(f"no state file at {self.path} to take over") from None
+        else:
+            if (data["kind"], data["host"]) != (self.kind, self.host):
+                raise Refused(f"{self.path} belongs to {data['kind']} jobs on {data['host'] or 'this machine'}")
+            holder = data.get("owner")
+            if holder and holder != self.owner and (holder != self.take_over or not self.owner):
+                raise Refused(f"{self.path} belongs to the job owner {holder}. Do not watch its jobs. Only when the "
+                              f"lead made you their job owner, add --take-over {shlex.quote(holder)}")
+            stored, self.data = json.dumps(data), data
+        if self.owner:
+            self.data["owner"] = self.owner
+        if self.quiet:
+            self.data["quiet"] = self.quiet // 60
+        for job, path in self.jobs.items():
+            entry = self.entry(job)
+            if path:
+                entry["file"] = path
+        # Stored before the first check, so that an old job owner is out from here on, and --show names each job. A new
+        # file waits for its first check, which can show a wrong host.
+        if stored and json.dumps(self.data) != stored:
+            self.save()
 
     def save(self):
         jsonstate.write_json(os.path.abspath(self.path), self.data)
@@ -62,7 +149,7 @@ class Watch:
         return self.data["jobs"].setdefault(job, {"reported": {}})
 
     def left(self):
-        return [job for job in self.jobs if not {"end", "unknown"} & self.entry(job)["reported"].keys()]
+        return [job for job in self.jobs if not job_ended(self.entry(job))]
 
     def events(self, view):
         """Return the new events of one check as (job, key, text)."""
@@ -106,7 +193,7 @@ class Watch:
 
     def report(self, lines, found=()):
         """Print the end of the watch, then keep its events. A stop between the two repeats an event and loses none."""
-        earlier = [f"job {job}: {text}" for job in self.jobs for text in self.entry(job)["reported"].values()]
+        earlier = reported_lines({job: self.entry(job) for job in self.jobs})
         for job, key, text in found:
             lines.append(f"job {job}: {text}")
         if earlier:

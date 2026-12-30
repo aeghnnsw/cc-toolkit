@@ -6,12 +6,14 @@ import fcntl
 import io
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "job_watch.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -51,6 +53,7 @@ class Simulation(unittest.TestCase):
         old = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         os.environ.update(SIM=str(self.sim), PATH=f"{self.bin}:{os.environ['PATH']}")
+        os.environ.pop("T3CODE_THREAD_ID", None)
         self.publish()
 
     def command(self, name, text):
@@ -382,6 +385,183 @@ class KilledTests(Simulation):
         self.assertEqual(last.stdout.splitlines(), ["job 102: OUT_OF_MEMORY, exit 0:125",
                                                     "Reported before: job 101: COMPLETED, exit 0:0",
                                                     "No job is left to watch."])
+
+
+class JobOwnerTests(Simulation):
+    """One job owner holds a state file until a named takeover."""
+
+    def show(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(job_watch.main(["--state", str(self.state), "--show"]), 0)
+        return output.getvalue().splitlines()
+
+    def test_a_second_owner_is_refused_until_it_names_the_takeover(self):
+        self.running("101", "102")
+        self.at(3, lambda: self.end("101"))
+        self.watch("--owner", "old", "101", "102")
+        refusal = self.watch("--owner", "new", "101", "102", status=2)[0]
+        self.assertIn("belongs to the job owner old", refusal)
+        self.assertIn("--take-over old", refusal)
+        self.assertIn("belongs to the job owner old", self.watch("101", "102", status=2)[0])
+        self.assertIn("belongs to the job owner old",
+                      self.watch("--owner", "new", "--take-over", "other", "101", "102", status=2)[0])
+        takeover = ("--owner", "new", "--take-over", "old", "101", "102")
+        before = "Reported before: job 101: COMPLETED, exit 0:0"
+        self.assertEqual(self.watch(*takeover)[:2], ["Still waiting: no event in 110 min.", before])
+        # The old worker can wake between two watches of the new one.
+        self.assertIn("belongs to the job owner new", self.watch("--owner", "old", "101", "102", status=2)[0])
+        # The new owner runs the same command again.
+        self.assertEqual(self.watch(*takeover)[0], "Still waiting: no event in 110 min.")
+
+    def test_a_takeover_holds_when_its_first_check_fails(self):
+        self.running("101")
+        self.watch("--owner", "old", "--limit", "1", "101")
+        (self.sim / "squeue.rc").write_text("1")
+        with self.assertRaises(KeyboardInterrupt), self.stopped():
+            self.watch("--owner", "new", "--take-over", "old", "101")
+        self.assertIn("belongs to the job owner new", self.watch("--owner", "old", "101", status=2)[0])
+
+    @contextlib.contextmanager
+    def stopped(self):
+        """Stop the watch at its first sleep, as a killed process does."""
+        old, self.sleep = self.sleep, lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt)
+        try:
+            yield
+        finally:
+            self.sleep = old
+
+    def test_a_takeover_needs_the_existing_state_file(self):
+        self.running("101")
+        self.assertIn("no state file", self.watch("--owner", "new", "--take-over", "old", "101", status=2)[0])
+        self.assertFalse(self.state.exists())
+
+    def test_the_first_owner_takes_a_state_file_without_one(self):
+        self.running("101")
+        self.watch("--limit", "1", "101")
+        self.watch("--limit", "1", "--owner", "first", "101")
+        self.assertIn("belongs to the job owner first", self.watch("--owner", "second", "101", status=2)[0])
+
+    def test_the_thread_of_a_worker_is_its_owner_label(self):
+        self.running("101")
+        os.environ["T3CODE_THREAD_ID"] = "thread:a%3Ab"
+        self.watch("--limit", "1", "101")
+        os.environ["T3CODE_THREAD_ID"] = "thread:c"
+        self.assertIn("belongs to the job owner thread:a%3Ab", self.watch("101", status=2)[0])
+
+    def test_show_gives_a_new_owner_the_whole_watch_command(self):
+        self.running("101", "102")
+        self.at(3, lambda: self.end("101"))
+        log = self.sim / "run log.txt"
+        self.watch("--owner", "old", "--quiet", "30", f"101={log}", "102")
+        os.environ["T3CODE_THREAD_ID"] = "new"
+        lines = self.show()
+        self.assertEqual(lines[:4], ["Job owner: old", "Watch process: none", "Reported: job 101: COMPLETED, exit 0:0",
+                                     "Jobs left: 102"])
+        command = shlex.split(lines[4].removeprefix("Command of a new job owner: "))
+        self.assertEqual(command[:2], ["python3", str(SCRIPT)])
+        self.assertEqual(command[2:], ["--kind", "slurm", "--state", str(self.state), "--quiet", "30", "--take-over",
+                                       "old", f"101={log}", "102"])
+        # The command works as it is, with the thread of the new owner.
+        self.end("102")
+        self.assertEqual(self.watch(*[part for part in command[2:] if part not in ("--kind", "slurm")])[0],
+                         "job 102: COMPLETED, exit 0:0")
+        self.assertTrue(self.show()[4].startswith("Your command: "))
+        self.assertNotIn("--take-over", self.show()[4])
+
+    def test_show_names_a_job_of_a_watch_that_stopped_before_its_first_check(self):
+        self.running("101", "102")
+        self.watch("--owner", "old", "--limit", "1", "101")
+        with mock.patch.object(job_watch.Watch, "run", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.watch("--owner", "old", "101", "102")
+        self.assertIn("Jobs left: 101, 102", self.show())
+
+    def test_the_shown_command_names_an_owner_that_is_no_thread(self):
+        self.running("101")
+        self.watch("--owner", "old", "--limit", "1", "101")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            job_watch.main(["--state", str(self.state), "--show", "--owner", "new"])
+        command = shlex.split(output.getvalue().splitlines()[-1].partition(": ")[2])[2:]
+        self.assertEqual(self.watch("--limit", "1", *command, kind="slurm")[0], "Still waiting: no event in 1 min.")
+        self.assertIn("--owner '<your label>' --take-over new", self.show()[-1])
+
+    def test_a_running_watch_is_named_so_that_a_left_one_can_be_stopped(self):
+        """A stopped turn can leave its watch process."""
+        self.running("101")
+        seen = []
+        self.at(1, lambda: seen.extend([self.show()[1], *self.watch("--owner", "old", "101", status=2)]))
+        self.watch("--owner", "old", "--limit", "2", "101")
+        self.assertEqual(seen[0], f"Watch process: {os.getpid()} runs")
+        self.assertIn(f"another watch uses {self.state}: process {os.getpid()}", seen[1])
+        self.assertEqual(self.show()[1], "Watch process: none")
+
+    def test_show_needs_a_state_file_that_it_can_read(self):
+        for text in (None, "{", "[]", '{"kind": "slurm"}',
+                     '{"kind": "slurm", "host": "", "checked": true, "jobs": {}, "owner": 5}'):
+            if text is not None:
+                self.state.write_text(text)
+            errors = io.StringIO()
+            with self.subTest(text=text), contextlib.redirect_stderr(errors):
+                self.assertEqual(job_watch.main(["--state", str(self.state), "--show"]), 2)
+                self.assertIn("state file", errors.getvalue())
+
+
+class StoppedWatchTests(Simulation):
+    """A stop at each point of a check loses no job event. Only a stop between the print and the store repeats one."""
+
+    def stop_at(self, name, after=False):
+        original = getattr(job_watch.Watch, name)
+
+        def stop(watch, *args):
+            if after:
+                original(watch, *args)
+            raise KeyboardInterrupt
+        return mock.patch.object(job_watch.Watch, name, stop)
+
+    def lines_of_two_watches(self, patch):
+        self.running("101")
+        self.watch("--limit", "1", "--owner", "one", "101")
+        self.end("101", "FAILED", "1:0")
+        self.publish()
+        first = io.StringIO()
+        with contextlib.redirect_stdout(first), patch, self.assertRaises(KeyboardInterrupt):
+            job_watch.main(["--kind", "slurm", "--state", str(self.state), "--owner", "one", "101"],
+                           clock=lambda: self.time, sleep=self.sleep)
+        return first.getvalue().splitlines(), self.watch("--owner", "one", "101")
+
+    def test_a_stop_before_the_check(self):
+        first, second = self.lines_of_two_watches(self.stop_at("run"))
+        self.assertEqual((first, second[0]), ([], "job 101: FAILED, exit 1:0"))
+
+    def test_a_stop_between_the_print_and_the_store(self):
+        first, second = self.lines_of_two_watches(self.stop_at("save"))
+        self.assertEqual((first[0], second[0]), 2 * ("job 101: FAILED, exit 1:0",))
+
+    def test_five_hours_with_renewals_stops_and_a_new_owner_report_each_stored_event_once(self):
+        self.running("101", "102", "103")
+        for minute, job in ((20, "101"), (200, "102"), (310, "103")):
+            self.at(minute, lambda job=job: self.end(job))
+        watch, jobs = ["--owner", "one"], ("101", "102", "103")
+        events, renewals = [], 0
+        while True:
+            lines = self.watch(*watch, *jobs)
+            events += [line for line in lines if line.startswith("job ")]
+            renewals += lines[0].startswith("Still waiting")
+            if lines[-1] == "No job is left to watch.":
+                break
+            with contextlib.redirect_stdout(io.StringIO()), self.stop_at("run"), self.assertRaises(KeyboardInterrupt):
+                job_watch.main(["--kind", "slurm", "--state", str(self.state), *watch, *jobs])
+            if self.minutes > 100:
+                watch = ["--owner", "two", "--take-over", "one"]
+        self.assertEqual(events, [f"job {job}: COMPLETED, exit 0:0" for job in jobs])
+        self.assertEqual((renewals, self.minutes), (1, 310))
+
+    def test_a_stop_after_the_store(self):
+        first, second = self.lines_of_two_watches(self.stop_at("report", after=True))
+        self.assertEqual((first[0], second[0]), ("job 101: FAILED, exit 1:0",
+                                                 "Reported before: job 101: FAILED, exit 1:0"))
 
 
 class PbsTests(Simulation):

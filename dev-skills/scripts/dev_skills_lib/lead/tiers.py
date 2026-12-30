@@ -205,7 +205,7 @@ def step_tiers_lines() -> list[str]:
 
 
 def own_tier_first(tiers: list, key: tuple[str, str]) -> list:
-    """Try the worker's tier first on a usage limit or a flag."""
+    """Try the worker's tier first on a usage limit, a flag, or a provider error."""
     for index, tier in enumerate(tiers):
         if any(target_key(target) == key for target in tier):
             return [tier] + tiers[:index] + tiers[index + 1:]

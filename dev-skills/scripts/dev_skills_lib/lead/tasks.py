@@ -443,6 +443,9 @@ def reuse_refusal(state: dict, worker: str, task: dict) -> str | None:
     flagged = worker_flag(state, worker)
     if flagged is not None:
         return f"{worker} is a flagged worker of {flagged[0]['name']}; never reuse a flagged thread"
+    for other in state["tasks"]:
+        if any(same_thread(link, worker) for link in other.get("replaced", [])):
+            return f"{worker} was replaced in {other['name']} after a provider error; never reuse it"
     others = worker_tasks(state, worker, task)
     busy = busy_task(state, worker, task)
     if busy is not None:
