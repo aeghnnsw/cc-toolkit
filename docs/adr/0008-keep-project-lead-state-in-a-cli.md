@@ -2332,24 +2332,29 @@ instance can be in several targets and in the files of several projects, so
 one account could have an `allow` and a `deny` at the same time.
 
 The account is the login, and the login is the file `auth.json` in the Codex
-home. The setting records the real path of that file with the instance ID. An
-`allow` counts only while the instance has the same login file, so a new home
-behind an old ID is not read. A `deny` counts for the instance with any home,
-and for each instance with the same login file, also through a link. The
-script compares paths and reads no account name from the login. So a user who
-logs in to another account in the same home must check the setting.
+home. The setting records the real paths of the home and of that file with the
+instance ID. An `allow` counts only while both paths are the same, so a new
+home behind an old ID, or a link to another home, is not read. A `deny` counts
+for the instance with any home. It also counts for each instance that shares a
+home or a login file with it, now or at the time of the choice. The script
+compares files and paths, and reads no account name from the login. So a user
+who logs in to another account in the same home must check the setting.
 
 The check fails closed. A settings file that cannot be read or is not valid
-can hold a `deny`, so the script then reads no Codex account. It defends
+can hold a `deny`, so the script then reads no Codex account. A link without
+its target counts as such a file. The check defends
 against a wrong or old setting, not against a process that changes the file.
 
 The script decides the permission before it looks at the kept readings, under
 the lock of the usage file. A refused account gives no usage, also from a kept
 reading, and its kept reading is dropped. The refusal is not kept. The hash
-of a kept Codex reading includes the setting, so each change of the setting
-drops the kept usage and the kept failure. All other rules stay: the token
+of a kept Codex reading includes the setting, and a kept Codex reading from
+before the last change of the settings file is not used. So each change of a
+setting, also one that the user undid, drops the kept usage and the kept
+failure. In T3, only a changed instance record does this: T3 also writes its
+file for other settings. All other rules stay: the token
 check before a read, the order of the reads, and the place of an account
 without a score.
 
-`tiers usage` shows the T3 value, the setting, and the result for each Codex
-instance, and starts no read.
+`tiers usage` shows the T3 value, the setting, and whether the lead may read
+each Codex instance, and starts no read.

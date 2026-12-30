@@ -128,14 +128,14 @@ from T3, ask the lead to run one of these commands, or run it yourself with
 
 | Command | Effect |
 | --- | --- |
-| `tiers usage` | Show the T3 value, your setting, and the result for each Codex instance. It reads no usage, so use it to check a change. |
+| `tiers usage` | Show the T3 value, your setting, and whether the lead may read the usage, for each Codex instance. It reads no usage, so use it to check a change. |
 | `tiers usage allow codex_2` | Read the usage of `codex_2` also when T3 denies it. |
 | `tiers usage deny codex_2` | Never read the usage of `codex_2`, also when T3 allows it. |
 | `tiers usage inherit codex_2` | Clear your setting and follow T3 again. |
 
 A setting counts for all your projects, from the next choice on. An `allow`
-counts only for the login file that the instance has when you set it. After
-you give the instance another Codex home, set it again. A `deny` also stops
+counts only for the Codex home and login that the instance has when you set
+it. After you give the instance another Codex home, set it again. A `deny` also stops
 the other instances that use the same login. The settings are in
 `~/.config/cc-toolkit/t3-project-lead/usage-setting.json`. When this file is
 not valid, the lead reads no Codex usage until you correct or delete it. An

@@ -59,6 +59,7 @@ from dev_skills_lib.lead.state import (
     owner_session_ids, record_report, record_start, require_lead, save, sync_dashboard, unmark_refusal, working_tree_top)
 from dev_skills_lib.lead.tasks import flagged_keys, ready_lines, thread_key
 from dev_skills_lib.lead.tiers import cmd_tiers, step_tiers_lines
+from dev_skills_lib.lead.usage_setting import SETTINGS
 from dev_skills_lib.lead.view import (
     RULE_STEPS, closeout_due_lines, closeout_lines, compact_lines, failed_start_lines, holds_status,
     report_items, report_lines, status_line, view_lines, waiting_lines, worktree_warning)
@@ -500,12 +501,12 @@ def parser() -> argparse.ArgumentParser:
                       'beside "model".')
     usage = tiers_actions.add_parser(
         "usage", help="show or set whether the lead reads the usage of each Codex instance",
-        description="Without arguments, show the T3 usage access, the usage setting, and the result for each Codex "
-                    "instance. No form of this command reads usage. Set or clear a setting only after the user "
-                    "agrees. It counts for each project of the user.")
-    usage.add_argument("setting", nargs="?", choices=("allow", "deny", "inherit"),
-                       help="allow: read this login also when T3 denies usage access; deny: never read it; inherit: "
-                            "clear the setting and follow T3")
+        description="Without arguments, show for each Codex instance the T3 usage access, the usage setting, and "
+                    "whether the lead may read its usage. No form of this command reads usage. Set or clear a "
+                    "setting only after the user agrees. It counts for each project of the user.")
+    usage.add_argument("setting", nargs="?", choices=SETTINGS,
+                       help="allow: read this login also when T3 denies usage access; deny: never read it, also "
+                            "through another instance; inherit: clear the setting and follow T3")
     usage.add_argument("instance", nargs="?", metavar="INSTANCE", help="the providerInstanceId of a Codex instance")
 
     allowance = commands.add_parser("routine", help="show the job rule, or set the job limits of the project",

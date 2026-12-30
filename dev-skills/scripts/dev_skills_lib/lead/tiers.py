@@ -47,7 +47,7 @@ TIERS_RULE = ("Run tiers choose --task TASK for each new task. At a usage limit,
 
 
 def tiers_folder() -> str:
-    return os.path.join(os.path.expanduser("~"), usage_setting.FOLDER)
+    return usage_setting.config_folder()
 
 
 def default_tiers_file() -> str:
@@ -303,30 +303,28 @@ def choose_target(tiers: list, args) -> str:
 
 
 def usage_setting_lines() -> list[str]:
-    """Show the T3 usage access, the usage setting, and the result for each Codex instance, without a usage read."""
-    lines = [f"Usage settings file: {usage_setting.settings_path()}"]
+    """Show for each Codex instance its T3 usage access, its usage setting, and whether the lead may read its usage.
+    Start no usage read."""
     path = provider_usage.settings_file()
-    settings, records, invalid = {}, {}, None
+    settings = usage_setting.load_or_error()
+    lines = [f"Usage settings file: {usage_setting.settings_path()}"]
+    saved = {} if isinstance(settings, usage_setting.NotValid) else settings
     try:
-        settings = usage_setting.load()
-    except usage_setting.NotValid as error:
-        invalid = str(error)
-        lines.append(f"No Codex usage is read: {error}")
-    try:
-        records = provider_usage.settings_records(path)
+        records, missing = provider_usage.settings_records(path), "no Codex instance in T3"
     except provider_usage.NotRead as error:
+        records, missing = {}, "T3 usageAccess unknown"
         lines.append(f"No Codex usage is read: {error}")
+    if saved is not settings:
+        lines.append(f"No Codex usage is read: {settings}")
     codex = [name for name, record in records.items()
              if isinstance(record, dict) and record.get("driver") == provider_usage.CODEX_DRIVER]
     for name in codex:
         _, reason = provider_usage.codex_access(name, records, path, settings)
-        reason = invalid or reason
-        own = "unknown" if invalid else settings.get(name, {"read": usage_setting.INHERIT})["read"]
+        own = saved[name]["setting"] if name in saved else "inherit" if saved is settings else "unknown"
         lines.append(f"{name}: T3 usageAccess {json.dumps(provider_usage.codex_t3_access(records[name]))}; "
-                     f"usage setting {own}; {f'not read: {reason}' if reason else 'read'}")
-    lines += [f"{name}: no Codex instance in T3; usage setting {entry['read']}"
-              for name, entry in settings.items() if name not in codex]
-    return lines
+                     f"usage setting {own}; {f'not read: {reason}' if reason else 'may be read'}")
+    return lines + [f"{name}: {missing}; usage setting {entry['setting']}"
+                    for name, entry in saved.items() if name not in codex]
 
 
 def set_usage_setting(setting: str, instance: str | None) -> None:
@@ -343,7 +341,7 @@ def set_usage_setting(setting: str, instance: str | None) -> None:
         usage_setting.save(instance, setting, home)
     except (provider_usage.NotRead, usage_setting.NotValid) as error:
         raise Refused(str(error)) from None
-    except OSError as error:
+    except (OSError, ValueError) as error:
         raise Refused(f"cannot write the usage settings file {usage_setting.settings_path()}: {error}") from None
 
 

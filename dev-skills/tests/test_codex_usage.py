@@ -710,9 +710,9 @@ class CodexUsageTests(unittest.TestCase):
                                               r'"codex_b", "model": "m"\}; \{"providerInstanceId": "codex_a"')
         self.assertIn(refused, self.flag_route())
         self.assertEqual(self.read_homes(), ["codex_a"])
-        # Without its setting, the instance follows T3 again.
+        # Without its setting, the instance follows T3 again. The change of the file drops each kept Codex reading.
         self.usage("inherit", "codex_b")
-        self.assertEqual((self.choose()[0], self.read_homes()), ("codex_b", ["codex_b"]))
+        self.assertEqual((self.choose()[0], self.read_homes()), ("codex_b", ["codex_a", "codex_b"]))
 
     def test_an_allow_ends_when_the_instance_gets_another_login(self) -> None:
         self.two_accounts(codex_a="denied", codex_b="denied")
@@ -721,8 +721,8 @@ class CodexUsageTests(unittest.TestCase):
         self.write_settings()
         _, notes = self.choose()
         self.assertEqual(self.read_homes(), [])
-        self.assertIn('Codex usage of codex_a not read: T3 usageAccess is "denied", and the usage setting is inherit, '
-                      "because codex_a had another login when the user chose allow.", notes)
+        self.assertIn('Codex usage of codex_a not read: T3 usageAccess is "denied", and the allow counts only for '
+                      "the login from its choice.", notes)
 
     def test_a_deny_stops_each_instance_with_the_same_login(self) -> None:
         self.two_accounts()
@@ -737,8 +737,8 @@ class CodexUsageTests(unittest.TestCase):
         self.set_tiers(["codex_c", "codex_a", "codex_b"])
         _, notes = self.choose()
         self.assertEqual(self.read_homes(), ["codex_b"])
-        self.assertIn("Codex usage of codex_c not read: the usage setting of codex_a is deny, and codex_c has the "
-                      "same login.", notes)
+        self.assertIn("Codex usage of codex_c not read: the usage setting of codex_a is deny, and it covers the "
+                      "login of codex_c.", notes)
         # A new home of the denied instance stays denied.
         self.records["codex_a"]["config"] = {"homePath": str(self.codex_home("codex_b"))}
         self.write_settings()
@@ -766,25 +766,75 @@ class CodexUsageTests(unittest.TestCase):
         self.claude_instance("idle", meter("weekly_all", window(10, 3.5)))
         self.set_tiers(["busy", "codex_a", "codex_b", "idle"])
         self.usage("deny", "codex_a")
-        entry = {"read": "deny", "login": "/login"}
-        for content in ("{", "[]", "{}", json.dumps({"instances": [], "x": 1}), json.dumps({"instances": {"a": "deny"}}),
-                        json.dumps({"instances": {"codex_a": dict(entry, read="Deny")}}),
-                        json.dumps({"instances": {"codex_a": dict(entry, read=["deny"])}}),
-                        json.dumps({"instances": {"codex_a": dict(entry, login="login")}}),
-                        json.dumps({"instances": {"codex_a": dict(entry, note="x")}}),
-                        '{"instances": {"codex_a": {"read": "deny", "login": "/l"}, '
-                        '"codex_a": {"read": "allow", "login": "/l"}}}'):
-            with self.subTest(content=content):
-                self.setting_file().write_text(content, encoding="utf-8")
-                chosen, notes = self.choose()
-                self.assertEqual((chosen, self.read_homes()), ("idle", []))
-                for name in ("codex_a", "codex_b"):
-                    self.assertIn(f"Codex usage of {name} not read: the usage settings file {self.setting_file()} is "
-                                  "not valid: ", notes)
-                refused = self.lead("tiers", "usage", "allow", "codex_a")
-                self.assertEqual(refused.returncode, 1)
-                self.assertIn("is not valid", refused.stderr)
-                self.assertEqual(self.setting_file().read_text(encoding="utf-8"), content)
+        entry = {"setting": "deny", "home": "/home", "login": "/home/auth.json"}
+        content = [json.dumps({"instances": {"codex_a": dict(entry, **change)}}) for change in (
+            {"setting": "Deny"}, {"setting": ["deny"]}, {"login": "login"}, {"login": "/home/"}, {"home": "/x\0"},
+            {"home": "/\ud800"}, {"note": "x"})]
+        double = json.dumps(entry)
+        content += ["{", "[]", "{}", json.dumps({"instances": [], "x": 1}), json.dumps({"instances": {"a": "deny"}}),
+                    "[" * 200_000, f'{{"instances": {{"codex_a": {double}, "codex_a": {double}}}}}']
+        path = self.setting_file()
+
+        def check() -> None:
+            chosen, notes = self.choose()
+            self.assertEqual((chosen, self.read_homes()), ("idle", []))
+            for name in ("codex_a", "codex_b"):
+                self.assertIn(f"Codex usage of {name} not read: the usage settings file {path} is not valid: ", notes)
+            refused = self.lead("tiers", "usage", "allow", "codex_a")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("is not valid", refused.stderr)
+
+        for text in content:
+            with self.subTest(content=text[:80]):
+                path.write_text(text, encoding="utf-8")
+                check()
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+        self.assertIn("codex_a: T3 usageAccess \"allowed\"; usage setting unknown; not read: ", " ".join(self.usage()))
+        with self.subTest(content="a link without its target"):
+            path.unlink()
+            path.symlink_to(self.home / "gone.json")
+            check()
+
+    def test_a_deny_follows_its_instance_to_a_moved_home(self) -> None:
+        self.two_accounts()
+        home = self.codex_home("codex_a")
+        self.records["codex_c"] = {"driver": "codex", "config": {"homePath": str(home)}}
+        self.write_settings()
+        self.set_tiers(["codex_a", "codex_c"])
+        self.usage("deny", "codex_a")
+        moved = home.rename(home.with_name("moved"))
+        for name in ("codex_a", "codex_c"):
+            self.records[name]["config"] = {"homePath": str(moved)}
+        self.write_settings()
+        _, notes = self.choose()
+        self.assertEqual(self.read_homes(), [])
+        self.assertIn("codex_c not read: the usage setting of codex_a is deny", notes)
+
+    def test_an_allow_does_not_follow_a_link_to_another_login(self) -> None:
+        self.two_accounts(codex_a="denied")
+        self.usage("allow", "codex_a")
+        home = self.codex_home("codex_a")
+        home.rename(home.with_name("old"))
+        home.symlink_to(self.codex_home("codex_b"))
+        self.set_tiers(["codex_a"])
+        _, notes = self.choose()
+        self.assertEqual(self.read_homes(), [])
+        self.assertIn("the allow counts only for the login from its choice", notes)
+
+    def test_an_unusable_home_is_named_with_and_without_a_setting(self) -> None:
+        self.two_accounts(codex_b="denied")
+        self.usage("allow", "codex_b")
+        for home, reason in (("codex-homes/x", "is not an absolute path"), ("/x\0", "is not a usable path")):
+            for name in ("codex_a", "codex_b"):
+                self.records[name]["config"] = {"homePath": home}
+            self.write_settings()
+            notes = self.choose()[1].splitlines()
+            shown = self.usage()
+            for name in ("codex_a", "codex_b"):
+                with self.subTest(home=home, instance=name):
+                    self.assertTrue([line for line in notes
+                                     if f"usage of {name} not read" in line and reason in line], notes)
+                    self.assertTrue([line for line in shown if line.startswith(f"{name}:") and reason in line], shown)
 
     def test_tiers_usage_sets_clears_and_shows_each_setting_without_a_read(self) -> None:
         self.two_accounts(codex_a="denied")
@@ -792,12 +842,12 @@ class CodexUsageTests(unittest.TestCase):
         path = f"Usage settings file: {self.setting_file()}"
         inherited = ['codex_a: T3 usageAccess "denied"; usage setting inherit; not read: T3 usageAccess is "denied", '
                      "and the usage setting is inherit",
-                     'codex_b: T3 usageAccess "allowed"; usage setting inherit; read']
+                     'codex_b: T3 usageAccess "allowed"; usage setting inherit; may be read']
         self.assertEqual(self.usage(), [path, *inherited])
         self.assertFalse(self.setting_file().exists())
         self.usage("allow", "codex_a")
         self.assertEqual(self.usage("deny", "codex_b"), [
-            path, 'codex_a: T3 usageAccess "denied"; usage setting allow; read',
+            path, 'codex_a: T3 usageAccess "denied"; usage setting allow; may be read',
             'codex_b: T3 usageAccess "allowed"; usage setting deny; not read: the usage setting of codex_b is deny'])
         # The setting of an instance that T3 no longer has can be cleared.
         del self.records["codex_b"]
@@ -1109,13 +1159,14 @@ class ReuseTests(unittest.TestCase):
         self.read(later=361)
         self.assertEqual(self.reads[5:], ["codex", "codex_2"])
 
-    def set_usage(self, **reads: str) -> None:
-        """Write the usage settings `reads`, by instance; an instance without one inherits."""
+    def set_usage(self, **settings: str) -> None:
+        """Write the usage settings `settings`, by instance; an instance without one inherits."""
         path = self.temp / ".config" / "cc-toolkit" / "t3-project-lead" / "usage-setting.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"instances": {
-            name: {"read": read, "login": os.path.realpath(self.temp / name / "auth.json")}
-            for name, read in reads.items()}}), encoding="utf-8")
+            name: {"setting": setting, "home": os.path.realpath(self.temp / name),
+                   "login": os.path.realpath(self.temp / name / "auth.json")}
+            for name, setting in settings.items()}}), encoding="utf-8")
 
     def set_access(self, access: str) -> None:
         for record in self.records.values():
@@ -1151,12 +1202,20 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(self.reads, ["codex"])
 
     def test_each_change_of_the_setting_drops_the_kept_failure_of_its_account(self) -> None:
+        # The time of the later reads is after each change of the file, so only the setting itself differs.
         self.read()
         self.set_usage(codex_2="allow")
         self.read(later=60)
         self.set_usage()
         self.read(later=60)
-        self.assertEqual(self.reads, ["codex", "codex_2", "codex_2", "codex_2"])
+        self.assertEqual(self.reads, ["codex", "codex_2"] * 2 + ["codex_2"])
+
+    def test_a_setting_that_changes_and_changes_back_drops_the_kept_readings(self) -> None:
+        self.read()
+        self.set_usage(codex="deny", codex_2="deny")
+        self.set_usage()
+        self.read()
+        self.assertEqual(self.reads, ["codex", "codex_2"] * 2)
 
     def test_a_t3_refusal_drops_the_kept_usage(self) -> None:
         self.read()

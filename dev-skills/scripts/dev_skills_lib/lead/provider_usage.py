@@ -441,21 +441,33 @@ def order(tier: list, usage: dict) -> list:
     return [target for group in ordered_groups(tier, usage) for target in group]
 
 
-def codex_access(instance: str, records: dict, path: str, settings: dict) -> tuple[str, str | None]:
+def codex_access(instance: str, records: dict, path: str,
+                 settings: dict | usage_setting.NotValid) -> tuple[str, str | None]:
     """Return the usage setting that counts for a Codex instance, and the reason that refuses its read, or None."""
-    try:
-        home = codex_home(instance, records, path)
-    except NotRead:
-        home = None  # An allow needs a known login. Without a refusal, the read itself names the reason.
-    setting, owner = usage_setting.choice(settings, instance, home)
-    if setting == usage_setting.DENY:
-        shared = "" if owner == instance else f", and {instance} has the same login"
-        return setting, f"the usage setting of {owner} is deny{shared}"
+    if isinstance(settings, usage_setting.NotValid):
+        return usage_setting.DENY, str(settings)
+    accounts, unusable = {}, None
+    for name in {instance, *records}:
+        try:
+            home = codex_home(name, records, path)
+            if home is not None:
+                accounts[name] = usage_setting.account(home)
+        except NotRead as error:
+            unusable = str(error) if name == instance else unusable
+        except ValueError:
+            unusable = f"the Codex home of {name} in {path} is not a usable path" if name == instance else unusable
+    owner = usage_setting.deny_owner(settings, instance, accounts)
+    if owner is not None:
+        also = "" if owner == instance else f", and it covers the login of {instance}"
+        return usage_setting.DENY, f"the usage setting of {owner} is deny{also}"
+    if usage_setting.allows(settings, instance, accounts):
+        return usage_setting.ALLOW, None
     access = codex_t3_access(records.get(instance))
-    if setting == usage_setting.ALLOW or access == "allowed":
-        return setting, None
-    moved = f", because {instance} had another login when the user chose allow" if instance in settings else ""
-    return setting, f"T3 usageAccess is {json.dumps(access)}, and the usage setting is inherit{moved}"
+    if access == "allowed" or (instance in settings and unusable):
+        return usage_setting.INHERIT, unusable
+    setting = ("the allow counts only for the login from its choice" if instance in settings
+               else "the usage setting is inherit")
+    return usage_setting.INHERIT, f"T3 usageAccess is {json.dumps(access)}, and {setting}"
 
 
 def codex_t3_access(record):
@@ -537,17 +549,14 @@ def read_accounts(ids: list, time_limit: float, folder: str | None) -> tuple:
                 instances[instance] = driver
         elif instance.casefold().startswith(CODEX_DRIVER):
             instances[instance] = CODEX_DRIVER
-    settings, invalid, refused, digests = {}, None, {}, {}
-    try:
-        settings = usage_setting.load()
-    except usage_setting.NotValid as error:
-        invalid = str(error)
+    changed, settings = usage_setting.changed(), usage_setting.load_or_error()
+    refused, digests = {}, {}
     for instance, driver in instances.items():
         setting = None
         if driver == CODEX_DRIVER:
             setting, reason = codex_access(instance, records, path, settings)
-            if invalid or reason:
-                refused[instance] = NotRead(invalid or reason)
+            if reason:
+                refused[instance] = NotRead(reason)
         digests[instance] = record_digest(path, records.get(instance), setting)
     now = time.time()
     # A refused account gives no usage, also from a kept reading, and the refusal is not kept.
@@ -555,7 +564,8 @@ def read_accounts(ids: list, time_limit: float, folder: str | None) -> tuple:
     reused = {}
     for instance in instances:
         found = kept_reading(kept.get(instance), digests[instance], now)
-        if found is not None:
+        # A Codex reading from before a change of the settings file is not used, also when the change was undone.
+        if found is not None and (instances[instance] == CLAUDE_DRIVER or found[1] > changed):
             reused[instance] = found
     fresh = read_instances({name: driver for name, driver in instances.items()
                             if name not in reused and name not in refused}, records, path, time_limit)
