@@ -11,7 +11,8 @@ import sandbox_check  # noqa: E402
 from run_suite import ps_block  # noqa: E402
 del sys.path[:2]
 
-PS_MODULES = {"test_cleanup_plan.py", "test_codex_critic.py", "test_limit_call.py", "test_live_worktrees.py"}
+PS_MODULES = {"test_cleanup_plan.py", "test_codex_critic.py", "test_job_watch.py", "test_limit_call.py",
+              "test_live_worktrees.py"}
 
 
 def pytest_sessionstart(session):

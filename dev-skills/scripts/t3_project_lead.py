@@ -458,6 +458,9 @@ def parser() -> argparse.ArgumentParser:
     task.choices["verified"].add_argument("--no-pr", action="store_true",
                                           help="verify a running task that makes no PR, such as a check")
     task.add_parser("cancel", help="cancel a task").add_argument("name")
+    task.choices["cancel"].add_argument("--jobs", choices=("none", "moved", "stopped"),
+                                        help="for a task with a worker: it has no open compute jobs, another worker "
+                                             "is now their job owner, or they are stopped")
 
     decision = commands.add_parser("decision", help="add, drop, or number the decisions").add_subparsers(
         dest="action", required=True)

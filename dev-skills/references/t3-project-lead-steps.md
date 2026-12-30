@@ -172,8 +172,8 @@ the sole remote's or origin's default (main and master without remote HEAD).
 When a new thread does not start, run task
 start-failed <name> [<thread link>], and follow the line that it prints.
 Pin each worker with t3_thread_organize: T3 settles a worker when its turn
-ends, also while it waits on the user, unless it is pinned. Its threadId is
-the end of its link.
+ends, also while it waits on the user, unless it is pinned or marks a wait.
+Its threadId is the end of its link.
 Next: t3_project_lead.py report while workers run.
 
 ## brief
@@ -335,7 +335,7 @@ of its delegate_task run. Start a new worker on the target that the route
 names, with delegate_task, isolation "worktree", and no role. Give it the
 same brief, the branch, PR, and issue from start and pull_request_list, and
 "Continue from this state." Tell replacements which compute jobs ran and
-which still run. If the brief has line 1, use the form that the route names.
+which they now own. If the brief has line 1, use the form that the route names.
 Do not read the flagged thread or give its link.
 Run task worker <name> <new link> --worktree <path>, with the path as
 dispatch says, pin the new thread, and unpin and settle the flagged thread
@@ -471,8 +471,8 @@ tells you to resume. The others do not rebase until their turn.
 For matt-automode, send "Rebase once if needed. Merge when ready. Then run
 matt_automode.py status and follow the remaining steps. Continue with any
 remaining tickets. Run matt_automode.py finish when Next: tells you to."
-A worker's turn end wakes you. Make no promise that needs a signal from the
-middle of a worker's run. When you say where the time of a task went, cite
+A worker's task end wakes you. Promise or request no signal during its run,
+such as a job's end, and no message between workers. When you say where the time of a task went, cite
 the times that show and task verified print, or the worker's report.
 Before sending, add each new decision that only the user can make,
 such as an approval, access, a triage, or a step that cannot be undone:

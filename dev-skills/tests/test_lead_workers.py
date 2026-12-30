@@ -85,7 +85,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("task", "start", "d", *worker_args("d"))
         self.refused("task", "worker", "d", WORKER.format("c"), reason=f"{WORKER.format('c')} is the worker of c, "
                                                                        "which is running")
-        self.ok("task", "cancel", "c")
+        self.ok("task", "cancel", "c", "--jobs", "none")
         self.ok("task", "settled", "c")
         self.refused("task", "worker", "d", WORKER.format("c"),
                      reason=f"{WORKER.format('c')} is the settled worker of c; never reuse a settled worker")
@@ -176,7 +176,7 @@ class WorkerTests(LeadStateTestCase):
         self.ok("task", "add", "d", "Task d")
         self.ok("task", "start", "d", *worker_args("d"))
         self.ok("wait", "--task", "d", "--decisions", "1")
-        self.ok("task", "cancel", "d")
+        self.ok("task", "cancel", "d", "--jobs", "none")
         self.ok("task", "settled", "d")
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "d", "--decisions", "1"))
         self.assertEqual(self.ok("done", "6", "7").strip(), "Item 6 is done. Item 7 is done.")
@@ -328,9 +328,9 @@ class WorkerTests(LeadStateTestCase):
         self.assertEqual(self.ok("task", "verified", "a", "--result", "Passed.",
                                  "--decisions", "0", "--no-pr").strip(),
                          f"a is verified. {NO_TIME} Unpin its worker {WORKER.format('a')} with t3_thread_organize.")
-        self.assertEqual(self.ok("task", "cancel", "b").strip(),
+        self.assertEqual(self.ok("task", "cancel", "b", "--jobs", "none").strip(),
                          f"b is cancelled. Unpin and settle its worker: {WORKER.format('b')}")
-        self.ok("task", "cancel", "c")
+        self.ok("task", "cancel", "c", "--jobs", "none")
         # An open failed start keeps the idle worker a unsettled (#602), so close it first.
         self.age_start_trial(minutes=11)
         view = self.ok("show")

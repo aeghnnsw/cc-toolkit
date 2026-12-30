@@ -46,6 +46,7 @@ Current decisions:
 - [Keep decision packets in an optional queue that no skill fills from sessions](../adr/0020-keep-decision-packets-in-an-optional-queue.md)
 - [Let workers proceed within a routine allowance](../adr/0021-let-workers-proceed-within-a-routine-allowance.md)
 - [Ask the user only before jobs longer than 24 hours](../adr/0022-ask-the-user-only-before-jobs-longer-than-24-hours.md)
+- [Let the job owner watch its jobs without a model](../adr/0023-let-the-job-owner-watch-its-jobs-without-a-model.md)
 
 ## Host compatibility
 

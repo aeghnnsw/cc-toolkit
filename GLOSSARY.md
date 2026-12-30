@@ -356,13 +356,13 @@ _Avoid_: Orchestrator, director, coordinator
 **Worker**:
 A T3 Code child thread that a project lead starts for one task, in its own
 worktree. The user can write to it. T3 Code settles a worker by itself when
-its turn ends, also while it waits on the user, unless the thread is pinned.
-So the lead pins each worker until its task is verified or cancelled, and
-keeps the pin while a waiting item of its thread is open. When a worker
-finishes, the lead settles its thread in T3, before the close-out of its
-batch. Only while a failed thread start is open, the lead gives the next task
-to a finished worker that is not settled yet and that waits on the user for
-no item. It never reuses a settled worker.
+its turn ends, also while it waits on the user, unless the thread is pinned
+or its job watch is open. So the lead pins each worker until its task is
+verified or cancelled, and keeps the pin while a waiting item of its thread
+is open. When a worker finishes, the lead settles its thread in T3, before
+the close-out of its batch. Only while a failed thread start is open, the
+lead gives the next task to a finished worker that is not settled yet and
+that waits on the user for no item. It never reuses a settled worker.
 _Avoid_: Subagent
 
 **Provider tier**:
@@ -441,6 +441,42 @@ _Avoid_: Job approval
 A start of the same work after it started and failed, with nothing changed.
 A run after a repair is no retry.
 _Avoid_: Rerun after a fix
+
+**Job owner**:
+The one worker that watches a compute job and acts on its job events. It is
+the worker that started the job, until the project lead names another one. A
+compute job has a job owner until it ends, so a task with an open compute job
+is not finished.
+_Avoid_: Job monitor, slot owner
+
+**Job watch**:
+The wait of a job owner for its open compute jobs, on a scheduler or on a
+plain host, during which no model runs. It ends at the first job event or at
+its time limit.
+_Avoid_: Job monitoring, job polling
+
+**Job event**:
+A change that ends a job watch, so that the job owner acts: a compute job
+ended, became a stuck job or a stalled job, or can no longer be observed. The
+acceptance or the start of a job is no job event.
+_Avoid_: Job notice, status update
+
+**Stuck job**:
+A compute job that waits to start and cannot, or that waits longer than its
+job owner accepts. It has not run yet, unlike a stalled job.
+_Avoid_: Blocked job
+
+**Stalled job**:
+A compute job that runs but shows no progress for longer than its job owner
+accepts.
+_Avoid_: Hung job, silent job
+
+**Early question**:
+A message with which a worker wakes the project lead before its task ends,
+because it needs a decision that it cannot make itself. The lead answers it,
+or makes it a waiting item when only the user can decide. A job event alone is
+no reason for one.
+_Avoid_: Progress message, interim report
 
 **Discovery task**:
 A read-only task that collects the open issues, pull requests, unsettled T3

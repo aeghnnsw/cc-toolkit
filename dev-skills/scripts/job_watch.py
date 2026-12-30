@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Watch the open compute jobs of one job owner without a model call.
+
+The watch checks all jobs every 2 minutes. It prints nothing until it ends,
+and it ends on the first event. --help lists the events and how each host
+waits for the command.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import time
+
+from dev_skills_lib import schedulers
+from dev_skills_lib.watch import Refused, Watch
+
+HELP = """\
+The watch ends, with one line for each event, when:
+- a job finished, failed, was cancelled, or is unknown
+- a job waits for a reason that cannot clear by itself, such as a hold
+- a job has not started after 6 h
+- a running job wrote nothing to its output file for --quiet minutes
+- the jobs could not be checked for 30 min, or the login was refused
+- --limit minutes passed ("Still waiting")
+
+Handle each event, then run the same command again. Leave a job in the list
+after its end: the state file keeps each reported event, and no event is
+reported twice. Add a new job to the list at any time. The first check also
+reads the history, so it finds an end from before the start.
+
+A process on a host without a scheduler has no history. Start it like this, and
+watch it as --kind process <ID>=<absolute path of run.log>:
+  rm -f run.log.exit
+  nohup bash -c '<command> > run.log 2>&1; echo $? > run.log.exit' > /dev/null &
+  echo $!
+The watch reads the exit status from run.log.exit. Without that file, it says
+that the exit status is unknown: read the output. ps must be able to run, so
+start the watch outside a sandbox that blocks it.
+
+How to wait:
+- Claude Code: run the command in the background with a timeout of 7200000 ms.
+  Mark it with t3_background_wait when you have that tool. End your turn.
+- Codex: run the command as one blocking wait in your turn. When the tool
+  returns before the command ends, wait for the same command again with the
+  longest time that the tool takes. Do not end your turn.
+- Another host with t3_background_wait, such as Antigravity: as in Claude Code.
+  Its time limit for a command is not known. After an early stop, run the
+  command again.
+T3 Code settles a delegated worker when its turn ends without a marked wait,
+unless its thread is pinned. That stops its background commands.
+
+Watch only your own jobs. Use one state file for each host and kind, in a folder
+that Git ignores or outside the repository. Give each element of an array as
+its own ID, such as 123_4, to get an event for each; the ID of a whole array
+gives one event, when all its elements ended.
+
+Exit status: 0 when the watch ended as above, 2 when it could not start.
+"""
+
+
+def minutes(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("give at least 1 minute")
+    return value
+
+
+def parser():
+    result = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog=HELP,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    result.add_argument("--kind", required=True, choices=sorted(schedulers.KINDS),
+                        help="process: an ID from the process list of a host without a scheduler")
+    result.add_argument("--host", default="", help="the SSH host of the jobs; without it, this machine")
+    result.add_argument("--state", required=True, metavar="FILE", help="keeps the reported events of these jobs")
+    result.add_argument("--quiet", type=minutes, metavar="MIN",
+                        help="the longest normal time without output; needed when a job has an output file")
+    result.add_argument("--limit", type=minutes, default=110, metavar="MIN",
+                        help="end after this time without an event (default: 110)")
+    result.add_argument("jobs", nargs="+", metavar="JOB[=FILE]",
+                        help="a job ID, and the absolute path of its output file on the host")
+    return result
+
+
+def main(argv=None, clock=time.time, sleep=time.sleep):
+    options = parser()
+    args = options.parse_args(argv)
+    if args.host and not re.fullmatch(r"\w[\w.@-]*", args.host):
+        options.error(f"invalid host {args.host!r}")
+    jobs = {}
+    for item in args.jobs:
+        job, _, path = item.partition("=")
+        if not schedulers.KINDS[args.kind][0].fullmatch(job):
+            options.error(f"invalid {args.kind} job ID {job!r}")
+        if path and not (path.startswith("/") and path.isprintable()):
+            options.error(f"the output file of job {job} needs an absolute path")
+        if path and not args.quiet:
+            options.error("give --quiet with an output file")
+        jobs[job] = path or None
+    watch = Watch(args.kind, args.host, jobs, args.state, (args.quiet or 0) * 60, clock, sleep)
+    try:
+        with watch.opened():
+            watch.run(args.limit * 60)
+    except (Refused, schedulers.NoCommand) as error:
+        print(f"job_watch.py: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

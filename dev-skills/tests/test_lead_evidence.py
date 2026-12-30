@@ -53,7 +53,7 @@ class DecisionEvidenceTests(LeadStateTestCase):
         report = self.audit()
         self.ok("task", "evidence", "audit", "1", ".scratch/limits.md")
         self.refused("task", "worker", "audit", *worker_args("next"), reason="task preserve audit")
-        cancelled = self.ok("task", "cancel", "audit")
+        cancelled = self.ok("task", "cancel", "audit", "--jobs", "none")
         self.assertNotIn("Unpin", cancelled)
         self.assertIn("task preserve audit", cancelled)
         self.ok("task", "preserve", "audit")
@@ -117,7 +117,7 @@ class DecisionEvidenceTests(LeadStateTestCase):
     def test_a_changed_report_suspends_even_an_unchanged_request_to_settle(self):
         report = self.audit()
         self.ok("task", "evidence", "audit", "1", ".scratch/limits.md")
-        self.ok("task", "cancel", "audit")
+        self.ok("task", "cancel", "audit", "--jobs", "none")
         self.ok("task", "preserve", "audit")
         self.ok("wait", "--settles", "audit")
         self.ok("report", "--record")

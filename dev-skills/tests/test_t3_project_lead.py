@@ -236,7 +236,8 @@ TEST_RERUN_RULE = ("When the sandbox blocks the project's tests, you need no yes
                    "sandbox.")
 JOB_SANDBOX = "The job rule in this brief decides when a compute job needs a yes, also outside the sandbox."
 JOB_RULE = (SCRIPT.parents[1] / "references" / "compute-jobs.md").read_text(encoding="utf-8").split(
-    "\n## Job rule\n")[1].strip()
+    "\n## Job rule\n")[1].strip().replace("<plugin-root>/scripts/job_watch.py",
+                                         shlex.quote(str(SCRIPT.with_name("job_watch.py"))))
 WORKER_QUESTIONS = ('"Ask the user here in plain text without question tools. End your turn for the reply. '
                     'Ask also before you delete outside your worktree or change user or host settings. '
                     'Give exact commands. '
@@ -373,9 +374,10 @@ REQUIRED = {
                  # The worker link is the T3 link that the lists print as a link that opens (#669).
                  "Then run task start <name> <worker link> --worktree <path> [--branch NAME]. Take the link "
                  "and the path from the delegate_task result, or from link and worktreePath of t3_thread_read.",
-                 # T3 settles a worker when its turn ends, unless the thread is pinned (#668).
+                 # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668) or has a
+                 # marked wait. The limit of 7 days without activity is only for threads that the user started.
                  "Pin each worker with t3_thread_organize: T3 settles a worker when its turn ends, also while "
-                 "it waits on the user, unless it is pinned. Its threadId is the end of its link.",
+                 "it waits on the user, unless it is pinned or marks a wait. Its threadId is the end of its link.",
                  # A failed thread start has a record and a line (#602).
                  "When a new thread does not start, run task start-failed <name> [<thread link>], and "
                  "follow the line that it prints.",
@@ -494,7 +496,7 @@ REQUIRED = {
              "names, then resume the worker. When your own thread hits the limit, wait for its reset too: "
              "nothing can move it.",
              "If the brief has line 1, use the form that the route names.",
-             "Tell replacements which compute jobs ran and which still run.",
+             "Tell replacements which compute jobs ran and which they now own.",
              "Do not read the flagged thread or give its link.",
              "Run task worker <name> <new link> --worktree <path>, with the path as dispatch says, pin the new "
              "thread, and unpin and settle the flagged thread that it names.",
@@ -640,7 +642,9 @@ REQUIRED = {
                "Run finish only when the user asks you to delete the lead state. Leave this thread open: only "
                "the user settles or archives the lead thread.",
                "Next: after a wake or a user message, t3_project_lead.py start.",
-               "Make no promise that needs a signal from the middle of a worker's run."],
+               # A marked wait keeps the task of a worker open, so a job that runs for hours wakes the lead once.
+               "A worker's task end wakes you. Promise or request no signal during its run, such as a job's end, and "
+               "no message between workers."],
 }
 # Lines that tell the lead to do a worker's task itself (#520). No step may print them.
 FORBIDDEN_LINES = ("Fix a small non-scientific finding yourself",

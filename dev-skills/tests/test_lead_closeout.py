@@ -137,7 +137,7 @@ class CloseoutTests(LeadStateTestCase):
         self.ok("task", "pr", "close-1", "7")
         self.refused("task", "start", "close-2", WORKER.format("close-2"),
                      reason="close-2 waits for close-1 to finish its retrospective")
-        self.ok("task", "cancel", "close-1")
+        self.ok("task", "cancel", "close-1", "--jobs", "none")
         self.ok("task", "start", "close-2", *worker_args("close-2"))
 
     def test_the_lead_settles_a_batch_before_its_close_out_and_names_the_ended_worktrees(self) -> None:
@@ -257,7 +257,7 @@ class CloseoutTests(LeadStateTestCase):
         dropped = self.worktree("wt-b")
         self.ok("task", "add", "b", "Task b", "--batch", "1")
         self.ok("task", "start", "b", WORKER.format("b"), "--worktree", str(dropped))
-        self.ok("task", "cancel", "b")
+        self.ok("task", "cancel", "b", "--jobs", "none")
         self.ok("task", "settled", "a", "b")
         self.assertEqual(self.cleanup_line(), ended_line(done, dropped, finished=(done,)))
 

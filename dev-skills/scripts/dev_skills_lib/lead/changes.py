@@ -713,12 +713,17 @@ def change_task_settled(state, args, time):
 def change_task_cancel(state, args, time):
     task = find_task(state, args.name)
     require(task, (PLANNED, PAUSED) + ACTIVE, "task cancel")
-    task["cancelled"] = True
     if task["worker"] is None:
+        task["cancelled"] = True
         return (f"{task['name']} is cancelled. It has no worker: run task settled {task['name']}.",
                 move(task, CANCELLED, time))
+    # The worker can no longer watch its compute jobs, so each open one needs another job owner or a stop first.
+    if args.jobs is None:
+        raise Refused(f"task cancel {task['name']} needs --jobs: none when its worker has no open compute jobs, moved "
+                      "after another worker became their job owner, or stopped after they were stopped")
+    task["cancelled"] = True
     action = evidence_refusal(state, task["worker"]) or f"Unpin and settle its worker: {task['worker']}"
-    return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time)
+    return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time, jobs=args.jobs)
 
 
 def change_task_pause(state, args, time):

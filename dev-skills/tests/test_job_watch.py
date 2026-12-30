@@ -1,0 +1,450 @@
+"""The job watch against a simulated scheduler: fake scheduler commands on PATH, and a clock that the tests move."""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "job_watch.py"
+sys.path.insert(0, str(SCRIPT.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_watch  # noqa: E402
+from sandbox_check import require_ps  # noqa: E402
+
+START = 1_800_000_000
+MINUTE = 60
+HOUR = 60 * MINUTE
+# Each fake command prints a file of the test folder and exits with the status in another one.
+FAKE = '#!/bin/sh\necho "$0 $*" >> "$SIM/calls"\ncat "$SIM/{name}.out" 2>/dev/null\nexit "$(cat "$SIM/{name}.rc" 2>/dev/null || echo 0)"\n'
+DATE = '#!/bin/sh\nif [ "$1" = -r ]; then exec /bin/date "$@"; fi\ncat "$SIM/now"\n'
+# The remote shell of a real host starts here as a local one, after the options and the host name.
+SSH = '#!/bin/sh\necho "$0 $*" >> "$SIM/calls"\nif [ -s "$SIM/ssh.err" ]; then cat "$SIM/ssh.err" >&2; exit 255; fi\nexec bash -s\n'
+
+
+class Simulation(unittest.TestCase):
+    """`plan` maps a time after START to a change of the simulated scheduler."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.sim = Path(folder.name)
+        self.bin = self.sim / "bin"
+        self.bin.mkdir()
+        for name in ("squeue", "sacct", "qstat"):
+            self.command(name, FAKE.replace("{name}", name))
+        self.command("date", DATE)
+        self.command("ssh", SSH)
+        self.time = START
+        self.plan = {}
+        self.queue = {}
+        self.history = {}
+        self.state = self.sim / "watch.json"
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update(SIM=str(self.sim), PATH=f"{self.bin}:{os.environ['PATH']}")
+        self.publish()
+
+    def command(self, name, text):
+        path = self.bin / name
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def publish(self):
+        for at in sorted(at for at in self.plan if START + at <= self.time):
+            self.plan.pop(at)()
+        (self.sim / "now").write_text(f"{self.time}\n")
+        (self.sim / "squeue.out").write_text("".join(f"{job}|{row}\n" for job, row in self.queue.items()))
+        (self.sim / "sacct.out").write_text("".join(f"{job}|{row}\n" for job, row in self.history.items()))
+
+    def sleep(self, seconds):
+        self.assertGreater(seconds, 0)
+        self.time += seconds
+        self.publish()
+
+    def running(self, *jobs):
+        for job in jobs:
+            self.queue[job] = "RUNNING|None"
+            self.history[job] = "RUNNING|0:0"
+
+    def end(self, job, state="COMPLETED", code="0:0"):
+        self.queue.pop(job, None)
+        self.history[job] = f"{state}|{code}"
+
+    def at(self, minutes, change):
+        self.plan[minutes * MINUTE] = change
+
+    def watch(self, *args, kind="slurm", status=0):
+        self.publish()
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            result = job_watch.main(["--kind", kind, "--state", str(self.state), *args],
+                                    clock=lambda: self.time, sleep=self.sleep)
+        self.assertEqual(result, status, output.getvalue() + errors.getvalue())
+        return (output if status == 0 else errors).getvalue().splitlines()
+
+    @property
+    def minutes(self):
+        return (self.time - START) / MINUTE
+
+    def calls(self, name):
+        path = self.sim / "calls"
+        return [line for line in path.read_text().splitlines() if line.split()[0].endswith("/" + name)] \
+            if path.exists() else []
+
+
+class SlurmTests(Simulation):
+    def test_the_watch_ends_at_the_check_after_a_job_finished(self):
+        self.running("101")
+        self.at(7, lambda: self.end("101"))
+        self.assertEqual(self.watch("101"), ["job 101: COMPLETED, exit 0:0", "No job is left to watch."])
+        self.assertEqual(self.minutes, 8)
+
+    def test_each_end_state_and_two_ends_in_one_check(self):
+        self.running("101", "102")
+        self.at(3, lambda: (self.end("101", "FAILED", "1:0"), self.end("102", "CANCELLED by 501", "0:15")))
+        self.assertEqual(self.watch("101", "102"), ["job 101: FAILED, exit 1:0", "job 102: CANCELLED by 501, exit 0:15",
+                                                    "No job is left to watch."])
+        self.assertEqual(self.minutes, 4)
+
+    def test_a_job_over_two_hours_across_watches_gives_each_event_once(self):
+        """The simulated clock runs for 5 h 10 min. The same command runs after each end, as the job rule says."""
+        self.running("101", "102")
+        self.at(20, lambda: self.end("101"))
+        self.at(310, lambda: self.end("102"))
+        command = ("--quiet", "30", "101", "102")
+        again = "Jobs left: 102. Handle each event, then run the same command again."
+        before = "Reported before: job 101: COMPLETED, exit 0:0"
+        waiting = ["Still waiting: no event in 110 min.", before, again]
+        self.assertEqual([self.watch(*command) for _ in range(4)],
+                         [["job 101: COMPLETED, exit 0:0", again], waiting, waiting,
+                          ["job 102: COMPLETED, exit 0:0", before, "No job is left to watch."]])
+        self.assertEqual(self.minutes, 310)
+        # A Claude Code background command stops after 120 minutes at most.
+        self.assertEqual(self.watch(*command),
+                         ["Reported before: job 101: COMPLETED, exit 0:0; job 102: COMPLETED, exit 0:0",
+                          "No job is left to watch."])
+        self.assertEqual(self.minutes, 310)
+
+    def test_a_later_start_finds_an_end_from_a_gap(self):
+        self.running("101", "102")
+        self.at(5, lambda: self.end("102"))
+        self.watch("101", "102")
+        # Nobody watched for 7 hours, as while T3 was down.
+        self.at(60, lambda: self.end("101", "TIMEOUT"))
+        self.sleep(7 * HOUR)
+        start = self.time
+        self.assertEqual(self.watch("101", "102")[0], "job 101: TIMEOUT, exit 0:0")
+        self.assertEqual(self.time, start)
+
+    def test_one_check_asks_for_all_jobs(self):
+        self.running("101", "102", "103")
+        self.watch("--limit", "3", "101", "102", "103")
+        self.assertEqual(self.minutes, 3)
+        self.assertEqual(len(self.calls("sacct")), 3)  # At 0, 2, and 3 minutes.
+        self.assertIn("-j 101,102,103 ", self.calls("sacct")[0])
+
+    def test_a_reason_that_cannot_clear_ends_the_watch_once(self):
+        self.queue["101"] = "PENDING|Priority"
+        self.at(9, lambda: self.queue.update({"101": "PENDING|QOSMaxWallDurationPerJobLimit"}))
+        self.assertEqual(self.watch("101")[0],
+                         "job 101: waits for a reason that cannot clear: QOSMaxWallDurationPerJobLimit")
+        self.assertEqual(self.minutes, 10)
+        self.assertEqual(self.watch("101")[0], "Still waiting: no event in 110 min.")
+
+    def test_only_a_reason_that_cannot_clear_is_an_event(self):
+        for reason, stuck in (("Resources", False), ("Dependency", False), ("ReqNodeNotAvail, UnavailableNodes:c1", False),
+                              ("AssocGrpCpuLimit", False), ("QOSMaxJobsPerUserLimit", False), ("JobHeldUser", True),
+                              ("DependencyNeverSatisfied", True), ("InvalidAccount", True), ("QOSMinGRES", True),
+                              ("launch failed requeued held", True)):
+            with self.subTest(reason=reason):
+                self.state = self.sim / f"{reason[:12]}.json"
+                self.queue["101"] = f"PENDING|{reason}"
+                self.assertEqual(self.watch("--limit", "2", "101")[0].startswith("job 101: waits for"), stuck)
+
+    def test_a_job_that_does_not_start_is_an_event_after_six_hours_over_all_watches(self):
+        self.queue["101"] = "PENDING|Priority"
+        ends = [self.watch("101")[0] for _ in range(4)]
+        self.assertEqual(ends, 3 * ["Still waiting: no event in 110 min."] + ["job 101: not started after 6 h: Priority"])
+        self.assertEqual(self.minutes, 360)
+        self.assertEqual(self.watch("101")[0], "Still waiting: no event in 110 min.")
+
+    def test_a_running_job_without_new_output_is_an_event_once_for_each_stall(self):
+        log = self.sim / "run log.txt"
+        log.write_text("step 1\n")
+        write = lambda: os.utime(log, (self.time, self.time))  # noqa: E731
+        self.running("101")
+        for minute in (0, 10, 24, 60):
+            self.at(minute, write)
+        command = ("--quiet", "15", f"101={log}")
+        self.assertEqual(self.watch(*command)[0], "job 101: runs with no new output for 15 min")
+        self.assertEqual(self.minutes, 40)
+        self.assertEqual(self.watch(*command)[0], "job 101: runs with no new output for 15 min")
+        self.assertEqual(self.minutes, 76)
+        self.assertEqual(self.watch(*command)[0], "Still waiting: no event in 110 min.")
+
+    def test_a_missing_output_file_is_named_and_a_waiting_job_has_no_quiet_time(self):
+        self.queue["101"] = "PENDING|Priority"
+        self.at(60, lambda: self.running("101"))
+        self.assertEqual(self.watch("--quiet", "15", f"101={self.sim}/none.log")[0],
+                         "job 101: runs with no output file for 15 min")
+        self.assertEqual(self.minutes, 76)
+
+    def test_a_lost_job_needs_two_checks(self):
+        self.queue["101"] = "RUNNING|None"  # The history has no row yet.
+        self.at(2, lambda: self.queue.clear())
+        self.at(3, lambda: self.running("101"))
+        self.at(10, lambda: (self.queue.clear(), self.history.clear()))
+        self.assertEqual(self.watch("101"), ["job 101: unknown to the scheduler", "No job is left to watch."])
+        self.assertEqual(self.minutes, 12)
+
+    def test_a_job_that_only_the_history_calls_running_is_lost(self):
+        self.history["101"] = "RUNNING|0:0"
+        self.assertEqual(self.watch("101")[0], "job 101: unknown to the scheduler, but its history still says RUNNING")
+
+    def test_a_requeued_job_stays_in_the_watch_and_a_completing_job_is_over(self):
+        self.queue["101"], self.history["101"] = "PENDING|BeginTime", "NODE_FAIL|1:0"
+        self.at(30, lambda: self.running("101"))
+        self.at(40, lambda: (self.end("101"), self.queue.update({"101": "COMPLETING|None"})))
+        self.assertEqual(self.watch("101")[0], "job 101: COMPLETED, exit 0:0")
+        self.assertEqual(self.minutes, 40)
+
+    def test_an_array_ends_with_its_last_element_and_an_element_has_its_own_end(self):
+        self.running("7_1", "7_2")
+        self.queue["7_3"] = "PENDING|Resources"
+        self.at(10, lambda: self.end("7_1", "FAILED", "2:0"))
+        self.at(20, lambda: (self.end("7_2"), self.end("7_3")))
+        self.assertEqual(self.watch("7", "7_1")[0], "job 7_1: FAILED, exit 2:0")
+        self.assertEqual(self.watch("7", "7_1")[0], "job 7: 2 x COMPLETED, exit 0:0; 1 x FAILED, exit 2:0")
+        self.assertEqual(self.minutes, 20)
+
+    def outage(self, start, end, text):
+        self.at(start, lambda: (self.sim / "ssh.err").write_text(text + "\n"))
+        if end:
+            self.at(end, lambda: (self.sim / "ssh.err").write_text(""))
+
+    def test_a_short_outage_wakes_nobody_and_the_watch_recovers(self):
+        self.running("101")
+        for start in (10, 50):
+            self.outage(start, start + 28, "ssh: connect to host login port 22: Operation timed out")
+        self.at(90, lambda: self.end("101"))
+        self.assertEqual(self.watch("--host", "login", "101")[0], "job 101: COMPLETED, exit 0:0")
+        self.assertEqual(self.minutes, 90)
+        self.assertIn("-o BatchMode=yes -o ConnectTimeout=20 login bash -l -s", self.calls("ssh")[0])
+
+    def test_an_end_during_an_outage_is_found_after_it(self):
+        self.running("101")
+        self.outage(10, 25, "ssh: connect to host login port 22: Operation timed out")
+        self.at(12, lambda: self.end("101"))
+        self.assertEqual(self.watch("--host", "login", "101")[0], "job 101: COMPLETED, exit 0:0")
+        self.assertEqual(self.minutes, 26)
+
+    def test_a_long_outage_is_an_event_and_loses_no_job(self):
+        self.running("101")
+        self.outage(10, 45, "ssh: connect to host login port 22: Operation timed out")
+        self.at(12, lambda: self.end("101"))
+        self.assertEqual(self.watch("--host", "login", "101"),
+                         ["The jobs could not be checked for 30 min: ssh: connect to host login port 22: "
+                          "Operation timed out",
+                          "Jobs left: 101. Handle each event, then run the same command again."])
+        self.assertEqual(self.minutes, 40)
+        self.assertEqual(self.watch("--host", "login", "101")[0], "job 101: COMPLETED, exit 0:0")
+
+    def test_a_refused_login_ends_the_watch_after_two_checks(self):
+        self.running("101")
+        refused = "user@login: Permission denied (publickey,keyboard-interactive)."
+        self.outage(10, 11, refused)
+        self.outage(20, None, refused)
+        self.assertEqual(self.watch("--host", "login", "101")[0], f"The login was refused: {refused}")
+        self.assertEqual(self.minutes, 22)
+
+    def test_a_scheduler_error_is_an_outage_and_not_a_lost_job(self):
+        self.running("101")
+        self.at(3, lambda: (self.sim / "sacct.rc").write_text("1"))
+        self.at(9, lambda: (self.sim / "sacct.rc").unlink())
+        self.at(15, lambda: self.end("101"))
+        self.assertEqual(self.watch("101")[0], "job 101: COMPLETED, exit 0:0")
+        self.at(17, lambda: (self.sim / "sacct.rc").write_text("1"))
+        self.running("102")
+        self.assertIn("The last check failed: ", self.watch("--limit", "10", "102")[0])
+
+    def test_the_first_check_of_a_new_state_file_must_succeed(self):
+        (self.sim / "ssh.err").write_text("ssh: Could not resolve hostname login\n")
+        self.assertEqual(self.watch("--host", "login", "101", status=2),
+                         ["job_watch.py: the first check failed: ssh: Could not resolve hostname login"])
+        self.assertEqual(self.minutes, 0)
+
+    def test_a_host_without_the_scheduler_is_an_error_at_once(self):
+        for name in ("squeue", "sacct"):
+            (self.bin / name).unlink()
+        self.assertIn("squeue", self.watch("101", status=2)[0])
+        self.assertEqual(self.minutes, 0)
+
+    def test_one_watch_holds_a_state_file_and_its_scheduler(self):
+        self.running("101")
+        self.watch("--limit", "1", "101")
+        with open(f"{self.state}.lock", "a") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            self.assertIn("another watch uses", self.watch("101", status=2)[0])
+        self.assertIn("belongs to slurm jobs on this machine", self.watch("--host", "login", "101", status=2)[0])
+        self.state.write_text("{")
+        self.assertIn("cannot read the state file", self.watch("101", status=2)[0])
+
+    def test_a_job_id_or_a_path_cannot_carry_a_command(self):
+        for args in (("1;id",), ("--host", "-oProxyCommand=id", "1"), ("1=out.log", "--quiet", "5"), ("1=/out.log",),
+                     ("--limit", "0", "1")):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as stop:
+                self.watch(*args)
+            self.assertEqual(stop.exception.code, 2)
+        path = self.sim / "x'; touch hit; '.log"
+        self.running("101")
+        self.watch("--limit", "2", "--quiet", "1", f"101={path}")
+        self.assertFalse(Path("hit").exists() or (self.sim / "hit").exists())
+
+
+class KilledTests(Simulation):
+    def test_a_killed_watch_repeats_no_event_and_the_next_start_finds_the_end(self):
+        """This test runs the script itself with the real clock."""
+        self.running("101", "102")
+        self.end("101")
+        self.publish()
+        command = [sys.executable, str(SCRIPT), "--kind", "slurm", "--state", str(self.state), "101", "102"]
+        first = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertIn("job 101: COMPLETED, exit 0:0\n", first.stdout, first.stderr)
+        before = len(self.calls("sacct"))
+        killed = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        try:
+            while len(self.calls("sacct")) == before:
+                self.assertIsNone(killed.poll())
+        finally:
+            killed.kill()
+        self.assertEqual(killed.communicate()[0], "")
+        self.end("102", "OUT_OF_MEMORY", "0:125")
+        self.publish()
+        last = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertEqual(last.stdout.splitlines(), ["job 102: OUT_OF_MEMORY, exit 0:125",
+                                                    "Reported before: job 101: COMPLETED, exit 0:0",
+                                                    "No job is left to watch."])
+
+
+class PbsTests(Simulation):
+    def show(self, **jobs):
+        """Write the text form of `qstat -x -f`. A long value goes on in a line that starts with a tab."""
+        text = ""
+        for job, fields in jobs.items():
+            text += f"Job Id: {job[1:]}.pbs-01.example\n    Job_Name = run\n"
+            text += "".join(f"    {name} = {value}\n" for name, value in fields.items()) + "\n"
+        (self.sim / "qstat.out").write_text(text)
+
+    def test_an_end_and_its_exit_status(self):
+        self.show(j1={"job_state": "R"}, j2={"job_state": "R"})
+        self.at(5, lambda: self.show(j1={"job_state": "F", "Exit_status": 0}, j2={"job_state": "F", "Exit_status": 271}))
+        self.assertEqual(self.watch("1", "2.pbs-01.example", kind="pbs")[:2],
+                         ["job 1: COMPLETED, exit 0", "job 2.pbs-01.example: FAILED, exit 271"])
+        self.assertIn("-x -f 1 2.pbs-01.example", self.calls("qstat")[0])
+
+    def test_a_queue_that_can_never_start_the_job(self):
+        self.show(j1={"job_state": "Q", "comment": "Not Running: Insufficient amount of resource:\n\t queue_tags"})
+        self.assertEqual(self.watch("1", kind="pbs")[0], "job 1: waits for a reason that cannot clear: "
+                                                              "Insufficient amount of resource: queue_tags")
+        self.assertEqual(self.minutes, 0)
+
+    def test_a_hold_by_a_user_is_an_event_and_a_dependency_is_not(self):
+        self.show(j1={"job_state": "H", "Hold_Types": "s"})
+        self.at(10, lambda: self.show(j1={"job_state": "H", "Hold_Types": "u"}))
+        self.assertIn("held by a user or an operator", self.watch("1", kind="pbs")[0])
+        self.assertEqual(self.minutes, 10)
+
+    def test_an_unknown_job_is_lost_and_another_error_is_an_outage(self):
+        self.show(j1={"job_state": "R"})
+        self.at(3, lambda: ((self.sim / "qstat.out").write_text("qstat: cannot connect to server pbs-01\n"),
+                            (self.sim / "qstat.rc").write_text("1")))
+        self.at(9, lambda: (self.sim / "qstat.out").write_text("qstat: Unknown Job Id 1.pbs-01.example\n"))
+        self.assertEqual(self.watch("1", kind="pbs")[0], "job 1: unknown to the scheduler")
+        self.assertEqual(self.minutes, 12)
+
+
+class ProcessTests(Simulation):
+    """Real processes on this machine, whose times the simulated clock does not move."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        require_ps()
+
+    def setUp(self):
+        super().setUp()
+        (self.bin / "date").unlink()
+        self.log = self.sim / "run.log"
+
+    def start(self, command, wrapper="{} > run.log 2>&1; echo $? > run.log.exit"):
+        process = subprocess.Popen(["bash", "-c", wrapper.format(command)], cwd=self.sim, stdin=subprocess.PIPE)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.addCleanup(process.stdin.close)
+        return process
+
+    def finish(self, process):
+        process.stdin.close()
+        process.wait()
+
+    def watch(self, *args, **options):
+        return super().watch(*args, kind="process", **options)
+
+    def test_an_end_with_its_exit_status(self):
+        for code, text in ((0, "COMPLETED"), (3, "FAILED")):
+            with self.subTest(code=code):
+                process = self.start(f"(read x; exit {code})")
+                self.at(self.minutes + 7, lambda: self.finish(process))
+                self.assertEqual(self.watch("--quiet", "600", f"{process.pid}={self.log}"),
+                                 [f"job {process.pid}: {text}, exit {code}", "No job is left to watch."])
+                (self.sim / "run.log.exit").unlink()
+
+    def test_an_end_without_an_exit_file_and_an_end_from_a_gap(self):
+        first, second = (self.start("read x", wrapper="{}") for _ in range(2))
+        self.at(3, lambda: self.finish(first))
+        jobs = (str(first.pid), str(second.pid))
+        self.assertEqual(self.watch(*jobs)[0], f"job {first.pid}: ended, exit status unknown")
+        self.finish(second)  # No watch runs now.
+        self.assertEqual(self.watch(*jobs), [f"job {second.pid}: ended, exit status unknown",
+                                             f"Reported before: job {first.pid}: ended, exit status unknown",
+                                             "No job is left to watch."])
+
+    def test_a_stall(self):
+        process = self.start("read x")
+        while not self.log.exists():
+            self.assertIsNone(process.poll())
+        self.at(10, lambda: self.command("date", DATE))  # The host clock moves on, and the output does not.
+        self.assertEqual(self.watch("--quiet", "30", f"{process.pid}={self.log}")[0],
+                         f"job {process.pid}: runs with no new output for 30 min")
+
+    def test_a_reused_id_is_no_running_job(self):
+        process = self.start("read x", wrapper="{}")
+        self.assertEqual(self.watch("--limit", "2", str(process.pid))[0], "Still waiting: no event in 2 min.")
+        self.state.write_text(re.sub(r'"start": \d+', '"start": 1000000000', self.state.read_text()))
+        self.assertEqual(self.watch(str(process.pid))[0], f"job {process.pid}: ended, exit status unknown")
+
+    def test_an_id_that_no_process_has(self):
+        process = self.start("read x")
+        self.finish(process)
+        self.assertEqual(self.watch(str(process.pid))[0], f"job {process.pid}: no process has this ID")
+        self.assertEqual(self.minutes, 2)
+
+    def test_a_sandbox_that_blocks_ps_is_an_error_and_not_an_end(self):
+        self.command("ps", "#!/bin/sh\n")
+        (self.bin / "ps").chmod(0o644)
+        os.environ["PATH"] = str(self.bin)
+        for name in ("bash", "cat"):
+            (self.bin / name).symlink_to(f"/bin/{name}")
+        self.command("date", DATE)
+        self.assertRegex(self.watch("1", status=2)[0], "ps: .*[Pp]ermission denied")
+
+
+if __name__ == "__main__":
+    unittest.main()

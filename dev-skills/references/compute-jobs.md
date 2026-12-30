@@ -1,8 +1,10 @@
 # Compute jobs
 
-t3-project-lead copies the rule below into each worker brief, and
-matt-automode follows it. The [job length decision](https://github.com/aeghnnsw/cc-toolkit/blob/master/docs/adr/0022-ask-the-user-only-before-jobs-longer-than-24-hours.md)
-gives the reasons.
+t3-project-lead copies the rule below into each worker brief, with the path of
+the plugin in place of `<plugin-root>`, and matt-automode follows it. The
+[job length decision](https://github.com/aeghnnsw/cc-toolkit/blob/master/docs/adr/0022-ask-the-user-only-before-jobs-longer-than-24-hours.md)
+and the [job watch decision](https://github.com/aeghnnsw/cc-toolkit/blob/master/docs/adr/0023-let-the-job-owner-watch-its-jobs-without-a-model.md)
+give the reasons.
 
 ## Job rule
 
@@ -30,3 +32,15 @@ When the project has job limits, stay within them, and ask before you exceed one
 A job or a software install that needs no yes also needs none to run outside the sandbox.
 You may copy the job's own scripts, settings and synthetic test data into a new private folder on the target.
 This rule permits no live writes, publishing, shared data changes, copies of study data, settings changes, plugin installs, merges or deletions.
+You are the job owner of each job that you start, or that the lead gives you, until the job ends. Only its job owner watches a job.
+A task with an open job is not finished.
+Send no message that a job was accepted, started or finished, neither to the lead nor to another worker.
+Watch your open jobs with python3 <plugin-root>/scripts/job_watch.py for Slurm, PBS and processes on a host without a scheduler. Read its --help first.
+The watch only reads, and needs no yes to run outside the sandbox.
+In Claude Code, run it in the background with a timeout of 7200000 ms, mark it with t3_background_wait when you have that tool, and end your turn.
+In Antigravity, do the same without the timeout.
+In Codex, run it as one blocking wait in your turn, and do not end your turn while a job is open.
+When it ends, handle each event, then run the same command again while a job is open, also after a restart of T3 Code.
+Report once, when the task is done.
+Wake the lead earlier only for a decision that you cannot make: a queue change outside this brief, the same failure after a fix, more compute than approved, or a login that only the user can give.
+Ask for it with one message to the lead's thread with t3_thread_send, and keep the watch. In Codex, watch with --limit 10 until the answer comes, because you read it only between two commands.
