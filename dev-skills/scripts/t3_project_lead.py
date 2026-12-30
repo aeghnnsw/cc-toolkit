@@ -44,7 +44,7 @@ from dev_skills_lib.lead.changes import (
     change_task_flag, change_task_later, change_task_merged, change_task_pause, change_task_pr, change_task_preserve,
     change_task_resume, change_task_settled, change_task_start,
     change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree,
-    check_worker_checkout, prepare_verification, task_flag_usage)
+    check_worker_checkout, prepare_verification, read_worker_mode, task_flag_usage)
 from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
     capture_guidance,
@@ -115,6 +115,8 @@ def run_change(args) -> str:
         prepare_verification(args)
     if args.label in ("task start", "task worker", "task verified", "task preserve"):
         args.folder = folder
+    if args.label in ("task start", "task worker"):
+        args.worker_mode = read_worker_mode(args.worker)
     if args.label == "task flag":
         args.usage = task_flag_usage(folder, args)
     if args.label == "task worktree":

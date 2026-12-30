@@ -459,7 +459,7 @@ class CodexUsageTests(unittest.TestCase):
             repo.mkdir()
             self.env.update(T3CODE_THREAD_ID="thread-lead", T3_PROJECT_LEAD_STATE_DIR=str(self.home / "sessions"),
                             GIT_CONFIG_GLOBAL=str(self.home / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
-                            GIT_CEILING_DIRECTORIES=str(self.home))
+                            GIT_CEILING_DIRECTORIES=str(self.home), T3CODE_CLI_PATH=str(self.home / "no-t3"))
             subprocess.run(["git", "init", "-q"], cwd=repo, env=self.env, check=True)
         return self.lead(*args, cwd=repo)
 

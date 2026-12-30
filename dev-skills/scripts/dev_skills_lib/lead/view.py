@@ -22,7 +22,7 @@ from dev_skills_lib.lead.state import (
     ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED, RUNNING, SETTLED,
     current_thread, parse_time, recommendations, with_period, worktree_tops)
 from dev_skills_lib.lead.tasks import (
-    REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start,
+    AUTO_MODE, REBASE_CHECKS, accepted, batch_closed, batch_done, batch_tasks, busy_task, can_start,
     closeout_task, evidence_refusal, find_task, idle_workers, merge_message,
     merge_order, merged_prs, needs_closeout, open_failed_starts, order_text, prs_text, ready_lines, rule_lines,
     settle_due, settles_due, thread_link, trial_end, waiting_items, worker_text, worker_waits)
@@ -275,7 +275,7 @@ def task_line(task: dict, times: dict[str, tuple[int, int]], compact: bool = Fal
     if compact:
         return line
     if task["worker"] and task["state"] != SETTLED:
-        line += f" Worker: {worker_text(task)}"
+        line += f" Worker: {worker_text(task)}{' (auto mode)' if task.get('runtime_mode') == AUTO_MODE else ''}"
     return line
 
 

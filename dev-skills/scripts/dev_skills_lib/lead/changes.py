@@ -22,7 +22,7 @@ from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
     load, parse_time, worktree_tops)
 from dev_skills_lib.lead.tasks import (
-    OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task,
+    AUTO_MODE, OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task,
     due_rules, evidence_digest, evidence_refusal, find_task, link, merge_message, merge_order, merged_prs, move,
     next_place, note_new_thread, open_failed_starts, order_text, preserved, require, reuse_refusal, same_thread,
     settle_refusal, settles_due, start_refusal, text, thread_key,
@@ -37,6 +37,11 @@ PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
 # What task verified tells the lead to send a worker whose matt-automode run can finish.
 FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
               'matt_automode.py finish." Then run task verified again.')
+# What the lead does for a live change of an auto worker (#1210).
+ASK_IN_WORKER = ("The host can refuse a live change of this worker, also after an approval relay. If {name} makes a "
+                 "live change, tell its worker to ask for it in its own thread before a timed sign-in, and send the "
+                 "user there: {worker}. Do not also ask for it in this thread.")
+READ_ERRORS = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError)
 # The item that task verified adds for a talk task (#854). The user still talks with its worker, so only the user
 # ends the item, and the worker keeps its pin until done.
 TALK_ITEM = "Talk with the worker in its thread; tell me when you are done"
@@ -170,6 +175,43 @@ def assignment(state, task, args) -> tuple[str, str]:
     return worker, worktree_path(path)
 
 
+def show_thread(worker: str) -> tuple[str, dict]:
+    """Return the thread ID of a worker link and the thread that the t3 CLI shows for it, or raise one of
+    READ_ERRORS."""
+    # A delegated thread ID can itself contain percent escapes. T3 needs the literal ID.
+    thread_id = worker.rsplit("/", 1)[1]
+    cli = os.environ.get("T3CODE_CLI_PATH") or "t3"
+    result = subprocess.run([cli, "thread", "show", "--json", "--messages", "1", thread_id],
+                            capture_output=True, text=True, timeout=10, check=True)
+    return thread_id, json.loads(result.stdout)["thread"]
+
+
+def read_worker_mode(value: str) -> tuple[str | None, str]:
+    """Return the runtimeMode of a worker's thread, or None and the reason, before taking the state lock. A failed
+    read refuses no start."""
+    try:
+        thread_id, thread = show_thread(worker_link(value))
+        if thread["threadId"] != thread_id:
+            return None, "t3 showed another thread"
+        mode = thread.get("runtimeMode")
+    except (Refused, *READ_ERRORS) as error:
+        return None, type(error).__name__
+    return (mode, "") if isinstance(mode, str) and mode else (None, "no runtimeMode")
+
+
+def record_mode(task: dict, args, event: dict) -> str:
+    """Record the mode of the task's new worker, and return the line for the lead: the host of an auto worker can ask
+    the user again after an approval relay, so only the worker asks for a live change."""
+    mode, problem = args.worker_mode
+    task["runtime_mode"] = event["runtime_mode"] = mode
+    if mode not in (AUTO_MODE, None):
+        return ""
+    found = "auto." if mode else (f"not read ({problem}). The task keeps its worker. Read runtimeMode with t3_thread_read. "
+                                  "If it is auto:")
+    return f"\nWorker mode of {task['name']}: {found} " + ASK_IN_WORKER.format(name=task["name"],
+                                                                              worker=worker_text(task))
+
+
 def change_task_start(state, args, time):
     task = find_task(state, args.name)
     require(task, (PLANNED,), "task start")
@@ -185,7 +227,8 @@ def change_task_start(state, args, time):
     event = move(task, RUNNING, time, worker=task["worker"], branch=task["branch"], worktree=worktree)
     # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668).
     return (f"{task['name']} is running. Pin its worker with t3_thread_organize."
-            f"{note_new_thread(state, worker, task, time, event)}{due_rules(state, 'task-start')}"), event
+            f"{note_new_thread(state, worker, task, time, event)}{record_mode(task, args, event)}"
+            f"{due_rules(state, 'task-start')}"), event
 
 
 def change_task_start_failed(state, args, time):
@@ -285,7 +328,7 @@ def change_task_worker(state, args, time):
     taken_text = "".join(f" {other['name']} is settled: {task['name']} took its thread." for other in taken)
     trial = note_new_thread(state, task["worker"], task, time, event)
     return (f"{task['name']} has a new worker: pin it with t3_thread_organize. Unpin and settle the replaced "
-            f"worker now: {old}{taken_text}{trial}"), event
+            f"worker now: {old}{taken_text}{trial}{record_mode(task, args, event)}"), event
 
 
 def repair_target(state, args) -> dict:
@@ -315,13 +358,8 @@ def check_worker_checkout(folder: str, args) -> str:
     check_owner(state)
     worker = repair_target(state, args)["worker"]
     path = worktree_path(args.worktree)
-    # A delegated thread ID can itself contain percent escapes. T3 needs the literal ID.
-    thread_id = worker.rsplit("/", 1)[1]
-    cli = os.environ.get("T3CODE_CLI_PATH") or "t3"
     try:
-        result = subprocess.run([cli, "thread", "show", "--json", "--messages", "1", thread_id],
-                                capture_output=True, text=True, timeout=10, check=True)
-        thread = json.loads(result.stdout)["thread"]
+        thread_id, thread = show_thread(worker)
         actual = thread["worktreePath"]
         if (thread["threadId"] != thread_id or not isinstance(actual, str) or not os.path.isabs(actual)
                 or not os.path.isdir(actual) or os.path.realpath(actual) != os.path.realpath(path)):
@@ -329,7 +367,7 @@ def check_worker_checkout(folder: str, args) -> str:
         checked = worktree_path(os.path.realpath(path))
         if not os.path.isfile(os.path.join(path, ".git")) or not linked_checkout(checked):
             raise Refused(f"{path} must be a linked worktree of this repository")
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+    except READ_ERRORS as error:
         raise Refused(f"cannot check the checkout of {worker}: {error}") from None
     return checked
 
