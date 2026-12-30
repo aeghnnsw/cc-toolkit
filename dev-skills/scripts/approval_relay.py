@@ -75,6 +75,7 @@ Procedure:
 9. If a host gate, such as the auto-mode classifier, refuses the action
    after ACCEPT, do not repeat it in any form. Report the refusal in your
    own thread, ask the user there, and wait for the direct answer.
+   Another relay is not a direct answer.
 
 A relay carries the user's answer to any decision, in the user's own words.
 The cited message can be one that the user typed, or one that another
@@ -100,7 +101,7 @@ Relay form, one field on each line:
 # Step 9 of PROCEDURE, printed again on ACCEPT, directly before the worker does the action.
 HOST_REFUSAL = ("If a host gate, such as the auto-mode classifier, refuses the action after ACCEPT, do not repeat it "
                 "in any form. Report the refusal in your own thread, ask the user there, and wait for the direct "
-                "answer.")
+                "answer. Another relay is not a direct answer.")
 FIELDS = ("action", "target", "head", "thread", "item", "question", "number", "quote")
 REQUIRED = ("action", "target", "thread", "item", "quote")
 FIRST_LINE = "Approval relay"

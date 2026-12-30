@@ -55,7 +55,7 @@ class WorkerModeTests(LeadStateTestCase):
                 first, note = self.ok("task", "start", task, link, "--worktree", f"/wt/{number}").splitlines()
                 self.assertEqual(first, RUNNING.replace("a is", f"{task} is"))
                 self.assertTrue(note.startswith(f"Worker mode of {task}: not read ("), note)
-                self.assertTrue(note.endswith("). The start stands. Read runtimeMode with t3_thread_read. If it is "
+                self.assertTrue(note.endswith("). The task keeps its worker. Read runtimeMode with t3_thread_read. If it is "
                                               "auto: " + auto_line(task, link).split(": auto. ")[1]), note)
                 self.assertEqual((self.task(task)["state"], self.task(task)["runtime_mode"]), ("running", None))
 
@@ -66,6 +66,10 @@ class WorkerModeTests(LeadStateTestCase):
         self.thread_reply(thread, {"threadId": thread, "runtimeMode": "auto"})
         self.assertIn(auto_line("a", link), self.ok("task", "worker", "a", link, "--worktree", "/wt/b"))
         self.assertEqual(self.task("a")["runtime_mode"], "auto")
+        self.env["T3CODE_CLI_PATH"] = str(self.tmp / "missing")
+        output = self.ok("task", "worker", "a", LONG_WORKER.format(3), "--worktree", "/wt/c")
+        self.assertIn("Worker mode of a: not read (FileNotFoundError). The task keeps its worker.", output)
+        self.assertIsNone(self.task("a")["runtime_mode"])
 
 
 if __name__ == "__main__":

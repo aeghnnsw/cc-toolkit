@@ -41,6 +41,8 @@ ITEM_LABEL = re.compile(r"item\s+\d+\s*:", re.IGNORECASE)
 REBASE_CHECKS = ("After a rebase that changes only versions and changelog entries, it runs only the version script "
                  "and the package validator, or the version and changelog checks of its repository, not the test "
                  "suites; CI runs them.")
+# The runtimeMode of a T3 thread whose host can refuse an action after an approval relay (#1210).
+AUTO_MODE = "auto"
 # What task start and task add --kind closeout say about a batch that is not done (#644).
 OPEN_BATCH = "batch {} still has tasks that are not verified or cancelled"
 

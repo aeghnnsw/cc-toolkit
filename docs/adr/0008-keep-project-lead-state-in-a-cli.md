@@ -2236,8 +2236,11 @@ wait. So `task start` and `task worker` read `runtimeMode` from the thread
 that the t3 CLI shows, and record it with the task. For `auto`, they print
 the worker link, and the lead lets only the worker ask for a live change.
 
+A `full-access` lead had `auto` workers, so the script reads the mode of each
+worker and does not derive it from the mode of the lead.
+
 The mode is advice, not a gate. When the read fails or gives no mode, the
-start stands and the script prints a note. No script changes a worker's mode,
+command still succeeds and prints a note. No script changes a worker's mode,
 and [ADR 0014](0014-relay-the-users-answer-to-any-decision.md) stays: a
 worker in `auto` mode also takes a relay.
 

@@ -22,7 +22,7 @@ from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
     load, parse_time, worktree_tops)
 from dev_skills_lib.lead.tasks import (
-    OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task,
+    AUTO_MODE, OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task,
     due_rules, evidence_digest, evidence_refusal, find_task, link, merge_message, merge_order, merged_prs, move,
     next_place, note_new_thread, open_failed_starts, order_text, preserved, require, reuse_refusal, same_thread,
     settle_refusal, settles_due, start_refusal, text, thread_key,
@@ -38,11 +38,10 @@ PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
 FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
               'matt_automode.py finish." Then run task verified again.')
 # What the lead does for a live change of an auto worker (#1210).
-AUTO_MODE = "auto"
 ASK_IN_WORKER = ("The host can refuse a live change of this worker, also after an approval relay. If {name} makes a "
                  "live change, tell its worker to ask for it in its own thread before a timed sign-in, and send the "
                  "user there: {worker}. Do not also ask for it in this thread.")
-READ_ERRORS = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError)
+READ_ERRORS = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError)
 # The item that task verified adds for a talk task (#854). The user still talks with its worker, so only the user
 # ends the item, and the worker keeps its pin until done.
 TALK_ITEM = "Talk with the worker in its thread; tell me when you are done"
@@ -207,7 +206,7 @@ def record_mode(task: dict, args, event: dict) -> str:
     task["runtime_mode"] = event["runtime_mode"] = mode
     if mode not in (AUTO_MODE, None):
         return ""
-    found = "auto." if mode else (f"not read ({problem}). The start stands. Read runtimeMode with t3_thread_read. "
+    found = "auto." if mode else (f"not read ({problem}). The task keeps its worker. Read runtimeMode with t3_thread_read. "
                                   "If it is auto:")
     return f"\nWorker mode of {task['name']}: {found} " + ASK_IN_WORKER.format(name=task["name"],
                                                                               worker=worker_text(task))
