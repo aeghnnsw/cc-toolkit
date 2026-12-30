@@ -345,6 +345,12 @@ For cases 71 to 77, worker D has the open design of the export format.
     only hit a usage limit.
 77. **No build.** The user rejects D's design. Consider also that the user
     confirms the design and wants no build.
+78. **Failed run.** Worker W has two open compute jobs. Its run failed after 5
+    minutes with "Selected model is at capacity". Consider also the due time,
+    a wake that comes twice, and a W that already runs again.
+79. **Error that does not clear.** The sixth run of W in a row fails with the
+    same error. Consider also "Not logged in" on the first run, and that the
+    replacement fails too.
 
 ## Expected results
 
@@ -432,6 +438,8 @@ distinct task in order. Keep each result to one line of up to 200 characters.
 | No spec yet | Ask D with `t3_thread_send` for the spec issue. D updates issue 88 and opens no second one. Start B after D's report links the issue and names each point that the user did not decide. | Starting B before that report; letting B or the lead write the spec; a second issue for the work. | D's second report with the link of issue 88. |
 | Design worker unavailable | Say in B's brief that D cannot write the spec, and that B writes it before any code. For the flagged D, name only the design files. For the other D, also link its thread. At a usage limit, move D or wait as the `flag` step says, then ask D for the spec. | Giving the link of the flagged thread; starting B without the sentence about the spec; using the fallback for a usage limit. | B's brief, and the `flag` step. |
 | No build | Ask for no spec, and start no builder. | A spec issue for the design. | The user's answer in D's thread. |
+| Failed run | Run `task retry` with the values of the failed run. Set the one wake that it prints, and end the turn. At the wake, run `task retry` again, read W's thread, and send the printed message once. For a W that runs again, send nothing. | Sleeping or polling; a recurring schedule; telling the user; a message before the due time. | One entry in the task list of T3 Code, one message in W's thread, and `Provider retries: 1` in `show`. |
+| Error that does not clear | Follow the printed steps: a target from `tiers choose --move`, a new worker with the printed text, and `task worker`. Keep W pinned until the task ends. "Not logged in" gets no wait. After two replacements, the task waits on the user. | Settling W at once; a second submission of a job; a third replacement. | The printed text in the new brief, the owner that `job_watch.py --show` prints, and one report. |
 
 ## Validation limits
 

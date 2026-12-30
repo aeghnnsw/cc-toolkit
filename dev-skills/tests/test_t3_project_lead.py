@@ -453,7 +453,9 @@ REQUIRED = {
                "Resume each worker via t3_thread_send without waiting items. None of this covers host refusals, "
                "direct-only steps, merges, limit approvals, deletions or approval relays. "
                "When a double check finds a job not useful, drop or change it yourself.",
-               "Other questions, other BLOCKED reports and failures without a flag or usage limit wait on the user.",
+               # A dead turn cannot retry itself, so the lead records each failed run (#1218).
+               "For a failed run, do what task retry <name> prints. "
+               "Other questions, BLOCKED reports and failures with unknown errors wait on the user.",
                # A plan or a decision that waits on the user can get a panel check first (#718).
                "You can first start a panel check, as verify says.",
                "Only when the user cancels its task, run task cancel first. When T3 settled it, unsettle and pin "
@@ -1187,7 +1189,7 @@ class StepTests(unittest.TestCase):
                       "message>; optional", text)
         self.assertIn("A limit approval needs question: cite its last copy. Omit question and number when the "
                       "question is only in another thread.", text)
-        match = re.search(r"python3 (\S+) --help prints the form that a worker's check reads\.", text)
+        match = re.search(r"python3 (\S+) --help prints this form\.", text)
         self.assertIsNotNone(match, text)
         (path,) = shlex.split(match.group(1))
         self.assertEqual(Path(path), RELAY_SCRIPT)

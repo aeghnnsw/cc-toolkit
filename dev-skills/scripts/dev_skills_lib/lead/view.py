@@ -18,6 +18,7 @@ from dev_skills_lib import gitx, mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
 from dev_skills_lib.lead import routine, state as lead_state
 from dev_skills_lib.lead.github import github_lines, retro_heading
+from dev_skills_lib.lead.retry import count_text, retry_lines
 from dev_skills_lib.lead.state import (
     ACCEPTED, ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, PAUSED, PLANNED, RUNNING, SETTLED,
     current_thread, parse_time, recommendations, with_period, worktree_tops)
@@ -272,6 +273,7 @@ def task_line(task: dict, times: dict[str, tuple[int, int]], compact: bool = Fal
                                      for pr in task["prs"]) + "."
     if task["branch"]:
         line += f" Branch: {task['branch']}."
+    line += count_text(task)
     if compact:
         return line
     if task["worker"] and task["state"] != SETTLED:
@@ -348,7 +350,7 @@ def due_lines(state: dict, compact: bool = False) -> list[str]:
     """Return the due lines; `compact`, for start, gives the count of paused tasks in place of their names."""
     # Only the owner can act on the takeover due line.
     lines = [TAKEOVER_LINE] if state.get("takeover_due") and current_thread() == state.get("owner") else []
-    lines += failed_start_lines(state)
+    lines += failed_start_lines(state) + retry_lines(state, lead_state.utc_now())
     if not state["outcome"]:
         # A wake after the discovery worker reports leads to the discover step, not to verify; after
         # the report, only the user starts the work (#545).

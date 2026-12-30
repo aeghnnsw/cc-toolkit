@@ -4,6 +4,10 @@
 > deny the usage reads of a Codex account for the lead, apart from T3. Read
 > [Codex usage reads apart from T3](#codex-usage-reads-apart-from-t3).
 
+> **Superseded in part (2026-12-30, issue #1218).** After a provider error,
+> `task worker` keeps the replaced worker pinned until its task ends. Read
+> [ADR 0023](0023-let-the-job-owner-watch-its-jobs-without-a-model.md#d5-who-detects-a-failure-and-who-retries).
+
 > **Superseded in part (2026-12-30, issue #1214).** The hook looks for an
 > open design in the whole brief, and only `brief` states the panel rule.
 > Read [Design briefs](#design-briefs).
@@ -524,7 +528,9 @@ each task that records its path is in an accepted state: `verified`,
 `closed-out`, or `settled`, and not cancelled (`accepted` of
 `t3_project_lead.py`). The lead accepted the final report of the task's
 worker, and `task worker` tells the lead to settle a replaced worker at once,
-so the sessions of the task's workers have ended. A cancelled task does not
+so the sessions of the task's workers have ended. (Superseded in part by
+#1218: a worker replaced after a provider error is settled when its task ends;
+its last run has failed by then.) A cancelled task does not
 count: the lead accepted no final report. A Git lock or a running process
 still keeps the worktree, which protects a session that runs (#419). The
 #575 rule above, which keeps the worktree of a task that is not `settled`,

@@ -8,12 +8,13 @@ waits for the command.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import time
 
 from dev_skills_lib import schedulers
-from dev_skills_lib.watch import Refused, Watch
+from dev_skills_lib.watch import Refused, Watch, show
 
 HELP = """\
 The watch ends, with one line for each event, when:
@@ -25,8 +26,8 @@ The watch ends, with one line for each event, when:
 - --limit minutes passed ("Still waiting")
 
 Handle each event, then run the same command again. Leave a job in the list
-after its end: the state file keeps each reported event, and no event is
-reported twice. Add a new job to the list at any time. The first check also
+after its end: the state file keeps each reported event, and no stored event is
+reported as new. Add a new job to the list at any time. The first check also
 reads the history, so it finds an end from before the start.
 
 A process on a host without a scheduler has no history. Start it like this. It
@@ -44,14 +45,27 @@ permission for a run outside the sandbox: the usual approval applies.
 How to wait:
 - Claude Code: run the command in the background with a timeout of 7200000 ms.
   Mark it with t3_background_wait when you have that tool. End your turn.
-- Codex: run the command as one blocking wait in your turn. When the tool
-  returns before the command ends, wait for the same command again with the
-  longest time that the tool takes. Do not end your turn.
+- Codex: run the command as one blocking wait in your turn. Each return of a
+  tool needs a new model call, so wait in one exec cell with a yield_time_ms of
+  3600000 that repeats write_stdin with a yield_time_ms of 300000 until the
+  command ends. Do not end your turn.
 - Another host with t3_background_wait, such as Antigravity: as in Claude Code.
   Its time limit for a command is not known. After an early stop, run the
   command again.
 T3 Code settles a delegated worker when its turn ends without a marked wait,
 unless its thread is pinned. That stops its background commands.
+
+After a stop:
+- When your turn or its command stopped, for example on a provider error, submit
+  no job again. Run the same command once with --limit 1. It lists each event
+  that the stopped turn can have missed. Handle an event once, also when it
+  comes twice. Then run the same command again.
+- A stopped turn can leave its watch process. The next watch is then refused and
+  names the process. Stop only that one.
+- To take over the jobs of another job owner, run --state FILE --show first. It
+  prints the reported events and your full command, with --take-over. From then
+  on, the old job owner is refused. This works only on the machine of the state
+  file. When it is unclear whether a job was submitted, find out first.
 
 Watch only your own jobs. Use one state file for each host and kind, in a folder
 that Git ignores or outside the repository. Give each element of an array as
@@ -72,7 +86,7 @@ def minutes(text):
 def parser():
     result = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog=HELP,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    result.add_argument("--kind", required=True, choices=sorted(schedulers.KINDS),
+    result.add_argument("--kind", choices=sorted(schedulers.KINDS),
                         help="process: an ID from the process list of a host without a scheduler")
     result.add_argument("--host", default="", help="the SSH host of the jobs; without it, this machine")
     result.add_argument("--state", required=True, metavar="FILE", help="keeps the reported events of these jobs")
@@ -80,7 +94,12 @@ def parser():
                         help="the longest normal time without output; needed when a job has an output file")
     result.add_argument("--limit", type=minutes, default=110, metavar="MIN",
                         help="end after this time without an event (default: 110; stay below 120 in Claude Code)")
-    result.add_argument("jobs", nargs="+", metavar="JOB[=FILE]",
+    result.add_argument("--owner", default=os.environ.get("T3CODE_THREAD_ID"), metavar="LABEL",
+                        help="the job owner; default: this T3 thread")
+    result.add_argument("--take-over", metavar="OWNER", help="become the job owner in place of this one")
+    result.add_argument("--show", action="store_true",
+                        help="print the job owner, a running watch, the reported events and the full command, and end")
+    result.add_argument("jobs", nargs="*", metavar="JOB[=FILE]",
                         help="a job ID, and the absolute path of its output file on the host")
     return result
 
@@ -88,6 +107,16 @@ def parser():
 def main(argv=None, clock=time.time, sleep=time.sleep):
     options = parser()
     args = options.parse_args(argv)
+    if args.show:
+        try:
+            print("\n".join(show(args.state, os.path.abspath(__file__), args.owner,
+                                  os.environ.get("T3CODE_THREAD_ID"))))
+        except Refused as error:
+            print(f"job_watch.py: {error}", file=sys.stderr)
+            return 2
+        return 0
+    if not args.kind or not args.jobs:
+        options.error("give --kind and at least one job")
     if args.host and not re.fullmatch(r"\w[\w.@-]*", args.host):
         options.error(f"invalid host {args.host!r}")
     jobs = {}
@@ -100,7 +129,8 @@ def main(argv=None, clock=time.time, sleep=time.sleep):
         if path and not args.quiet:
             options.error("give --quiet with an output file")
         jobs[job] = path or None
-    watch = Watch(args.kind, args.host, jobs, args.state, (args.quiet or 0) * 60, clock, sleep)
+    watch = Watch(args.kind, args.host, jobs, args.state, (args.quiet or 0) * 60, clock, sleep,
+                  args.owner, args.take_over)
     try:
         with watch.opened():
             watch.run(args.limit * 60)
