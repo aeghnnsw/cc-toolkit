@@ -206,8 +206,9 @@ The user's answer in an approval relay counts when
 python3 {relay} accepts it. When a task needs several approvals, ask for all
 of them in one numbered message as soon as their facts are known. While you
 wait, run the steps that need no approval, in the order of your skill's
-phases. An approval covers only the actions and the number of runs that it names. Before you
-repeat a live action, ask again, or ask for a run count in the first question.
+phases. An approval covers only the actions and the number of runs that it
+names. Before you repeat a live action, ask again, or ask for a run count in
+the first question.
 The job rule decides this for compute jobs.
 Number only viable options. Explain expected failures separately.
 Read-only workers report small in-scope fixes as unnumbered findings with

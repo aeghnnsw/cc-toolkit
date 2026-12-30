@@ -81,6 +81,8 @@ Decisions:
      comment or review by an account other than the one that `gh` uses. Its
      head is the head of the relay, and its state fits the action.
    - The source thread is in the worker's project.
+     (Superseded: the check does not read the project. Read
+     [Any project](0014-relay-the-users-answer-to-any-decision.md#any-project).)
 
    Otherwise it refuses with one reason, and the worker asks the user in its
    own thread. A `gh` failure refuses with the reason `target unread`. The

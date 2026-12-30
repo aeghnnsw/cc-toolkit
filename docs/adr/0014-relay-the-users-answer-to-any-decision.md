@@ -216,8 +216,8 @@ yes. The permit check stays as strict as before.
 
 ## Project evidence
 
-(Superseded: the check needs no project evidence. Read
-[Any project](#any-project).)
+(Superseded in part: the check needs no project evidence. The page rule of a
+limit approval stays. Read [Any project](#any-project).)
 
 T3 omits the project ID on partial pages. Keep the one original page for all
 messages. Use the latest read of the same thread in the same environment
@@ -225,11 +225,11 @@ only to check the project. A limit approval still needs a page to the end.
 
 ## Any project
 
-The user answered a worker's question in the lead thread of another project.
-The lead checked the message and relayed it, but the worker refused it with
-the reason `other project`, and the user answered again about 45 minutes
-later ([#1209](https://github.com/aeghnnsw/cc-toolkit/issues/1209)). No
-earlier decision gives a reason for the project check. The user decided on
+The user typed a request in the lead thread of another project. The receiving
+lead checked the message and relayed it, but the worker refused it with the
+reason `other project`, and the user had to answer again
+([#1209](https://github.com/aeghnnsw/cc-toolkit/issues/1209)). No earlier
+decision gives a reason for the project check. The user decided on
 2026-12-30:
 
 > For 1209 I would say make that approval and restriction relaxed not strict
@@ -240,7 +240,8 @@ Decisions:
 1. **The check does not read the project.** The refusal reason
    `other project` and the second thread read of
    [Project evidence](#project-evidence) are gone. The worker again reads one
-   page. The `relay` record of a limit approval has no `project` key.
+   page. The `relay` record of a limit approval has no `project` key, and its
+   page still reaches the end of the thread.
 2. **Each other check stays**, for a source thread of any project: the named
    source thread, the user message, the word-for-word quote, complete text,
    the target and its head, and direct-only. A host refusal after ACCEPT

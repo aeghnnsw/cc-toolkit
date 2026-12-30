@@ -179,7 +179,7 @@ def read_page(page: object, thread: str) -> list[dict]:
     """Return the items of one t3_thread_read result of the thread, sorted by position."""
     source = page.get("thread") if isinstance(page, dict) else None
     items = page.get("items") if isinstance(page, dict) else None
-    if not isinstance(source, dict) or not isinstance(items, list):
+    if not isinstance(source, dict) or not isinstance(items, list) or type(page.get("hasMore")) is not bool:
         raise Refusal("incomplete", "The page is not one t3_thread_read result.")
     if source.get("threadId") != thread:
         raise Refusal("incomplete", f"The page is of thread {source.get('threadId')}, not of {thread}.")
@@ -389,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, epilog=PROCEDURE,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--relay", required=True, metavar="FILE", help="the relay message, saved to a file")
-    # An older copy and an older brief still pass these two (#742); the project does not matter (#1209).
+    # An older copy and an older brief still pass these two (#742).
     parser.add_argument("--project", metavar="PROJECT_ID", help="not used; for older briefs")
     parser.add_argument("--latest", metavar="FILE", help="not used; for older briefs")
     parser.add_argument("--direct-only", action="store_true",

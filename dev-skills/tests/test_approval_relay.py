@@ -285,6 +285,9 @@ class CheckTests(unittest.TestCase):
             "an itemId twice": (page(message(3, "u", FREE_YES, kind="assistant_message", by="agent"), question(),
                                      answer()), relay()),
         }
+        # A page that does not say whether the thread has more items is no T3 result (#1209).
+        cases |= {f"hasMore {value!r}": ({**page(question(), answer()), "hasMore": value}, relay())
+                  for value in (None, 0, 1, "false")}
         for name, (source, text) in cases.items():
             with self.subTest(name=name):
                 self.refuse("incomplete", text, source)
