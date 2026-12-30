@@ -53,6 +53,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_t3 import fake_t3
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "t3_project_lead.py"
 # The script imports planning_folder.py, its sibling (#599); a process has the script's folder on sys.path.
 if str(SCRIPT.parent) not in sys.path:
@@ -168,6 +170,17 @@ def gh_issue(number: int, title: str, state: str = "OPEN", kind: str = "issues")
     return {"number": number, "title": title, "state": state, "url": f"https://github.com/o/r/{kind}/{number}"}
 
 
+def full_access_t3(folder: Path) -> Path:
+    """Write a t3 CLI that shows each thread as a full-access worker, so that no test reaches the user's T3 Code."""
+    cli = folder / "full-access-t3"
+    cli.write_text("""#!/bin/sh
+for id; do :; done
+printf '{"thread":{"threadId":"%s","runtimeMode":"full-access"}}' "$id"
+""", encoding="utf-8")
+    cli.chmod(0o755)
+    return cli
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class LeadStateTestCase(unittest.TestCase):
     """Run t3_project_lead.py in a temporary Git repository, as a project lead does."""
@@ -182,7 +195,7 @@ class LeadStateTestCase(unittest.TestCase):
                         T3CODE_THREAD_ID=OWNER, T3_PROJECT_LEAD_STATE_DIR=str(self.tmp / "sessions"),
                         # dispatch and flag read the Codex usage of the T3 settings file: a T3 folder of the test
                         # has none, so no test starts codex app-server with a user's login (#694).
-                        T3CODE_HOME=str(self.tmp / "t3"))
+                        T3CODE_HOME=str(self.tmp / "t3"), T3CODE_CLI_PATH=str(full_access_t3(self.tmp)))
         subprocess.run(["git", "init", "-q"], cwd=self.repo, env=self.env, check=True)
         # start asks gh for the needs-triage issues (#800): no check reaches GitHub.
         self.fake_gh({})
@@ -248,6 +261,13 @@ class LeadStateTestCase(unittest.TestCase):
         subprocess.run(["git", "worktree", "add", "-q", "-b", name, str(path)], cwd=self.repo,
                        env=self.env, check=True)
         return path
+
+    def thread_reply(self, thread: str, reply: dict) -> None:
+        """Make the fake t3 CLI show `reply` for `thread`; it has no other thread."""
+        data = self.tmp / "threads.json"
+        self.env.update(T3CODE_CLI_PATH=str(fake_t3(self.tmp / "bin")), FAKE_T3_DATA=str(data),
+                        FAKE_T3_LOG=str(self.tmp / "calls"))
+        data.write_text(json.dumps({"threads": {thread: {"thread": reply}}}), encoding="utf-8")
 
     def folder(self) -> Path:
         (folder,) = (self.repo / ".scratch").glob("*-lead-*")

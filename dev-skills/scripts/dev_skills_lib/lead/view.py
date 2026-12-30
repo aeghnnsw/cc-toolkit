@@ -275,7 +275,7 @@ def task_line(task: dict, times: dict[str, tuple[int, int]], compact: bool = Fal
     if compact:
         return line
     if task["worker"] and task["state"] != SETTLED:
-        line += f" Worker: {worker_text(task)}"
+        line += f" Worker: {worker_text(task)}{' (auto mode)' if task.get('runtime_mode') == 'auto' else ''}"
     return line
 
 

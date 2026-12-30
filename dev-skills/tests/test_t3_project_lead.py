@@ -1180,7 +1180,8 @@ class CloseoutPathTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         # A folder outside every Git work tree holds the lead state.
         self.folder = Path(temp.name).resolve()
-        self.env = dict(os.environ, T3CODE_THREAD_ID="thread-lead", GIT_CEILING_DIRECTORIES=str(self.folder.parent))
+        self.env = dict(os.environ, T3CODE_THREAD_ID="thread-lead", GIT_CEILING_DIRECTORIES=str(self.folder.parent),
+                        T3CODE_CLI_PATH=str(self.folder / "no-t3"))
 
     def lead(self, *args: str) -> str:
         result = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,

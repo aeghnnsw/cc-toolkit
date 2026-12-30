@@ -71,8 +71,10 @@ Procedure:
    words does not hold, ask the user. Otherwise do only that action, once.
    Change no issue or PR other than the target of the relay. Merge a PR
    only at the head that the script prints.
-8. On REFUSE, or when a host gate, such as the auto-mode classifier,
-   declines the step, ask the user in your own thread.
+8. On REFUSE, ask the user in your own thread.
+9. If a host gate, such as the auto-mode classifier, refuses the action
+   after ACCEPT, do not repeat it in any form. Report the refusal in your
+   own thread, ask the user there, and wait for the direct answer.
 
 A relay carries the user's answer to any decision, in the user's own words.
 The cited message can be one that the user typed, or one that another
@@ -95,6 +97,10 @@ Relay form, one field on each line:
   quote: <the user's exact words>
 """
 
+# Step 9 of PROCEDURE, printed again on ACCEPT, directly before the worker does the action.
+HOST_REFUSAL = ("If a host gate, such as the auto-mode classifier, refuses the action after ACCEPT, do not repeat it "
+                "in any form. Report the refusal in your own thread, ask the user there, and wait for the direct "
+                "answer.")
 FIELDS = ("action", "target", "head", "thread", "item", "question", "number", "quote")
 REQUIRED = ("action", "target", "thread", "item", "quote")
 FIRST_LINE = "Approval relay"
@@ -322,6 +328,7 @@ def check(relay_text: str, page: object, project: str, facts: dict | None, direc
         lines.append("The page does not reach the end of the thread: read the rest before you act.")
     lines.append("Read the cited message and the later user messages. When one changes the answer, or a condition "
                  "in the words does not hold, ask the user. Otherwise do only this action, once.")
+    lines.append(HOST_REFUSAL)
     return "\n".join(lines)
 
 

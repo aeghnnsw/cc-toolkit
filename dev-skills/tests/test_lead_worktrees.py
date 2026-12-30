@@ -5,19 +5,12 @@ from __future__ import annotations
 import json
 import subprocess
 
-from fake_t3 import fake_t3
 from t3_project_lead_support import LeadStateTestCase, LONG_WORKER, WORKER
 
 import cleanup_plan
 
 
 class WorkerWorktreeTests(LeadStateTestCase):
-    def thread_reply(self, thread: str, reply: dict) -> None:
-        data = self.tmp / "threads.json"
-        self.env.update(T3CODE_CLI_PATH=str(fake_t3(self.tmp / "bin")), FAKE_T3_DATA=str(data),
-                        FAKE_T3_LOG=str(self.tmp / "calls"))
-        data.write_text(json.dumps({"threads": {thread: {"thread": reply}}}))
-
     def test_new_and_replacement_workers_need_their_own_path(self) -> None:
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")

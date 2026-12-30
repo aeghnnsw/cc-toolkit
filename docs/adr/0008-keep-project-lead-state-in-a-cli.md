@@ -2226,3 +2226,25 @@ documentation does not describe it. If it changes, the lead chooses Claude
 accounts without usage numbers until a repair: the script prints the "not
 read" line, and each account keeps its place in the tier order. There is no
 fallback to `/usage`, because it would bring back the wait.
+
+## Worker mode
+
+An approval relay carries the user's answer, but the host of a worker in
+`auto` mode can still refuse the live change and require the user's direct
+words. The user then answers twice, and a timed sign-in can end during the
+wait. So `task start` and `task worker` read `runtimeMode` from the thread
+that the t3 CLI shows, and record it with the task. For `auto`, they print
+the worker link, and the lead lets only the worker ask for a live change.
+
+The mode is advice, not a gate. When the read fails or gives no mode, the
+start stands and the script prints a note. No script changes a worker's mode,
+and [ADR 0014](0014-relay-the-users-answer-to-any-decision.md) stays: a
+worker in `auto` mode also takes a relay.
+
+The recorded mode does not show each host gate. When Claude Code has the
+bypass mode disabled, T3 Code runs a `full-access` worker in auto mode, and
+the thread still shows `full-access`. The lead then gets no prompt. The t3 CLI
+also shows no thread of another environment. In each case, the worker obeys
+the rule that `approval_relay.py` prints on ACCEPT: after a host refusal, it
+does not repeat the action, reports the refusal, and waits for the user's
+direct answer.
