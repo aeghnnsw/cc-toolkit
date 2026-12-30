@@ -246,21 +246,35 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "pause", "p")
         self.assertIn("- Paused: 2 tasks; show lists them. Run task resume", self.ok("start"))
         self.assertIn("- Paused: a, p. Run task resume", self.ok("show"))
-        self.ok("task", "cancel", "p")
+        self.ok("task", "cancel", "p", "--jobs", "none")
         self.ok("task", "settled", "p")
         self.refused("task", "start", "a", WORKER.format(1), reason="a is paused")
         self.ok("task", "resume", "a")
         self.assertNotIn(paused, self.ok("show"))
-        self.assertIn("It has no worker: run task settled a.", self.ok("task", "cancel", "a"))
+        self.assertIn("It has no worker: run task settled a.", self.ok("task", "cancel", "a", "--jobs", "none"))
         self.assertEqual(self.task("a")["state"], "cancelled")
         self.assertIn("- a has no worker: run task settled a.", self.ok("show"))
         self.ok("task", "settled", "a")
         self.ok("task", "add", "b", "Task b")
         self.ok("task", "start", "b", *worker_args(2))
-        self.ok("task", "cancel", "b")
+        self.ok("task", "cancel", "b", "--jobs", "none")
         self.assertIn(f"- Unpin and settle the worker of b, then run task settled b: [b thread]({WORKER.format(2)})",
                       self.ok("show"))
         self.ok("task", "settled", "b")
+
+    def test_a_task_with_a_worker_needs_the_state_of_its_compute_jobs_before_a_cancel(self) -> None:
+        self.ok("init", "cancel-jobs")
+        for name, jobs in (("a", "none"), ("b", "moved"), ("c", "stopped")):
+            self.ok("task", "add", name, f"Task {name}")
+            self.ok("task", "start", name, *worker_args(name))
+            self.refused("task", "cancel", name, reason="none when its worker has no open compute jobs, moved after "
+                                                        "another worker became their job owner, or stopped after they "
+                                                        "were stopped")
+            self.assertEqual(self.task(name)["state"], "running")
+            self.assertFalse(self.task(name).get("cancelled"))
+            self.ok("task", "cancel", name, "--jobs", jobs)
+            self.assertEqual(self.task(name)["state"], "cancelled")
+            self.assertEqual(self.events()[-1]["jobs"], jobs)
 
     def test_a_work_task_joins_a_new_batch_after_a_merge(self) -> None:
         # A batch stops growing when its first PR merges (#560).
@@ -288,7 +302,7 @@ class TaskLifeCycleTests(LeadStateTestCase):
         self.ok("task", "start", "b", *worker_args("b"))
         self.refused("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1",
                      reason="batch 1 still has tasks that are not verified or cancelled")
-        self.ok("task", "cancel", "b")
+        self.ok("task", "cancel", "b", "--jobs", "none")
         self.ok("task", "settled", "a", "b")
         self.ok("task", "add", "close-1", "Close out batch 1", "--kind", "closeout", "--batch", "1")
 

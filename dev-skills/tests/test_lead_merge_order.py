@@ -200,7 +200,7 @@ class MergeOrderTests(LeadStateTestCase):
             self.ok("task", "add", name, f"Task {name}")
             self.ok("task", "start", name, *worker_args(name))
             self.ok("task", "pr", name, number, "--package", "dev-skills")
-        self.ok("task", "cancel", "a")
+        self.ok("task", "cancel", "a", "--jobs", "none")
         # The settle changes the state of the cancelled task, and its PR must stay out.
         for command in (None, ("task", "settled", "a")):
             with self.subTest(command=command):
@@ -208,7 +208,7 @@ class MergeOrderTests(LeadStateTestCase):
                     self.ok(*command)
                 self.assertIn(f"\n{self.package_line('#7 (b), #9 (c)', '#7', 'b')}\n", self.ok("show"))
                 self.refused("task", "later", "a", "5", reason="PR #5 is not an open PR of a")
-        self.ok("task", "cancel", "b")
+        self.ok("task", "cancel", "b", "--jobs", "none")
         self.ok("task", "settled", "b")
         self.assertNotIn("Merge order of", self.ok("show"))
         self.assertEqual(self.ok("task", "merged", "c", "9", "abcdef1").strip(), "c: PR #9 merged; the task is merged.")

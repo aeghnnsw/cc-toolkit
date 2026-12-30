@@ -2,6 +2,9 @@
 import json
 import os
 import re
+import shlex
+import subprocess
+import sys
 import unittest
 
 from test_t3_project_lead import JOB_RULE
@@ -42,6 +45,27 @@ class JobRuleTests(unittest.TestCase):
                      "permits no live writes, publishing, shared data changes, copies of study data, settings changes, "
                      "plugin installs, merges or deletions"):
             self.assertIn(term, JOB_RULE)
+
+    def test_the_owner_watches_a_job_with_the_shared_script_and_reports_once(self):
+        lines = JOB_RULE.splitlines()
+        self.assertTrue(SCRIPT.with_name("job_watch.py").is_file())
+        for line in ("You are the job owner of each job that you start, or that the lead gives you, until the job ends. "
+                     "Only its job owner watches a job.",
+                     "A task with an open job is not finished.",
+                     "Send no message that a job was accepted, started or finished, neither to the lead nor to another "
+                     "worker.",
+                     f"Watch your open jobs with python3 {shlex.quote(str(SCRIPT.with_name('job_watch.py')))} for "
+                     "Slurm, PBS and processes on a host without a scheduler. Read its --help first.",
+                     "In Antigravity, do the same without the timeout.",
+                     "In Codex, run it as one blocking wait in your turn, and do not end your turn while a job is open.",
+                     "Report once, when the task is done."):
+            self.assertIn(line, lines)
+        # The limit of a Claude Code background command, in the rule and in the help of the script.
+        help_text = subprocess.run([sys.executable, str(SCRIPT.with_name("job_watch.py")), "--help"],
+                                   capture_output=True, text=True, check=True).stdout
+        for text in (JOB_RULE, help_text):
+            self.assertIn("7200000 ms", text)
+            self.assertIn("t3_background_wait", text)
 
     def test_automode_names_the_same_rule_and_no_lead_text_names_money(self):
         rules = (REFERENCES / "matt-automode-rules.md").read_text(encoding="utf-8")

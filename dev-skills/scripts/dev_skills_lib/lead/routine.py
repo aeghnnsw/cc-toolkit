@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import shlex
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import NamedTuple
@@ -12,7 +13,9 @@ from dev_skills_lib.lead.state import Refused, parse_time
 from dev_skills_lib.lead.tasks import EXACT_LINK, same_thread
 from dev_skills_lib.lead.tiers import project_key, project_tiers_file, tiers_folder
 
-RULE_FILE = Path(__file__).resolve().parents[3] / "references" / "compute-jobs.md"
+PLUGIN_ROOT = Path(__file__).resolve().parents[3]
+RULE_FILE = PLUGIN_ROOT / "references" / "compute-jobs.md"
+WATCH = "<plugin-root>/scripts/job_watch.py"
 METERS = ("cpuCores", "gpus", "storageGB")
 FIELDS = {"targets", "perLaunch", "concurrent"}
 # Allowance files on the user's machine still hold these fields. They limit nothing now.
@@ -82,7 +85,7 @@ def job_rule():
         raise Refused(f"cannot read the job rule: {error}") from None
     if not mark or not rule.strip():
         raise Refused(f"cannot read the job rule: {RULE_FILE} has no job rule")
-    return rule.strip()
+    return rule.strip().replace(WATCH, shlex.quote(str(PLUGIN_ROOT / "scripts" / "job_watch.py")))
 
 
 def check_limits(data, retired=()):

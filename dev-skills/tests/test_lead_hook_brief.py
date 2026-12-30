@@ -110,7 +110,9 @@ class BriefTests(HookCase):
         shutil.copytree(HOOK.parent, scripts, ignore=shutil.ignore_patterns("__pycache__"))
         step_file = plugin / "references" / steps.STEP_FILE.name
         step_file.parent.mkdir()
-        task = READ_ONLY.replace(shlex.quote(str(steps.RELAY_SCRIPT)), shlex.quote(str(scripts / "approval_relay.py")))
+        task = READ_ONLY
+        for name in ("approval_relay.py", "job_watch.py"):
+            task = task.replace(shlex.quote(str(steps.SCRIPT.with_name(name))), shlex.quote(str(scripts / name)))
 
         def delegate(brief):
             payload = tool_payload("codex", "mcp__t3_code__delegate_task", {"task": brief}, self.main)

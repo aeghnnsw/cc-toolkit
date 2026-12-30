@@ -225,7 +225,7 @@ def change_task_start(state, args, time):
     add_worktree(task, worktree)
     task["started"] = time
     event = move(task, RUNNING, time, worker=task["worker"], branch=task["branch"], worktree=worktree)
-    # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668).
+    # T3 settles a delegated worker when its turn ends, unless the thread is pinned (#668) or has a marked wait.
     return (f"{task['name']} is running. Pin its worker with t3_thread_organize."
             f"{note_new_thread(state, worker, task, time, event)}{record_mode(task, args, event)}"
             f"{due_rules(state, 'task-start')}"), event
@@ -713,12 +713,17 @@ def change_task_settled(state, args, time):
 def change_task_cancel(state, args, time):
     task = find_task(state, args.name)
     require(task, (PLANNED, PAUSED) + ACTIVE, "task cancel")
-    task["cancelled"] = True
     if task["worker"] is None:
+        task["cancelled"] = True
         return (f"{task['name']} is cancelled. It has no worker: run task settled {task['name']}.",
                 move(task, CANCELLED, time))
+    # The worker can no longer watch its compute jobs, so each open one needs another job owner or a stop first.
+    if args.jobs is None:
+        raise Refused(f"task cancel {task['name']} needs --jobs: none when its worker has no open compute jobs, moved "
+                      "after another worker became their job owner, or stopped after they were stopped")
+    task["cancelled"] = True
     action = evidence_refusal(state, task["worker"]) or f"Unpin and settle its worker: {task['worker']}"
-    return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time)
+    return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time, jobs=args.jobs)
 
 
 def change_task_pause(state, args, time):
