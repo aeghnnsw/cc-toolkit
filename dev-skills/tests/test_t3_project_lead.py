@@ -405,7 +405,7 @@ REQUIRED = {
                  "But for another builder, link the spec issue, name the design worktree and add: \"Apply its "
                  'glossary and ADR diff, with untracked files. Copy no tracked file whole."',
                  # The flag step forbids the link of a flagged thread.
-                 "If the design worker is flagged or gone, say so: the builder writes the spec from the design files "
+                 "If the design worker is flagged or gone, say so: the builder writes the spec from design files "
                  "and, unless flagged, its thread."],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,

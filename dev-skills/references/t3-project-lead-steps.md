@@ -156,7 +156,7 @@ or the default branch. repo-cleanup can remove settled worktrees.
 But for another builder, link the spec issue, name the design worktree and
 add: "Apply its glossary and ADR diff, with untracked files. Copy no tracked
 file whole." If the design worker is flagged or gone, say so: the builder
-writes the spec from the design files and, unless flagged, its thread.
+writes the spec from design files and, unless flagged, its thread.
 For repeated work, including cancelled tasks, include the earlier worker's
 thread link in the brief and copy every check that worker planned and you
 accepted.
