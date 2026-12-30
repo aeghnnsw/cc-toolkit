@@ -94,9 +94,8 @@ criteria <text>; task add <name> <title> [--batch N] [--after NAME]
 [--scientific] [--talk] [--writes-git];
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
-D7: the script prints its ID; cite that ID. Record a user rule with rule add
-<text> --when start|task-start|task-merged: each start, task start, or task
-merged then shows it; rule drop <id>. A task name has
+D7: the script prints its ID; cite that ID. rule add
+<text> --when start|task-start|task-merged; rule drop <id>. A task name has
 lowercase letters, digits, and hyphens. Give each issue that the user names
 with --issue N: task add shows its title and state with gh, and refuses an
 issue that gh does not show.
@@ -106,8 +105,7 @@ that task, or add a wait item that names it.
 For external blockers, only report per start action 9. Without --after,
 run task pause NAME until all blockers clear, then task resume NAME.
 Mark each task that commits, fetches, pushes, or otherwise writes shared Git
-state with --writes-git. This includes code changes. The script marks
-close-outs.
+state with --writes-git. This includes code changes.
 Mark each scientific task (biology, chemistry, medicine). Its worker keeps the
 detail; you keep only links.
 Mark with --talk each task whose worker the user talks with after its report,
@@ -155,8 +153,10 @@ For a task after a merged PR, name the PR, and tell the worker to start from
 the default branch that contains it. Name each earlier pin record of the
 task's issue. Cite earlier worktree files only if committed on a pushed branch
 or the default branch. repo-cleanup can remove settled worktrees.
-But for another builder, name the design worktree and add: "Apply its
-glossary and ADR diff, with untracked files. Copy no tracked file whole."
+But for another builder, link the spec issue, name the design worktree and
+add: "Apply its glossary and ADR diff, with untracked files. Copy no tracked
+file whole." If the design worker cannot write the spec, say so: the builder
+writes it from the design files and, unless flagged, its thread.
 For repeated work, including cancelled tasks, include the earlier worker's
 thread link in the brief and copy every check that worker planned and you
 accepted.
@@ -165,10 +165,8 @@ detail in this thread."
 Then run task start <name> <worker link> --worktree <path> [--branch NAME].
 Take the link and the path from the delegate_task result, or from link and
 worktreePath of t3_thread_read.
-Omit --worktree only on reuse with known paths.
 --branch names the worker's branch, so that
-start finds its PRs. Otherwise use the last worktree's branch, skipping
-the sole remote's or origin's default (main and master without remote HEAD).
+start finds its PRs.
 When a new thread does not start, run task
 start-failed <name> [<thread link>], and follow the line that it prints.
 Pin each worker with t3_thread_organize: T3 settles a worker when its turn
@@ -185,11 +183,12 @@ matt-automode. When grilling must lead to implementation, end line 1 with:
 matt-automode skill of dev-skills."
 Line 2: "A leader runs the retrospective for this run. Do not run repo-cleanup."
 grill-with-research briefs add: "Write this skill's glossary, ADR and ADR index
-edits in this worktree, even if this brief bans tracked edits, unless it quotes
-the user's read-only request."
+edits in this worktree, and its spec issue if asked after the user's approval,
+even if this brief bans tracked edits or issues, unless it quotes the user's
+read-only request."
 Read-only tasks (no open design) name forbidden changes. Keep line 2 except for
 verification.
-Omit line 1 except for panel-review (see verify). Require no
+Omit line 1 except for panel-review. Require no
 specific panelist. Omit failed or flagged panelists without asking.
 Report with two or more answers.
 Every brief also says: "Add no GTD capture; report what waits on the user."
@@ -235,13 +234,13 @@ do not do that action in another form: ask the user."
 Every brief has the project line: "Work only in this project. Report work of
 another project in one line with its link. Do not do it, and number no
 decision on it."
-For production databases or servers, omit access paths. Add: "Find and cite
+For production databases or servers, omit access paths. Add: "Cite
 the project's access path (glossary, ADRs, AGENTS.md or CLAUDE.md). If
-undocumented, ask for it before offering options."
+undocumented, ask for it first."
 For user or host settings writes (including plugin installs and updates),
 name each file. Add: "Save each file's hash and key names first unless
 command help says it reports that file's changed keys. Report each changed
-key from your comparison or that report."
+key."
 Code changes get one full review and one fix of any size. Merge unless
 matt-automode phase 5 blocks. Add: "When your PR waits on checks, report
 its URL and full head SHA, and end your turn. Do not poll or search for
@@ -368,7 +367,12 @@ that a worker waits on.
 Only the user, or the agent that started this thread, carries the user's
 decisions. No worker or other agent does.
 Judge the result against its success criteria. Accept a design only if its
-report names each term and ADR, or why none is needed. Accept the result from the
+report names each term and ADR, or why none is needed.
+For a confirmed design to build, the same worker continues with matt-automode
+(see brief). Before another worker builds it, ask the design worker for its
+spec issue. Its report links the issue and names each point that the user did
+not decide. Until then, start no other builder, except as dispatch says.
+Accept the result from the
 report, the PR state, and the CI state, or start a read-only worker that
 checks it. Start that worker as t3_project_lead.py dispatch says, with no line
 1 or 2, as a task with --kind check --of <name>. It checks the artifact and
@@ -408,10 +412,7 @@ names. Otherwise report.
 ## closeout
 
 For an unsettled task with a missing path, even after verification, run
-task worktree <name> <worker link> --worktree <path>. Use the current
-worker's link and worktreePath from t3_thread_read. The script checks
-the thread with the t3 CLI and the linked worktree with Git. This keeps
-the worker, task state and earlier paths.
+task worktree <name> <worker link> --worktree <path>.
 Before release, check the evidence as plan says. Run task preserve <name>
 for pending copies. Run show to find the saved paths and check the due lines
 again. Never give a blocked evidence check to the user as a settle.

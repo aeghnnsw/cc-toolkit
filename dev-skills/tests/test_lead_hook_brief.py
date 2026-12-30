@@ -10,8 +10,9 @@ import sys
 from lead_brief_support import COMMON, READ_ONLY, REPORT, RETRO, SUBAGENTS, steps
 from t3_project_lead_hook_support import HOOK, HookCase, tool_payload
 
-DOMAIN_LINE = ("Write this skill's glossary, ADR and ADR index edits in this worktree, even if this brief bans "
-               "tracked edits, unless it quotes the user's read-only request.")
+DOMAIN_LINE = ("Write this skill's glossary, ADR and ADR index edits in this worktree, and its spec issue if asked "
+               "after the user's approval, even if this brief bans tracked edits or issues, unless it quotes the "
+               "user's read-only request.")
 DESIGN_SKILLS = ("/dev-skills:grill-with-research", "$dev-skills:grill-with-research", "/grill-with-research",
                  "$grill-with-research")
 SAME_THREAD = ("When the user approves the design here, continue in this thread with the matt-automode skill of "
@@ -93,6 +94,17 @@ class BriefTests(HookCase):
                 task = "\n".join((DESIGN_SKILLS[0], RETRO, limit, DESIGN))
                 self.assertIn(DOMAIN_LINE, self.block_lines("codex", self.delegate(task)))
                 self.assert_passes(self.delegate(task + "\n" + DOMAIN_LINE))
+
+    def test_a_design_brief_that_allows_no_spec_issue_is_refused(self):
+        # A brief that banned issues kept the design worker from the spec, so a builder without the talk wrote it.
+        self.record()
+        domain_only = ("Write this skill's glossary, ADR and ADR index edits in this worktree, even if this brief "
+                       "bans tracked edits, unless it quotes the user's read-only request.")
+        for first in (DESIGN_SKILLS[0], f"{DESIGN_SKILLS[0]} {SAME_THREAD}"):
+            with self.subTest(first=first):
+                task = "\n".join((first, RETRO, "No implementation, issue, PR, tracked edits.", domain_only, DESIGN))
+                self.assertIn(DOMAIN_LINE, self.block_lines("codex", self.delegate(task)))
+                self.assert_passes(self.delegate(task.replace(domain_only, DOMAIN_LINE)))
 
     def test_a_build_brief_that_names_the_design_skill_needs_no_domain_line(self):
         self.record()

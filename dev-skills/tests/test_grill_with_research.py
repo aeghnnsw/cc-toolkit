@@ -11,6 +11,9 @@ read the file.
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -51,6 +54,16 @@ RECORDS_RULES = (
     "this worktree, uncommitted.",
     "If forbidden, draft the full text in the planning folder.",
     "Before finishing, report each term and ADR with its path, or why none is needed.",
+)
+
+
+# A builder without the talk with the user wrote the spec of a finished design, and it needed a correction (#1215).
+SPEC_HEADING = "## Spec"
+SPEC_RULES = (
+    "After the user confirms the design, write its spec if the task or the lead asks, as",
+    "Update the work's issue, else open one.",
+    "Compare it with each user decision.",
+    "Report its link and each point that the user did not decide.",
 )
 
 
@@ -180,6 +193,22 @@ class GrillWithResearchTest(unittest.TestCase):
                 self.assertIn("Research never edits tracked files", found[RESEARCH_HEADING])
                 for rule in RECORDS_RULES:
                     self.assertIn(rule, found.get(RECORDS_HEADING, ""))
+
+    def test_each_copy_writes_the_spec_only_after_the_user_confirms_and_on_request(self) -> None:
+        for host in HOSTS:
+            found = {name: " ".join(text.split()) for name, text in sections(wrapper(host)[1]).items()}
+            command = f'`python3 "{PLUGIN_ROOT_PATHS[host]}/scripts/matt_automode.py" rules spec`'
+            with self.subTest(host=host):
+                self.assertIn("Open no issue during grilling.", found[FILTER_HEADING])
+                for rule in (*SPEC_RULES, command):
+                    self.assertIn(rule, found.get(SPEC_HEADING, ""))
+
+    def test_the_command_that_a_copy_names_prints_the_spec_rules_without_a_run(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, str(PLUGIN_ROOT / "scripts" / "matt_automode.py"), "rules", "spec"],
+                                    cwd=folder, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("a problem statement, the solution, a numbered list of user stories", " ".join(result.stdout.split()))
 
     def test_each_body_stays_within_the_word_limit(self) -> None:
         for host in HOSTS:

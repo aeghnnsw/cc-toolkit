@@ -2284,3 +2284,26 @@ lead state does not record which task is a design.
 planned task starts. Now `brief` alone states the first and `dispatch` alone
 the second. `plan` and `verify` lead to `dispatch`, and `dispatch` leads to
 `brief`, so the lead still reads each rule before it acts on it.
+
+### A spec before another builder
+
+A builder that did not hear the user wrote the spec of a finished design, and
+the spec needed a correction. The design worker knows the discussion, so it
+writes the spec when another worker builds the design. It publishes the spec
+as an issue, compares it with each decision of the user, and names each point
+that the user did not decide. When the same worker builds the design, the spec
+phase of matt-automode writes the spec, as before.
+
+`verify` holds the gate, because the lead accepts a design there, and a task
+that waits on the design is ready only after `task verified`. `dispatch` holds
+the brief of the other builder. It also holds the one exception: when the
+design worker cannot write the spec, the brief says so, and the builder writes
+it. A flagged design worker is such a case. The lead gives no link of a flagged
+thread, so that builder has only the design files. A worker at a usage limit
+is no such case, because its thread moves or waits.
+
+A ban on issues in a design brief would stop the spec, as a ban on tracked
+edits stopped the glossary terms. So the fixed line of a design brief allows
+both, and the hook refuses a brief without it. The hook does not look for a
+missing spec link in a build brief, for the reasons above: the lead state does
+not record which task is a design, and no pattern decides free text.

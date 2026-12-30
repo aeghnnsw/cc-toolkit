@@ -406,7 +406,8 @@ def parser() -> argparse.ArgumentParser:
     start = task.add_parser("start", help="record the worker of a planned task, which then runs")
     start.add_argument("name")
     start.add_argument("worker")
-    start.add_argument("--branch")
+    start.add_argument("--branch", help="the worker's branch; default: the last worktree's branch, unless it is the default "
+                                        "branch of origin or of the sole remote, or main or master without a remote HEAD")
     path_help = "absolute worktreePath from t3_thread_read, required unless reusing a thread with a known path"
     start.add_argument("--worktree", help=path_help)
     worker = task.add_parser("worker", help="record a new worker of a running or pr-open task")
