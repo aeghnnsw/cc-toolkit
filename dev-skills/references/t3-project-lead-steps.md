@@ -155,7 +155,7 @@ For a task after a merged PR, name the PR, and tell the worker to start from
 the default branch that contains it. Name each earlier pin record of the
 task's issue. Cite earlier worktree files only if committed on a pushed branch
 or the default branch. repo-cleanup can remove settled worktrees.
-For another build worker, name the design worktree and add: "Apply its
+But for another builder, name the design worktree and add: "Apply its
 glossary and ADR diff, with untracked files. Copy no tracked file whole."
 For repeated work, including cancelled tasks, include the earlier worker's
 thread link in the brief and copy every check that worker planned and you

@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2026-12-30, issue #1214).** The hook looks for an
+> open design in the whole brief, and only `brief` states the panel rule.
+> Read [Design briefs](#design-briefs).
+
 > **Superseded in part (2026-12-25, issue #1203).** The script reads the
 > Claude Code usage limits without the `/usage` command. Read
 > [Claude Code usage without the session scan](#claude-code-usage-without-the-session-scan).
@@ -1723,7 +1727,8 @@ steps, it blocks the call. State commands and other hook checks still work.
 
 The lead records the worker after delegation. The call gives the hook
 no task kind. The first skill in the opening instruction identifies an
-ordinary brief or a panel check. A verification check can omit both
+ordinary brief or a panel check. (Superseded in part for an open design by
+[Design briefs](#design-briefs).) A verification check can omit both
 opening lines. The hook
 accepts that form for a brief without a skill. A close-out uses its own
 questions and approval rule. The hook checks the fixed lines and leaves
@@ -1864,7 +1869,8 @@ session, so the lead records no flag for a panelist.
 
 The lead does not load panel-review, so `verify` and `brief` state the panel
 rule for it: a panel leaves out a failed or flagged panelist, and reports
-with two or more answers. `brief` tells the lead to make no panelist
+with two or more answers. (Superseded in part: only `brief` states it. Read
+[Design briefs](#design-briefs).) `brief` tells the lead to make no panelist
 mandatory and to hold none for the user. `report` says that a worker's
 report of a child thread that was flagged or ran on another model is no
 decision for the user: `report` is the step that let the lead add its own
@@ -2251,3 +2257,30 @@ also shows no thread of another environment. In each case, the worker obeys
 the rule that `approval_relay.py` prints on ACCEPT: after a host refusal, it
 does not repeat the action, reports the refusal, and waits for the user's
 direct answer.
+
+## Design briefs
+
+An open design writes glossary terms and ADRs. A lead banned tracked edits in
+such a brief on its own, so the worker skipped the terms, and the build
+started from a design that nobody had checked against the glossary. So a brief
+that loads `grill-with-research` carries one fixed line that allows these
+edits, unless the brief quotes the user's read-only request. The hook refuses
+the brief without the line. It does not search for a ban, because no pattern
+decides free text; the line settles the conflict for the worker.
+
+The check protects a lead that forgets the line, not a lead that evades it.
+Text before the skill, such as "You are worker D.", must not hide an open
+design. So for this line, and for line 2 of such a brief, the hook takes the
+first skill that the whole brief names in a host form, such as
+`/dev-skills:<skill>`. It skips the titles of T3 thread links, which can quote
+a first line. A read-only brief that names the skill in a host form is thus
+refused too: write the name without `/` or `$` there. A skill name without a
+host form does not count, because a brief about the skill also uses it.
+
+The acceptance of a design is an instruction in `verify`, not a check: the
+lead state does not record which task is a design.
+
+`verify` and `brief` both stated the panel rule, and three steps stated when a
+planned task starts. Now `brief` alone states the first and `dispatch` alone
+the second. `plan` and `verify` lead to `dispatch`, and `dispatch` leads to
+`brief`, so the lead still reads each rule before it acts on it.

@@ -69,7 +69,7 @@ ADR with its path, or why none is needed.
 ## Question filter
 
 Drop duplicates, checklists, requests to approve research, and questions that
-the project or conversation settles or that cannot change the plan. Pending
+research or the conversation settles or that cannot change the plan. Pending
 research holds a question; missing access does not. Narrow broad questions to
 their open part. Settle routine, reversible details by convention; state
 material assumptions.

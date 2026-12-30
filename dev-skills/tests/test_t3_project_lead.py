@@ -402,7 +402,7 @@ REQUIRED = {
                  "Name each earlier pin record of the task's issue. Cite earlier worktree files only if committed "
                  "on a pushed branch or the default branch. repo-cleanup can remove settled worktrees. "
                  # The records of a design are uncommitted. A copy of a whole file drops newer upstream text.
-                 "For another build worker, name the design worktree and add: \"Apply its glossary and ADR diff, "
+                 "But for another builder, name the design worktree and add: \"Apply its glossary and ADR diff, "
                  'with untracked files. Copy no tracked file whole."'],
     "brief": ["Claude Code /dev-skills:<skill>, Codex $dev-skills:<skill>, Antigravity /<skill>.",
               PROJECT_LINE,
@@ -1063,9 +1063,9 @@ class StepTests(unittest.TestCase):
                 self.assertNotIn(line, text)
 
     def test_a_shared_rule_is_in_the_one_step_that_applies_it(self) -> None:
-        # The steps file is at its word limit, so a second copy of a rule takes the room of another rule.
-        # plan and verify send the lead to dispatch, and verify sends the brief of a panel check to dispatch,
-        # which follows brief. A panel session once asked the user to accept the model of a flagged panelist (#999).
+        # The steps file has a word limit, so a second copy of a rule takes the room of another rule. plan and
+        # verify send the lead to dispatch, and dispatch sends it to brief. A panel session once asked the user to
+        # accept the model of a flagged panelist (#999).
         for rule, home in ((START_RULE, "dispatch"),
                            ("Omit failed or flagged panelists without asking. Report with two or more answers.",
                             "brief")):

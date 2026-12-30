@@ -12,7 +12,8 @@ from t3_project_lead_hook_support import HOOK, HookCase, tool_payload
 
 DOMAIN_LINE = ("Write this skill's glossary, ADR and ADR index edits in this worktree, even if this brief bans "
                "tracked edits, unless it quotes the user's read-only request.")
-DESIGN_SKILLS = ("/dev-skills:grill-with-research", "$dev-skills:grill-with-research", "/grill-with-research")
+DESIGN_SKILLS = ("/dev-skills:grill-with-research", "$dev-skills:grill-with-research", "/grill-with-research",
+                 "$grill-with-research")
 SAME_THREAD = ("When the user approves the design here, continue in this thread with the matt-automode skill of "
                "dev-skills.")
 DESIGN = READ_ONLY.replace("Audit this change. Edit nothing.", "Design the example.")
@@ -73,7 +74,9 @@ class BriefTests(HookCase):
     def test_a_design_brief_needs_the_line_that_allows_the_domain_edits(self):
         self.record()
         for skill in DESIGN_SKILLS:
-            for first in (skill, f"{skill} {SAME_THREAD}", f"Use {skill}. {SAME_THREAD}"):
+            for first in (skill, f"{skill} {SAME_THREAD}", f"Use {skill}. {SAME_THREAD}",
+                          f"You are worker D. {skill}", f"You are a design worker.\n{skill}",
+                          f"Work on issue 5. Use {skill} for the design. {SAME_THREAD}"):
                 with self.subTest(first=first):
                     task = "\n".join((first, RETRO, DOMAIN_LINE, DESIGN))
                     self.assert_passes(self.delegate(task))
@@ -95,7 +98,10 @@ class BriefTests(HookCase):
         self.record()
         for task in (f"/dev-skills:matt-automode\n{RETRO}\nBuild the grill-with-research design.\n{DESIGN}",
                      f"/dev-skills:panel-review\nCheck the /grill-with-research design.\n{READ_ONLY}",
-                     f"Check the design. A /grill-with-research worker wrote it.\n{READ_ONLY}"):
+                     f"Check the design that the grill-with-research worker wrote.\n{READ_ONLY}",
+                     # The title of a worker thread can quote the first line of its brief.
+                     "Check the design of [/dev-skills:grill-with-research Export format](t3-thread://v2/e/thread:d)."
+                     f"\n{READ_ONLY}"):
             with self.subTest(task=task.splitlines()[0]):
                 self.assert_passes(self.delegate(task))
 
@@ -162,4 +168,10 @@ class BriefTests(HookCase):
         self.assertIn("cannot read the job rule", delegate(task).stderr)
         shutil.copy(steps.STEP_FILE.with_name("compute-jobs.md"), step_file.parent)
         self.assertIn("Skip GTD capture", delegate(task).stderr)
-        self.assert_passes(delegate(task.replace("Add no GTD capture", "Skip GTD capture")))
+        task = task.replace("Add no GTD capture", "Skip GTD capture")
+        self.assert_passes(delegate(task))
+        # A design brief is refused when the check cannot read the line that it needs.
+        step_file.write_text(text.replace("grill-with-research briefs add:", "Design briefs add:"), encoding="utf-8")
+        design = "\n".join((DESIGN_SKILLS[0], RETRO, DOMAIN_LINE, task))
+        self.assertIn("Cannot read the instruction after grill-with-research briefs add:",
+                      "\n".join(self.block_lines("codex", delegate(design))))
