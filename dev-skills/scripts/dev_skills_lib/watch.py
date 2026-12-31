@@ -143,6 +143,8 @@ class Watch:
             if path:
                 entry["file"] = path
             if job in self.reviews:
+                if self.reviews[job] != entry.get("review", START_LIMIT // 60):
+                    entry["reported"].pop("late", None)
                 entry["review"] = self.reviews[job]
         # Stored before the first check, so that an old job owner is out from here on, and --show names each job. A new
         # file waits for its first check, which can show a wrong host.
@@ -176,7 +178,8 @@ class Watch:
                     found.append((job, "unknown", now.text))
                 continue
             # The scheduler can put an ended job back in the queue. Its next end is a new event.
-            reported.pop("end", None)
+            if reported.pop("end", None) is not None:
+                entry["prior_end"] = True
             reported.pop("unknown", None)
             if now.stuck:
                 found.append((job, f"stuck {now.stuck.lower()}", f"waits for a reason that cannot clear: {now.stuck}"))

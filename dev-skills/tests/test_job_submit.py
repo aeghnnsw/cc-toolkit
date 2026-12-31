@@ -126,6 +126,7 @@ class SubmissionTests(unittest.TestCase):
         evidence.write_text('{"starts":1,' + json.dumps(facts)[1:])
         schedule(cli, "cardinal", "--withdrawal", str(evidence), error="twice")
         evidence.write_text(json.dumps(facts))
+        schedule(cli, "cardinal", "--withdrawal", str(evidence), error="Need final withdrawal")
         os.environ["T3CODE_THREAD_ID"] = "other"
         schedule(cli, "cardinal", "--withdrawal", str(evidence), error="job owner")
         site("sacct", "echo '123|CANCELLED|0:0'")
@@ -219,3 +220,112 @@ class SubmissionTests(unittest.TestCase):
         schedule(cli, "cardinal", "--site-confirmed", error="Check system identity")
         site("sinfo", "echo 'up|alloc|2|16/0/0/16|gpu:h100:4'")
         assert schedule(cli, "cardinal", "--site-confirmed") == cli("receipt", "train")
+
+    def test_remote_schedulers_use_login_path_and_ignore_banner_ids(self):
+        self.cli("setup", "cardinal:lab", "polaris:lab")
+        self.site("ssh", """[[ "$*" == *'bash -l -s'* ]] || exit 127
+echo 888
+printf 'Welcome'
+export LOGIN_ONLY=yes
+exec bash -s""")
+        self.site("sbatch", '[[ $LOGIN_ONLY == yes ]] && echo "123;cluster"')
+        self.site("qselect", "exit 0")
+        self.site("qstat", """echo '{"Queue":{"prod":{"enabled":true,"started":true}}}'""")
+        self.site("qsub", """[[ $LOGIN_ONLY == yes && ${!#} == "/work/it's a test.pbs" ]] && echo 456.pbs""")
+        for system, queue, expected in (("cardinal", "gpu", "123"), ("polaris", "prod", "456.pbs")):
+            with self.subTest(system=system):
+                os.environ["SITE"] = system
+                result = self.cli("submit", system, system, "--account", "lab", "--queue", queue, "--ready",
+                                  "--host", "login", "--site-confirmed", "--minutes", "60",
+                                  "--script", "/work/it's a test.pbs")
+                self.assertEqual(result["job_id"], expected)
+
+    def test_watch_completion_between_polls_overrules_zero_start_claim(self):
+        import time
+        self.cli("setup", "ascend:lab", "cardinal:lab", "polaris:lab")
+        self.site("qselect", "exit 0")
+        self.site("qsub", "echo 942.pbs")
+        cases = [
+            ("ascend", "123", "COMPLETED|0:0", False),
+            ("ascend", "123", "CANCELLED by 501|0:0", True),
+            ("ascend", "123", "FAILED|1:0", False),
+            ("polaris", "942.pbs", "substate = 92\n    Exit_status = 0", False),
+            ("polaris", "942.pbs", "substate = 91\n    stime = yesterday", False),
+            ("polaris", "942.pbs", "substate = 91\n    run_count = 0", True),
+        ]
+        for index, (system, job_id, history, cancelled) in enumerate(cases):
+            with self.subTest(system=system, history=history):
+                name = f"run{index}"
+                os.environ["SITE"] = system
+                args = [name, "--account", "lab", "--queue", "gpu", "--ready", "--site-confirmed",
+                        "--minutes", "60", "--script", "/work/train.sh"]
+                record = self.cli("submit", system, *args)
+                self.site("sacct", f"echo '{job_id}|{history}'")
+                self.site("qstat", f"echo 'Job Id: {job_id}\n    job_state = F\n    {history}'")
+                kind = "pbs" if system == "polaris" else "slurm"
+                result = subprocess.run([sys.executable, str(CLI.with_name("job_watch.py")), "--kind", kind,
+                                         "--state", record["watch_state"], job_id],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertIn("No job is left", result.stdout)
+                os.environ["SITE"] = "cardinal"
+                evidence = self.tmp_path / "history.json"
+                facts = dict(system=system, job_id=job_id, submitted_at=record["submitted_at"],
+                             checked_at=time.time(), delegated=True, pending_only=True,
+                             reason="cannot-start", terminal="withdrawn", starts=1)
+                replacement = ["submit", "cardinal", *args, "--withdrawal", str(evidence)]
+                evidence.write_text(json.dumps(facts))
+                self.cli(*replacement, error="Need final withdrawal")
+                evidence.write_text(json.dumps({**facts, "starts": 0}))
+                if cancelled:
+                    self.assertEqual(self.cli(*replacement)["system"], "cardinal")
+                else:
+                    self.cli(*replacement, error="Need final withdrawal")
+
+    def test_confirmed_rejection_reuses_only_the_same_owners_exact_attempt(self):
+        self.cli("setup", "cardinal:lab")
+        self.site("sbatch", """echo 'sbatch: error: Batch job submission failed: Requested time limit is invalid' >&2
+exit 1""")
+        schedule(self.cli, error="Requested time limit is invalid")
+        receipt = self.cli("receipt", "train")
+        self.assertIn("Requested time limit is invalid", receipt["rejection"])
+        stamp = str(receipt["submitted_at"])
+        self.site("sbatch", "echo 234")
+        schedule(self.cli, error="previous attempt")
+        schedule(self.cli, "cardinal", "--confirmed-rejection", "0", error="confirmed rejection")
+        os.environ["T3CODE_THREAD_ID"] = "different"
+        schedule(self.cli, "cardinal", "--confirmed-rejection", stamp, error="confirmed rejection")
+        os.environ["T3CODE_THREAD_ID"] = "owner"
+        self.site("squeue", "echo '234|train'")
+        schedule(self.cli, "cardinal", "--confirmed-rejection", stamp, error="Duplicate")
+        self.site("squeue", "exit 0")
+        result = schedule(self.cli, "cardinal", "--confirmed-rejection", stamp)
+        self.assertEqual(result["job_id"], "234")
+        schedule(self.cli, "cardinal", "--confirmed-rejection", stamp, error="confirmed rejection")
+
+    def test_pbs_rejection_omits_login_noise_and_keeps_safe_reason(self):
+        os.environ["SITE"] = "polaris"
+        self.cli("setup", "polaris:lab")
+        self.site("ssh", 'echo never-print >&2; exec bash -s')
+        self.site("qselect", "exit 0")
+        self.site("qsub", "echo 'qsub: Unknown queue' >&2; exit 1")
+        schedule(self.cli, "polaris", "--site-confirmed", "--host", "login", error="Unknown queue")
+        self.assertEqual(self.cli("receipt", "train")["rejection"], "Unknown queue")
+
+    def test_failure_with_uncertain_acceptance_cannot_be_cleared_as_a_rejection(self):
+        self.cli("setup", "cardinal:lab")
+        for i, failure in enumerate(("exit 1", "echo never-print >&2; exit 1",
+                                     "echo 'Requested time limit is invalid' >&2; echo never-print >&2; exit 1",
+                                     "echo 'Requested time limit is invalid' >&2; exit 255",
+                                     "echo 435; echo 'Requested time limit is invalid' >&2; exit 1",
+                                     "echo 'Connection timed out' >&2; exit 1")):
+            with self.subTest(failure=failure):
+                name = f"work{i}"
+                self.site("sbatch", failure)
+                args = ["submit", "cardinal", name, "--account", "lab", "--queue", "gpu", "--ready",
+                        "--minutes", "10", "--script", "/data/train.sh"]
+                self.cli(*args, error="Uncertain")
+                receipt = self.cli("receipt", name)
+                self.assertNotIn("rejection", receipt)
+                self.site("sbatch", "echo accepted >> \"$HOME/submissions\"; echo 999")
+                self.cli(*args, "--confirmed-rejection", str(receipt["submitted_at"]), error="confirmed rejection")
+        self.assertFalse((self.tmp_path / "submissions").exists())

@@ -136,6 +136,11 @@ def pbs_job(fields):
     if state in PBS_ENDED:
         if state == "M":
             return Job(ENDED, "MOVED to another server")
+        # OpenPBS substate 91 means terminated. It cannot by itself prove zero starts.
+        if (state == "F" and fields.get("substate") == "91" and code is None
+                and "stime" not in fields and fields.get("run_count", "0") == "0"
+                and "exec_host" not in fields and "exec_vnode" not in fields):
+            return Job(ENDED, "CANCELLED")
         if code is None:
             return Job(ENDED, f"ended without an exit status: {comment}".rstrip(": "))
         return Job(ENDED, f"{'COMPLETED' if code == '0' else 'FAILED'}, exit {code}")

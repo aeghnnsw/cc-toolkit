@@ -406,6 +406,15 @@ class JobOwnerTests(Simulation):
         self.assertEqual(self.minutes, 6)
         self.assertEqual(self.watch("--limit", "4", "101", "102")[0], "Still waiting: no event in 4 min.")
 
+    def test_changed_review_delay_counts_from_the_first_observed_wait(self):
+        self.queue["101"] = "PENDING|Priority"
+        for delay in (15, 60):
+            event = self.watch("--review", f"101={delay}", "101")[0]
+            self.assertEqual(event, f"job 101: review after {delay} min pending: Priority")
+            self.assertEqual(self.minutes, delay)
+        for args in (("--review", "101=60"), ()):
+            self.assertEqual(self.watch("--limit", "1", *args, "101")[0], "Still waiting: no event in 1 min.")
+
     def test_review_needs_one_positive_delay_per_selected_scheduler_job(self):
         for args in (("102=1",), ("101=0",), ("101=1", "--review", "101=2"), ("101=1", "--kind", "process")):
             with self.subTest(args=args), self.assertRaises(SystemExit) as stop:

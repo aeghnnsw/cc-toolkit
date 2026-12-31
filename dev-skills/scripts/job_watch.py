@@ -31,8 +31,9 @@ reported as new. Add a new job to the list at any time. The first check also
 reads the history, so it finds an end from before the start.
 
 Use --review 101=15 for a review after 15 minutes from the first observed
-wait of job 101. The watch saves this setting. It reports the review once
-per pending period. A delay alone gives no reason to withdraw a job.
+wait of job 101. The watch saves the delay and reports the review once.
+Change the delay to schedule another review from the same first wait.
+A delay alone gives no reason to withdraw a job.
 
 A process on a host without a scheduler has no history. Start it like this. It
 makes a new folder for the output, so it replaces no file, and it prints

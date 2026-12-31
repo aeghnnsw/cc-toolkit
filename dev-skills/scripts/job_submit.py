@@ -53,7 +53,10 @@ def parser():
                                  help="independent current proof of site access if the probe reports unknown")
             command.add_argument("--book", help="EXX resources for this job, e.g. '4 cores GPU 0'")
             command.add_argument("--log", help="new absolute output path on EXX")
-            command.add_argument("--withdrawal", help="verified withdrawal evidence for a replacement")
+            recovery = command.add_mutually_exclusive_group()
+            recovery.add_argument("--withdrawal", help="verified withdrawal evidence for a replacement")
+            recovery.add_argument("--confirmed-rejection", metavar="SUBMITTED_AT",
+                                  help="confirm site rejection of this exact attempt after checking accounting")
             command.add_argument("--owner", help="job owner outside T3")
             command.add_argument("--minutes", type=int, required=True, help="wall limit, within reviewed bounds")
             command.add_argument("--script", required=True, help="absolute path on target")

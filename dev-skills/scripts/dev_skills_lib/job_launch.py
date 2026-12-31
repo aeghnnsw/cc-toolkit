@@ -60,6 +60,63 @@ def _book(args, capacity):
         raise ValueError("Unconfirmed slot. Check existing bookings before another attempt.")
 
 
+def _invoke(cmd, host, scheduled):
+    if host and scheduled:
+        # Match the probe's login environment. A banner can contain a plausible job ID.
+        marker = secrets.token_hex(16)
+        script = (f"printf '\\n{marker}\\n'\nprintf '\\n{marker}\\n' >&2\n"
+                  f"exec {shlex.join(cmd)} </dev/null\n")
+        result = subprocess.run([*schedulers.SSH, "--", host, "bash", "-l", "-s"],
+                                input=script.encode(), capture_output=True, timeout=schedulers.CHECK_SECONDS)
+        boundary = f"\n{marker}\n".encode()
+        if boundary not in result.stdout or boundary not in result.stderr:
+            raise ValueError("Uncertain submission. Missing login marker. Check the site before another attempt.")
+        return result.returncode, result.stdout.partition(boundary)[2], result.stderr.partition(boundary)[2]
+    if host:
+        cmd = [*schedulers.SSH, "--", host, shlex.join(cmd)]
+    result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=schedulers.CHECK_SECONDS)
+    return result.returncode, result.stdout, result.stderr
+
+
+class Rejected(ValueError):
+    """The scheduler explicitly refused the request before accepting a job."""
+
+
+REJECTIONS = {
+    "sbatch": {"Requested time limit is invalid", "Requested time limit is invalid (missing or exceeds some limit)",
+               "Invalid account or account/partition combination specified", "Invalid qos specification",
+               "Requested node configuration is not available", "Invalid partition name specified",
+               "Invalid generic resource (gres) specification"},
+    "qsub": {"Unknown queue", "Illegal attribute or resource value", "Unauthorized Request",
+             "Job exceeds queue resource limits", "Job violates queue and/or server resource limits"},
+}
+
+
+def _scheduler_error(tool, status, stdout, stderr):
+    # Never print or store arbitrary site output. Only a whole validation error with no ID
+    # can be reconciled as a rejection. A transport error can follow a successful submission.
+    text = stderr.decode("ascii", errors="replace").strip()
+    if tool == "sbatch":
+        reason = text.removeprefix("sbatch: error: ").removeprefix("Batch job submission failed: ")
+    else:
+        reason = text.removeprefix("qsub: ")
+    if 0 < status < 126 and not stdout.strip() and reason in REJECTIONS[tool]:
+        raise Rejected(reason)
+    hint = "Check the remote login path and executable." if status in (126, 127) else "Check scheduler accounting."
+    raise ValueError(f"Uncertain submission ({tool} status {status}). {hint} Reconcile by name before retrying.")
+
+
+def _confirmed_rejection(previous, owner, stamp):
+    if not isinstance(previous, dict) or previous.get("owner") != owner:
+        return False
+    tool = "qsub" if previous.get("system") == "polaris" else "sbatch"
+    reason = previous.get("rejection")
+    submitted = previous.get("submitted_at")
+    return (previous.get("system") in job_setup.SCHEDULED and previous.get("job_id", "") is None
+            and isinstance(reason, str) and reason in REJECTIONS[tool]
+            and isinstance(submitted, float) and math.isfinite(submitted) and stamp == str(submitted))
+
+
 def _start(args):
     if args.system in job_setup.EXX:
         # Keep a marked parent for duplicate checks. Refuse to overwrite an earlier run's log.
@@ -78,13 +135,13 @@ def _start(args):
         cmd = ["sbatch", "--parsable", "-A", args.account, "-p", args.queue, "-J", args.name,
                "-t", str(args.minutes), args.script]
         pattern = schedulers.SLURM_ID
-    if args.host:
-        cmd = [*schedulers.SSH, "--", args.host, shlex.join(cmd)]
-    result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
-    job_id = result.stdout.decode("ascii", errors="replace").strip()
+    status, stdout, stderr = _invoke(cmd, args.host, args.system in job_setup.SCHEDULED)
+    job_id = stdout.decode("ascii", errors="replace").strip()
     if pattern is schedulers.SLURM_ID and re.fullmatch(r"[0-9]+;[a-zA-Z0-9_.-]+", job_id):
         job_id = job_id.split(";")[0]
-    if result.returncode or not pattern.fullmatch(job_id):
+    if status or not pattern.fullmatch(job_id):
+        if args.system in job_setup.SCHEDULED:
+            _scheduler_error(cmd[0], status, stdout, stderr)
         raise ValueError("Uncertain submission. Reconcile with the site before another attempt.")
     return job_id
 
@@ -121,7 +178,13 @@ def _withdrawal(path, previous, owner, locks):
     if (current.get("owner") != owner or current["host"] != (previous.get("host") or "")
             or current["kind"] != _kind(previous["system"]) or not entry):
         raise ValueError("Only the current job owner can switch this job.")
-    if entry.get("ran") or "running" in entry or "unknown" in entry["reported"]:
+    reported = entry["reported"]
+    end = reported.get("end")
+    # A job may start and finish between two polls. Reject mixed, moved and unrecognized ends.
+    cancelled = (end == "CANCELLED" if current["kind"] == "pbs" else
+                 isinstance(end, str) and re.fullmatch(r"CANCELLED(?: by [0-9]+)?, exit 0:0", end))
+    if (not cancelled or entry.get("ran") or "running" in entry or "unknown" in reported
+            or entry.get("prior_end") or "[" in previous["job_id"]):
         raise invalid
 
 
@@ -158,6 +221,9 @@ def submit(args):
         attempts = state["attempts"]
         if args.withdrawal:
             _withdrawal(args.withdrawal, attempts.get(args.name), owner, locks)
+        elif args.confirmed_rejection is not None:
+            if not _confirmed_rejection(attempts.get(args.name), owner, args.confirmed_rejection):
+                raise ValueError("Need a confirmed rejection for this owner's exact attempt.")
         elif args.name in attempts:
             raise ValueError("Resolve the previous attempt before submitting this work.")
         report = inspect_target(args)
@@ -177,10 +243,16 @@ def submit(args):
                       job_id=None, watch_state=str(config.with_name(f"watch-{secrets.token_hex(12)}.json")))
         if args.withdrawal:
             state.setdefault("withdrawn", []).append(attempts[args.name])
+        elif args.confirmed_rejection is not None:
+            state.setdefault("rejected", []).append(attempts[args.name])
         attempts[args.name] = record
         jsonstate.write_json(str(ledger), state)
         try:
             record["job_id"] = _start(args)
+        except Rejected as error:
+            record["rejection"] = str(error)
+            jsonstate.write_json(str(ledger), state)
+            raise ValueError(f"Scheduler rejected the request. {error}. Check receipt {args.name} and accounting.") from None
         except (OSError, subprocess.TimeoutExpired):
             raise ValueError("Submission uncertain. Reconcile by name before retrying.") from None
         jsonstate.write_json(str(ledger), state)
