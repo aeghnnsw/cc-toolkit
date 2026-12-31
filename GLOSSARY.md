@@ -442,6 +442,11 @@ CPUs, GPUs and storage of each compute job, and the number of jobs that can
 run at the same time.
 _Avoid_: Routine budget, standing approval for routine work, routine policy
 
+**Project system list**:
+The remote systems that agents may use for a project's **compute jobs** and
+the accounts they may charge on each system that requires a project code.
+A listed account can lose access to a system.
+
 **Compute job**:
 One start of a computation, such as a training run or a data check, or one
 submission to a scheduler. Its estimated run time decides if it needs a

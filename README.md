@@ -78,6 +78,7 @@ Development workflows, repository hygiene, documentation, and review.
 - **matt-automode**: Run Matt’s planning-to-merge workflow without human checkpoints; grill with grill-with-research and answer its questions itself, reuse completed grilling, and end each run with a retro that only proposes issues; the step script `matt_automode.py` keeps the run state and shows the next step; in Claude Code, a dev-skills hook reminds the session to run `status` after a compaction or a resume, and checks each merge: a merge of a PR that changes the gate settings file `.dev-skills/automode-gates.json` waits for the user, and the verify gate needs a run of the project's `verify` skill on the content that merges, in the mode that the file sets at the default branch (`off`, `observe`, or `enforce`; observe when the file or key is missing); requires the Matt skills plugin
 - **pressure-test**: Run an independent adversarial review of a design, plan, PR, rubric, or decision and save a conclusion. The read-only critic comes from another model family: GPT through the Codex CLI in Claude Code and Antigravity, and Claude through the Claude Code CLI in Codex. In Antigravity, the skill stops when the agent runs a GPT-family model. The user or a calling skill can choose the critic model from the two allowed models of its family. Another skill can call it with several questions; the conclusion shows the critic's assessment of each question
 - **sci-project-layout**: Set up or adopt the layout of a scientific Python research project, and find where a file goes in it: one store for data and results that every worktree finds, one folder for each experiment and each run, and read-only cited runs for the results you keep
+- **job-submit**: Choose resources, submit jobs and reassess queue delays on EXX, OSC and ALCF Polaris with a private project system list
 - **lean-tests**: Check a pytest suite without changing a file: run time, the slowest tests and fixtures, flaky or order-dependent tests, tests that check nothing, coverage-subset candidates, and diff coverage of recent changes, with one recommended next mode; on request, make the suite faster without deleting a test, with ordered fixes, test tiers with time budgets, the tier commands in each agent instruction file that exists, and a before/after table; or prune redundant tests under one path, deleting a test only when a full kill matrix of bundled mutants and a written rationale show that retained tests detect the same faults, in checked batches of one commit each; or review the tests of a change: a weakening gate that fails a change to product code that also removes, skips, loosens, or rewrites an existing test, a label for each new test from a run against the base code, a mutation check that each new test detects a fault that no existing test detects, the changed lines that no test executes, and pinned requirement sources for the acceptance of an intended test change
 - **project-eval**: Evaluate a feature, a design document, a running web app, or a whole project with skeptical evaluator agents; a separate verifier checks every finding before it enters one report
 - **panel-review**: Give one review target, such as a PR, a plan, a finding, or a decision, to four models in T3 Code child tasks; the first round is blind, each later round votes on one numbered list of the findings without panelist names, and one short report from the last round shows where the models agree, split, and reject; a project lead can start it as a panel check; requires T3 Code
@@ -87,6 +88,7 @@ Development workflows, repository hygiene, documentation, and review.
 - **doc-update**
 - **goal-rubric**
 - **grill-with-research**
+- **job-submit**
 - **lean-tests**
 - **matt-automode**
 - **panel-review**
@@ -102,6 +104,7 @@ project-eval has no Codex copy by decision ([#313](https://github.com/aeghnnsw/c
 - **doc-update**
 - **goal-rubric**
 - **grill-with-research**
+- **job-submit**
 - **lean-tests**
 - **matt-automode**
 - **panel-review**

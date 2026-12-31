@@ -32,6 +32,7 @@ LONG_DESCRIPTION = {
         'doc-update': 'current-truth documentation updates',
         'goal-rubric': 'measurable goal rubrics',
         'grill-with-research': 'research-first grilling',
+        'job-submit': 'job submission and resource selection',
         'lean-tests': 'lean pytest suites',
         'matt-automode': 'autonomous Matt planning-to-merge workflows',
         'panel-review': 'panel reviews by several models',

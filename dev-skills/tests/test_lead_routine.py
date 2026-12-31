@@ -40,10 +40,17 @@ class JobRuleTests(unittest.TestCase):
                       lines)
 
     def test_duplicates_unclear_jobs_and_new_experiments_keep_their_checks(self):
-        for term in ("check for free capacity and for a duplicate", "When it is unclear whether a job started or ended, "
+        for term in ("check capacity and look for a duplicate", "When it is unclear whether a job started or ended, "
                      "find out before you start it again", "such as another model or other data, is new work",
                      "permits no live writes, publishing, shared data changes, copies of study data, settings changes, "
                      "plugin installs, merges or deletions"):
+            self.assertIn(term, JOB_RULE)
+
+    def test_busy_nodes_and_a_long_wait_do_not_block_or_cancel_a_queued_job(self):
+        self.assertNotIn("When the target is busy", JOB_RULE)
+        for term in ("free resources before direct use", "submit even when all suitable nodes are busy",
+                     "confirm the reservation before starting", "--review JOB=MIN", "Delay alone",
+                     "job never started", "only while pending", "confirm withdrawal"):
             self.assertIn(term, JOB_RULE)
 
     def test_the_owner_watches_a_job_with_the_shared_script_and_reports_once(self):

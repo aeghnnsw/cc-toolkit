@@ -1,5 +1,8 @@
 # Ask the user only before jobs longer than 24 hours
 
+> **Superseded in part (2026-12-31, issue #1224).** Two job actions need
+> no separate approval. Read [Signup and withdrawal](#signup-and-withdrawal).
+
 A worker decides by itself about each compute job of up to 24 hours. Only a
 longer job needs the user's yes. This replaces the routine grants of
 [ADR 0021](0021-let-workers-proceed-within-a-routine-allowance.md).
@@ -47,6 +50,7 @@ covers them.
 
 Live writes, publishing, shared data changes, copies of study data,
 deletions, merges and settings changes keep their own approvals.
+(Superseded in part by [Signup and withdrawal](#signup-and-withdrawal).)
 
 ## D2. Job limits in place of grants
 
@@ -88,3 +92,13 @@ an estimate, or whether a run is a repair: the worker judges both.
 Workers count the running jobs themselves. Two workers that start at the
 same moment can exceed the concurrent limit by one job. No total stops many
 small jobs from using up a cluster allocation.
+
+## Signup and withdrawal
+
+Direct use of EXX needs a confirmed slot to avoid conflicts. An agent may
+sign up for its own job without a separate question. For a job that cannot
+start, the job owner may change systems if the task leaves that choice to
+the owner. To prevent duplicate execution, the owner must prove the job
+never started, withdraw it only while pending and confirm both facts
+before replacing it. [ADR 0025](0025-check-queue-health-before-submission.md)
+gives the conditions. All other approvals and job limits still apply.

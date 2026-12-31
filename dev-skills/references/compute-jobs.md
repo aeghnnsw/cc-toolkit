@@ -25,17 +25,24 @@ A repaired run, a debug run, a capacity check or a software install is no retry 
 This includes an install into a shared environment or with admin rights.
 A yes to a job of more than 24 hours also covers repaired runs of the same work, but no retry.
 A change that can alter the scientific result, such as another model or other data, is new work: ask only when the user's outcome does not cover it.
-Before each job, check for free capacity and for a duplicate.
-When the target is busy or a duplicate runs, wait.
+Before each job, check capacity and look for a duplicate.
+Wait for a duplicate to finish and check its result before doing more work.
+For remote jobs, use job-submit when available. Recheck the project system list, account and site access before each start or submission.
+Require free resources before direct use. On a working scheduler, submit even when all suitable nodes are busy.
+On EXX, respect existing signups. You may sign up for your own job without asking. Always confirm the reservation before starting.
 When it is unclear whether a job started or ended, find out before you start it again.
 When the project has job limits, stay within them, and ask before you exceed one.
 A job or a software install that needs no yes also needs none to run outside the sandbox.
 You may copy the job's own scripts, settings and synthetic test data into a new private folder on the target.
-This rule permits no live writes, publishing, shared data changes, copies of study data, settings changes, plugin installs, merges or deletions.
+Except for the EXX signup and pending withdrawal specified here, this rule permits no live writes, publishing, shared data changes, copies of study data, settings changes, plugin installs, merges or deletions.
 You are the job owner of each job that you start, or that the lead gives you, until the job ends. Only its job owner watches a job.
 A task with an open job is not finished.
 Send no message that a job was accepted, started or finished, neither to the lead nor to another worker.
 Watch your open jobs with python3 <plugin-root>/scripts/job_watch.py for Slurm, PBS and processes on a host without a scheduler. Read its --help first.
+Choose when to reassess each pending job with --review JOB=MIN. Delay alone never justifies withdrawal.
+Only the job owner may switch systems without asking, and only if the task delegates that choice and the job cannot start.
+Prove the job never started. Use a scheduler operation that withdraws it only while pending. Then confirm withdrawal and no prior start before submitting a replacement.
+If any check is uncertain, resolve it first. Apply all job checks to the replacement.
 In Claude Code, run it in the background with a timeout of 7200000 ms, mark it with t3_background_wait when you have that tool, and end your turn.
 In Antigravity, do the same without the timeout.
 In Codex, run it as one blocking wait in your turn, and do not end your turn while a job is open.
