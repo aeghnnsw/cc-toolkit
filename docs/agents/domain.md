@@ -47,6 +47,8 @@ Current decisions:
 - [Let workers proceed within a routine allowance](../adr/0021-let-workers-proceed-within-a-routine-allowance.md)
 - [Ask the user only before jobs longer than 24 hours](../adr/0022-ask-the-user-only-before-jobs-longer-than-24-hours.md)
 - [Let the job owner watch its jobs without a model](../adr/0023-let-the-job-owner-watch-its-jobs-without-a-model.md)
+- [Require a project system list for remote jobs](../adr/0024-require-a-project-system-list.md)
+- [Check queue health before submission](../adr/0025-check-queue-health-before-submission.md)
 
 ## Host compatibility
 

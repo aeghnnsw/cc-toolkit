@@ -29,6 +29,8 @@ def read_state(path):
             data[name]  # A file of another form fails here.
         for entry in data["jobs"].values():
             entry["reported"].values()
+            if "review" in entry and (type(entry["review"]) is not int or entry["review"] < 1):
+                raise ValueError("invalid review time")
         if not isinstance(data.get("owner", ""), str):
             raise ValueError("the job owner is no text")
         return data
@@ -75,6 +77,9 @@ def show(path, script, owner, thread):
         command += ["--owner", owner or "<your label>"]
     if holder and holder != owner:
         command += ["--take-over", holder]
+    for job, entry in data["jobs"].items():
+        if "review" in entry:
+            command += ["--review", f"{job}={entry['review']}"]
     command += [f"{job}={entry['file']}" if entry.get("file") else job for job, entry in data["jobs"].items()]
     left = [job for job, entry in data["jobs"].items() if not job_ended(entry)]
     return [f"Job owner: {holder or 'none'}", f"Watch process: {f'{process} runs' if process else 'none'}",
@@ -83,10 +88,11 @@ def show(path, script, owner, thread):
 
 
 class Watch:
-    def __init__(self, kind, host, jobs, state, quiet, clock, sleep, owner=None, take_over=None):
+    def __init__(self, kind, host, jobs, state, quiet, clock, sleep, owner=None, take_over=None, reviews=None):
         self.kind, self.host, self.jobs = kind, host, jobs
         self.path, self.quiet, self.clock, self.sleep = state, quiet, clock, sleep
         self.owner, self.take_over = owner, take_over
+        self.reviews = reviews or {}
         self.missing = dict.fromkeys(jobs, 0)
         self.data = {"kind": kind, "host": host, "checked": False, "jobs": {}}
 
@@ -136,6 +142,10 @@ class Watch:
             entry = self.entry(job)
             if path:
                 entry["file"] = path
+            if job in self.reviews:
+                if self.reviews[job] != entry.get("review", START_LIMIT // 60):
+                    entry["reported"].pop("late", None)
+                entry["review"] = self.reviews[job]
         # Stored before the first check, so that an old job owner is out from here on, and --show names each job. A new
         # file waits for its first check, which can show a wrong host.
         if stored and json.dumps(self.data) != stored:
@@ -168,19 +178,29 @@ class Watch:
                     found.append((job, "unknown", now.text))
                 continue
             # The scheduler can put an ended job back in the queue. Its next end is a new event.
-            reported.pop("end", None)
+            if reported.pop("end", None) is not None:
+                entry["prior_end"] = True
             reported.pop("unknown", None)
             if now.stuck:
                 found.append((job, f"stuck {now.stuck.lower()}", f"waits for a reason that cannot clear: {now.stuck}"))
             if now.status == schedulers.WAITING:
                 entry.pop("running", None)
-                if self.clock() - entry.setdefault("waiting", self.clock()) >= START_LIMIT:
-                    found.append((job, "late", f"not started after {START_LIMIT // 3600} h: {now.text}".rstrip(": ")))
+                first = entry.setdefault("waiting", self.clock())
+                if "late" not in reported:
+                    delay = entry.get("review")
+                    due = first + (delay * 60 if delay else START_LIMIT)
+                    if self.clock() >= due:
+                        text = f"review after {delay} min pending" if delay else f"not started after {START_LIMIT // 3600} h"
+                        found.append((job, "late", f"{text}: {now.text}".rstrip(": ")))
+                    else:
+                        self.next_check = min(self.next_check, due)
                 continue
             # The job ran, so a later wait after a requeue is new, with its own events.
             if entry.pop("waiting", None) is not None:
                 for key in [key for key in reported if key == "late" or key.startswith("stuck ")]:
                     del reported[key]
+            # A requeue clears the running timer, but cannot undo evidence of a start.
+            entry["ran"] = True
             entry.setdefault("running", view.now)
             if now.start is not None:
                 entry.setdefault("start", now.start)
@@ -211,6 +231,7 @@ class Watch:
         end = self.clock() + limit
         failing, refused, error = None, 0, None
         while True:
+            self.next_check = end
             starts = {job: entry["start"] for job, entry in self.data["jobs"].items() if "start" in entry}
             try:
                 view = schedulers.check(self.kind, self.host, self.jobs, starts)
@@ -236,4 +257,4 @@ class Watch:
             if self.clock() >= end:
                 note = f" The last check failed: {error}" if error else ""
                 return self.report([f"Still waiting: no event in {limit // 60} min.{note}"])
-            self.sleep(min(CHECK_EVERY, end - self.clock()))
+            self.sleep(max(0, min(CHECK_EVERY, self.next_check - self.clock())))

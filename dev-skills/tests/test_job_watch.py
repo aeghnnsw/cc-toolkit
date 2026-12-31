@@ -396,6 +396,32 @@ class JobOwnerTests(Simulation):
             self.assertEqual(job_watch.main(["--state", str(self.state), "--show"]), 0)
         return output.getvalue().splitlines()
 
+    def test_each_pending_job_gets_one_review_at_its_own_time_across_watches(self):
+        self.queue = {"101": "PENDING|Resources", "102": "PENDING|Priority"}
+        self.watch("--limit", "2", "--review", "101=3", "--review", "102=6", "101", "102")
+        self.assertIn("--review 101=3 --review 102=6", self.show()[-1])
+        self.assertEqual(self.watch("101", "102")[0], "job 101: review after 3 min pending: Resources")
+        self.assertEqual(self.minutes, 3)
+        self.assertEqual(self.watch("101", "102")[0], "job 102: review after 6 min pending: Priority")
+        self.assertEqual(self.minutes, 6)
+        self.assertEqual(self.watch("--limit", "4", "101", "102")[0], "Still waiting: no event in 4 min.")
+
+    def test_changed_review_delay_counts_from_the_first_observed_wait(self):
+        self.queue["101"] = "PENDING|Priority"
+        for delay in (15, 60):
+            event = self.watch("--review", f"101={delay}", "101")[0]
+            self.assertEqual(event, f"job 101: review after {delay} min pending: Priority")
+            self.assertEqual(self.minutes, delay)
+        for args in (("--review", "101=60"), ()):
+            self.assertEqual(self.watch("--limit", "1", *args, "101")[0], "Still waiting: no event in 1 min.")
+
+    def test_review_needs_one_positive_delay_per_selected_scheduler_job(self):
+        for args in (("102=1",), ("101=0",), ("101=1", "--review", "101=2"), ("101=1", "--kind", "process")):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as stop:
+                self.watch("--limit", "1", "--review", *args, "101")
+            self.assertEqual(stop.exception.code, 2)
+        self.assertFalse(self.state.exists())
+
     def test_a_second_owner_is_refused_until_it_names_the_takeover(self):
         self.running("101", "102")
         self.at(3, lambda: self.end("101"))
@@ -499,6 +525,7 @@ class JobOwnerTests(Simulation):
 
     def test_show_needs_a_state_file_that_it_can_read(self):
         for text in (None, "{", "[]", '{"kind": "slurm"}',
+                     '{"kind":"slurm","host":"","checked":true,"jobs":{"1":{"reported":{},"review":"soon"}}}',
                      '{"kind": "slurm", "host": "", "checked": true, "jobs": {}, "owner": 5}'):
             if text is not None:
                 self.state.write_text(text)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Watch the open compute jobs of one job owner without a model call.
 
-The watch checks all jobs every 2 minutes. It prints nothing until it ends,
+The watch checks all jobs every 2 minutes or sooner for a review. It prints nothing until it ends,
 and it ends on the first event. --help lists the events and how each host
 waits for the command.
 """
@@ -20,7 +20,7 @@ HELP = """\
 The watch ends, with one line for each event, when:
 - a job finished, failed, was cancelled, or is unknown
 - a job waits for a reason that cannot clear by itself, such as a hold
-- a job has not started after 6 h
+- a job is still pending at its review time (default: 6 h)
 - a running job wrote nothing to its output file for --quiet minutes
 - the jobs could not be checked for 30 min, or the login was refused
 - --limit minutes passed ("Still waiting")
@@ -29,6 +29,11 @@ Handle each event, then run the same command again. Leave a job in the list
 after its end: the state file keeps each reported event, and no stored event is
 reported as new. Add a new job to the list at any time. The first check also
 reads the history, so it finds an end from before the start.
+
+Use --review 101=15 for a review after 15 minutes from the first observed
+wait of job 101. The watch saves the delay and reports the review once.
+Change the delay to schedule another review from the same first wait.
+A delay alone gives no reason to withdraw a job.
 
 A process on a host without a scheduler has no history. Start it like this. It
 makes a new folder for the output, so it replaces no file, and it prints
@@ -83,6 +88,11 @@ def minutes(text):
     return value
 
 
+def review(text):
+    job, _, delay = text.partition("=")
+    return job, minutes(delay)
+
+
 def parser():
     result = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog=HELP,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -92,6 +102,8 @@ def parser():
     result.add_argument("--state", required=True, metavar="FILE", help="keeps the reported events of these jobs")
     result.add_argument("--quiet", type=minutes, metavar="MIN",
                         help="the longest normal time without output; needed when a job has an output file")
+    result.add_argument("--review", action="append", type=review, default=[], metavar="JOB=MIN",
+                        help="review a pending Slurm or PBS job after MIN minutes. Repeat for other jobs")
     result.add_argument("--limit", type=minutes, default=110, metavar="MIN",
                         help="end after this time without an event (default: 110; stay below 120 in Claude Code)")
     result.add_argument("--owner", default=os.environ.get("T3CODE_THREAD_ID"), metavar="LABEL",
@@ -129,8 +141,13 @@ def main(argv=None, clock=time.time, sleep=time.sleep):
         if path and not args.quiet:
             options.error("give --quiet with an output file")
         jobs[job] = path or None
+    reviews = {}
+    for job, delay in args.review:
+        if args.kind == "process" or job not in jobs or job in reviews:
+            options.error("give --review at most once for each listed Slurm or PBS job")
+        reviews[job] = delay
     watch = Watch(args.kind, args.host, jobs, args.state, (args.quiet or 0) * 60, clock, sleep,
-                  args.owner, args.take_over)
+                  args.owner, args.take_over, reviews)
     try:
         with watch.opened():
             watch.run(args.limit * 60)
