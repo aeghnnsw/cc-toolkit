@@ -82,22 +82,30 @@ class Rejected(ValueError):
     """The scheduler explicitly refused the request before accepting a job."""
 
 
+OPEN_FILE_ERROR = "Unable to open file"
 REJECTIONS = {
     "sbatch": {"Requested time limit is invalid", "Requested time limit is invalid (missing or exceeds some limit)",
                "Invalid account or account/partition combination specified", "Invalid qos specification",
                "Requested node configuration is not available", "Invalid partition name specified",
-               "Invalid generic resource (gres) specification"},
+               "Invalid generic resource (gres) specification", OPEN_FILE_ERROR,
+               "Job violates accounting/QOS policy (job submit limit, user's size and/or time limits)",
+               "User's group not permitted to use this partition"},
     "qsub": {"Unknown queue", "Illegal attribute or resource value", "Unauthorized Request",
-             "Job exceeds queue resource limits", "Job violates queue and/or server resource limits"},
+             "Job exceeds queue resource limits", "Job violates queue and/or server resource limits",
+             "Job rejected by all possible destinations"},
 }
 
 
-def _scheduler_error(tool, status, stdout, stderr):
+def _scheduler_error(tool, script, status, stdout, stderr):
     # Never print or store arbitrary site output. Only a whole validation error with no ID
     # can be reconciled as a rejection. A transport error can follow a successful submission.
-    text = stderr.decode("ascii", errors="replace").strip()
+    text = os.fsdecode(stderr).removesuffix("\n").removesuffix("\r")
     if tool == "sbatch":
         reason = text.removeprefix("sbatch: error: ").removeprefix("Batch job submission failed: ")
+        if reason.startswith(OPEN_FILE_ERROR):
+            # Match the exact submitted path, but never copy it into a receipt or diagnostic.
+            matches = script.isprintable() and text == f"sbatch: error: {OPEN_FILE_ERROR} {script}"
+            reason = OPEN_FILE_ERROR if matches else None
     else:
         reason = text.removeprefix("qsub: ")
     if 0 < status < 126 and not stdout.strip() and reason in REJECTIONS[tool]:
@@ -141,7 +149,7 @@ def _start(args):
         job_id = job_id.split(";")[0]
     if status or not pattern.fullmatch(job_id):
         if args.system in job_setup.SCHEDULED:
-            _scheduler_error(cmd[0], status, stdout, stderr)
+            _scheduler_error(cmd[0], args.script, status, stdout, stderr)
         raise ValueError("Uncertain submission. Reconcile with the site before another attempt.")
     return job_id
 

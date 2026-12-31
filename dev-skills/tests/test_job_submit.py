@@ -311,12 +311,47 @@ exit 1""")
         schedule(self.cli, "polaris", "--site-confirmed", "--host", "login", error="Unknown queue")
         self.assertEqual(self.cli("receipt", "train")["rejection"], "Unknown queue")
 
+    def test_policy_script_and_routing_refusals_allow_owner_recovery(self):
+        self.cli("setup", "cardinal:lab", "polaris:lab")
+        self.site("qselect", "exit 0")
+        prefix = "sbatch: error: Batch job submission failed: "
+        policy = "Job violates accounting/QOS policy (job submit limit, user's size and/or time limits)"
+        group = "User's group not permitted to use this partition"
+        route = "Job rejected by all possible destinations"
+        script = "/data/never-print job.sh"
+        cases = (("sbatch", prefix + policy, policy), ("sbatch", prefix + group, group),
+                 ("sbatch", "sbatch: error: Unable to open file " + script, "Unable to open file"),
+                 ("qsub", "qsub: " + route, route))
+        for i, (tool, diagnostic, reason) in enumerate(cases):
+            with self.subTest(reason=reason):
+                system = "polaris" if tool == "qsub" else "cardinal"
+                os.environ.update(SITE=system, DIAGNOSTIC=diagnostic, T3CODE_THREAD_ID="owner")
+                self.site(tool, 'echo "$DIAGNOSTIC" >&2; exit 1')
+                name = f"case{i}"
+                args = ["submit", system, name, "--account", "lab", "--queue", "prod" if tool == "qsub" else "gpu",
+                        "--ready", "--site-confirmed", "--minutes", "10", "--script", script]
+                self.cli(*args, error=reason)
+                receipt = self.cli("receipt", name)
+                self.assertEqual(receipt["rejection"], reason)
+                self.assertIsNone(receipt["job_id"])
+                self.site(tool, "echo 321")
+                self.cli(*args, error="previous attempt")
+                args.extend(["--confirmed-rejection", str(receipt["submitted_at"])])
+                os.environ["T3CODE_THREAD_ID"] = "different"
+                self.cli(*args, error="confirmed rejection")
+                os.environ["T3CODE_THREAD_ID"] = "owner"
+                self.assertEqual(self.cli(*args)["job_id"], "321")
+
     def test_failure_with_uncertain_acceptance_cannot_be_cleared_as_a_rejection(self):
         self.cli("setup", "cardinal:lab")
         for i, failure in enumerate(("exit 1", "echo never-print >&2; exit 1",
                                      "echo 'Requested time limit is invalid' >&2; echo never-print >&2; exit 1",
                                      "echo 'Requested time limit is invalid' >&2; exit 255",
                                      "echo 435; echo 'Requested time limit is invalid' >&2; exit 1",
+                                     "echo 'sbatch: error: Unable to open file /other/path' >&2; exit 1",
+                                     "echo 'sbatch: error: Unable to open file /data/train.sh' >&2; exit 127",
+                                     "echo 'sbatch: error: Unable to open file /data/train.sh' >&2; echo 435; exit 1",
+                                     "echo 'sbatch: error: Unable to open file /data/train.sh' >&2; echo lost >&2; exit 1",
                                      "echo 'Connection timed out' >&2; exit 1")):
             with self.subTest(failure=failure):
                 name = f"work{i}"
