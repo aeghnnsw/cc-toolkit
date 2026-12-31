@@ -48,8 +48,12 @@ Reconcile uncertain bookings first. Never expose the link in tool logs.
 ## Watch and recover
 
 Use the returned ID with `job_watch.py` and the same host and owner.
-Use kind `slurm`, `pbs` or `process`. Keep the state file private and
-reuse it. Pick `--review ID=MIN` from the first observed wait. Review a
+Pass the receipt's private `watch_state` path to `--state`. Reuse it for
+handoffs. The watch records the current owner. The receipt records who
+submitted the job. On EXX use `--kind process --quiet MIN PID=LOG`.
+The wrapper writes the exit status to `LOG.exit`. Use new paths for both.
+For `--kind slurm` or `--kind pbs`, pick `--review ID=MIN` from the first
+observed wait. Review a
 quick test earlier than a large parallel run. The watch reports blockers
 and the chosen review once per pending period.
 

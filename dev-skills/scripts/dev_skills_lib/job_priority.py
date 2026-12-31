@@ -3,7 +3,7 @@ import json
 import math
 import re
 from datetime import datetime, timezone
-from pathlib import Path
+from dev_skills_lib.lead.usage_setting import unique
 
 PBS_FORMULA = (
     "base_score + score_boost + (enable_wfp * wfp_factor * (eligible_time ** wfp_eligible_time_exp"
@@ -11,12 +11,6 @@ PBS_FORMULA = (
     " * project_priority * nodect / total_cpus)) + (enable_backfill * min(backfill_max,"
     " eligible_time / backfill_factor)) + (enable_fifo * eligible_time / fifo_factor)"
 )
-
-
-def add_commands(subparsers):
-    parser = subparsers.add_parser("priority", help="Score one job within its queue and class.")
-    parser.add_argument("--snapshot", type=Path, required=True, help="JSON file. See references/job-priority.md.")
-    parser.set_defaults(run=priority)
 
 
 def slurm(fields):
@@ -118,7 +112,10 @@ def calculate(snapshot):
 
 
 def priority(args):
-    snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
+    try:
+        snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return dict(score="unknown", reason="Ambiguous or invalid priority snapshot")
     if not isinstance(snapshot, dict):
         raise ValueError("Expected a JSON object")
     scope = ("system", "queue", "request", "mode", "job_id", "checked_at")

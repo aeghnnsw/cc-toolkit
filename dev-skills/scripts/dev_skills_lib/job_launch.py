@@ -1,17 +1,19 @@
 """Measure job fit and guard submission across the project's worktrees."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import math
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import statistics
 import subprocess
 import time
 
-from dev_skills_lib import job_probe, job_setup, jsonstate, schedulers
+from dev_skills_lib import job_probe, job_setup, jsonstate, schedulers, watch
 from dev_skills_lib.lead.usage_setting import unique
 
 
@@ -61,9 +63,10 @@ def _book(args, capacity):
 def _start(args):
     if args.system in job_setup.EXX:
         # Keep a marked parent for duplicate checks. Refuse to overwrite an earlier run's log.
-        command = ["nohup", "bash", "-c", 'timeout -k 10s "$1" bash "$2"; exit $?', "job-" + args.name,
-                   f"{args.minutes}m", args.script]
-        cmd = ["bash", "-c", f"set -Ce; exec 3>{shlex.quote(args.log)}; "
+        command = ["nohup", "bash", "-c", 'timeout -k 10s "$1" bash "$2" 4>&-; rc=$?; echo "$rc" >&4; exit "$rc"',
+                   "job-" + args.name, f"{args.minutes}m", args.script]
+        log = shlex.quote(args.log)
+        cmd = ["bash", "-c", f"set -Ce; exec 3>{log} 4>{log}.exit; "
                f"{shlex.join(command)} < /dev/null >&3 2>&1 & echo $!"]
         pattern = schedulers.PROCESS_ID
     elif args.system == "polaris":
@@ -86,9 +89,9 @@ def _start(args):
     return job_id
 
 
-def _withdrawal(path, previous, owner):
-    if not isinstance(previous, dict) or previous.get("owner") != owner:
-        raise ValueError("Only the recorded job owner can replace a job.")
+def _withdrawal(path, previous, owner, locks):
+    if not isinstance(previous, dict) or not previous.get("watch_state"):
+        raise ValueError("Missing job owner record.")
     facts = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
     invalid = ValueError("Need final withdrawal evidence for this exact pending job.")
     if not isinstance(facts, dict):
@@ -105,6 +108,27 @@ def _withdrawal(path, previous, owner):
                 system=previous["system"], job_id=previous["job_id"], submitted_at=submitted, delegated=True,
                 reason="cannot-start", pending_only=True, starts=0, terminal="withdrawn")):
         raise invalid
+    # A handoff changes the watch owner. Hold the same lock until replacement is recorded.
+    state = previous["watch_state"]
+    lock = locks.enter_context(open(state + ".lock", "a+", encoding="utf-8"))
+    if watch.lock_holder(lock):
+        raise ValueError("The job owner is still watching this job.")
+    try:
+        current = watch.read_state(state)
+    except (FileNotFoundError, watch.Refused):
+        raise ValueError("Cannot verify the current job owner.") from None
+    entry = current["jobs"].get(previous["job_id"])
+    if (current.get("owner") != owner or current["host"] != (previous.get("host") or "")
+            or current["kind"] != _kind(previous["system"]) or not entry):
+        raise ValueError("Only the current job owner can switch this job.")
+    if entry.get("ran") or "running" in entry or "unknown" in entry["reported"]:
+        raise invalid
+
+
+def _kind(system):
+    if system in job_setup.EXX:
+        return "process"
+    return "pbs" if system == "polaris" else "slurm"
 
 
 def _read(key, ledger):
@@ -129,11 +153,11 @@ def submit(args):
         raise ValueError("Give a job owner, positive wall limit and absolute script path.")
     key, config = job_setup.project()
     ledger = config.with_name("job-attempts.json")
-    with jsonstate.locked(str(config.parent), "job-systems.lock"):
+    with jsonstate.locked(str(config.parent), "job-systems.lock"), ExitStack() as locks:
         state = _read(key, ledger)
         attempts = state["attempts"]
         if args.withdrawal:
-            _withdrawal(args.withdrawal, attempts.get(args.name), owner)
+            _withdrawal(args.withdrawal, attempts.get(args.name), owner, locks)
         elif args.name in attempts:
             raise ValueError("Resolve the previous attempt before submitting this work.")
         report = inspect_target(args)
@@ -150,7 +174,7 @@ def submit(args):
         job_setup.require(args.system, args.account)
         # Reserve the name before crossing the network. Loss of the reply must block a second launch.
         record = dict(name=args.name, system=args.system, host=args.host, owner=owner, submitted_at=time.time(),
-                      job_id=None)
+                      job_id=None, watch_state=str(config.with_name(f"watch-{secrets.token_hex(12)}.json")))
         if args.withdrawal:
             state.setdefault("withdrawn", []).append(attempts[args.name])
         attempts[args.name] = record
@@ -160,4 +184,8 @@ def submit(args):
         except (OSError, subprocess.TimeoutExpired):
             raise ValueError("Submission uncertain. Reconcile by name before retrying.") from None
         jsonstate.write_json(str(ledger), state)
+        tracker = watch.Watch(_kind(args.system), args.host or "", {record["job_id"]: args.log},
+                              record["watch_state"], None, time.time, time.sleep, owner)
+        with tracker.opened():
+            tracker.save()
         return record

@@ -4,15 +4,29 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
 from dev_skills_lib import job_launch, job_priority, job_setup
 
 
-def main():
+def parser():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(required=True)
-    job_setup.add_commands(commands)
-    job_priority.add_commands(commands)
+    setup = commands.add_parser("setup", allow_abbrev=False, help="replace this project's system list")
+    setup.add_argument("entries", nargs="*", metavar="SYSTEM[:ACCOUNT]",
+                       help="ascend, cardinal or polaris with :ACCOUNT for each account. "
+                            "Give exx01 to exx04 alone. Enter the private HTTPS link at the prompt or on stdin.")
+    setup.add_argument("--clear", action="store_true", help="revoke all systems")
+    setup.add_argument("--keep-link", action="store_true", help="reuse this project's existing EXX signup link")
+    setup.set_defaults(run=job_setup.setup)
+    show = commands.add_parser("list", help="show permitted systems and accounts")
+    show.set_defaults(run=job_setup.listing)
+    reminder = commands.add_parser("reminder", allow_abbrev=False, help="preview a reminder for AGENTS.md")
+    reminder.add_argument("--approved", action="store_true", help="append after separate user approval")
+    reminder.set_defaults(run=job_setup.reminder)
+    priority = commands.add_parser("priority", help="score one job within its queue and class")
+    priority.add_argument("--snapshot", type=Path, required=True, help="JSON file. See references/job-priority.md.")
+    priority.set_defaults(run=job_priority.priority)
     pilot = commands.add_parser("pilot", help="measure utilization and throughput for one run")
     pilot.add_argument("--cores", type=int, required=True, help="total allocated CPU cores")
     pilot.add_argument("--nodes", type=int, default=1)
@@ -46,11 +60,16 @@ def main():
             command.add_argument("--ready", action="store_true", required=True,
                                  help="confirm permissions, job rule, duplicate checks, health and fit")
             command.set_defaults(run=job_launch.submit)
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    options = parser()
+    args = options.parse_args()
     try:
         print(json.dumps(args.run(args), indent=2, allow_nan=False))
     except (ValueError, OSError) as error:
-        parser.error(str(error))
+        options.error(str(error))
 
 
 if __name__ == "__main__":

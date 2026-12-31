@@ -45,7 +45,7 @@ esac""")
         self.fake("sprio", """
 case "$*" in
   -w*) echo 'JOBID AGE'; echo 'Weights 100' ;;
-  *"-l -j 92"*) echo 'JOBID USER ACCOUNT AGE'; echo '92 me alpha 80' ;;
+  *"-j 92"*) echo '92|alpha|gpu|81|1|0|80|0|0|0|0|0|gpu=0' ;;
 esac""")
         report = probe("cardinal", "alpha", "gpu", "fit", job_id="92")
         self.assertEqual(report["duplicates"], ["92"])
@@ -55,7 +55,7 @@ esac""")
         self.assertEqual(report["activity"]["pending_reasons"], {"Resources": 1})
         self.assertEqual(report["capacity"][0]["cpus"], "16/0/0/16")
         self.assertIn("100", report["priority"]["weights"])
-        self.assertIn("80", report["priority"]["job"])
+        self.assertEqual(report["priority"]["job"]["age"], "80")
         self.assertNotIn("alpha", json.dumps(report))
 
     def test_polaris_reports_only_scheduling_fields_and_starts_in_the_chosen_queue(self):
@@ -133,3 +133,11 @@ echo "$(date -u +%Y-%m-%dT%H:%M:%S)|0|0||PENDING" """)
         with patch.dict(os.environ, SQUEUE_PARTITION="debug"):
             report = probe("ascend", "alpha", "gpu", "fit")
         self.assertEqual(report["duplicates"], ["91"])
+
+    def test_incomplete_name_or_mismatched_scope_cannot_clear_or_score_a_job(self):
+        self.fake("squeue", "echo '123|'")
+        self.assertEqual(probe("ascend", "lab", "gpu", "fit")["duplicates"], "unknown")
+        self.fake("squeue", "echo '123|fit'")
+        for account, queue in (("lab", "cpu"), ("other", "gpu")):
+            self.fake("sprio", f"echo '123|{account}|{queue}|81|1|0|80|0|0|0|0|0|gpu=0'")
+            self.assertEqual(probe("ascend", "lab", "gpu", "fit", job_id="123")["priority"]["job"], "unknown")

@@ -9,6 +9,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from dev_skills_lib import schedulers
+from dev_skills_lib.lead.usage_setting import unique
 
 UNKNOWN = "unknown"
 TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -58,26 +59,26 @@ def _slurm_commands(account, queue, job_id):
         "weights": "sprio -w",
     }
     if job_id:
-        commands["job"] = f'sprio -l -j {job_id} -u "$user"'
+        commands["job"] = (f'sprio --local -h -j {job_id} -u "$user" -o '
+                           "'%i|%o|%r|%Y|%S|%N|%A|%B|%F|%J|%P|%Q|%T'")
     return commands
 
 
-def _priority_table(data, key, label):
-    rows = data.get(key, "").splitlines()
-    if len(rows) != 2 or not rows[0].lstrip().startswith("JOBID") or rows[1].split()[:1] != [label]:
+def _priority_job(data, job_id, account, queue):
+    # sprio's %r is the partition name. %P is its weighted score.
+    columns = ("priority", "site", "nice", "age", "assoc", "fairshare", "jobsize", "partition", "qos", "tres")
+    fields = data.get("job", "").split("|")
+    if len(fields) != len(columns) + 3 or fields[:3] != [job_id, account, queue]:
         return UNKNOWN
-    if key == "weights":
-        return "\n".join(rows)
-    header, values = (row.split() for row in rows)
-    if len(values) != len(header):
+    if not all(re.fullmatch(r"-?[0-9]+", value) for value in fields[3:-1]):
         return UNKNOWN
-    return " ".join(f"{k}={v}" for k, v in zip(header, values) if k not in {"ACCOUNT", "USER"})
+    return dict(zip(columns, fields[3:]))
 
 
 def _slurm(data, report, account, name, job_id, checked):
     queue = report["queue"]
     mine = _rows(data, "mine", 2)
-    if mine is not None and all(re.fullmatch(r"\d+[\d_+.,%\[\]-]*", job) for job, _ in mine):
+    if mine is not None and all(re.fullmatch(r"\d+[\d_+.,%\[\]-]*", job) and title.strip() for job, title in mine):
         report["duplicates"] = [job for job, title in mine if title == name]
     capacity = _rows(data, "capacity", 5)
     if capacity:
@@ -102,10 +103,14 @@ def _slurm(data, report, account, name, job_id, checked):
                         if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", start) and since <= start <= now
                         and re.fullmatch("[1-9][0-9]*", nodes) and state not in schedulers.SLURM_WAITING)
         activity.update(starts_last_hour=sum(sizes.values()), common_sizes=sizes.most_common(10))
-    priority = {"weights": _priority_table(data, "weights", "Weights"),
+    weights = data.get("weights", "").splitlines()
+    valid = (len(weights) == 2 and weights[0].lstrip().startswith("JOBID")
+             and weights[1].split()[:1] == ["Weights"])
+    priority = {"weights": data["weights"] if valid else UNKNOWN,
                 "priority_type": data.get("PriorityType", UNKNOWN)}
     if job_id:
-        priority["job"] = _priority_table(data, "job", job_id) if job_id in report["duplicates"] else UNKNOWN
+        priority["job"] = (_priority_job(data, job_id, account, queue)
+                           if job_id in report["duplicates"] else UNKNOWN)
     report["priority"] = priority
 
 
@@ -126,7 +131,7 @@ def _pbs_commands(account, queue, name, job_id, checked):
 
 def _record(data, key, kind, expected=None):
     try:
-        rows = json.loads(data.get(key, ""))[kind]
+        rows = json.loads(data.get(key, ""), object_pairs_hook=unique)[kind]
     except (ValueError, KeyError, TypeError, RecursionError):
         return {}
     if not isinstance(rows, dict) or len(rows) != 1 or expected and expected not in rows:
@@ -180,7 +185,7 @@ def _pbs(data, report, account, name, job_id):
         ids = report["duplicates"] if report["duplicates"] != UNKNOWN else []
         owned = [item for item in ids if job_id in (item, item.split(".")[0])]
         job = _record(data, "job", "Jobs", owned[0]) if len(owned) == 1 else {}
-        if job.get("Job_Name") == name and job.get("Account_Name") == account:
+        if job.get("Job_Name") == name and job.get("Account_Name") == account and job.get("queue") == report["queue"]:
             priority["job"] = _fields(job, "queue job_state Priority eligible_time accrue_type")
             priority["job"]["Resource_List"] = _fields(job.get("Resource_List"), resources)
     report["priority"] = priority

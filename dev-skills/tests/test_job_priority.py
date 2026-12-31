@@ -1,5 +1,4 @@
 """Run the priority command with offline scheduler evidence."""
-import argparse
 import json
 import sys
 import tempfile
@@ -8,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from dev_skills_lib import job_priority
+import job_submit
 
 
 class Priority(unittest.TestCase):
@@ -25,8 +24,7 @@ class Priority(unittest.TestCase):
         }
 
     def priority(self):
-        parser = argparse.ArgumentParser()
-        job_priority.add_commands(parser.add_subparsers())
+        parser = job_submit.parser()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "snapshot.json"
             path.write_text(json.dumps(self.snapshot))
@@ -126,3 +124,11 @@ class Priority(unittest.TestCase):
         self.assertEqual(self.priority()["score"], 53)
         fields["job_sort_formula"] = fields["job_sort_formula"].replace("base_score", "base_ score")
         self.assertEqual(self.priority()["score"], "unknown")
+
+    def test_conflicting_timestamps_cannot_give_a_score(self):
+        parser = job_submit.parser()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot.json"
+            path.write_text('{"checked_at":"2000-01-01T00:00:00Z",' + json.dumps(self.snapshot)[1:])
+            args = parser.parse_args(["priority", "--snapshot", str(path)])
+            self.assertEqual(args.run(args)["score"], "unknown")

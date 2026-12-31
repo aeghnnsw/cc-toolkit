@@ -99,7 +99,7 @@ def _public(data: dict) -> dict:
     return {"project": data["project"], "systems": data["systems"]}
 
 
-def _setup(args) -> dict:
+def setup(args) -> dict:
     if bool(args.entries) == args.clear:
         raise ValueError("Give systems or use --clear alone.")
     key, path = project()
@@ -130,7 +130,7 @@ def _setup(args) -> dict:
     return _public(data)
 
 
-def _reminder(args) -> dict:
+def reminder(args) -> dict:
     _read()
     top = Path(state.working_tree_top()).resolve()
     path = (top / "AGENTS.md").resolve()
@@ -148,16 +148,5 @@ def _reminder(args) -> dict:
     return result
 
 
-def add_commands(subparsers) -> None:
-    setup = subparsers.add_parser("setup", allow_abbrev=False, help="replace this project's system list")
-    setup.add_argument("entries", nargs="*", metavar="SYSTEM[:ACCOUNT]",
-                       help="ascend, cardinal or polaris with :ACCOUNT for each account. "
-                            "Give exx01 to exx04 alone. Enter the private HTTPS link at the prompt or on stdin.")
-    setup.add_argument("--clear", action="store_true", help="revoke all systems")
-    setup.add_argument("--keep-link", action="store_true", help="reuse this project's existing EXX signup link")
-    setup.set_defaults(run=_setup)
-    show = subparsers.add_parser("list", help="show permitted systems and accounts")
-    show.set_defaults(run=lambda args: _public(_read()))
-    reminder = subparsers.add_parser("reminder", allow_abbrev=False, help="preview a reminder for AGENTS.md")
-    reminder.add_argument("--approved", action="store_true", help="append after separate user approval")
-    reminder.set_defaults(run=_reminder)
+def listing(args):
+    return _public(_read())

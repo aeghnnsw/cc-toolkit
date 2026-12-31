@@ -27,7 +27,7 @@ A yes to a job of more than 24 hours also covers repaired runs of the same work,
 A change that can alter the scientific result, such as another model or other data, is new work: ask only when the user's outcome does not cover it.
 Before each job, check capacity and look for a duplicate.
 Wait for a duplicate to finish and check its result before doing more work.
-For remote jobs, use job-submit when available. Recheck the project system list, account and site access before each start or submission.
+For remote jobs, use $dev-skills:job-submit when available. Recheck the project system list, account and site access before each start or submission.
 Require free resources before direct use. On a working scheduler, submit even when all suitable nodes are busy.
 On EXX, respect existing signups. You may sign up for your own job without asking. Always confirm the reservation before starting.
 When it is unclear whether a job started or ended, find out before you start it again.

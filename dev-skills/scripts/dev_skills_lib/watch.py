@@ -196,6 +196,8 @@ class Watch:
             if entry.pop("waiting", None) is not None:
                 for key in [key for key in reported if key == "late" or key.startswith("stuck ")]:
                     del reported[key]
+            # A requeue clears the running timer, but cannot undo evidence of a start.
+            entry["ran"] = True
             entry.setdefault("running", view.now)
             if now.start is not None:
                 entry.setdefault("start", now.start)

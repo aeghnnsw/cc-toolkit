@@ -1,5 +1,4 @@
 """The job setup commands with a private home and offline inputs."""
-import argparse
 import io
 import json
 import os
@@ -10,6 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import job_submit
 from dev_skills_lib import job_setup  # noqa: E402
 
 
@@ -25,8 +25,7 @@ class SetupTests(unittest.TestCase):
         self.repo = self.home / "project"
         self.repo.mkdir()
         os.chdir(self.repo)
-        self.parser = argparse.ArgumentParser()
-        job_setup.add_commands(self.parser.add_subparsers(required=True))
+        self.parser = job_submit.parser()
 
     def command(self, *argv):
         args = self.parser.parse_args(argv)

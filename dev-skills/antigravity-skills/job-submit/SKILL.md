@@ -48,6 +48,6 @@ stop if the task is setup only.
    authorized, proceed with [submission](../../references/job-launch.md).
    Refresh old evidence. Resolve unknown permission or duplicate state first.
 5. Watch as the job owner with `python3 "<plugin-root>/scripts/job_watch.py" --help`
-   and the job rule. Use `--review JOB=MIN` for a useful reassessment
+   and the job rule. For queued jobs use `--review JOB=MIN` for a useful reassessment
    time. Check the cause on an event. A healthy queue can take hours.
    Delay alone gives no permission to cancel or switch.
