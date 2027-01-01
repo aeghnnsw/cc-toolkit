@@ -28,6 +28,21 @@ LABEL = re.compile(r"\W*(?:item |decision |D)?(?<!#)([0-9]+)\W+limit approval(?:
 NO_CAP, NO_ITEM, STANDARD, UNKNOWN = "no cap", "no item", "standard", "unknown"
 STATES = (f'a number, "{NO_CAP}", "{NO_ITEM}", {{"{STANDARD}": "<path>:<limit name>"}}, or '
           f'{{"{UNKNOWN}": "<reason>"}}')
+# ticket permit --help prints this text.
+ROW_HELP = f"""\
+A row is [item, unit, current, proposed]. Use words, bytes, lines or width.
+current is the limit in effect at the comparison commit, or one of these:
+  "{NO_CAP}"   the item exists without a limit
+  "{NO_ITEM}"  the PR adds the item and its limit
+  {{"{STANDARD}":"<path>:<limit name>"}}  the PR adds the item, and a limit that
+             does not change covers it, such as "test_size.py:LIMIT"
+  {{"{UNKNOWN}":"<reason>"}}  stops the permit. Never guess a value.
+A standard is a Python constant with one top-level integer assignment, whose
+name or use states the unit, or a "name: value" line of a settings file, whose
+name states the unit and occurs once. Use "unknown" for each other form.
+An unchanged limit in a file that only moves is not new. Trace its use. Append
+"added" or "moved" for an added or moved steering file entry, with both paths.
+"""
 UNITS = {"words": "word", "bytes": "byte", "lines": "line", "width": "character"}
 
 
@@ -123,27 +138,34 @@ def text(node):
                                              else part.value)) for part in parts)
 
 
+UNIT_TOKENS = (("WIDTH", "width"), ("WORD", "words"), ("BYTE", "bytes"), ("LINE", "lines"))
+
+
 def unit_of(name):
-    for token, unit in (("WIDTH", "width"), ("WORD", "words"), ("BYTE", "bytes"), ("LINE", "lines")):
+    for token, unit in UNIT_TOKENS:
         if token in name.upper():
             return unit
     return ""
+
+
+def assertion(node):
+    """Return the subject and the bound of an assertion of a maximum, or None twice."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "assertLessEqual" and len(node.args) >= 2):
+        return node.args[0], node.args[1]
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.LtE):
+        return node.left, node.comparators[0]
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "assert_word_limit" and len(node.args) == 4):
+        return node.args[1], node.args[3]
+    return None, None
 
 
 def ceilings(source):
     """Read common Python bounds without importing or running a PR's tests."""
     names, limits = {}, {}
     for node in ast.walk(ast.parse(source)):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "assertLessEqual" and len(node.args) >= 2):
-            subject, bound = node.args[:2]
-        elif isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.LtE):
-            subject, bound = node.left, node.comparators[0]
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-              and node.func.id == "assert_word_limit" and len(node.args) == 4):
-            subject, bound = node.args[1], node.args[3]
-        else:
-            subject = None
+        subject, bound = assertion(node)
         if subject is not None:
             expression = ast.unparse(subject)
             unit = unit_of(ast.unparse(bound)) or unit_of(expression)
@@ -181,8 +203,11 @@ def check_sources(tree, comparison, head, tests, rows):
     paths = [path for path in tests if path.endswith(".py") and path not in moved]
     before, after = (object_ids(tree, commit, paths) for commit in (comparison, head))
     for path in paths:
-        old, new = (ceilings(gate_git(tree, "cat-file", "blob", oid)) if oid != DELETED else {}
-                    for oid in (before[path], after[path]))
+        sources = [gate_git(tree, "cat-file", "blob", oid) if oid != DELETED else ""
+                   for oid in (before[path], after[path])]
+        old, new = map(ceilings, sources)
+        constants = {ast.unparse(subject): bound.id if isinstance(bound, ast.Name) else ""
+                     for subject, bound in map(assertion, ast.walk(ast.parse(sources[1]))) if subject is not None}
         matched = set()
         for key, value in new.items():
             name, target, unit = key
@@ -198,8 +223,8 @@ def check_sources(tree, comparison, head, tests, rows):
                 if len(removed) == 1:
                     previous = removed[0]
             for row in rows[path]:
-                # The PR adds or raises this limit, so it is no existing standard.
-                if row.old == STANDARD:
+                # A limit that the PR adds is no existing standard. A new assertion can use the constant of one.
+                if row.old == STANDARD and row.detail != f"{path}:{constants.get(name)}":
                     continue
                 if row.new != value or unit and row.unit != unit or previous is not None and row.old != previous:
                     continue
@@ -213,19 +238,38 @@ def check_sources(tree, comparison, head, tests, rows):
                 if row.needs_yes() or previous is not None and value <= previous:
                     break
             else:
-                start = "no limit" if previous is None else previous
+                start = NO_CAP if previous is None else previous
                 raise ValueError(f"missing effective limit for {path} {name} {target}: now {start}, "
                                  f"proposed {value} {unit}")
 
 
-def standard_facts(path, name, row, source):
-    """Return what source states about the named limit with the proposed value of the row, or an empty set."""
-    if path.endswith(".py"):
-        return {value for (limit, target, unit), value in ceilings(source).items()
-                if (limit, target) == (name, "") and unit in ("", row.unit)} & {row.new}
-    # Another language has no parser here, so the whole line must be the same at both commits.
-    words = [re.compile(rf"(?<![\w.-]){re.escape(word)}(?![\w-]|\.\d)") for word in (name, str(row.new))]
-    return {line.strip() for line in source.splitlines() if all(word.search(line) for word in words)}
+def standard(path, name, source):
+    """Return the value and the units of a named limit, or None for a form in which another value could apply."""
+    if not path.endswith(".py"):
+        # One line of a settings file. A second use of the name can be another section or the value in effect.
+        key = re.escape(name)
+        line = re.search(rf"""^[ \t]*(["']?){key}\1[ \t]*[:=][ \t]*([0-9]+)[ \t]*,?[ \t]*$""", source, re.M)
+        once = len(re.findall(rf"(?<![\w-]){key}(?![\w-])", source)) == 1
+        return (int(line[2]), {unit_of(name)}) if line and once else None
+    tree = ast.parse(source)
+    nodes = list(ast.walk(tree))
+    bindings = [node for node in nodes
+                if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
+                or isinstance(node, ast.arg) and node.arg == name
+                or isinstance(node, ast.alias) and (node.asname or node.name) in (name, "*")]
+    values = [node.value.value for node in tree.body
+              if isinstance(node, ast.Assign) and node.targets == bindings and isinstance(node.value, ast.Constant)
+              and type(node.value.value) is int]
+    if not values:
+        return None
+    if unit_of(name):
+        return values[0], {unit_of(name)}
+    uses = [ast.unparse(node).upper() for node in nodes for operands in (
+        [*node.args, *(word.value for word in node.keywords)] if isinstance(node, ast.Call)
+        else [node.left, *node.comparators] if isinstance(node, ast.Compare) else [],)
+        if any(isinstance(operand, ast.Name) and operand.id == name for operand in operands)]
+    tokens = (*UNIT_TOKENS, (".SPLIT(", "words"), (".ENCODE(", "bytes"))
+    return values[0], {unit for use in uses for token, unit in tokens if token in use}
 
 
 def check_states(tree, base, head, rows):
@@ -235,16 +279,23 @@ def check_states(tree, base, head, rows):
         raise ValueError("\n".join(unknown))
     files = {commit: set(gate_git(tree, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit).split("\0"))
              for commit in (base, head)}
+    top = os.path.realpath(tree)
     for row in (row for test in rows for row in rows[test] if row.old in (NO_ITEM, STANDARD)):
-        if row.text in files[base]:
-            raise ValueError(f'{row.text} exists at {base}, so it is no new item; use its current limit or "{NO_CAP}"')
+        # Each run of path characters in the text can name a file, also inside quotes or as ./path.
+        words = [row.text.strip(), *(word.rstrip(".") for word in re.findall(r"[\w./@+-]+", row.text))]
+        paths = (os.path.realpath(word) if os.path.isabs(word) else os.path.join(top, word) for word in words)
+        existing = sorted({os.path.relpath(path, top) for path in paths} & files[base])
+        if existing:
+            raise ValueError(f'{existing[0]} exists at {base}, so "{row.text}" is no new item; use its current limit '
+                             f'or "{NO_CAP}", or name only the new part')
         if row.old == STANDARD:
             path, _, name = row.detail.partition(":")
-            now, then = (standard_facts(path, name, row, gate_git(tree, "cat-file", "blob", f"{commit}:{path}"))
-                         if name and path in files[commit] else set() for commit in (base, head))
-            if not now & then:
-                raise ValueError(f"{row.detail} is no existing standard of {amount(row.new, row.unit)} for {row.text}: "
-                                 f'it must set this limit at {base} and at {head}; use "{NO_ITEM}" for a new cap')
+            for commit in (base, head):
+                found = (standard(path, name, gate_git(tree, "cat-file", "blob", f"{commit}:{path}"))
+                         if name and path in files[commit] else None)
+                if found != (row.new, {row.unit}):
+                    raise ValueError(f"cannot read {row.detail} as an existing standard of "
+                                     f"{amount(row.new, row.unit)} at {commit}; ticket permit --help gives the forms")
 
 
 def unique(pairs):
@@ -260,7 +311,7 @@ def current_state(old):
         return old, ""
     if isinstance(old, dict) and len(old) == 1:
         (state, detail), = old.items()
-        if state in (STANDARD, UNKNOWN) and isinstance(detail, str) and detail.strip() and detail.isprintable():
+        if state in (STANDARD, UNKNOWN) and isinstance(detail, str) and detail.strip(" .") and detail.isprintable():
             return state, detail.strip().rstrip(".")
     return None
 
@@ -272,7 +323,7 @@ def changes_for(test, rows):
         if not isinstance(row, list) or len(row) not in (4, 5):
             raise ValueError(f"invalid limit in {test}")
         text, unit, old, new, *entry = row
-        if (not isinstance(text, str) or not text.strip() or not text.isprintable()
+        if (not test.isprintable() or not isinstance(text, str) or not text.strip() or not text.isprintable()
                 or unit not in UNITS
                 or type(new) is not int or new < 0 or entry and entry[0] not in ("added", "moved")):
             raise ValueError(f"invalid limit in {test}: {row!r}")

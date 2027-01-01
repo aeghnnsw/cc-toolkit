@@ -24,6 +24,7 @@ def checks(state: str, *nodes: dict) -> dict:
     return {"state": state, "contexts": {"nodes": list(nodes) or ([run("tests")] if state == "SUCCESS" else [])}}
 
 
+NOT_READ = "as an existing standard of"
 BRIEF_ROW = "test_steps.py / brief: now 483 words, proposed 679 words. Raises the limit by 196 words."
 
 
@@ -102,6 +103,7 @@ class AutomodeGatesTests(StepScriptCase):
         changes.extend([["start", "bytes", "no cap", 700], ["script.py", "lines", 819, 820],
                         ["CLAUDE.md", "width", 78, 80], ["new.md", "words", 1500, 1400, "added"],
                         ["old.md", "words", 1500, 1600, "added"], ["own.md", "words", "no item", 1600, "added"],
+                        ["eq.md", "words", 1500, 1500, "added"],
                         ["a.md to b.md", "words", 1600, 1600, "moved"], ["c.md to d.md", "words", 1600, 1700, "moved"],
                         ["e.md to f.md", "words", 1600, 1599, "moved"], ["same", "words", 20, 20],
                         ["body", "words", 20, 19]])
@@ -115,6 +117,7 @@ class AutomodeGatesTests(StepScriptCase):
                     "Raises the limit by 2 characters of width.",
                     "new.md: now 1500 words, proposed 1400 words. Lowers the limit by 100 words, and adds its own entry.",
                     "old.md: now 1500 words, proposed 1600 words. Raises the limit by 100 words, and adds its own entry.",
+                    "eq.md: now 1500 words, proposed 1500 words. Keeps the limit, and adds its own entry.",
                     "own.md: now no such item, proposed 1600 words. Adds a new item with a new cap, and adds its own "
                     "entry.",
                     "a.md to b.md: now 1600 words, proposed 1600 words. Keeps the limit, and moves its entry.",
@@ -126,8 +129,8 @@ class AutomodeGatesTests(StepScriptCase):
         self.assertIn(f"\n{BRIEF_ROW}\n", reason)
         for unlisted in ("same:", "body:"):
             self.assertNotIn(unlisted, reason)
-        for invalid in ({}, {"test_steps.py": {}}, {"test_steps.py": [["brief", "words", True, False]]},
-                        {"test_steps.py": [["brief", "words", 10, 9, "unknown"]]}):
+        for invalid in ({}, {"test_steps.py": {}}, {"test_steps.py": changes, "a\nb.py": changes},
+                        {"test_steps.py": [["brief", "words", True, False]]}, {"test_steps.py": [["brief", "words", 10, 9, "unknown"]]}):
             path.write_text(json.dumps(dict(data, tests=invalid)))
             self.assertIn("cannot verify limits", self.refused(*permit))
         for omitted in ([], [changes[-1]], [["brief", "words", 680, 679]]):
@@ -137,6 +140,7 @@ class AutomodeGatesTests(StepScriptCase):
     def states_change(self) -> tuple[dict, str]:
         """Change one limit for each current state; return the limits file and the question that it must print."""
         shared = "STEP_WORD_LIMIT = 540\nLIMIT = 800\nSCRIPT_LINES = 800\n"
+        shared += "assert len(script.splitlines()) <= LIMIT\n"
         data = self.limit_change(shared + "BRIEF_WORD_LIMIT = 483\n",
                                  shared + "BRIEF_WORD_LIMIT = 679\nFULL_LINES = 3\nPAGE_LINES = 10\n")
         data["tests"]["test_steps.py"] = [
@@ -191,8 +195,8 @@ Merge #30 at {data['head']}?"""
     def test_a_current_state_without_its_facts_is_refused(self):
         data, _ = self.states_change()
         rows = data["tests"]["test_steps.py"]
-        for state in ("new", "", None, "standard", "unknown", {"unknown": ""}, {"unknown": "a\nMerge #30"},
-                      {"standard": " "}, {"standard": "test_steps.py:LIMIT", "unknown": "both"}, {"new": "x"}, {}):
+        for state in ("new", "", None, "standard", "unknown", {"unknown": ""}, {"unknown": "."},
+                      {"unknown": "a\nMerge #30"}, {"standard": " "}, {"standard": "test_steps.py:LIMIT", "unknown": "both"}, {"new": "x"}, {}):
             rows[1][2] = state
             self.assertIn('use a number, "no cap", "no item", {"standard": "<path>:<limit name>"}, or '
                           '{"unknown": "<reason>"}', self.refused(*self.permit_with(data)), state)
@@ -203,23 +207,28 @@ Merge #30 at {data['head']}?"""
         item, page = rows[1], rows[2]
         cases = (
             # The PR adds this limit, so no standard of the comparison commit holds it.
-            ([item[0], "lines", {"standard": "test_steps.py:FULL_LINES"}, 3], "no existing standard"),
+            ([item[0], "lines", {"standard": "test_steps.py:FULL_LINES"}, 3], NOT_READ),
             # Another value, another unit, no such limit, and no such file.
-            ([item[0], "lines", {"standard": "test_steps.py:LIMIT"}, 3], "no existing standard"),
-            ([item[0], "lines", {"standard": "test_steps.py:STEP_WORD_LIMIT"}, 540], "no existing standard"),
-            ([item[0], "lines", {"standard": "test_steps.py:OTHER"}, 800], "no existing standard"),
-            ([item[0], "lines", {"standard": "other.py:LIMIT"}, 800], "no existing standard"),
-            ([item[0], "lines", {"standard": "LIMIT"}, 800], "no existing standard"),
+            ([item[0], "lines", {"standard": "test_steps.py:LIMIT"}, 3], NOT_READ),
+            ([item[0], "lines", {"standard": "test_steps.py:STEP_WORD_LIMIT"}, 540], NOT_READ),
+            ([item[0], "lines", {"standard": "test_steps.py:OTHER"}, 800], NOT_READ),
+            ([item[0], "lines", {"standard": "other.py:LIMIT"}, 800], NOT_READ),
+            ([item[0], "lines", {"standard": "LIMIT"}, 800], NOT_READ),
             # The PR changes this limit.
-            ([item[0], "words", {"standard": "test_steps.py:BRIEF_WORD_LIMIT"}, 679], "no existing standard"),
-            ([item[0], "words", {"standard": "test_steps.py:BRIEF_WORD_LIMIT"}, 483], "no existing standard"),
+            ([item[0], "words", {"standard": "test_steps.py:BRIEF_WORD_LIMIT"}, 679], NOT_READ),
+            ([item[0], "words", {"standard": "test_steps.py:BRIEF_WORD_LIMIT"}, 483], NOT_READ),
             # An entry is a limit of its own.
             ([item[0], "lines", {"standard": "test_steps.py:LIMIT"}, 800, "added"], "invalid limit"),
             ([item[0], "lines", {"standard": "test_steps.py:LIMIT"}, 800, "moved"], "invalid limit"),
             ([item[0], "lines", "no item", 3, "moved"], "invalid limit"),
+            ([item[0], "lines", "no cap", 3, "moved"], "invalid limit"),
+            # The use of LIMIT states lines.
+            ([item[0], "words", {"standard": "test_steps.py:LIMIT"}, 800], NOT_READ),
             # A file of the comparison commit is no new item.
             (["test_steps.py", "lines", {"standard": "test_steps.py:LIMIT"}, 800], "no new item"),
-            (["test_steps.py", "lines", "no item", 3], "no new item"))
+            *(([name, "lines", "no item", 3], "no new item") for name in (
+                "test_steps.py", "./test_steps.py", " test_steps.py ", "`test_steps.py`", "test_steps.py (new script)",
+                "test_steps.py to other.py", "the script test_steps.py.", str(self.repo / "test_steps.py"))))
         for row, error in cases:
             with self.subTest(row=row):
                 rows[1] = row
@@ -230,7 +239,7 @@ Merge #30 at {data['head']}?"""
         self.assertIn(question, self.refused(*self.permit_with(data)))
 
     def test_a_new_cap_with_the_value_of_a_standard_needs_its_own_row(self):
-        shared = "LIMIT = 800\n"
+        shared = "LIMIT = 800\nassert len(script.splitlines()) <= LIMIT\n"
         data = self.limit_change(shared, shared + "REPORT_LINES = 800\n")
         standard = ["report", "lines", {"standard": "test_steps.py:LIMIT"}, 800]
         rows = data["tests"]["test_steps.py"] = [standard]
@@ -238,16 +247,52 @@ Merge #30 at {data['head']}?"""
         rows.append(["report", "lines", "no item", 800])
         self.assertIn("Adds a new item with a new cap.", self.refused(*self.permit_with(data)))
 
-    def test_a_standard_in_another_language_needs_one_equal_line_at_both_commits(self):
-        before = '{"max-lines-per-function": 80,\n"max-lines": 800,\n"max-width": 100}\n'
-        self.limit_change(before, before.replace("100", "120"), name="test_lint.json")
-        permit, data = self.saved_draft()
-        for name, value, passes in (("max-lines", 800, True), ("max-lines", 80, False), ("max-width", 120, False),
-                                    ("max-width", 100, False), ("lines", 800, False)):
-            with self.subTest(name=name, value=value):
-                data["tests"]["test_lint.json"] = [["a.js", "lines", {"standard": f"test_lint.json:{name}"}, value]]
-                self.assertIn("standard (test_lint.json:max-lines), which does not change." if passes else
-                              "no existing standard", self.refused(*self.permit_with(data)))
+    def test_a_new_assertion_of_a_standard_needs_the_constant_and_not_its_value(self):
+        shared = "STEP_WORD_LIMIT = 540\n"
+        data = self.limit_change(shared, shared + "assert len(step.split()) <= STEP_WORD_LIMIT\n")
+        data["tests"]["test_steps.py"] = [["pr step", "words", {"standard": "test_steps.py:STEP_WORD_LIMIT"}, 540]]
+        self.assertIn("Uses the existing 540-word standard", self.refused(*self.permit_with(data)))
+        (self.repo / "test_steps.py").write_text(shared + "assert len(step.split()) <= 540\n")
+        self.git("commit", "-qam", "a cap of its own")
+        data["head"] = self.git("rev-parse", "HEAD")
+        self.move_pull(data["head"])
+        self.assertIn("missing effective limit for test_steps.py len(step.split())",
+                      self.refused(*self.permit_with(data)))
+
+    def standard_reason(self, name: str, text: str, standard: str, unit: str = "lines") -> str:
+        """Commit text as the file name at the head, and return the refusal of a standard of 800 in it."""
+        (self.repo / name).write_text(text)
+        self.git("commit", "-qam", "change the limit")
+        head = self.git("rev-parse", "HEAD")
+        self.move_pull(head)
+        rows = [["a.js", unit, {"standard": f"{name}:{standard}"}, 800]]
+        return self.refused(*self.permit_with({"comparison": self.head, "head": head, "tests": {name: rows}}))
+
+    def test_a_python_standard_needs_one_top_level_integer_assignment(self):
+        kept = "MAX_LINES = 800\n"
+        self.limit_change(kept, kept + "# reviewed\n")
+        self.assertIn("existing 800-line standard (test_steps.py:MAX_LINES)",
+                      self.standard_reason("test_steps.py", kept + "# again\n", "MAX_LINES"))
+        for text in ("MAX_LINES = 900\ndef old():\n    MAX_LINES = 800\n", kept + "MAX_LINES += 100\n",
+                     kept + "MAX_LINES: int = 900\n", "if big:\n    MAX_LINES = 900\nelse:\n    MAX_LINES = 800\n",
+                     "MAX_LINES = 900 if big else 800\n", kept + "from other import MAX_LINES\n",
+                     kept + "from other import *\n", kept + "def check(MAX_LINES=900):\n    pass\n",
+                     kept + "def check():\n    global MAX_LINES\n    MAX_LINES = 900\n", "# MAX_LINES = 800\n",
+                     "if small:\n    MAX_LINES = 800\n"):
+            with self.subTest(text=text):
+                self.assertIn(NOT_READ, self.standard_reason("test_steps.py", text, "MAX_LINES"))
+
+    def test_a_standard_in_a_settings_file_needs_one_line_with_the_name_and_the_number(self):
+        kept = '"max-lines-per-function": 80,\n"max-lines": 800,\n'
+        self.limit_change(kept, kept + "\n", name="test_lint.yml")
+        self.assertIn("existing 800-line standard (test_lint.yml:max-lines)",
+                      self.standard_reason("test_lint.yml", kept + "other: 1\n", "max-lines"))
+        self.assertIn(NOT_READ, self.standard_reason("test_lint.yml", kept, "max-lines", "words"))
+        for text in ("# max-lines: 800 by default\nmax-lines: 900\n", kept + "max-lines: 900\n",
+                     "max-lines: 900 # was 800\n", "max-lines: 1,800\n", "max-lines: 800 * 2\n", "max-lines: -800\n",
+                     "# max-lines: 800\n", "max-lines-per-function: 800\n", "max-lines: 800k\n"):
+            with self.subTest(text=text):
+                self.assertIn(NOT_READ, self.standard_reason("test_lint.yml", text, "max-lines"))
 
     def test_a_yes_to_several_rows_ends_when_a_row_or_the_head_changes(self):
         from test_approval_relay import answer, merge_relay, page, question as asked
@@ -391,24 +436,24 @@ Merge #30 at {data['head']}?"""
     def test_a_raised_limit_in_a_renamed_script_needs_approval(self):
         self.rename_script(limit=2000000000)
         permit, _ = self.saved_draft()
-        self.assertIn("LARGE_FILE_BYTES : now no limit, proposed 2000000000 bytes", self.refused(*permit))
+        self.assertIn("LARGE_FILE_BYTES : now no cap, proposed 2000000000 bytes", self.refused(*permit))
 
     def test_a_new_limit_in_a_renamed_script_needs_approval(self):
         path = self.rename_script(extra="GUIDE_WORD_LIMIT = 900\n")
         permit, draft = self.saved_draft()
         draft["tests"][path] = [["LARGE_FILE_BYTES", "bytes", "no cap", 1000000000]]
         (self.folder / "limits.json").write_text(json.dumps(draft))
-        self.assertIn("GUIDE_WORD_LIMIT : now no limit, proposed 900 words", self.refused(*permit))
+        self.assertIn("GUIDE_WORD_LIMIT : now no cap, proposed 900 words", self.refused(*permit))
 
     def test_a_limit_in_a_script_that_a_move_makes_a_test_needs_approval(self):
         self.rename_script(path="tests/verify_pilot.py")
         permit, _ = self.saved_draft()
-        self.assertIn("LARGE_FILE_BYTES : now no limit, proposed 1000000000 bytes", self.refused(*permit))
+        self.assertIn("LARGE_FILE_BYTES : now no cap, proposed 1000000000 bytes", self.refused(*permit))
 
     def test_a_limit_in_a_script_that_gets_the_name_of_a_test_needs_approval(self):
         self.rename_script(old="tests/pilot.py", path="tests/test_pilot.py")
         permit, _ = self.saved_draft()
-        self.assertIn("LARGE_FILE_BYTES : now no limit, proposed 1000000000 bytes", self.refused(*permit))
+        self.assertIn("LARGE_FILE_BYTES : now no cap, proposed 1000000000 bytes", self.refused(*permit))
 
     def test_reassignment_of_an_assertion_to_an_existing_limit(self):
         shared = "STEP_WORD_LIMIT = 483\nBRIEF_WORD_LIMIT = 679\nself.assertLessEqual(len(brief.split()), "

@@ -40,7 +40,7 @@ import unicodedata
 import phase_gate
 import planning_folder
 from dev_skills_lib import mdparts
-from dev_skills_lib.automode.limits import check_limits
+from dev_skills_lib.automode.limits import ROW_HELP, check_limits
 # Other code reads these names through this script: matt_automode_hook.py reads add_record, load, records, utc_now,
 # and verify_run; dev_skills_lib/automode/merge_check.py reads ROLLUP, PENDING_STATES, rollup_checks, checks_text,
 # SETTINGS_FILE, gate_git, gate_modes, changed_files, permit_for, and verify_check; dev_skills_lib/lead/changes.py
@@ -1155,15 +1155,7 @@ Use [] only after checking that the test changes no limit. Example:
  "test_steps.py":[["brief","words",483,679], ["start","bytes","no cap",6500]],
  "test_size.py":[["a.md to b.md","words",1600,1600,"moved"]]}}
 
-A row is [item, unit, current, proposed]. Use words, bytes, lines or width.
-current is the limit in effect at the comparison commit, or one of these:
-  "no cap"   the item exists without a limit
-  "no item"  the PR adds the item and its limit
-  {"standard":"<path>:<limit name>"}  the PR adds the item, and a limit that
-             does not change covers it, such as "test_size.py:LIMIT"
-  {"unknown":"<reason>"}  stops the permit. Never guess a value.
-An unchanged limit in a file that only moves is not new. Trace its use. Append
-"added" or "moved" for an added or moved steering file entry, with both paths.
+""" + ROW_HELP + """\
 For each new or higher limit and each such entry, post the printed question.
 A plain yes, approve or "go with recommended" approves; a condition, an issue,
 brief, review or check does not. The yes can name the item, such as "yes, for
