@@ -16,9 +16,7 @@ from t3_project_lead_support import (
 START_BYTE_LIMIT = 6500
 # The due line while each running or pr-open task waits on the user and no task can start (#706, #791).
 NO_WAKE = ("Each running or pr-open task waits on the user, and no task can start: no worker wakes you until the "
-           "user answers. Before you end the turn, run t3_project_lead.py plan for the next work of the outcome, "
-           "such as an open issue with the ready-for-agent label, or the triage of an issue with the needs-triage "
-           "label; read only its labels and title. When no work remains, report.")
+           "user answers.")
 
 
 class LeadViewTests(LeadStateTestCase):
@@ -186,7 +184,8 @@ class LeadViewTests(LeadStateTestCase):
         self.assertRegex(view, r"\n- run \(batch 1\) running, \d+ min, \d+ min of it waiting on the user\.\n")
         self.assertRegex(view, r"\n- pr \(batch 1\) pr-open, \d+ min, \d+ min of it waiting on the user\. PRs: #4 "
                                r"open\.\n")
-        self.assertIn("\nOther tasks: 1 planned, 10 verified. Decisions: 10. Run show to list them.\n", view)
+        self.assertIn("\nOther tasks: 1 planned, 10 verified. Decisions: 10. Look up details with show --open, show "
+                      "--task NAME, show --decisions, or waiting NUMBER.\n", view)
         self.assertIn("\n- next is ready to start: run t3_project_lead.py dispatch for it now.\n", view)
         self.assertEqual(after[-1], f"2 running · 0 blocked on you · 13 tasks · 1 decision for you · 1 new · [Dashboard]({self.folder()}/dashboard.md)")
         self.assertNotIn("Approve the release?", view)
@@ -218,10 +217,10 @@ class LeadViewTests(LeadStateTestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.ok(command).splitlines()[-1], expected)
 
-    def test_start_prints_compact_task_lines_and_dashboard_links_to_workers(self) -> None:
+    def test_start_prints_compact_task_lines_and_a_lookup_gives_the_worker_links(self) -> None:
         # Each start printed each running task with its title and worker link, and a long lead session compacted
-        # often (#842). start prints one compact line for each running or pr-open task, the dashboard gives the
-        # worker links, and show keeps the full lines.
+        # often (#842). start prints one compact line for each running or pr-open task, show --task gives the
+        # worker links, and show and the user's dashboard keep the full lines.
         self.fake_gh({900 + index: gh_issue(900 + index, f"Issue {900 + index}") for index in range(10)})
         self.ok("init", "demo")
         self.ok("outcome", "Ship each fix of the batch with CI green.")
@@ -250,7 +249,7 @@ class LeadViewTests(LeadStateTestCase):
         # The size leaves out the two lines that hold the paths of this machine: the script and the lead folder.
         size = sum(len(line.encode()) + 1 for line in lines if not line.startswith(("Steps: ", "Lead state: ")))
         self.assertLessEqual(size, START_BYTE_LIMIT, view)
-        self.assertIn("Running and pr-open tasks (dashboard links to workers):", lines)
+        self.assertIn("Running and pr-open tasks (show --task NAME gives the worker link):", lines)
         self.assertIn("- fix-0 (batch 1) running, 0 min, 0 min of it waiting on the user. Issues: #900. "
                       "Branch: t3/fix-lead-output-0.", lines)
         self.assertIn("- fix-1 (batch 1) pr-open, 0 min, 0 min of it waiting on the user. Issues: #901. "
@@ -265,13 +264,14 @@ class LeadViewTests(LeadStateTestCase):
                 (line,) = [line for line in lines if line.startswith(f"- {name} (")]
                 self.assertNotIn("t3-thread://", line)
                 self.assertNotIn(link, report)
+                self.assertIn(f"Worker: [{name} thread]({link})\n", self.ok("show", "--task", name))
                 self.assertIn(f"[{name} thread]({link})", dashboard)
                 self.assertIn(f") {task_state}: Fix #{900 + index}", dashboard)
                 self.assertIn(f" Branch: t3/fix-lead-output-{index}. Worker: [{name} thread]({link})\n", full)
         self.assertEqual(report.splitlines()[-1],
                          f"0 running · 10 blocked on you · 10 tasks · 10 decisions for you · 10 new · [Dashboard]({self.folder()}/dashboard.md)")
 
-    def test_a_due_line_names_plan_while_each_worker_waits_on_the_user(self) -> None:
+    def test_a_due_line_says_when_each_worker_waits_on_the_user(self) -> None:
         # A lead ended its turn while each running worker waited on the user; no worker woke it (#706).
         self.ok("init", "demo")
         self.ok("task", "add", "a", "Task a")

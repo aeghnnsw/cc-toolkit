@@ -559,14 +559,29 @@ The view of a project lead's running and pr-open tasks, all waiting items,
 the ten latest verified results and decisions, and the project's routine
 allowance. The step script generates it from the lead state and
 the allowance file. The status line links to it. Its history
-link opens all retained tasks, results and decisions.
+link opens all retained tasks, results and decisions. It is for the user: the
+project lead never reads or edits it, and works from the lead state.
 
 **User rule**:
 A rule that the user gives a project lead for all later work, such as an
-install of the plugins after each merge. The lead state keeps it with the step
-that makes it due, and that step shows it. Unlike a decision, it applies again
-each time its step comes. It is not one of the standing rules of a presenter.
+install of the plugins after each merge. The lead state keeps it with its
+timing, the step or the task change that makes it due. Each step shows its
+rules before its own text. A rule gets another timing only after the user
+agrees. Unlike a decision, a user rule applies again each time its step comes.
+It is not one of the standing rules of a presenter.
 _Avoid_: Standing decision, user preference
+
+**Due line**:
+A line of the step script that names one action that the lead state makes due,
+such as the settle of a verified task's worker. A kind with many due lines
+shows as one line with their count and the command that lists them all.
+_Avoid_: To-do, reminder line
+
+**Step in progress**:
+A step that the project lead printed and has not finished with an accepted
+report or another main step. The lead state records it, so that the project
+lead can print it again after a context summary or a takeover.
+_Avoid_: Current step, active step
 
 **Takeover**:
 The move of a lead state to another T3 Code thread, such as a fork of the

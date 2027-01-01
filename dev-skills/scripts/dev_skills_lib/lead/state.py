@@ -24,9 +24,11 @@ from dev_skills_lib import gitx, jsonstate
 STATE_FILE = "state.json"
 EVENTS_FILE = "events.jsonl"
 LOCK_FILE = ".lock"
-# Schema 1 keeps each later field optional, such as "owner", "takeover_due", "owner_sessions", and the
+# Schema 1 keeps each later field optional, such as "owner", "takeover_due", "owner_sessions", "step_chain", and the
 # "recommend_lines" of an item, so that older code still reads it.
 SCHEMA = 1
+# The field with the steps in progress; steps.py records them.
+STEP_CHAIN = "step_chain"
 THREAD_VARIABLE = "T3CODE_THREAD_ID"
 # Codex sets it for shell commands; its hook payload's session_id has the same value (#672).
 SESSION_VARIABLE = "CODEX_SESSION_ID"
@@ -282,15 +284,19 @@ def unchanged_item(state: dict, item: dict) -> bool:
 
 
 def record_report(folder: str, state: dict, shown: list[dict]) -> None:
-    """Record the owner's waiting items under the lead lock. Keep no copy of their text."""
+    """Record the owner's waiting items under the lead lock. Keep no copy of their text. The accepted report also ends
+    the steps in progress."""
     items = {str(item["number"]): item_digest(item) for item in shown}
     reported = {"owner": state["owner"], "items": items}
-    if reported != state.get("reported") and (items or "reported" in state):
+    changed = reported != state.get("reported") and (items or "reported" in state)
+    if changed or STEP_CHAIN in state:
         # Both callers just synchronized the views. Neither file depends on reported.
         # A second sync could fail after recording items and hide them from a retry.
         try:
-            append_event(folder, {"time": utc_now(), "command": "report", "count": len(items)})
-            state["reported"] = reported
+            if changed:
+                append_event(folder, {"time": utc_now(), "command": "report", "count": len(items)})
+                state["reported"] = reported
+            state.pop(STEP_CHAIN, None)
             jsonstate.write_json(os.path.join(folder, STATE_FILE), state)
         except OSError as error:
             raise Refused(f"could not record the report: {error}. Run start and retry.") from None

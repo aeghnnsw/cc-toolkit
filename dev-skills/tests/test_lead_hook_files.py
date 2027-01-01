@@ -72,6 +72,8 @@ class HookFileTests(HookCase):
                                   'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py" --host claude')
         self.assertEqual(self.entries(events, "UserPromptSubmit")[1], command)
         self.assertEqual(self.entries(events, "Stop")[1], command)
+        entry, recovery = self.entries(events, "SessionStart")
+        self.assertEqual((matcher_names(entry), recovery), ({"compact", "resume"}, command))
         result = self.run_configured(command, "claude", {"CLAUDE_PLUGIN_ROOT": str(PLUGIN_ROOT)}, self.temp)
         self.assert_blocks("claude", result)
 
@@ -100,6 +102,8 @@ class HookFileTests(HookCase):
                                   'python3 "${PLUGIN_ROOT}/scripts/t3_project_lead_hook.py" --host codex')
         self.assertEqual(self.entries(events, "UserPromptSubmit")[1], command)
         self.assertEqual(self.entries(events, "Stop")[1], command)
+        entry, recovery = self.entries(events, "SessionStart")
+        self.assertEqual((matcher_names(entry), recovery), ({"compact", "resume"}, command))
         result = self.run_configured(command, "codex", {"PLUGIN_ROOT": str(PLUGIN_ROOT)}, self.temp)
         self.assert_blocks("codex", result)
 

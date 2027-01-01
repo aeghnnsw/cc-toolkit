@@ -8,7 +8,7 @@ import json
 import shlex
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, OTHER, WORKER, worker_args, words
+from t3_project_lead_support import CAPTURE, LeadStateTestCase, OTHER, WORKER, worker_args, words
 
 LEAD_ID = "4c6f8a2e-1b3d-4f5a-8e7c-9d0b1a2c3e4f"
 LEAD_LINK = f"t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/{LEAD_ID}"
@@ -204,7 +204,7 @@ class WaitingItemTests(LeadStateTestCase):
         output = words(self.ok("wait", "Remove /wt/x: git worktree remove /wt/x", "--answer-in", link).strip())
         self.assertEqual(output, f"Item 2 added: In [worker thread]({link}): Remove /wt/x: git worktree remove "
                                  "/wt/x. Ask the user to type the answer in that thread. Run done 2 when the worker "
-                                 "resumes.")
+                                 f"resumes. {CAPTURE}")
         # An answer given elsewhere reaches the worker as an approval relay (#727).
         section = "Type in that thread (1): write each answer in the linked worker thread."
         self.assertEqual(self.ok("waiting").splitlines(), [
@@ -231,7 +231,7 @@ class WaitingItemTests(LeadStateTestCase):
         dashboard = self.folder() / "dashboard.md"
         link = WORKER.format("x")
         self.assertEqual(self.ok("wait", "Approve the release", "--link", link).splitlines(),
-                         [f"Item 1 added: Approve the release. [thread]({link})"])
+                         [f"Item 1 added: Approve the release. [thread]({link})", CAPTURE])
         self.assertIn(f"- 1: Approve the release. [thread]({link})", dashboard.read_text())
         self.ok("task", "add", "a", "Fix a")
         self.ok("task", "start", "a", *worker_args("a"))
@@ -311,7 +311,8 @@ class DecisionAndRuleTests(LeadStateTestCase):
         self.ok("rule", "add", branch, "--when", "task-start")
         output = self.ok("start")
         self.assertIn(f"\n- Rule R2: {restart}\n", output)
-        self.assertIn("Other tasks: none. Decisions: 0. Rules: 3. Run show to list them.", output)
+        self.assertIn("Other tasks: none. Decisions: 0. Rules: 3. Look up details with show --open, show "
+                      "--task NAME, show --decisions, show --rules, or waiting NUMBER.", output)
         self.assertNotIn(install, output)
         self.assertNotIn(branch, output)
         self.ok("task", "add", "a", "Task a")

@@ -57,14 +57,15 @@ import unittest
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN_ROOT / "scripts" / "t3_project_lead.py"
-STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
+STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "pr", "ask",
+         "report")
 # The step text, one part for each step, then the brief that discover prints and the rule that closeout prints.
 STEP_FILE = PLUGIN_ROOT / "references" / "t3-project-lead-steps.md"
 BRIEF_PARTS = ("DISCOVERY_BRIEF", "CLOSEOUT_RULE")
 # The commands that keep the lead state (#530), after the steps.
 # unmark removes a wrong lead record of the hook (#612). tiers keeps the user's provider tiers, outside the lead
 # state (#682). rule keeps the user rules (#786).
-STATE_COMMANDS = ("init", "show", "waiting", "finish", "takeover", "unmark", "outcome", "criteria", "wait", "done",
+STATE_COMMANDS = ("init", "show", "waiting", "due", "finish", "takeover", "unmark", "outcome", "criteria", "wait", "done",
                   "task", "decision", "rule", "tiers", "routine")
 # A folder outside every Git work tree, so that no step finds a lead state. It is also the home folder of the
 # steps, so that no step prints the user's real tiers file (#682).
@@ -288,8 +289,9 @@ REQUIRED = {
               "Read the last message of each worker of a running or pr-open task: "
               "t3_thread_list with includeSubagents, then t3_thread_read with maxCharsPerItem 8000.",
               "Never state a worker's status from memory.",
-              # start prints a compact view (#555).
-              "Run this step after each wake or user message. Run show for the full view.",
+              # The user reads the dashboard; the lead reads the lead state with the script.
+              "The dashboard is for the user: never open, read, parse, or edit dashboard.md or history.md.",
+              "Run rule move <id> --when <step> only after the user agrees.",
               # The IDs continue the user's numbers (#642).
               "When the user gives the first decision number, run decision start <N> once.",
               # A lead works only in its own project, and the hook blocks the keys of another project (#666).
@@ -357,7 +359,8 @@ REQUIRED = {
                  "Specify each small fix's expected size, such as one assertion. "
                  "Delegate in-scope read-only findings to a worker who checks each fix. "
                  "Never judge the fix yourself.",
-                 "A due line names each task that is ready to start.",
+                 # The rules and the brief instructions print before each worker start.
+                 "Repeat this step before each further worker.",
                  "Start no second worker for work that already runs",
                  'Start each worker with delegate_task, isolation "worktree", and no role.',
                  "Start every task this way, research and review tasks included. Never use your "
@@ -615,45 +618,51 @@ REQUIRED = {
                  "The batch's verified tasks are then closed out.",
                  # The lead settles the workers before the close-out (#820): a settled thread stays readable, and
                  # its session logs stay on disk for retro_sessions.py --worktree.
-                 "First unpin and settle each worker that a due line lists with t3_thread_organize, and run task "
+                 "First unpin and settle each worker that due settle lists with t3_thread_organize, and run task "
                  "settled <name>...; never reuse one. When T3 refuses a settle, give it to the user with "
                  "wait --settles <name>. A settled thread stays readable, and its session logs stay on disk.",
                  "Settle the close-out worker when a due line lists it."],
-    "report": ["End the turn with the exact status line, including the Dashboard link.",
+    "pr": ["Run task pr <name> <number> for each new PR and task merged <name> <number> [<commit>] after each merge.",
+           # A worker that T3 Code moved to another model can report that its PR waits on checks: the lead
+           # then flags it, where the lines above tell it to verify or resume the worker (#999).
+           PR_WAIT_LEAD + " A worker with a run whose executedModel is set and differs from model is flagged: "
+           "run flag for it, and do not verify or resume it.",
+           # The open PRs of one package merge one at a time, so the others do not rebase (#660).
+           "Run task pr with --package <name> for a PR that raises a package version, such as a plugin's; "
+           "then resume only the worker that the merge-order due line tells you to resume. The others do "
+           "not rebase until their turn."],
+    "ask": [# Each decision for the user is on the waiting list, and nowhere else (#567).
+            # A step that leaves the project is no decision for the user (#666).
+            "Add each new decision that only the user can make, such as an approval, access, a triage, or a "
+            "step that cannot be undone: wait <text> [--link URL] [--recommend TEXT]. "
+            "For work reported or filed in another project, give its link in one line.",
+            # A lead added a waiting item that asked the user to accept the model of a flagged panelist (#999).
+            "Add no waiting item for that work or a child thread that was flagged or ran on another model, "
+            "including an omitted panelist.",
+            "Qualifying small fixes, compute jobs that need no yes, and capacity and duplicate checks need no "
+            "decision, waiting item or GTD capture.",
+            # A direct-only step of a worker waits in the worker's thread (#611, #728).
+            "For a direct-only step of a worker, run wait <text> --answer-in <worker link>, as "
+            "t3_project_lead.py answer says.",
+            "The discovery list is not a waiting item. Write no other list of decisions for the user.",
+            "When your instructions ask for agent captures, keep one for each waiting item."],
+    "report": ["Check running and pr-open tasks with t3_thread_list and includeSubagents.",
+               "Run each event's step: t3_project_lead.py verify for a finished worker, flag for a failed "
+               "worker or a run whose executedModel differs from model, answer for a question, pr for a PR event, "
+               "and t3_project_lead.py ask for a user decision.",
+               "End the turn with the exact status line and Dashboard link.",
+               "Show limit questions as answer says.",
                "Answer user questions before that line. Do not repeat the waiting list.",
                # The two labels keep the blocked tasks apart from the waiting items (#1149).
                '"Blocked on you" counts blocked tasks; "decisions for you", waiting items.',
-               "Use show or waiting [--full] for lookup.",
-               "In Antigravity, run report --record once just before sending.",
+               "Run report again after any change.",
+               "In Antigravity, run report --record once before sending.",
                "If a step says Dashboard sync failed, report only the error. Pause lead actions until start succeeds.",
-               # A direct-only step of a worker waits in the worker's thread (#611, #728).
-               "For a direct-only step of a worker, run wait <text> --answer-in <worker link>, as "
-               "t3_project_lead.py answer says.",
-               # Each decision for the user is on the waiting list, and nowhere else (#567).
-               # A step that leaves the project is no decision for the user (#666).
-               "add each new decision that only the user can make, such as an approval, access, a triage, or a "
-               "step that cannot be undone: wait <text> [--link URL] [--recommend TEXT]. "
-               "For work reported or filed in another project, give its link in one line.",
-               # A lead added a waiting item that asked the user to accept the model of a flagged panelist (#999).
-               "Add no waiting item for that work or a child thread that was flagged or ran on another model, "
-               "including an omitted panelist.",
-               "Qualifying small fixes, compute jobs that need no yes, and capacity and duplicate checks need no "
-               "decision, waiting item or GTD capture. Report allowance errors once per turn before the status "
-               "line. Add no item.",
-               "The discovery list is not a waiting item. Write no other list of decisions for the user.",
+               "Report allowance errors once per turn before the status line. Add no item.",
                # A lead named a wrong cause for the time of a task (#723).
                "When you say where the time of a task went, cite the times that show and task verified print, "
                "or the worker's report.",
                "Run done <number> when the user decides an item.",
-               "When your instructions ask for agent captures, keep one for each waiting item.",
-               # A worker that T3 Code moved to another model can report that its PR waits on checks: the lead
-               # then flags it, where the lines above tell it to verify or resume the worker (#999).
-               PR_WAIT_LEAD + " A worker with a run whose executedModel is set and differs from model is flagged: "
-               "run flag for it, and do not verify or resume it.",
-               # The open PRs of one package merge one at a time, so the others do not rebase (#660).
-               "Run task pr with --package <name> for a PR that raises a package version, such as a plugin's; "
-               "then resume only the worker that the merge-order due line tells you to resume. The others do "
-               "not rebase until their turn.",
                # Only the user settles the lead thread (#645).
                "Run finish only when the user asks you to delete the lead state. Leave this thread open: only "
                "the user settles or archives the lead thread.",
@@ -828,11 +837,14 @@ class SkillCopyTests(unittest.TestCase):
                 self.assertIn(f"Follow what it prints. Each step names the next one. {SKILL_OUTPUT_RULE} 3.", text)
 
     def test_skill_names_start_steps(self) -> None:
-        # start prints the fixed lead steps once in each thread (#603).
+        # start prints the fixed lead steps once in each thread (#603), and the lead state keeps the step in
+        # progress.
         for host in HOSTS:
             with self.subTest(host=host):
-                self.assertIn("`start` prints its fixed lead steps once in each thread, and `start --steps` "
-                              "prints them again.", shared_text(host))
+                self.assertIn("After a context summary, run `start --steps`: it prints the lead steps and the step "
+                              "in progress again. Read and change the lead state only with the script's commands. "
+                              "The dashboard is for the user: never open, read, parse, or edit it.",
+                              shared_text(host))
 
     def test_skill_keeps_the_lead_thread_until_finish(self) -> None:
         # With worktreeOnDelete, T3 removes a thread's worktree, and the lead state, with the thread (#544).
@@ -965,7 +977,7 @@ class StepTests(unittest.TestCase):
     def test_closeout_settles_the_workers_before_the_close_out_task(self) -> None:
         # The close-out removes the worktrees of settled tasks only (#820), so the settles come first.
         text = words(step("closeout"))
-        settle = text.find("First unpin and settle each worker that a due line lists")
+        settle = text.find("First unpin and settle each worker that due settle lists")
         self.assertNotEqual(settle, -1)
         self.assertLess(settle, text.find("task add <name> <title> --batch N --kind closeout"))
         self.assertNotIn("Unpin and settle each worker that a due line lists", text)
@@ -1030,8 +1042,8 @@ class StepTests(unittest.TestCase):
             "verify": ["or 0. Add --recommend '<line>' for each line \"Recommended: ...\" of those decisions, "
                        "copied word for word, unless the task is scientific. The script adds them as one waiting "
                        "item."],
-            "report": ["such as an approval, access, a triage, or a step that cannot be undone:",
-                       "Name no detail of a worker's decisions except its Recommended lines."],
+            "ask": ["such as an approval, access, a triage, or a step that cannot be undone:"],
+            "report": ["Name no detail of a worker's decisions except its Recommended lines."],
             "closeout": ["When the close-out files issues in this project after the user's yes, plan one read-only "
                          "triage task for them, with --issue for each."],
         }
@@ -1047,7 +1059,7 @@ class StepTests(unittest.TestCase):
         lines = {
             "start": ["Record each user rule, a rule that the user gives for all later work, such as an install "
                       "after each merge, with rule add <text> --when <step>: the script shows it at that step."],
-            "plan": ["rule add <text> --when start|task-start|task-merged; rule drop <id>."],
+            "plan": ["rule add <text> --when <step>|task-start|task-merged; rule drop <id>."],
             "dispatch": ["--branch names the worker's branch, so that start finds its PRs."],
         }
         for name, required in lines.items():

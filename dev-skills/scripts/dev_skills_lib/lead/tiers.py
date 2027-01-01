@@ -9,6 +9,7 @@ import sys
 
 from dev_skills_lib import jsonstate
 from dev_skills_lib.lead import provider_usage, usage_setting
+from dev_skills_lib.lead.rules import choice_rule_lines
 from dev_skills_lib.lead.state import (Refused, find_lead, load, outside_work_trees, require_lead, working_tree_top,
                                        worktree_tops)
 from dev_skills_lib.lead.tasks import find_task
@@ -348,6 +349,9 @@ def set_usage_setting(setting: str, instance: str | None) -> None:
 def cmd_tiers(args) -> str:
     """Choose one target, or display the configured tiers after an optional update."""
     if args.action == "choose":
+        # Standard error keeps the chosen target on standard output parseable.
+        for line in choice_rule_lines("flag" if args.move else "dispatch"):
+            print(line, file=sys.stderr)
         tiers, source = load_tiers()
         if not tiers:
             return "\n".join(source)

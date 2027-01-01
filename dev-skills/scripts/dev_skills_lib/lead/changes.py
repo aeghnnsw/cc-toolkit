@@ -16,22 +16,24 @@ from pathlib import Path
 import planning_folder
 from dev_skills_lib import gitx
 from dev_skills_lib.lead import provider_usage
+from dev_skills_lib.lead.due import failed_start_lines
 from dev_skills_lib.lead.github import COMMIT, check_retrospective, looked_up_commit, show_issue
 from dev_skills_lib.lead.items import add_item, worker_recommendations
 from dev_skills_lib.lead.retry import replace_worker, replaced_text
+from dev_skills_lib.lead.rules import due_rules
 from dev_skills_lib.lead.state import (
     ACTIVE, CANCELLED, CLOSED_OUT, MERGED, PAUSED, PLANNED, PR_OPEN, RUNNING, SETTLED, VERIFIED, Refused, check_owner,
     load, parse_time, worktree_tops)
 from dev_skills_lib.lead.tasks import (
     AUTO_MODE, OPEN_BATCH, REBASE_CHECKS, add_worktree, batch_done, batch_tasks, closeout_started, closeout_task,
-    due_rules, evidence_digest, evidence_refusal, find_task, link, merge_message, merge_order, merged_prs, move,
+    evidence_digest, evidence_refusal, find_task, link, merge_message, merge_order, merged_prs, move,
     next_place, note_new_thread, open_failed_starts, order_text, preserved, require, reuse_refusal, same_thread,
     settle_refusal, settles_due, start_refusal, text, thread_key,
     waiting_items, waiting_numbers, worker_flag, worker_link, worker_tasks, worker_text, worktree_path)
 from dev_skills_lib.lead.tiers import (
     choices, git_targets, instance_drivers, instance_kind, limited, load_tiers, model_name, own_tier_first, tier_entry,
     without_flagged_models, worker_target)
-from dev_skills_lib.lead.view import closeout_prs, failed_start_lines, item_text, read_history, task_times, time_text
+from dev_skills_lib.lead.view import closeout_prs, item_text, read_history, task_times, time_text
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}")
@@ -332,7 +334,7 @@ def change_task_worker(state, args, time):
     release = (f"Keep the replaced worker {old} pinned until the task is verified or cancelled: the new worker uses its "
                 "worktree." if replaced else f"Unpin and settle the replaced worker now: {old}")
     return (f"{task['name']} has a new worker: pin it with t3_thread_organize. {release}{taken_text}"
-            f"{trial}{record_mode(task, args, event)}"), event
+            f"{trial}{record_mode(task, args, event)}{'' if replaced else due_rules(state, 'closeout')}"), event
 
 
 def repair_target(state, args) -> dict:
@@ -580,7 +582,7 @@ def change_task_merged(state, args, time):
         after, after_pr = order[0]
         message += (f" Next in the merge order of {pr['package']}: #{after_pr['number']} ({after['name']}). "
                     f"Resume only its worker, {worker_text(after)}, to rebase once and merge; the others wait. "
-                    f"{REBASE_CHECKS} {merge_message(after_pr['number'])}")
+                    f"{REBASE_CHECKS} {merge_message(after_pr['number'])}{due_rules(state, 'pr')}")
     return message + due_rules(state, "task-merged"), event
 
 
@@ -730,7 +732,7 @@ def change_task_cancel(state, args, time):
     action = evidence_refusal(state, task["worker"]) or f"Unpin and settle its worker: {task['worker']}"
     if task.get("replaced"):
         action += "." + replaced_text(task)
-    return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time, jobs=args.jobs)
+    return f"{task['name']} is cancelled. {action}{due_rules(state, 'closeout')}", move(task, CANCELLED, time, jobs=args.jobs)
 
 
 def change_task_pause(state, args, time):

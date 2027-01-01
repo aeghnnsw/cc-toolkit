@@ -9,7 +9,7 @@ import json
 import subprocess
 import unittest
 
-from t3_project_lead_support import LeadStateTestCase, NO_TIME, WORKER, worker_args, words
+from t3_project_lead_support import CAPTURE, LeadStateTestCase, NO_TIME, WORKER, worker_args, words
 
 
 class WorkerTests(LeadStateTestCase):
@@ -115,7 +115,7 @@ class WorkerTests(LeadStateTestCase):
         self.assertIn(f"- 1: [d] T3 refused the settle. [d thread]({worker})", self.ok("waiting"))
         output = words(printed.strip())
         self.assertEqual(output, f"Item 1 added: [d] T3 refused the settle. [d thread]({worker}) Run done 1 when "
-                                 "the user settled the thread; done records d as settled.")
+                                 f"the user settled the thread; done records d as settled. {CAPTURE}")
         self.assertEqual(self.task("d")["state"], "verified")
         view = words(self.ok("start"))
         self.assertNotIn(settle, view)
@@ -145,7 +145,7 @@ class WorkerTests(LeadStateTestCase):
             self.ok("task", "start", name, *worker_args(name))
         self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0", "--no-pr")
         # New decisions of a verified task: the lead pins its worker again, and unsettles it first.
-        pin = (" Pin the worker of a again with t3_thread_organize; when it is settled, unsettle it first.")
+        pin = f" Pin the worker of a again with t3_thread_organize; when it is settled, unsettle it first.\n{CAPTURE}"
         self.assertTrue(self.ok("wait", "--task", "a", "--decisions", "1").strip().endswith(pin))
         # The worker is pinned already while an item waits.
         self.assertNotIn("Pin the worker", self.ok("wait", "--task", "a", "--decisions", "2"))
@@ -225,7 +225,7 @@ class WorkerTests(LeadStateTestCase):
                       "added: [explain] Talk with the worker in its thread; tell me when you are done.", output)
         self.assertNotIn("Unpin", output)
         self.assertTrue(output.endswith("Keep its worker pinned while items 1, 2 wait on the user: done of the last "
-                                        "waiting item tells you to unpin it."))
+                                        f"waiting item tells you to unpin it.\n{CAPTURE}"))
         self.assertEqual([event.get("talk") for event in self.events() if event["command"] == "task add"], [True])
         self.assertEqual(self.ok("done", "1").strip(), "Item 1 is done.")
         self.assertEqual(self.ok("done", "2").strip(),

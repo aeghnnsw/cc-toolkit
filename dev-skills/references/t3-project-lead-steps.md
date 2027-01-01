@@ -1,10 +1,9 @@
 # t3-project-lead steps
 
-On all hosts, `scripts/t3_project_lead.py` prints the named level 2 section
-without this introduction. It appends DISCOVERY_BRIEF to discover and
-CLOSEOUT_RULE to closeout.
-Copy both exactly. The script expands `{relay}` and `{automode}` to the
-paths of `scripts/approval_relay.py` and `scripts/matt_automode.py`.
+`scripts/t3_project_lead.py` prints the named level 2 section without this
+introduction. It appends DISCOVERY_BRIEF to discover and CLOSEOUT_RULE to
+closeout, and expands `{relay}` and `{automode}` to the paths of
+`scripts/approval_relay.py` and `scripts/matt_automode.py`.
 
 ## start
 
@@ -21,7 +20,8 @@ only with sections or include ["checks"]. No diff, code, or log.
 5. Run this script; it keeps the lead state. When the user gives the first
 decision number, run decision start <N> once. Record each user rule, a rule
 that the user gives for all later work, such as an install after each merge,
-with rule add <text> --when <step>: the script shows it at that step.
+with rule add <text> --when <step>: the script shows it at that step. Run
+rule move <id> --when <step> only after the user agrees.
 6. Judge reports: accept, start a follow-up, or ask the user.
 Before unpin/settle, protect decision evidence per plan.
 7. Set issue state. A worker sets triage labels: name the label in the brief
@@ -44,12 +44,13 @@ overrides your host's guidance to do small work yourself. This step in the
 owner's thread, init, and takeover record this session as the lead: a hook
 then blocks your other shell commands, file reads, and file edits. A blocked
 worker runs unmark.
-Run this step after each wake or user message. Run show for the full view.
+Run this step after each wake or user message. The dashboard is for the
+user: never open, read, parse, or edit dashboard.md or history.md.
 Read the last message of each worker of a running or pr-open task:
 t3_thread_list with includeSubagents, then t3_thread_read with maxCharsPerItem
 8000. Never state a worker's status from memory.
 Next: t3_project_lead.py plan for new work; answer, verify, or flag for
-waiting, finished, or failed workers; else report.
+waiting, finished, or failed workers; pr for a PR event; else report.
 
 ## discover
 
@@ -73,7 +74,7 @@ Next: t3_project_lead.py plan after the user names the work; else report.
 
 Use this step when the lead state has an outcome; without one, run
 t3_project_lead.py discover first.
-Run show --tasks for task names and states.
+Run show --open for the unfinished tasks.
 For out-of-scope work or an open design, add one waiting item or delegate
 grill-with-research. Start no implementation until the user answers.
 Split the outcome into tasks with testable criteria.
@@ -95,7 +96,7 @@ criteria <text>; task add <name> <title> [--batch N] [--after NAME]
 decision add <text>; decision drop <id>; decision start <N>, once, when the
 user gives the first decision number. Give a decision without a label such as
 D7: the script prints its ID; cite that ID. rule add
-<text> --when start|task-start|task-merged; rule drop <id>. A task name has
+<text> --when <step>|task-start|task-merged; rule drop <id>. A task name has
 lowercase letters, digits, and hyphens. Give each issue that the user names
 with --issue N: task add shows its title and state with gh, and refuses an
 issue that gh does not show.
@@ -122,8 +123,8 @@ Next: t3_project_lead.py dispatch.
 ## dispatch
 
 Start each planned task as soon as each task that it waits for is verified,
-also while other workers run; do not wait for the rest of its batch. A due
-line names each task that is ready to start.
+also while other workers run; do not wait for the rest of its batch. Repeat
+this step before each further worker.
 Start no second worker for work that already runs: check t3_thread_list with
 includeSubagents, and pull_request_list.
 Start each worker with delegate_task, isolation "worktree", and no role. Choose
@@ -413,9 +414,9 @@ names. Otherwise report.
 For an unsettled task with a missing path, even after verification, run
 task worktree <name> <worker link> --worktree <path>.
 Before release, check the evidence as plan says. Run task preserve <name>
-for pending copies. Run show to find the saved paths and check the due lines
-again. Never give a blocked evidence check to the user as a settle.
-First unpin and settle each worker that a due line lists with
+for pending copies. Run waiting <item> to find the saved paths. Never give a
+blocked evidence check to the user as a settle.
+First unpin and settle each worker that due settle lists with
 t3_thread_organize, and run task settled <name>...; never reuse one. When T3
 refuses a settle, give it to the user with wait --settles <name>. A settled
 thread stays readable, and its session logs stay on disk.
@@ -455,26 +456,24 @@ read-only triage task for them, with --issue for each. Settle the close-out
 worker when a due line lists it.
 Next: t3_project_lead.py report.
 
-## report
+## pr
 
-Check running and pr-open tasks with t3_thread_list and includeSubagents.
 Run task pr <name> <number> for each new PR and task merged <name> <number>
-[<commit>] after each merge. Run t3_project_lead.py verify for each finished
-worker. When a worker reports that its PR waits on checks, watch the PR, and
-resume the worker when the checks finish. A worker with a run whose
-executedModel is set and differs from model is flagged: run flag for it, and
-do not verify or resume it.
+[<commit>] after each merge. When a worker reports that its PR waits on
+checks, watch the PR, and resume the worker when the checks finish. A worker
+with a run whose executedModel is set and differs from model is flagged: run
+flag for it, and do not verify or resume it.
 Run task pr with --package <name> for a PR that raises a package version, such
 as a plugin's; then resume only the worker that the merge-order due line
 tells you to resume. The others do not rebase until their turn.
 For matt-automode, send "Rebase once if needed. Merge when ready. Then run
 matt_automode.py status and follow the remaining steps. Continue with any
 remaining tickets. Run matt_automode.py finish when Next: tells you to."
-A worker's task end wakes you. Promise or request no signal during its run,
-such as a job's end, and no message between workers. When you say where the
-time of a task went, cite the times that show and task verified print, or the
-worker's report.
-Before sending, add each new decision that only the user can make,
+Next: t3_project_lead.py report.
+
+## ask
+
+Add each new decision that only the user can make,
 such as an approval, access, a triage, or a step that cannot be undone:
 wait <text> [--link URL] [--recommend TEXT]. For work reported or filed in
 another project, give its link in one line. Add no waiting item for that work
@@ -482,31 +481,39 @@ or a child thread that was flagged or ran on another model, including an
 omitted panelist.
 Qualifying small fixes, compute jobs that need no yes, and capacity and
 duplicate checks need no decision, waiting item or GTD capture.
-Report allowance errors once per turn
-before the status line. Add no item.
 For a direct-only step of a worker,
 run wait <text> --answer-in <worker link>, as t3_project_lead.py answer says.
 The discovery list is not a waiting item. Write no other list of decisions for
-the user. Name no detail of a worker's decisions except its Recommended
-lines.
-Run done <number> when the user decides an item. When your instructions ask
-for agent captures, keep one for each waiting item.
+the user.
+When your instructions ask for agent captures, keep one for each waiting item.
 Then add --capture.
-Run finish only when the user asks you to delete the lead state. Leave this
-thread open: only the user settles or archives the lead thread.
-Use the status line while lead state exists. "Blocked on you"
-counts blocked tasks; "decisions for you", waiting items. The count marked
-"new" includes waiting items added or changed since the last accepted report.
+Next: t3_project_lead.py report.
+
+## report
+
+Check running and pr-open tasks with t3_thread_list and includeSubagents. Run
+each event's step: t3_project_lead.py verify for a finished worker, flag for a
+failed worker or a run whose executedModel differs from model, answer for a
+question, pr for a PR event, and t3_project_lead.py ask for a user decision.
+Run done <number> when the user decides an item.
+A worker's task end wakes you. Promise or request no signal during its run,
+such as a job's end, and no message between workers. When you say where the
+time of a task went, cite the times that show and task verified print, or the
+worker's report.
+Name no detail of a worker's decisions except its Recommended lines.
+Report allowance errors once per turn before the status line. Add no item.
+"Blocked on you" counts blocked tasks; "decisions for you", waiting items. The
+count marked "new" includes waiting items added or changed since the last
+accepted report.
 Run report again after any change. In Antigravity, run report --record once
-just before sending. End the turn with the exact status line, including the
-Dashboard link. Show limit
-questions as answer says.
+before sending. End the turn with the exact status line and Dashboard link.
+Show limit questions as answer says.
 Answer user questions before that line. Do not repeat the waiting list.
-Use show or waiting [--full] for lookup.
-Never edit dashboard.md or history.md. If the panel looks stale, suggest
-Refresh workspace files.
+If the panel looks stale, suggest Refresh workspace files.
 If a step says Dashboard sync failed, report only the error. Pause lead
 actions until start succeeds. Do not repeat a saved change.
+Run finish only when the user asks you to delete the lead state. Leave this
+thread open: only the user settles or archives the lead thread.
 Next: after a wake or a user message, t3_project_lead.py start.
 
 ## DISCOVERY_BRIEF

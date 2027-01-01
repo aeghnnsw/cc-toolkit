@@ -187,11 +187,11 @@ class LeadGitHubTests(LeadStateTestCase):
         no_gh.mkdir()
         (no_gh / "git").symlink_to(shutil.which("git"))
         end = "The due lines leave out what GitHub shows; the next start asks again."
-        bad = "gh issue list printed no list of issues with a number and a URL."
-        for answer, reason in (({"error": "HTTP 502: Bad Gateway"}, "gh issue list: HTTP 502: Bad Gateway."),
+        bad = "gh issue list --label needs-triage printed no list of issues with number,url."
+        for answer, reason in (({"error": "HTTP 502: Bad Gateway"}, "gh issue list --label needs-triage: HTTP 502: Bad Gateway."),
                                ("not JSON", bad), ([{"number": "746", "url": "https://github.com/o/r/issues/746"}], bad),
                                ([{"number": 746}], bad),
-                               (None, "gh issue list: [Errno 2] No such file or directory: 'gh'.")):
+                               (None, "gh issue list --label needs-triage: [Errno 2] No such file or directory: 'gh'.")):
             with self.subTest(answer=answer):
                 if answer is None:
                     self.env["PATH"] = str(no_gh)
@@ -200,8 +200,8 @@ class LeadGitHubTests(LeadStateTestCase):
                 lines = self.ok("start").splitlines()
                 failed = [line for line in lines if line.startswith("GitHub lookup")]
                 self.assertEqual(failed, [f"GitHub lookup failed: {reason} {end}"])
-                self.assertEqual(lines[lines.index(failed[0]) - 1], "Other tasks: none. Decisions: 0. Run show to "
-                                 "list them.")
+                self.assertEqual(lines[lines.index(failed[0]) - 1], "Other tasks: none. Decisions: 0. Look up "
+                                 "details with show --open, show --task NAME, show --decisions, or waiting NUMBER.")
                 self.assertIn("1 decision for you · 1 new · [Dashboard]", lines[-1])
 
     def test_start_names_each_pr_of_a_task_branch_that_the_state_does_not_record(self) -> None:
@@ -307,8 +307,8 @@ class LeadGitHubTests(LeadStateTestCase):
                 pr_calls = [line for line in calls.read_text(encoding="utf-8").splitlines() if '"pr"' in line]
                 self.assertEqual(len(pr_calls), 1)
         self.fake_gh({"prs": {"t3/a": {"error": "HTTP 502: Bad Gateway"}}, "list": {"error": "HTTP 502: Bad Gateway"}})
-        self.assertIn("GitHub lookup failed: gh pr list --head t3/a: HTTP 502: Bad Gateway. gh issue list: HTTP 502: "
-                      f"Bad Gateway. {end}", self.ok("start"))
+        self.assertIn("GitHub lookup failed: gh pr list --head t3/a: HTTP 502: Bad Gateway. gh issue list --label "
+                      f"needs-triage: HTTP 502: Bad Gateway. {end}", self.ok("start"))
 
     def test_task_merged_without_a_commit_records_the_merge_commit_from_gh(self) -> None:
         # The lead may run no gh command, so it could not record a merge before T3 named the commit (#1159).

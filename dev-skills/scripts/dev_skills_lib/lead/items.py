@@ -1,5 +1,5 @@
-"""The commands of t3_project_lead.py for the items that wait on the user, the lead's decisions, and the user
-rules: wait, done, decision, and rule.
+"""The commands of t3_project_lead.py for the items that wait on the user and the lead's decisions: wait, done,
+and decision.
 
 t3_project_lead.py and changes.py import this module.
 """
@@ -98,6 +98,10 @@ def capture_guidance(host: str, source: str, number: int) -> str:
             "Group this turn's new captures in batches of up to 20, one create per capture. "
             "Use one prepare and one connected SQL call per batch.\n"
             f"{command} prepare '<request.json>' '<operations-json>'")
+
+
+# What wait and task verified print with a new waiting item, when the lead did not ask for the guidance above.
+CAPTURE = "When your instructions ask for agent captures, add one for this item, as start --steps says in action 8."
 
 
 def change_wait(state, args, time):
@@ -276,21 +280,3 @@ def change_decision_drop(state, args, time):
             state["decisions"].remove(decision)
             return f"Decision {args.id} dropped.", {"decision": args.id, "to": "dropped"}
     raise Refused(f"no decision {args.id}")
-
-
-def change_rule_add(state, args, time):
-    """Add a user rule, with the step that makes it due (#786). A context summary dropped such a rule from a lead's
-    decisions, which no step prints, and the lead missed it for 11 h."""
-    number = state.get("next_rule", 1)
-    rule = {"id": f"R{number}", "text": text(args.text, "rule"), "when": args.when, "added": time}
-    state.setdefault("rules", []).append(rule)
-    state["next_rule"] = number + 1
-    return f"{rule['id']}: rule added.", {"rule": rule["id"], "when": args.when}
-
-
-def change_rule_drop(state, args, time):
-    for rule in state.get("rules", []):
-        if rule["id"] == args.id:
-            state["rules"].remove(rule)
-            return f"Rule {args.id} dropped.", {"rule": args.id, "to": "dropped"}
-    raise Refused(f"no rule {args.id}")
