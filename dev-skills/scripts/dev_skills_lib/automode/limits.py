@@ -24,6 +24,11 @@ YES, ITEM = "|".join(sorted(PLAIN_YES)), r"(?:for )?(?:item |decision |d)?([0-9]
 ITEM_YES = re.compile(f"(?:{YES})[,:]? {ITEM}|{ITEM}[,:]? (?:{YES})")
 # The line directly above the question. Another line can name another item, so its number never counts.
 LABEL = re.compile(r"\W*(?:item |decision |D)?(?<!#)([0-9]+)\W+limit approval(?: for PR #([0-9]+))?\W*", re.I)
+# The current states of a row that holds no current number.
+NO_CAP, NO_ITEM, STANDARD, UNKNOWN = "no cap", "no item", "standard", "unknown"
+STATES = (f'a number, "{NO_CAP}", "{NO_ITEM}", {{"{STANDARD}": "<path>:<limit name>"}}, or '
+          f'{{"{UNKNOWN}": "<reason>"}}')
+UNITS = {"words": "word", "bytes": "byte", "lines": "line", "width": "character"}
 
 
 def limit_base(tree, default, comparison, head):
@@ -55,19 +60,41 @@ def exact_renames(tree, comparison, head):
             if test_path(old) == test_path(new) and test_path(Path(old).name) == test_path(Path(new).name)}
 
 
+def amount(value, unit):
+    return f"{value} {UNITS[unit]}{'' if value == 1 else 's'}" + (" of width" if unit == "width" else "")
+
+
 class Change(NamedTuple):
     text: str
     unit: str
     old: int | str
     new: int
     entry: str = ""
+    detail: str = ""
 
     def needs_yes(self):
-        return bool(self.entry) or self.old == "new" or self.new > self.old
+        return bool(self.entry) or isinstance(self.old, str) or self.new > self.old
 
     def describe(self, test):
-        suffix = f" ({self.entry})" if self.entry else ""
-        return f"{test} / {self.text}: {self.old} -> {self.new} {self.unit}{suffix}"
+        """Return one line with the current state, the proposed limit and the change. Equal rows give equal text."""
+        item, proposed = f"{test} / {self.text}", f"proposed {amount(self.new, self.unit)}"
+        if self.old == UNKNOWN:
+            return f"{item}: current value not available, because {self.detail}; {proposed}."
+        now = "no such item"
+        if self.old == NO_CAP:
+            now, change = self.old, "Adds a first cap to an existing item"
+        elif self.old == NO_ITEM:
+            change = "Adds a new item with a new cap"
+        elif self.old == STANDARD:
+            change = (f"Uses the existing {self.new}-{UNITS[self.unit]} standard ({self.detail}), "
+                      "which does not change")
+        else:
+            now, change = amount(self.old, self.unit), "Keeps the limit"
+            if self.new != self.old:
+                change = (f"{'Raises' if self.new > self.old else 'Lowers'} the limit by "
+                          f"{amount(abs(self.new - self.old), self.unit)}")
+        entry = {"added": ", and adds its own entry", "moved": ", and moves its entry"}.get(self.entry, "")
+        return f"{item}: now {now}, {proposed}. {change}{entry}."
 
 
 def number(node, names):
@@ -171,6 +198,9 @@ def check_sources(tree, comparison, head, tests, rows):
                 if len(removed) == 1:
                     previous = removed[0]
             for row in rows[path]:
+                # The PR adds or raises this limit, so it is no existing standard.
+                if row.old == STANDARD:
+                    continue
                 if row.new != value or unit and row.unit != unit or previous is not None and row.old != previous:
                     continue
                 if target and name != "limit" and row.text.split(" to ")[-1] != target:
@@ -183,8 +213,38 @@ def check_sources(tree, comparison, head, tests, rows):
                 if row.needs_yes() or previous is not None and value <= previous:
                     break
             else:
-                start = "new" if previous is None else previous
-                raise ValueError(f"missing effective limit for {path} {name} {target}: {start} -> {value} {unit}")
+                start = "no limit" if previous is None else previous
+                raise ValueError(f"missing effective limit for {path} {name} {target}: now {start}, "
+                                 f"proposed {value} {unit}")
+
+
+def standard_facts(path, name, row, source):
+    """Return what source states about the named limit with the proposed value of the row, or an empty set."""
+    if path.endswith(".py"):
+        return {value for (limit, target, unit), value in ceilings(source).items()
+                if (limit, target) == (name, "") and unit in ("", row.unit)} & {row.new}
+    # Another language has no parser here, so the whole line must be the same at both commits.
+    words = [re.compile(rf"(?<![\w.-]){re.escape(word)}(?![\w-]|\.\d)") for word in (name, str(row.new))]
+    return {line.strip() for line in source.splitlines() if all(word.search(line) for word in words)}
+
+
+def check_states(tree, base, head, rows):
+    """Refuse an unknown current value, a new item that exists, and a standard that is not the same at both commits."""
+    unknown = [row.describe(test) for test in rows for row in rows[test] if row.old == UNKNOWN]
+    if unknown:
+        raise ValueError("\n".join(unknown))
+    files = {commit: set(gate_git(tree, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit).split("\0"))
+             for commit in (base, head)}
+    for row in (row for test in rows for row in rows[test] if row.old in (NO_ITEM, STANDARD)):
+        if row.text in files[base]:
+            raise ValueError(f'{row.text} exists at {base}, so it is no new item; use its current limit or "{NO_CAP}"')
+        if row.old == STANDARD:
+            path, _, name = row.detail.partition(":")
+            now, then = (standard_facts(path, name, row, gate_git(tree, "cat-file", "blob", f"{commit}:{path}"))
+                         if name and path in files[commit] else set() for commit in (base, head))
+            if not now & then:
+                raise ValueError(f"{row.detail} is no existing standard of {amount(row.new, row.unit)} for {row.text}: "
+                                 f'it must set this limit at {base} and at {head}; use "{NO_ITEM}" for a new cap')
 
 
 def unique(pairs):
@@ -192,6 +252,17 @@ def unique(pairs):
     if len(result) != len(pairs):
         raise ValueError("duplicate key")
     return result
+
+
+def current_state(old):
+    """Return the old value of a Change and its detail, or None for a value that names no current state."""
+    if type(old) is int and old >= 0 or old in (NO_CAP, NO_ITEM):
+        return old, ""
+    if isinstance(old, dict) and len(old) == 1:
+        (state, detail), = old.items()
+        if state in (STANDARD, UNKNOWN) and isinstance(detail, str) and detail.strip() and detail.isprintable():
+            return state, detail.strip().rstrip(".")
+    return None
 
 
 def changes_for(test, rows):
@@ -202,11 +273,16 @@ def changes_for(test, rows):
             raise ValueError(f"invalid limit in {test}")
         text, unit, old, new, *entry = row
         if (not isinstance(text, str) or not text.strip() or not text.isprintable()
-                or unit not in ("words", "bytes", "lines", "width")
-                or old != "new" and (type(old) is not int or old < 0)
+                or unit not in UNITS
                 or type(new) is not int or new < 0 or entry and entry[0] not in ("added", "moved")):
             raise ValueError(f"invalid limit in {test}: {row!r}")
-        yield Change(*row)
+        state = current_state(old)
+        if state is None:
+            raise ValueError(f"invalid current limit in {test}: {row!r}; use {STATES}")
+        # An added or moved entry is a limit of its own, and only an item with a limit can move one.
+        if entry and state[0] == STANDARD or entry == ["moved"] and state[0] in (NO_CAP, NO_ITEM):
+            raise ValueError(f"invalid limit in {test}: {row!r}; an entry needs its own current state")
+        yield Change(text, unit, state[0], new, *(entry or [""]), state[1])
 
 
 def approves(asked, answer, question, pr):
@@ -276,6 +352,7 @@ def check_limits(ticket, pr, head, path, command):
         if not isinstance(rows, dict) or not rows or not set(tests).issubset(rows):
             raise ValueError("cover every changed test: " + ", ".join(tests))
         rows = {test: list(changes_for(test, rows[test])) for test in sorted(rows)}
+        check_states(tree, base, head, rows)
         changes = [row.describe(test) for test in rows for row in rows[test] if row.needs_yes()]
         check_sources(tree, base, head, tests, rows)
         if changes:

@@ -24,6 +24,9 @@ def checks(state: str, *nodes: dict) -> dict:
     return {"state": state, "contexts": {"nodes": list(nodes) or ([run("tests")] if state == "SUCCESS" else [])}}
 
 
+BRIEF_ROW = "test_steps.py / brief: now 483 words, proposed 679 words. Raises the limit by 196 words."
+
+
 class AutomodeGatesTests(StepScriptCase):
     def reviewed(self) -> str:
         """Start ticket #10, commit a change, and pass its phase 5 review; return the reviewed head."""
@@ -70,11 +73,11 @@ class AutomodeGatesTests(StepScriptCase):
         path = self.folder / "limits.json"
         path.write_text(json.dumps(data))
         reason = self.refused(*permit, "--limits", str(path))
-        self.assertIn("brief: 483 -> 679 words", reason)
+        self.assertIn(BRIEF_ROW, reason)
         self.assertIn(f"Merge #30 at {data['head']}?", reason)
         self.assertNotIn("permits", self.state())
 
-        listed = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        listed = f"{BRIEF_ROW}\nMerge #30 at {data['head']}?"
         question = "Reply with exactly: yes\n" + listed
         self.assertIn(f"matt_automode: {question}\n", reason)
         for asked, answer in ((question, "yes if CI passes"), (question, "yes, except brief"), (question, "no"),
@@ -96,18 +99,33 @@ class AutomodeGatesTests(StepScriptCase):
     def test_limit_rows_distinguish_new_limits_and_steering_entries_from_decreases(self):
         data = self.limit_change()
         changes = data["tests"]["test_steps.py"]
-        changes.extend([["start", "bytes", "new", 700], ["script.py", "lines", 800, 820],
+        changes.extend([["start", "bytes", "no cap", 700], ["script.py", "lines", 819, 820],
                         ["CLAUDE.md", "width", 78, 80], ["new.md", "words", 1500, 1400, "added"],
-                        ["a.md to b.md", "words", 1600, 1600, "moved"], ["body", "words", 20, 19]])
+                        ["old.md", "words", 1500, 1600, "added"], ["own.md", "words", "no item", 1600, "added"],
+                        ["a.md to b.md", "words", 1600, 1600, "moved"], ["c.md to d.md", "words", 1600, 1700, "moved"],
+                        ["e.md to f.md", "words", 1600, 1599, "moved"], ["same", "words", 20, 20],
+                        ["body", "words", 20, 19]])
         path = self.folder / "limits.json"
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         path.write_text(json.dumps(data))
         reason = self.refused(*permit)
-        for row in ("brief: 483 -> 679 words", "start: new -> 700 bytes", "script.py: 800 -> 820 lines",
-                    "CLAUDE.md: 78 -> 80 width", "new.md: 1500 -> 1400 words (added)",
-                    "a.md to b.md: 1600 -> 1600 words (moved)"):
-            self.assertIn(row, reason)
-        self.assertNotIn("body:", reason)
+        for row in ("start: now no cap, proposed 700 bytes. Adds a first cap to an existing item.",
+                    "script.py: now 819 lines, proposed 820 lines. Raises the limit by 1 line.",
+                    "CLAUDE.md: now 78 characters of width, proposed 80 characters of width. "
+                    "Raises the limit by 2 characters of width.",
+                    "new.md: now 1500 words, proposed 1400 words. Lowers the limit by 100 words, and adds its own entry.",
+                    "old.md: now 1500 words, proposed 1600 words. Raises the limit by 100 words, and adds its own entry.",
+                    "own.md: now no such item, proposed 1600 words. Adds a new item with a new cap, and adds its own "
+                    "entry.",
+                    "a.md to b.md: now 1600 words, proposed 1600 words. Keeps the limit, and moves its entry.",
+                    "c.md to d.md: now 1600 words, proposed 1700 words. Raises the limit by 100 words, and moves its "
+                    "entry.",
+                    "e.md to f.md: now 1600 words, proposed 1599 words. Lowers the limit by 1 word, and moves its "
+                    "entry."):
+            self.assertIn(f"\ntest_steps.py / {row}\n", reason)
+        self.assertIn(f"\n{BRIEF_ROW}\n", reason)
+        for unlisted in ("same:", "body:"):
+            self.assertNotIn(unlisted, reason)
         for invalid in ({}, {"test_steps.py": {}}, {"test_steps.py": [["brief", "words", True, False]]},
                         {"test_steps.py": [["brief", "words", 10, 9, "unknown"]]}):
             path.write_text(json.dumps(dict(data, tests=invalid)))
@@ -115,6 +133,156 @@ class AutomodeGatesTests(StepScriptCase):
         for omitted in ([], [changes[-1]], [["brief", "words", 680, 679]]):
             path.write_text(json.dumps(dict(data, tests={"test_steps.py": omitted})))
             self.assertIn("679", self.refused(*permit))
+
+    def states_change(self) -> tuple[dict, str]:
+        """Change one limit for each current state; return the limits file and the question that it must print."""
+        shared = "STEP_WORD_LIMIT = 540\nLIMIT = 800\nSCRIPT_LINES = 800\n"
+        data = self.limit_change(shared + "BRIEF_WORD_LIMIT = 483\n",
+                                 shared + "BRIEF_WORD_LIMIT = 679\nFULL_LINES = 3\nPAGE_LINES = 10\n")
+        data["tests"]["test_steps.py"] = [
+            ["brief", "words", 483, 679],
+            ["full due lines of one kind in start", "lines", "no cap", 3],
+            ["one page of due", "lines", "no item", 10],
+            ["pr step", "words", {"standard": "test_steps.py:STEP_WORD_LIMIT"}, 540],
+            ["lead/due.py", "lines", {"standard": "test_steps.py:LIMIT"}, 800]]
+        question = f"""\
+Reply with exactly: yes
+test_steps.py / brief: now 483 words, proposed 679 words. Raises the limit by 196 words.
+test_steps.py / full due lines of one kind in start: now no cap, proposed 3 lines. Adds a first cap to an existing item.
+test_steps.py / one page of due: now no such item, proposed 10 lines. Adds a new item with a new cap.
+test_steps.py / pr step: now no such item, proposed 540 words. Uses the existing 540-word standard \
+(test_steps.py:STEP_WORD_LIMIT), which does not change.
+test_steps.py / lead/due.py: now no such item, proposed 800 lines. Uses the existing 800-line standard \
+(test_steps.py:LIMIT), which does not change.
+Merge #30 at {data['head']}?"""
+        return data, question
+
+    def permit_with(self, data: dict) -> tuple[str, ...]:
+        """Save the limits file, and return the permit command that reads it."""
+        path = self.folder / "limits.json"
+        path.write_text(json.dumps(data))
+        return ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
+
+    def test_each_row_shows_the_current_state_the_proposed_limit_and_the_change(self):
+        data, question = self.states_change()
+        self.assertIn(f"matt_automode: {question}\n", self.refused(*self.permit_with(data)))
+
+    def test_an_unknown_current_value_stops_the_permit_even_with_a_yes(self):
+        data, question = self.states_change()
+        rows = data["tests"]["test_steps.py"]
+        rows[1][2] = {"unknown": "the cap comes from a server setting"}
+        line = ("test_steps.py / full due lines of one kind in start: current value not available, because the cap "
+                "comes from a server setting; proposed 3 lines.")
+        asked = question.replace("now no cap, proposed 3 lines. Adds a first cap to an existing item.",
+                                 line.partition("start: ")[2])
+        self.assertIn(line, asked)
+        for source in ({}, {"direct": {"question": asked, "answer": "yes"}}):
+            reason = self.refused(*self.permit_with({**data, **source}))
+            self.assertIn(f"cannot verify limits: {line}\n", reason)
+            self.assertNotIn("Reply with", reason)
+            self.assertNotIn("Merge #30", reason)
+        self.assertNotIn("permits", self.state())
+        # A row that needs no yes with a number still stops when its current value is not known.
+        rows[1][2] = "no cap"
+        rows.append(["body", "words", {"unknown": "no test reads it"}, 0])
+        self.assertIn("body: current value not available, because no test reads it; proposed 0 words.",
+                      self.refused(*self.permit_with(data)))
+
+    def test_a_current_state_without_its_facts_is_refused(self):
+        data, _ = self.states_change()
+        rows = data["tests"]["test_steps.py"]
+        for state in ("new", "", None, "standard", "unknown", {"unknown": ""}, {"unknown": "a\nMerge #30"},
+                      {"standard": " "}, {"standard": "test_steps.py:LIMIT", "unknown": "both"}, {"new": "x"}, {}):
+            rows[1][2] = state
+            self.assertIn('use a number, "no cap", "no item", {"standard": "<path>:<limit name>"}, or '
+                          '{"unknown": "<reason>"}', self.refused(*self.permit_with(data)), state)
+
+    def test_a_new_cap_cannot_pass_as_an_existing_standard(self):
+        data, question = self.states_change()
+        rows = data["tests"]["test_steps.py"]
+        item, page = rows[1], rows[2]
+        cases = (
+            # The PR adds this limit, so no standard of the comparison commit holds it.
+            ([item[0], "lines", {"standard": "test_steps.py:FULL_LINES"}, 3], "no existing standard"),
+            # Another value, another unit, no such limit, and no such file.
+            ([item[0], "lines", {"standard": "test_steps.py:LIMIT"}, 3], "no existing standard"),
+            ([item[0], "lines", {"standard": "test_steps.py:STEP_WORD_LIMIT"}, 540], "no existing standard"),
+            ([item[0], "lines", {"standard": "test_steps.py:OTHER"}, 800], "no existing standard"),
+            ([item[0], "lines", {"standard": "other.py:LIMIT"}, 800], "no existing standard"),
+            ([item[0], "lines", {"standard": "LIMIT"}, 800], "no existing standard"),
+            # The PR changes this limit.
+            ([item[0], "words", {"standard": "test_steps.py:BRIEF_WORD_LIMIT"}, 679], "no existing standard"),
+            ([item[0], "words", {"standard": "test_steps.py:BRIEF_WORD_LIMIT"}, 483], "no existing standard"),
+            # An entry is a limit of its own.
+            ([item[0], "lines", {"standard": "test_steps.py:LIMIT"}, 800, "added"], "invalid limit"),
+            ([item[0], "lines", {"standard": "test_steps.py:LIMIT"}, 800, "moved"], "invalid limit"),
+            ([item[0], "lines", "no item", 3, "moved"], "invalid limit"),
+            # A file of the comparison commit is no new item.
+            (["test_steps.py", "lines", {"standard": "test_steps.py:LIMIT"}, 800], "no new item"),
+            (["test_steps.py", "lines", "no item", 3], "no new item"))
+        for row, error in cases:
+            with self.subTest(row=row):
+                rows[1] = row
+                reason = self.refused(*self.permit_with(data))
+                self.assertIn("cannot verify limits", reason)
+                self.assertIn(error, reason)
+        rows[1] = item
+        self.assertIn(question, self.refused(*self.permit_with(data)))
+
+    def test_a_new_cap_with_the_value_of_a_standard_needs_its_own_row(self):
+        shared = "LIMIT = 800\n"
+        data = self.limit_change(shared, shared + "REPORT_LINES = 800\n")
+        standard = ["report", "lines", {"standard": "test_steps.py:LIMIT"}, 800]
+        rows = data["tests"]["test_steps.py"] = [standard]
+        self.assertIn("missing effective limit for test_steps.py REPORT_LINES", self.refused(*self.permit_with(data)))
+        rows.append(["report", "lines", "no item", 800])
+        self.assertIn("Adds a new item with a new cap.", self.refused(*self.permit_with(data)))
+
+    def test_a_standard_in_another_language_needs_one_equal_line_at_both_commits(self):
+        before = '{"max-lines-per-function": 80,\n"max-lines": 800,\n"max-width": 100}\n'
+        self.limit_change(before, before.replace("100", "120"), name="test_lint.json")
+        permit, data = self.saved_draft()
+        for name, value, passes in (("max-lines", 800, True), ("max-lines", 80, False), ("max-width", 120, False),
+                                    ("max-width", 100, False), ("lines", 800, False)):
+            with self.subTest(name=name, value=value):
+                data["tests"]["test_lint.json"] = [["a.js", "lines", {"standard": f"test_lint.json:{name}"}, value]]
+                self.assertIn("standard (test_lint.json:max-lines), which does not change." if passes else
+                              "no existing standard", self.refused(*self.permit_with(data)))
+
+    def test_a_yes_to_several_rows_ends_when_a_row_or_the_head_changes(self):
+        from test_approval_relay import answer, merge_relay, page, question as asked
+
+        data, question = self.states_change()
+        item = f"Item 394: limit approval for PR #30\n\n```\n{question}\n```\n\n1 running, 1 waiting. [Dashboard](x)"
+        saved, source_page = self.folder / "relay.txt", self.folder / "page.json"
+
+        def sources(head: str) -> tuple[dict, ...]:
+            saved.write_text(merge_relay(action="merge #30", target="#30", head=head, question="q",
+                                         quote="yes, for item 394"))
+            source_page.write_text(json.dumps(page(asked(item), answer("yes, for item 394"))))
+            return ({"direct": {"question": item, "answer": "yes, for item 394"}},
+                    {"relay": {"message": str(saved), "page": str(source_page)}})
+
+        for source in sources(data["head"]):
+            self.assertIn("PASS: merge permit", self.run_script(*self.permit_with({**data, **source})).stdout)
+        rows = data["tests"]["test_steps.py"]
+        for index, row in ((1, [rows[1][0], "lines", "no item", 3]), (1, ["other output", "lines", "no cap", 3]),
+                           (4, ["lead/due.py", "lines", {"standard": "test_steps.py:SCRIPT_LINES"}, 800]),
+                           (4, ["lead/due.py", "lines", "no item", 800]), (4, ["lead/due.py", "lines", 700, 800]),
+                           (4, ["lead/due.py", "words", "no item", 800])):
+            changed = {**data, "tests": {"test_steps.py": [*rows[:index], row, *rows[index + 1:]]}}
+            for source in sources(data["head"]):
+                with self.subTest(row=row, source=list(source)):
+                    reason = self.refused(*self.permit_with({**changed, **source}))
+                    self.assertIn("Reply with exactly: yes\n", reason)
+                    self.assertNotIn(question, reason)
+        (self.repo / "test_steps.py").write_text((self.repo / "test_steps.py").read_text() + "# again\n")
+        self.git("commit", "-qam", "new head")
+        head = self.git("rev-parse", "HEAD")
+        self.move_pull(head)
+        for source in sources(head):
+            self.assertIn(f"Merge #30 at {head}?", self.refused(*self.permit_with({**data, "head": head, **source})))
+            self.assertIn("again", self.refused(*self.permit_with({**data, **source})))
 
     def test_a_decrease_alone_does_not_require_a_yes(self):
         data = self.limit_change("WORD_BUDGET = 450", "BODY_WORD_LIMIT = 449")
@@ -175,7 +343,7 @@ class AutomodeGatesTests(StepScriptCase):
         rows = data["tests"]["test_steps.py"] = []
         for value, row in (("80", ["guide", "width", 78, 80]),
                            ("1700", ["a.md to b.md", "words", 1700, 1700, "moved"]),
-                           ("6500", ["start", "bytes", "new", 6500])):
+                           ("6500", ["start", "bytes", "no cap", 6500])):
             path.write_text(json.dumps(data))
             self.assertIn(value, self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path)))
             rows.append(row)
@@ -223,24 +391,24 @@ class AutomodeGatesTests(StepScriptCase):
     def test_a_raised_limit_in_a_renamed_script_needs_approval(self):
         self.rename_script(limit=2000000000)
         permit, _ = self.saved_draft()
-        self.assertIn("LARGE_FILE_BYTES : new -> 2000000000 bytes", self.refused(*permit))
+        self.assertIn("LARGE_FILE_BYTES : now no limit, proposed 2000000000 bytes", self.refused(*permit))
 
     def test_a_new_limit_in_a_renamed_script_needs_approval(self):
         path = self.rename_script(extra="GUIDE_WORD_LIMIT = 900\n")
         permit, draft = self.saved_draft()
-        draft["tests"][path] = [["LARGE_FILE_BYTES", "bytes", "new", 1000000000]]
+        draft["tests"][path] = [["LARGE_FILE_BYTES", "bytes", "no cap", 1000000000]]
         (self.folder / "limits.json").write_text(json.dumps(draft))
-        self.assertIn("GUIDE_WORD_LIMIT : new -> 900 words", self.refused(*permit))
+        self.assertIn("GUIDE_WORD_LIMIT : now no limit, proposed 900 words", self.refused(*permit))
 
     def test_a_limit_in_a_script_that_a_move_makes_a_test_needs_approval(self):
         self.rename_script(path="tests/verify_pilot.py")
         permit, _ = self.saved_draft()
-        self.assertIn("LARGE_FILE_BYTES : new -> 1000000000 bytes", self.refused(*permit))
+        self.assertIn("LARGE_FILE_BYTES : now no limit, proposed 1000000000 bytes", self.refused(*permit))
 
     def test_a_limit_in_a_script_that_gets_the_name_of_a_test_needs_approval(self):
         self.rename_script(old="tests/pilot.py", path="tests/test_pilot.py")
         permit, _ = self.saved_draft()
-        self.assertIn("LARGE_FILE_BYTES : new -> 1000000000 bytes", self.refused(*permit))
+        self.assertIn("LARGE_FILE_BYTES : now no limit, proposed 1000000000 bytes", self.refused(*permit))
 
     def test_reassignment_of_an_assertion_to_an_existing_limit(self):
         shared = "STEP_WORD_LIMIT = 483\nBRIEF_WORD_LIMIT = 679\nself.assertLessEqual(len(brief.split()), "
@@ -254,7 +422,7 @@ class AutomodeGatesTests(StepScriptCase):
         from test_approval_relay import answer, merge_relay, message, page, question
 
         data = self.limit_change()
-        prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        prompt = f"Reply with exactly: yes\n{BRIEF_ROW}\nMerge #30 at {data['head']}?"
         path = self.folder / "limits.json"
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         relay = merge_relay(action="merge #30", target="#30", head=data["head"], question="q", quote="yes")
@@ -295,7 +463,7 @@ class AutomodeGatesTests(StepScriptCase):
         from test_approval_relay import answer, merge_relay, page, question
 
         data = self.limit_change()
-        listed = f"test_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        listed = f"{BRIEF_ROW}\nMerge #30 at {data['head']}?"
         path = self.folder / "limits.json"
         path.write_text(json.dumps(data))
         prompt = self.refused("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
@@ -322,7 +490,7 @@ class AutomodeGatesTests(StepScriptCase):
                  '"Item <N>: limit approval"') in step
         cites = "A limit approval needs question: cite its last copy." in step
         data = self.limit_change()
-        prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        prompt = f"Reply with exactly: yes\n{BRIEF_ROW}\nMerge #30 at {data['head']}?"
         summary = "Item 7: limit approval\n\nRaise the brief to 679 words, and merge #30?"
         whole = f"Item 7: limit approval\n\n{prompt}\n\n1 running, 1 waiting"
         path, saved, source_page = (self.folder / name for name in ("limits.json", "relay.txt", "page.json"))
@@ -347,7 +515,7 @@ class AutomodeGatesTests(StepScriptCase):
         from test_approval_relay import answer, merge_relay, page, question
 
         data = self.limit_change()
-        prompt = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {data['head']}?"
+        prompt = f"Reply with exactly: yes\n{BRIEF_ROW}\nMerge #30 at {data['head']}?"
         path, saved, source_page = (self.folder / name for name in ("limits.json", "relay.txt", "page.json"))
         permit = ("ticket", "permit", "10", "--pr", "30", "--limits", str(path))
         item = f"Item 109: file the issue?\n\nItem 110: limit approval\n\n```\n{prompt}\n```\n\n1 running, 2 waiting"
@@ -401,7 +569,7 @@ class AutomodeGatesTests(StepScriptCase):
         path.write_text(json.dumps(data))
         reason = self.refused(*permit, "--limits", str(path))
         self.assertNotIn("OTHER_WORD_LIMIT", reason)
-        question = f"Reply with exactly: yes\ntest_steps.py / brief: 483 -> 679 words\nMerge #30 at {head}?"
+        question = f"Reply with exactly: yes\n{BRIEF_ROW}\nMerge #30 at {head}?"
         data["direct"] = {"question": question, "answer": "yes"}
         path.write_text(json.dumps(data))
         self.assertIn("PASS: merge permit", self.run_script(*permit, "--limits", str(path)).stdout)

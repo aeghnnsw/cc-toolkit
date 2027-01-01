@@ -1152,12 +1152,18 @@ Include each listed file, changed test and test affected by a changed input.
 Use [] only after checking that the test changes no limit. Example:
 
 {"comparison":"<full SHA>", "head":"<full SHA>", "tests":{
- "test_steps.py":[["brief","words",483,679], ["start","bytes","new",6500]],
+ "test_steps.py":[["brief","words",483,679], ["start","bytes","no cap",6500]],
  "test_size.py":[["a.md to b.md","words",1600,1600,"moved"]]}}
 
-An unchanged limit in a file that only moves is not new. Trace its use.
-Use words, bytes, lines or width. Mark a new limit with "new". Append "added"
-or "moved" for each added or moved steering file entry. Include both paths.
+A row is [item, unit, current, proposed]. Use words, bytes, lines or width.
+current is the limit in effect at the comparison commit, or one of these:
+  "no cap"   the item exists without a limit
+  "no item"  the PR adds the item and its limit
+  {"standard":"<path>:<limit name>"}  the PR adds the item, and a limit that
+             does not change covers it, such as "test_size.py:LIMIT"
+  {"unknown":"<reason>"}  stops the permit. Never guess a value.
+An unchanged limit in a file that only moves is not new. Trace its use. Append
+"added" or "moved" for an added or moved steering file entry, with both paths.
 For each new or higher limit and each such entry, post the printed question.
 A plain yes, approve or "go with recommended" approves; a condition, an issue,
 brief, review or check does not. The yes can name the item, such as "yes, for
