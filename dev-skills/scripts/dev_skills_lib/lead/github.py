@@ -326,8 +326,8 @@ def worktree_branches() -> dict[str, str]:
     return branches
 
 
-def pr_lines(state: dict) -> tuple[list[str], str | None]:
-    """Return a due line for each open or merged PR of the branch of a running or pr-open task that the lead state
+def pr_lines(state: dict) -> tuple[list[tuple[str, str]], str | None]:
+    """Return the name and a due line for each open or merged PR of the branch of a running or pr-open task that the lead state
     does not record (#794), and the reason of the first failed lookup, which stops the others.
 
     A PR that any task records is known: two workers merged PRs of one branch. A merged PR counts only when it
@@ -359,18 +359,19 @@ def pr_lines(state: dict) -> tuple[list[str], str | None]:
             if number in shown:
                 continue
             if merged and number in open_here:
-                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state records it as open: run "
-                             f"task merged {name} {number} {merge_commit(pr)}.")
+                line = (f"PR #{number} of {name} merged on GitHub, and the lead state records it as open: run "
+                        f"task merged {name} {number} {merge_commit(pr)}.")
             elif number in known:
                 continue
             elif pr["state"] == "OPEN":
-                lines.append(f"PR #{number} of {name} is open on GitHub, and the lead state does not record it: run "
-                             f"task pr {name} {number}, with --package <name> when it raises a package version.")
+                line = (f"PR #{number} of {name} is open on GitHub, and the lead state does not record it: run "
+                        f"task pr {name} {number}, with --package <name> when it raises a package version.")
             elif merged and merged_since(pr, task.get("started")):
-                lines.append(f"PR #{number} of {name} merged on GitHub, and the lead state does not record it: run "
-                             f"task pr {name} {number}, then task merged {name} {number} {merge_commit(pr)}.")
+                line = (f"PR #{number} of {name} merged on GitHub, and the lead state does not record it: run "
+                        f"task pr {name} {number}, then task merged {name} {number} {merge_commit(pr)}.")
             else:
                 continue
+            lines.append((f"#{number}", line))
             shown.add(number)
     return lines, None
 
@@ -404,6 +405,6 @@ def ready_issues(state: dict) -> list[tuple[int, str]]:
     GitHub, so it becomes one short line of printable text."""
     found = []
     for issue in open_issues(state, READY_LABEL, "number,title,url"):
-        title = " ".join("".join(char if char.isprintable() else " " for char in issue["title"]).split())
+        title = " ".join("".join(char if char.isprintable() else " " for char in issue["title"]).split()).replace('"', "'")
         found.append((issue["number"], title if len(title) <= TITLE_LIMIT else title[:TITLE_LIMIT - 1] + "…"))
     return found

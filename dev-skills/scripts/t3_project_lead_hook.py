@@ -81,7 +81,7 @@ ALLOWED = {
     "read": ("{reason}Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git "
              "work tree, the installed Productivity Skills plugin, an installed approval_relay.py, and the tool "
              "outputs that Claude Code saved for this session. Print the lead state with t3_project_lead.py "
-             "show."),
+             "show --open, due, or waiting."),
     "edit": ("No file edits, except a whole-file write of a gtd-inbox .json file (a GTD binding copy "
              "or request, new or replacing one) at an absolute path outside every Git work tree. "
              "Change the lead state with t3_project_lead.py commands."),

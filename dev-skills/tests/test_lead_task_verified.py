@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from t3_project_lead_support import (
-    LONG_WORKER, LeadStateTestCase, NO_TIME, OTHER, WORKER, worker_args, words)
+    CAPTURE, LONG_WORKER, LeadStateTestCase, NO_TIME, OTHER, WORKER, worker_args, words)
 
 # What task verified tells the lead to send a worker whose matt-automode run can finish and has no finish time.
 FINISH_RUN = ('Send the worker: "Run matt_automode.py status, do the steps that it prints, then run '
@@ -201,7 +201,7 @@ class TaskVerifiedTests(LeadStateTestCase):
                                  "--decisions", "2", "--no-pr").strip(),
                          f"survey is verified. {NO_TIME} Item 1 added: [survey] 2 decisions. "
                          f"[survey thread]({WORKER.format('survey')}) Keep its worker pinned while item 1 waits on "
-                         "the user: done of the last waiting item tells you to unpin it.")
+                         f"the user: done of the last waiting item tells you to unpin it.\n{CAPTURE}")
         self.assertEqual(self.ok("task", "verified", "audit", "--result", "Passed.",
                                  "--decisions", "0", "--no-pr").strip(),
                          f"audit is verified. {NO_TIME} Unpin its worker {WORKER.format('audit')} with "

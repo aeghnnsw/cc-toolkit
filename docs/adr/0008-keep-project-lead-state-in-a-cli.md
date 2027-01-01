@@ -94,7 +94,8 @@
 >
 > **Superseded in part (2026-11-23, issue #545).** The step script has ten
 > steps: the `discover` step starts the discovery task of a new lead. Read
-> [The discover step](#the-discover-step).
+> [The discover step](#the-discover-step). (Superseded in part: it has twelve
+> steps, with `pr` and `ask`; read [ADR 0026](0026-print-lead-guidance-before-its-action.md).)
 >
 > **Superseded in part (2026-11-23, issue #528).** repo-cleanup removes a
 > clean branch with no commit of its own after 60 minutes, and in every mode
@@ -309,7 +310,8 @@ still print text, and new commands change the state: `init`, `outcome`,
 after a takeover; read
 [`start` after a takeover](0009-bind-the-lead-state-to-its-t3-thread.md#start-after-a-takeover)
 in ADR 0009. Superseded in part by #545: the script has ten steps; read
-[The discover step](#the-discover-step).) The project lead changes its state
+[The discover step](#the-discover-step). Superseded in turn by
+[ADR 0026](0026-print-lead-guidance-before-its-action.md): it has twelve.) The project lead changes its state
 only through these commands.
 (Superseded in part by [#1013](#short-waiting-list).)
 This supersedes the rule of ADR 0007 that the step script only prints.
@@ -1119,6 +1121,8 @@ It names the link in one line of its report. It adds no option, no waiting
 item, no triage, and no follow-up worker for that work. The skill copies,
 the "Project lead" entry of the glossary, lead action 9 of `start`, and the
 `discover`, `brief`, `verify`, `closeout`, and `report` steps state the rule.
+(Superseded in part: `ask` states it in place of `report`; read
+[ADR 0026](0026-print-lead-guidance-before-its-action.md).)
 Each brief has a project line, and the discovery brief puts the project limit
 first. The `report` step no longer makes a step that leaves the project a
 decision for the user.
@@ -1899,7 +1903,8 @@ with two or more answers. (Superseded in part: only `brief` states it. Read
 mandatory and to hold none for the user. `report` says that a worker's
 report of a child thread that was flagged or ran on another model is no
 decision for the user: `report` is the step that let the lead add its own
-waiting item. A worker that still asks the user about such a child thread
+waiting item. (Superseded in part: `ask` holds this rule and adds the
+waiting item; read [ADR 0026](0026-print-lead-guidance-before-its-action.md).) A worker that still asks the user about such a child thread
 goes through `answer`, as each question of a worker does. To keep the word
 limits, the rule on a file in the worktree of an earlier task moved from
 `brief` to `dispatch`, and `answer` and `verify` lost words that the step or

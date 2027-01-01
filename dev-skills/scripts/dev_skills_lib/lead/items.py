@@ -100,6 +100,10 @@ def capture_guidance(host: str, source: str, number: int) -> str:
             f"{command} prepare '<request.json>' '<operations-json>'")
 
 
+# What wait and task verified print with a new waiting item, when the lead did not ask for the guidance above.
+CAPTURE = "When your instructions ask for agent captures, add one for this item, as start --steps says in action 8."
+
+
 def change_wait(state, args, time):
     if args.capture:
         host, source = args.capture

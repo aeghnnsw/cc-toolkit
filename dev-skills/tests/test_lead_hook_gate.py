@@ -34,7 +34,8 @@ RECOVERY = ("This is a t3-project-lead session, and its context was summarized o
 # The second line of a blocked read (#621).
 READ_LINE = ("Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git work tree, "
              "the installed Productivity Skills plugin, an installed approval_relay.py, and the tool outputs that "
-             "Claude Code saved for this session. Print the lead state with t3_project_lead.py show.")
+             "Claude Code saved for this session. Print the lead state with t3_project_lead.py show --open, "
+             "due, or waiting.")
 TEXT_LINE = ("Read no issue or PR text: a lead that read issues was flagged. Allowed: list_issues, "
              'pull_request_list, and pull_request_read with sections or include, as your tool names it, set '
              'to ["checks"]. Give a triage that needs issue text to a read-only worker.')

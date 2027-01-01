@@ -30,16 +30,18 @@ class LeadRuleTests(LeadStateTestCase):
 
     def test_each_step_prints_its_rules_before_its_text_on_each_run(self) -> None:
         for step in LEAD.STEPS:
-            if step != "start":
-                self.rule(step, f"The rule of the {step} step.")
+            self.rule(step, f"The rule of the {step} step.")
         texts = LEAD.read_steps()
-        for step in LEAD.STEPS[1:]:
+        for step in LEAD.STEPS:
             for run in (1, 2):
                 with self.subTest(step=step, run=run):
                     first = texts[step].splitlines()[0]
-                    self.assert_before(self.ok(step), f"The rule of the {step} step.", first)
+                    self.assert_before(self.ok(step, *(["--steps"] if step == "start" else [])),
+                                       f"The rule of the {step} step.", first)
         self.assertNotIn("The rule of the verify step.", self.ok("closeout"))
-        self.assertNotIn("The rule of", self.ok("start"))
+        routine = self.ok("start")
+        self.assertEqual(routine.count("The rule of"), 1)
+        self.assert_before(routine, "The rule of the start step.", "Lead steps: shown once")
 
     def test_the_rules_of_a_worker_start_print_before_each_choice_and_each_dispatch(self) -> None:
         target = {"providerInstanceId": "claudeAgent_3", "model": "claude-opus-5-5"}
@@ -64,7 +66,7 @@ class LeadRuleTests(LeadStateTestCase):
 
     def test_a_decision_rule_prints_at_each_step_that_adds_a_waiting_item(self) -> None:
         self.rule("ask", "Recommend one option.")
-        for step in ("ask", "answer", "verify"):
+        for step in ("ask", "plan", "answer", "flag", "verify", "closeout"):
             with self.subTest(step=step):
                 self.assert_before(self.ok(step), "Recommend one option.", LEAD.read_steps()[step].splitlines()[0])
 
@@ -78,6 +80,21 @@ class LeadRuleTests(LeadStateTestCase):
         self.assertIn("\nRule R1: Merge only with green checks.", self.ok("task", "merged", "a", "5", "abcdef1"))
         self.assertNotIn("Rule R1", self.ok("task", "merged", "b", "6", "abcdef2"))
         self.assertNotIn("Rule R1", self.ok("start"))
+
+    def test_a_cleanup_rule_prints_before_each_settle_line(self) -> None:
+        self.rule("closeout", "Ask before a worktree goes.")
+        rule, settle = "- Rule R1: Ask before a worktree goes.", "- Unpin and settle the worker of a"
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", *worker_args("a"))
+        self.assertNotIn(rule, self.ok("start"))
+        self.ok("task", "pr", "a", "5")
+        self.ok("task", "merged", "a", "5", "abcdef1")
+        verified = self.ok("task", "verified", "a", "--result", "Passed.", "--decisions", "0")
+        for output in (verified, self.ok("start"), self.ok("due", "settle"), self.ok("due")):
+            self.assert_before(output, rule, settle)
+        self.ok("task", "add", "b", "Task b")
+        self.ok("task", "start", "b", *worker_args("b"))
+        self.assertIn(rule[2:], self.ok("task", "cancel", "b", "--jobs", "none"))
 
     def test_rule_move_keeps_the_id_and_is_the_only_change_of_a_timing(self) -> None:
         self.rule("start", "Ask before each cleanup.")
@@ -111,6 +128,21 @@ class LeadRuleTests(LeadStateTestCase):
         history = (self.folder() / "history.md").read_text(encoding="utf-8")
         self.assertIn("From a later script.", history)
         self.assertIn("Without a timing.", history)
+
+    def test_a_damaged_rule_stops_no_step_and_shows_at_start(self) -> None:
+        path = self.folder() / "state.json"
+        clean = json.loads(path.read_text(encoding="utf-8"))
+        for rules in (None, "text", ["text"], [{"id": "R1", "when": "plan"}], [{"text": "No ID.", "when": 7}]):
+            with self.subTest(rules=rules):
+                path.write_text(json.dumps({**clean, "rules": rules}), encoding="utf-8")
+                for step in LEAD.STEPS:
+                    self.assertIn(LEAD.read_steps()[step].splitlines()[0],
+                                  self.ok(step, *(["--steps"] if step == "start" else [])))
+                shown = self.ok("plan") + self.ok("start") + self.ok("show", "--rules")
+                self.assertIn("Damaged rule, tell the user: ", shown)
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["rules"], rules)
+        path.write_text(json.dumps({**clean, "rules": None}), encoding="utf-8")
+        self.refused("rule", "add", "New rule.", "--when", "plan", reason="the saved user rules are damaged")
 
     def test_a_step_says_when_it_cannot_read_the_rules(self) -> None:
         self.assertNotIn("User rules", self.ok("plan"))

@@ -19,7 +19,7 @@ from dev_skills_lib.lead import routine, state as lead_state
 from dev_skills_lib.lead.due import due_lines, github_lines
 from dev_skills_lib.lead.github import retro_heading
 from dev_skills_lib.lead.retry import count_text
-from dev_skills_lib.lead.rules import rule_lines, timing_text
+from dev_skills_lib.lead.rules import saved_rules, timing_text
 from dev_skills_lib.lead.state import (
     ACTIVE, CLOSED_OUT, DONE, EVENTS_FILE, MERGED, OTHER_STATES, SETTLED, Refused, current_thread, parse_time,
     recommendations, with_period, worktree_tops)
@@ -342,9 +342,10 @@ def dashboard_lines(state: dict, folder: str, job_limits, *, history: bool) -> l
         lines.append("None.")
     lines += ["", "## Decided", ""]
     lines += [f"- {decision['id']} {decision['text']}" for decision in decisions] or ["None."]
-    if history and state.get("rules"):
+    rules = saved_rules(state) if history else []
+    if rules:
         lines += ["", "## User rules", ""]
-        lines += [f"- {rule['id']} ({rule.get('when', 'no timing')}) {rule['text']}" for rule in state["rules"]]
+        lines += [f"- {rule['id']} ({rule.get('when', 'no timing')}) {rule['text']}" for rule in rules]
     return lines
 
 
@@ -366,7 +367,7 @@ def decision_lines(decisions: list[dict]) -> list[str]:
 
 
 def rules_lines(state: dict) -> list[str]:
-    return [f"- {rule['id']} ({timing_text(rule)}) {rule['text']}" for rule in state.get("rules", [])]
+    return [f"- {rule['id']} ({timing_text(rule)}) {rule['text']}" for rule in saved_rules(state)]
 
 
 def view_lines(state: dict, folder: str) -> list[str]:
@@ -427,7 +428,7 @@ def item_lines(state: dict, numbers: list[int]) -> list[str]:
 def compact_lines(state: dict, folder: str) -> list[str]:
     """Return the compact view that `start` prints (#555): a compact line for each running and pr-open task, and
     one line that counts the other tasks by state and the decisions, so that it does not grow with them. The due
-    lines start with the user rules of start and end with what GitHub shows."""
+    lines end with what GitHub shows."""
     time = lead_state.utc_now()
     times = task_times(folder, state, parse_time(time))
     lines = header_lines(state, folder, time) + ["Running and pr-open tasks (show --task NAME gives the worker link):"]
@@ -435,12 +436,12 @@ def compact_lines(state: dict, folder: str) -> list[str]:
     lines += [task_line(task, times, compact=True) for task in active] or ["- (none)"]
     others = [task["state"] for task in state["tasks"] if task["state"] not in ACTIVE]
     counts = ", ".join(f"{others.count(name)} {name}" for name in OTHER_STATES if name in others)
-    rules = len(state.get("rules", []))
+    rules = len(saved_rules(state))
     lines.append(f"Other tasks: {counts or 'none'}. Decisions: {len(state['decisions'])}."
                  + (f" Rules: {rules}." if rules else "") + " Look up details with show --open, show --task NAME, show "
                  f"--decisions, {'show --rules, ' if rules else ''}or waiting NUMBER.")
     due, failed = github_lines(state)
-    due = rule_lines(state, "start") + due_lines(state, compact=True) + due
+    due = due_lines(state, compact=True) + due
     return lines + failed + (["Due:", *(f"- {line}" for line in due)] if due else []) + ["", status_line(state, folder)]
 
 

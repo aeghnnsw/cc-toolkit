@@ -42,8 +42,13 @@ GROUPS = {
              "merge.",
     "check": "{} checks are verified, and the tasks that they check are open: {}. Run t3_project_lead.py due check "
              "for the step of each.",
-    "item": "{} waiting items need a check: {}. Run t3_project_lead.py due item for the step of each.",
+    "item": "{} checks of waiting items are due: {}. Run t3_project_lead.py due item for the step of each.",
+    "retry": "{} runs failed with a provider error and have an open retry: {}. Run t3_project_lead.py due retry for the "
+             "step of each.",
+    "pr": "{} PRs on GitHub differ from the lead state: {}. Run t3_project_lead.py due pr for the step of each.",
 }
+# The user rules that control the action of a due line, so they print directly before its full lines.
+KIND_RULES = {"settle": "closeout", "merge": "pr"}
 # The lookups of due that are not due lines: the idle workers of a failed thread start, and the open GitHub issues.
 WORKERS, ISSUES = "workers", "issues"
 KINDS = (*GROUPS, WORKERS, ISSUES)
@@ -80,16 +85,21 @@ def first_names(names: list[str], kind: str = "", joint: str = ", ") -> str:
     return f"{shown} and {more} more" + (f": run t3_project_lead.py due {kind}" if kind else "")
 
 
-def group(entries: list[Due]) -> list[str]:
-    """Return the lines, with one line in place of each long kind."""
-    lines, grouped = [], set()
+def text_lines(state: dict, entries: list[Due], compact: bool = True) -> list[str]:
+    """Return the lines; `compact` puts one line in place of each long kind. Full lines follow the user rules that
+    control their action."""
+    lines, seen = [], set()
     for entry in entries:
-        names = [other.name for other in entries if other.kind == entry.kind]
-        if entry.kind not in GROUPS or len(names) <= FULL_LINES:
+        names = [other.name for other in entries if other.kind == entry.kind] if compact else []
+        full = entry.kind not in GROUPS or len(names) <= FULL_LINES
+        if entry.kind not in seen:
+            seen.add(entry.kind)
+            if not full:
+                lines.append(GROUPS[entry.kind].format(len(names), first_names(list(dict.fromkeys(names)))))
+            elif entry.kind in KIND_RULES:
+                lines += rule_lines(state, KIND_RULES[entry.kind])
+        if full:
             lines.append(entry.line)
-        elif entry.kind not in grouped:
-            grouped.add(entry.kind)
-            lines.append(GROUPS[entry.kind].format(len(names), first_names(names)))
     return lines
 
 
@@ -185,8 +195,6 @@ def merge_entries(state: dict) -> list[Due]:
                            f"worker of #{first_pr['number']}, {worker_text(first)}, to merge; the others do not rebase "
                            f"until their turn. {REBASE_CHECKS} {merge_message(first_pr['number'])} For a PR that "
                            "cannot merge now, run task later <name> <number>.", package))
-    if entries:
-        entries += [Due("rule", line) for line in rule_lines(state, "pr")]
     return entries
 
 
@@ -213,13 +221,13 @@ def task_entries(state: dict) -> list[Due]:
     return entries
 
 
-def item_entries(state: dict) -> list[Due]:
+def item_entries(state: dict, compact: bool) -> list[Due]:
     entries = []
     tasks = {task["name"]: task for task in state["tasks"]}
     unchanged = []
     for item in state["items"]:
         number = str(item["number"])
-        if item.get("answer_in") and lead_state.unchanged_item(state, item):
+        if compact and item.get("answer_in") and lead_state.unchanged_item(state, item):
             unchanged.append(number)
         elif item.get("answer_in"):
             entries.append(Due("item", f"Item {number} waits for the user's answer in "
@@ -231,8 +239,8 @@ def item_entries(state: dict) -> list[Due]:
             entries.append(Due("item", f"Item {number}: task {task['name']} is {task['state']}. Run done {number}, or "
                                "keep it.", number))
     if unchanged:
-        entries.append(Due("typed", f"For unchanged items answered in a worker thread ({first_names(unchanged)}), run "
-                           "waiting <number> for the link. Run done <number> when that worker resumes."))
+        entries.append(Due("typed", f"For unchanged items answered in a worker thread ({first_names(unchanged, 'item')}), "
+                           "run waiting <number> for the link. Run done <number> when that worker resumes."))
     return entries
 
 
@@ -254,7 +262,7 @@ def due_entries(state: dict, compact: bool = False) -> list[Due]:
     entries = ([Due("takeover", TAKEOVER_LINE)]
                if state.get("takeover_due") and current_thread() == state.get("owner") else [])
     entries += [Due("start", line) for line in failed_start_lines(state)]
-    entries += [Due("retry", line) for line in retry_lines(state, lead_state.utc_now())]
+    entries += [Due("retry", line, name) for name, line in retry_lines(state, lead_state.utc_now())]
     if not state["outcome"]:
         # A wake after the discovery worker reports leads to the discover step, not to verify; after
         # the report, only the user starts the work (#545).
@@ -275,27 +283,27 @@ def due_entries(state: dict, compact: bool = False) -> list[Due]:
             names = f"{len(paused)} tasks; show --open lists them" if len(paused) > 1 else "1 task; show --open lists it"
         entries.append(Due("paused", f"Paused: {names}. Run task resume <name>... to plan them again, or task cancel "
                            "<name>."))
-    entries += task_entries(state) + item_entries(state)
+    entries += task_entries(state) + item_entries(state, compact)
     if not compact and is_idle(state):
         entries.append(Due("idle", idle_line(state, LOOK_UP)))
     return entries
 
 
 def due_lines(state: dict, compact: bool = False) -> list[str]:
-    entries = due_entries(state, compact)
-    return group(entries) if compact else [entry.line for entry in entries]
+    return text_lines(state, due_entries(state, compact), compact)
 
 
 def after_settle_lines(state: dict, batches: set[int]) -> list[str]:
     """Return the close-out and settle lines that task verified and task settled print for their batches."""
-    return group(closeout_entries(state, batches, include_settles=True))
+    return text_lines(state, closeout_entries(state, batches, include_settles=True))
 
 
 def github_lines(state: dict) -> tuple[list[str], list[str]]:
     """Return the due lines that start adds from GitHub, and at most one line when a lookup fails. Each lookup of start
     runs here, keeps the due lines that it found, and shares that line. A failed lookup stops no start. The lookup of
     the ready issues runs only on an idle turn: otherwise a worker or a planned task wakes or occupies the lead."""
-    due, failed = pr_lines(state)
+    prs, failed = pr_lines(state)
+    due = text_lines(state, [Due("pr", line, name) for name, line in prs])
     failures = [failed] if failed else []
     ready = None
     try:
@@ -321,6 +329,13 @@ def github_lines(state: dict) -> tuple[list[str], list[str]]:
                  "start asks again."]
 
 
+def unrecorded_prs(state: dict) -> list[str]:
+    prs, failed = pr_lines(state)
+    if failed:
+        raise Refused(f"the lookup of the PRs failed: {failed} Run due pr again")
+    return [line for _, line in prs]
+
+
 def issue_lines(state: dict) -> list[str]:
     try:
         return ([f"#{number} (needs-triage): plan a read-only triage task with --issue {number}, or add a wait item "
@@ -333,12 +348,11 @@ def issue_lines(state: dict) -> list[str]:
 
 def page_lines(state: dict, kind: str | None, start: int) -> list[str]:
     """Return one page of the due lines, or of one kind, each in full with its links."""
-    if kind == WORKERS:
-        lines = worker_lines(state)
-    elif kind == ISSUES:
-        lines = issue_lines(state)
+    lookups = {WORKERS: worker_lines, ISSUES: issue_lines, "pr": unrecorded_prs}
+    if kind in lookups:
+        lines = [Due(kind, line) for line in lookups[kind](state)]
     else:
-        lines = [entry.line for entry in due_entries(state) if kind in (None, entry.kind)]
+        lines = [entry for entry in due_entries(state) if kind in (None, entry.kind)]
     name = f"Due {kind}" if kind else "Due"
     end = min(start + PAGE - 1, len(lines))
     if not lines:
@@ -346,11 +360,12 @@ def page_lines(state: dict, kind: str | None, start: int) -> list[str]:
     elif start > end:
         output = [f"{name}: {len(lines)}. There is no line {start}."]
     else:
-        output = [f"{name}: {len(lines)}. Lines {start} to {end}:", *(f"- {line}" for line in lines[start - 1:end])]
+        output = [f"{name}: {len(lines)}. Lines {start} to {end}:",
+                  *(f"- {line}" for line in text_lines(state, lines[start - 1:end], compact=False))]
     if end < len(lines):
         again = f"due {kind}" if kind else "due"
         output.append(f"For the next lines, run t3_project_lead.py {again} --from {end + 1}, or {again} again after you "
                       "did these.")
     if kind is None:
-        output.append(f"Run t3_project_lead.py due {ISSUES} for the open GitHub issues.")
+        output.append(f"Run t3_project_lead.py due pr and due {ISSUES} for what GitHub shows.")
     return output

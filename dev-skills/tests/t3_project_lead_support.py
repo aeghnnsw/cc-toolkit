@@ -64,6 +64,9 @@ LEAD = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(LEAD)
 UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 WORKER = "t3-thread://v2/env/thread-{}"
+# The line that follows each new waiting item, unless wait --capture printed the guidance.
+CAPTURE = ("When your instructions ask for agent captures, add one for this item, as start --steps says in action "
+           "8.")
 BATCH_ONE_RECORD = "## Navigation retrospective for batch 1\n\n**Reviewed through:** 2026-12-11T11:59:50Z"
 # A worker link of the length that delegate_task returns.
 LONG_WORKER = ("t3-thread://v2/f5510675-bd90-4b1b-a292-49fb871e9295/thread:delegated-task:command%3Amcp%3A"

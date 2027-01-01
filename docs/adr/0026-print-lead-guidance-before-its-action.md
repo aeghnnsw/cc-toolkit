@@ -13,11 +13,13 @@ action each time, directly before that action.
 
 ## Scoped output
 
-Each due line has a kind. `start` prints a kind with up to three lines in
-full. A larger kind becomes one line with its count, the first five names and
-the command that lists it. `due <kind>` prints the full lines with their
-links, ten on each page, so no due action is hidden. A group line always
-gives the full count.
+Each due line has a kind, and a kind can have a line for each task, waiting
+item, batch, package or PR. `start` prints such a kind with up to three lines
+in full. A larger kind becomes one line with its count, the first five names
+and the command that lists it. `due <kind>` prints the full lines with their
+links, ten on each page, so no due action is hidden. The unchanged items that
+the user answers in a worker thread, the paused tasks and the GitHub issues
+have one line each in `start`, which names their lookup.
 
 `show` with `--open`, `--task`, `--decisions` or `--rules`, and `waiting
 <number>`, print one part of the lead state. The full views stay, but no step
@@ -36,28 +38,36 @@ context summary, the lead would not have the unchanged part.
 The timing of a user rule can be any step, `task-start` or `task-merged`. A
 step prints its rules before its own text, also when the same turn runs the
 step again. The steps that start a worker (`dispatch`, `flag` and `closeout`)
-also print the `task-start` rules, and `answer` and `verify` also print the
-`ask` rules. `tiers choose` prints the rules of a worker start on its error
-stream, so its result stays readable for a program.
+also print the `dispatch` and `task-start` rules. The steps that can add a
+waiting item (`plan`, `answer`, `flag`, `verify` and `closeout`) also print
+the `ask` rules. The `closeout` rules also print before each full line that
+orders a settle, and the `pr` rules before each full line of a merge order.
+`tiers choose` prints the rules of a worker start on its error stream, so its
+result stays readable for a program.
 
 A saved rule keeps its timing and its ID. The script does not guess a better
 timing from the text of a rule, because a wrong guess would hide the rule at
 the step that the user named. `rule move <id> --when <step>` changes one
 timing, and the lead runs it only after the user agrees. `start` shows each
-rule with a timing that the script does not know.
+rule with a timing that the script does not know. A damaged rule stops no
+step: the script shows its saved content, and it refuses a change of a
+damaged list.
 
 ## Steps in progress
 
 The lead state records the steps that the owner printed and has not finished.
 `dispatch`, `brief`, `pr` and `ask` serve another step, so they join the
-record. Each other step replaces it. An accepted report clears it.
+record. `start` is not recorded, and each other step replaces the record. An
+accepted report clears it.
 
 `start --steps`, and the first `start` after a takeover, print each recorded
 step again in full, with its rules. Another `start` names the steps in one
 line. In Claude Code and Codex, the lead hook tells a recorded session to run
 `start --steps` when the session starts again after a compaction or a resume.
 It adds context and blocks nothing. In Antigravity, the lead reminder and the
-skill text give the same command.
+skill text give the same command. Like `start`, `start --steps` records the
+session of the owner thread for the hook, so a new session of the lead is
+held to lead actions from its recovery on.
 
 This output is longer than before. It replaces instructions that the context
 summary removed, and a missing approval or job rule costs more than the text.
@@ -67,7 +77,8 @@ summary removed, and a missing approval or job rule costs more than the text.
 `report` keeps the worker check, the status line, the record of the report,
 the stop rule and the error behavior. The rules for a PR event are in `pr`,
 and the rules for a new waiting item are in `ask`. `report` names the step of
-each event.
+each event. `wait` and `task verified` remind the lead of an agent capture
+when they add a waiting item.
 
 A turn is idle when the lead state has an outcome, no worker can wake the
 lead, and no task can start. Only then does `start` look up the open

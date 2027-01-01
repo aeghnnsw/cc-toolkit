@@ -13,7 +13,8 @@ from dev_skills_lib.lead.state import STATE_FILE, STEP_CHAIN, Refused, current_t
 
 STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "pr", "ask",
          "report")
-# The steps that serve another step, which then continues. Each other step replaces the steps in progress.
+# The steps that serve another step, which then continues. start is never recorded, and each other step replaces the
+# steps in progress.
 SUB_STEPS = ("dispatch", "brief", "pr", "ask")
 
 

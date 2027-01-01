@@ -566,8 +566,9 @@ project lead never reads or edits it, and works from the lead state.
 A rule that the user gives a project lead for all later work, such as an
 install of the plugins after each merge. The lead state keeps it with its
 timing, the step or the task change that makes it due. Each step shows its
-rules before its own text. Only the user agrees to another timing. Unlike a
-decision, a user rule applies again each time its step comes. It is not one of the standing rules of a presenter.
+rules before its own text. A rule gets another timing only after the user
+agrees. Unlike a decision, a user rule applies again each time its step comes.
+It is not one of the standing rules of a presenter.
 _Avoid_: Standing decision, user preference
 
 **Due line**:

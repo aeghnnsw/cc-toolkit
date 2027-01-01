@@ -14,18 +14,33 @@ from dev_skills_lib.lead.tasks import text
 # The timing of a user rule, with the name of the command that shows it: each step, and two changes of a task (#786).
 TIMINGS = {**{step: step for step in STEPS}, "task-start": "task start", "task-merged": "task merged"}
 # A step that starts a worker also shows the rules of a worker start: a rule about the provider or the sandbox must
-# print before the choice. A step that can add a waiting item also shows the rules of ask. Other steps show their own.
+# print before the choice. A step that can add a waiting item also shows the rules of ask, and flag, which settles a
+# worker, the rules of closeout. Other steps show their own.
 START_TIMINGS = ("dispatch", "task-start")
-STEP_TIMINGS = {"dispatch": START_TIMINGS, "flag": ("flag", *START_TIMINGS), "closeout": ("closeout", *START_TIMINGS),
-                "answer": ("answer", "ask"), "verify": ("verify", "ask")}
+STEP_TIMINGS = {"plan": ("plan", "ask"), "dispatch": START_TIMINGS, "answer": ("answer", "ask"),
+                "flag": ("flag", *START_TIMINGS, "ask", "closeout"), "verify": ("verify", "ask"),
+                "closeout": ("closeout", *START_TIMINGS, "ask")}
+
+
+def known_timing(rule: dict) -> bool:
+    """A later or damaged state can hold a timing that this copy does not know."""
+    return isinstance(rule.get("when"), str) and rule["when"] in TIMINGS
 
 
 def timing_text(rule: dict) -> str:
-    """Return where a rule shows. A later or damaged state can hold a timing that this copy does not know."""
-    when = rule.get("when")
-    if isinstance(when, str) and when in TIMINGS:
-        return f"at {TIMINGS[when]}"
-    return f"unknown timing {json.dumps(when)}"
+    """Return where a rule shows."""
+    return f"at {TIMINGS[rule['when']]}" if known_timing(rule) else f"unknown timing {json.dumps(rule.get('when'))}"
+
+
+def saved_rules(state: dict) -> list[dict]:
+    """Return the user rules, each with an ID and a text. A damaged record stops no step: its content is the text, and
+    without a known timing it shows at each start."""
+    saved = state.get("rules", [])
+    return [{**(rule if isinstance(rule, dict) else {}), "id": rule["id"], "text": rule["text"]}
+            if isinstance(rule, dict) and all(isinstance(rule.get(key), str) for key in ("id", "text"))
+            else {"id": "R?", "text": f"Damaged rule, tell the user: {json.dumps(rule)}",
+                  "when": rule.get("when") if isinstance(rule, dict) else None}
+            for rule in (saved if isinstance(saved, list) else [saved])]
 
 
 def rule_line(rule: dict, note: str = "") -> str:
@@ -33,16 +48,8 @@ def rule_line(rule: dict, note: str = "") -> str:
 
 
 def rule_lines(state: dict, when: str) -> list[str]:
-    """Return a line for each user rule that `when` makes due (#786). An older state has no rules. A start also shows
-    each rule with an unknown timing, because no other step would."""
-    lines = []
-    for rule in state.get("rules", []):
-        known = timing_text(rule).startswith("at ")
-        if rule.get("when") == when:
-            lines.append(rule_line(rule))
-        elif when == "start" and not known:
-            lines.append(rule_line(rule, timing_text(rule)))
-    return lines
+    """Return a line for each user rule that `when` makes due (#786). An older state has no rules."""
+    return [rule_line(rule) for rule in saved_rules(state) if rule.get("when") == when]
 
 
 def due_rules(state: dict, when: str) -> str:
@@ -51,9 +58,13 @@ def due_rules(state: dict, when: str) -> str:
 
 
 def step_rule_lines(state: dict, name: str) -> list[str]:
-    """Return the rules that step `name` prints before its text, with the saved timing of a rule of another step."""
+    """Return the rules that step `name` prints before its text, with the saved timing of a rule of another step. start
+    also shows each rule with an unknown timing, because no other step would."""
+    rules = saved_rules(state)
     lines = [f"- {rule_line(rule, '' if when == name else f'saved for {TIMINGS[when]}')}"
-             for when in STEP_TIMINGS.get(name, (name,)) for rule in state.get("rules", []) if rule.get("when") == when]
+             for when in STEP_TIMINGS.get(name, (name,)) for rule in rules if rule.get("when") == when]
+    if name == "start":
+        lines += [f"- {rule_line(rule, timing_text(rule))}" for rule in rules if not known_timing(rule)]
     return ["User rules for this step:", *lines] if lines else []
 
 
@@ -71,9 +82,17 @@ def choice_rule_lines(*steps: str) -> list[str]:
     return [line for step in steps for line in step_rule_lines(state, step)]
 
 
+def rule_list(state: dict) -> list:
+    """Return the saved list for a change, which must not replace a damaged one."""
+    rules = state.setdefault("rules", [])
+    if not isinstance(rules, list):
+        raise Refused("the saved user rules are damaged: show --rules prints them. Tell the user")
+    return rules
+
+
 def find_rule(state: dict, name: str) -> dict:
-    for rule in state.get("rules", []):
-        if rule["id"] == name:
+    for rule in rule_list(state):
+        if isinstance(rule, dict) and rule.get("id") == name:
             return rule
     raise Refused(f"no rule {name}")
 
@@ -83,7 +102,7 @@ def change_rule_add(state, args, time):
     decisions, which no step prints, and the lead missed it for 11 h."""
     number = state.get("next_rule", 1)
     rule = {"id": f"R{number}", "text": text(args.text, "rule"), "when": args.when, "added": time}
-    state.setdefault("rules", []).append(rule)
+    rule_list(state).append(rule)
     state["next_rule"] = number + 1
     return f"{rule['id']}: rule added.", {"rule": rule["id"], "when": args.when}
 

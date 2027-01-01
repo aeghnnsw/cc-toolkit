@@ -334,7 +334,7 @@ def change_task_worker(state, args, time):
     release = (f"Keep the replaced worker {old} pinned until the task is verified or cancelled: the new worker uses its "
                 "worktree." if replaced else f"Unpin and settle the replaced worker now: {old}")
     return (f"{task['name']} has a new worker: pin it with t3_thread_organize. {release}{taken_text}"
-            f"{trial}{record_mode(task, args, event)}"), event
+            f"{trial}{record_mode(task, args, event)}{'' if replaced else due_rules(state, 'closeout')}"), event
 
 
 def repair_target(state, args) -> dict:
@@ -732,7 +732,7 @@ def change_task_cancel(state, args, time):
     action = evidence_refusal(state, task["worker"]) or f"Unpin and settle its worker: {task['worker']}"
     if task.get("replaced"):
         action += "." + replaced_text(task)
-    return f"{task['name']} is cancelled. {action}", move(task, CANCELLED, time, jobs=args.jobs)
+    return f"{task['name']} is cancelled. {action}{due_rules(state, 'closeout')}", move(task, CANCELLED, time, jobs=args.jobs)
 
 
 def change_task_pause(state, args, time):

@@ -1,7 +1,7 @@
 """The task model of t3_project_lead.py: the checks of input, the batches, the workers and threads of the tasks,
 and the merge order.
 
-t3_project_lead.py and the modules view.py, items.py, and changes.py import this module.
+t3_project_lead.py and most other modules of this folder import this module.
 """
 from __future__ import annotations
 

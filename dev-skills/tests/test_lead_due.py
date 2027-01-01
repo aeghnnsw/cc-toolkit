@@ -100,17 +100,54 @@ class LeadDueTests(LeadStateTestCase):
         output = self.ok("start")
         self.assertIn("- 6 tasks are ready to start: ready-1, ready-2, ready-3, ready-4, ready-5 and 1 more. Run "
                       "t3_project_lead.py dispatch before each one; due ready names the step of each.\n", output)
-        self.assertIn("- 6 waiting items need a check: 1, 2, 3, 4, 5 and 1 more. Run t3_project_lead.py due item for "
-                      "the step of each.\n", output)
+        self.assertIn("- 6 checks of waiting items are due: 1, 2, 3, 4, 5 and 1 more. Run t3_project_lead.py due item "
+                      "for the step of each.\n", output)
         self.assertIn("- ready-6 is ready to start: run t3_project_lead.py dispatch for it now.\n",
                       self.ok("due", "ready"))
         self.assertIn("- Item 6: task old-1-6 is verified. Run done 6, or keep it.\n", self.ok("due", "item"))
         everything = self.ok("due")
         self.assertIn("Due: 12. Lines 1 to 10:\n", everything)
-        self.assertIn("Run t3_project_lead.py due issues for the open GitHub issues.", everything)
+        self.assertIn("Run t3_project_lead.py due pr and due issues for what GitHub shows.", everything)
         self.assertEqual(self.ok("due", "settle"), "Due settle: none.\n")
         self.assertNotEqual(self.run_lead("due", "other").returncode, 0)
         self.assertNotEqual(self.run_lead("due", "--from", "0").returncode, 0)
+
+    def test_start_counts_the_unchanged_typed_items_and_due_gives_each_link(self) -> None:
+        for index in range(1, 10):
+            self.ok("wait", f"Step {index}", "--answer-in", WORKER.format(f"w{index}"))
+        self.ok("report", "--record")
+        self.assertIn("- For unchanged items answered in a worker thread (1, 2, 3, 4, 5 and 4 more: run "
+                      "t3_project_lead.py due item), run waiting <number> for the link. Run done <number> when that "
+                      "worker resumes.\n", self.ok("start"))
+        due = self.ok("due", "item")
+        for index in range(1, 10):
+            self.assertIn(f"- Item {index} waits for the user's answer in [worker thread]({WORKER.format(f'w{index}')})",
+                          due)
+
+    def test_start_groups_many_open_retries_and_due_gives_each_one(self) -> None:
+        for index in range(1, 7):
+            self.ok("task", "add", f"r{index}", f"Task {index}")
+            self.ok("task", "start", f"r{index}", *worker_args(f"r{index}"))
+        self.edit(lambda state: [task.update(retry={"action": "replace"}) for task in state["tasks"]])
+        output = self.ok("start")
+        self.assertIn("- 6 runs failed with a provider error and have an open retry: r1, r2, r3, r4, r5 and 1 more. Run "
+                      "t3_project_lead.py due retry for the step of each.\n", output)
+        self.assertNotIn("needs another worker", output)
+        self.assertIn("- r6 needs another worker: run task retry r6.\n", self.ok("due", "retry"))
+
+    def test_start_groups_many_unrecorded_prs_and_due_gives_each_one(self) -> None:
+        self.ok("task", "add", "a", "Task a")
+        self.ok("task", "start", "a", *worker_args("a"), "--branch", "feat-a")
+        prs = [{"number": number, "state": "OPEN", "headRefName": "feat-a", "mergedAt": None, "mergeCommit": None,
+                "isCrossRepository": False} for number in range(21, 27)]
+        self.fake_gh({"prs": {"feat-a": prs}})
+        output = self.ok("start")
+        self.assertIn("- 6 PRs on GitHub differ from the lead state: #21, #22, #23, #24, #25 and 1 more. Run "
+                      "t3_project_lead.py due pr for the step of each.\n", output)
+        self.assertIn("- PR #26 of a is open on GitHub, and the lead state does not record it: run task pr a 26",
+                      self.ok("due", "pr"))
+        self.fake_gh({"prs": {"feat-a": {"error": "HTTP 502"}}})
+        self.assertEqual(self.run_lead("due", "pr").returncode, 1)
 
     def test_a_verification_groups_the_settles_of_a_large_batch(self) -> None:
         self.done_tasks(8)
@@ -137,7 +174,7 @@ class LeadDueTests(LeadStateTestCase):
     def test_an_idle_start_names_the_ready_issues(self) -> None:
         issues = [gh_issue(number, f"Issue {number}") for number in range(11, 19)]
         issues[1]["title"] = "x" * 200
-        issues[2]["title"] = "Two\nlines \x1b[31m"
+        issues[2]["title"] = 'Two\nlines \x1b[31m"'
         log = self.ready_gh(issues)
         log.unlink()  # The start of setUp was idle.
         self.ok("task", "add", "a", "Fix #11")
@@ -147,7 +184,7 @@ class LeadDueTests(LeadStateTestCase):
         self.ok("wait", "--task", "a", "--decisions", "1")
         output = self.ok("start")
         self.assertIn(WAITS + "Open ready-for-agent issues that no unfinished task or waiting item names (7): "
-                      f'#12 "{"x" * 79}…"; #13 "Two lines [31m"; #14 "Issue 14"; #15 "Issue 15"; #16 "Issue 16" and 2 '
+                      f'#12 "{"x" * 79}…"; #13 "Two lines [31m\'"; #14 "Issue 14"; #15 "Issue 15"; #16 "Issue 16" and 2 '
                       "more: run t3_project_lead.py due issues. For each one in scope of the outcome, run "
                       "t3_project_lead.py plan before you end the turn. When the outcome still needs other work, plan "
                       "it too. Else report.\n", output)

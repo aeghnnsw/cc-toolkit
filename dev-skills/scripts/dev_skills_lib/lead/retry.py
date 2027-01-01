@@ -252,8 +252,8 @@ def count_text(task: dict) -> str:
     return text
 
 
-def retry_lines(state: dict, time: str) -> list[str]:
-    """Return a due line for each open retry, so that any later wake replaces a lost one."""
+def retry_lines(state: dict, time: str) -> list[tuple[str, str]]:
+    """Return the task and a due line for each open retry, so that any later wake replaces a lost one."""
     lines = []
     for task in state["tasks"]:
         record = task.get("retry")
@@ -262,9 +262,10 @@ def retry_lines(state: dict, time: str) -> list[str]:
         name = task["name"]
         if record["action"] == REPLACE:
             if not worker_waits(state, task):
-                lines.append(f"{name} needs another worker: run task retry {name}.")
+                lines.append((name, f"{name} needs another worker: run task retry {name}."))
         elif record["action"] == WAITS and parse_time(time) >= parse_time(record["due"]):
-            lines.append(f"{place(record).capitalize()} of {name} is due: run task retry {name}.")
+            lines.append((name, f"{place(record).capitalize()} of {name} is due: run task retry {name}."))
         elif record["action"] == WAITS:
-            lines.append(f"{name} waits until {record['due']} for {place(record)}: send its worker nothing before.")
+            lines.append((name, f"{name} waits until {record['due']} for {place(record)}: send its worker nothing "
+                                "before."))
     return lines

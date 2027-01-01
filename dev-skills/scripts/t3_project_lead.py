@@ -49,7 +49,7 @@ from dev_skills_lib.lead.changes import (
 from dev_skills_lib.lead.due import KINDS as DUE_KINDS, after_settle_lines, failed_start_lines, page_lines
 from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
-    capture_guidance, change_decision_add, change_decision_drop, change_decision_start, change_done, change_wait)
+    CAPTURE, capture_guidance, change_decision_add, change_decision_drop, change_decision_start, change_done, change_wait)
 # t3_project_lead_hook.py and its gate, dev_skills_lib/lead/gate.py, read these names of this script: find_lead, load,
 # lead_folders, current_thread, owner_session_ids, and unmark_refusal of state.py, flagged_keys and thread_key of
 # tasks.py, and the dashboard and status helpers of view.py.
@@ -146,6 +146,8 @@ def run_change(args) -> str:
                        f"Run task pr {args.name} {args.number} --package {package}")
     if args.label == "wait" and args.capture:
         output += "\n" + capture_guidance(*args.capture, results[0][1]["item"])
+    elif args.label == "wait" or args.label == "task verified" and args.decisions:
+        output += "\n" + CAPTURE
     if args.label in ("task verified", "task settled"):
         batches = {task["batch"] for task in state["tasks"] if task["name"] in args.name}
         for line in after_settle_lines(state, batches):
@@ -283,6 +285,8 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
             record_step(folder, name)
         print("\n".join(step_lines(name, texts, state, refused)))
     else:
+        for line in step_rule_lines(state, name) if state is not None else []:
+            print(line)
         print(texts[name] if full else STEPS_SHOWN)
     if warning:
         print(warning)
