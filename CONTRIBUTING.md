@@ -440,9 +440,10 @@ its limit, including shared limits, exceptions, bytes, lines and line
 widths. A text can move to a higher limit without a constant changing.
 
 Show each increase, new limit and added or moved steering file entry.
-Name the file or text, both paths for a move, the unit and both limits.
-Mark a new limit as new. A decrease alone needs no approval. An agent
-never raises a limit or an entry. Only the user raises one.
+Name each item, its current limit or state, its proposed limit with the
+unit, the change, and both paths for a move. A decrease alone needs no
+approval. An agent never raises a limit or an entry. Only the user raises
+one.
 
 Ask `Merge #<N> at <SHA>?` for that list. Wait for the user's `yes` in
 the conversation or in a [verified approval relay](docs/adr/0014-relay-the-users-answer-to-any-decision.md).

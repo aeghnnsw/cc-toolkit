@@ -460,3 +460,46 @@ the user does not see it.
 
 A direct reply follows the same rule. Its `question` can be the whole
 message of the agent, as in a relay.
+
+## A limit question shows the current state
+
+A row held a number or the word `new` as its current limit. `new` stood for
+a first cap on existing output, for a new item with its own cap, and for a
+new file under the 800-line standard. The user could not tell which limits
+changed, and asked for the existing ones.
+
+Each row now records one current state: a number, `no cap`, `no item`, an
+existing standard, or unknown with a reason. `ticket permit --help` defines
+them. The permit prints the current state, the proposed limit and the
+change, for example:
+
+```text
+test_steps.py / brief: now 483 words, proposed 679 words. Raises the limit by 196 words.
+```
+
+1. **The script writes the sentence.** The agent gives only the facts. Equal
+   facts give equal text, so the check for the exact question stays, and a
+   changed state, value or standard needs a new yes.
+2. **An existing standard is read at both commits, in exact forms.** It
+   names a file and a limit, and both commits must set the proposed value and
+   its unit there. A Python constant has one top-level integer assignment and
+   no other binding. A settings file has one line with the name and the
+   number, and the name occurs once. Each other form is refused, because
+   another value could apply. Otherwise a raised or new cap could look like a
+   rule that the user already knows.
+3. **A limit that the pull request adds or raises in a changed test is no
+   existing standard.** An assertion that uses the unchanged constant applies
+   the standard. An assertion with the same number is a cap of its own, and
+   so is an added or moved entry.
+4. **An unknown state stops the permit.** The refusal shows the item and the
+   reason, without a question, so no reply can approve it.
+5. **The text of a new item names no file of the comparison commit.** For an
+   item that is not a file, the agent attests the state.
+
+Consequence: a pull request cannot show a standard in a form that the permit
+cannot read, such as an ESLint list. The agent then reports an unknown state
+and stops.
+
+The same changes need a yes as before. A new item under an existing standard
+still needs one. A question that an older version printed has other text, so
+it needs a new yes after the update.

@@ -24,6 +24,26 @@ YES, ITEM = "|".join(sorted(PLAIN_YES)), r"(?:for )?(?:item |decision |d)?([0-9]
 ITEM_YES = re.compile(f"(?:{YES})[,:]? {ITEM}|{ITEM}[,:]? (?:{YES})")
 # The line directly above the question. Another line can name another item, so its number never counts.
 LABEL = re.compile(r"\W*(?:item |decision |D)?(?<!#)([0-9]+)\W+limit approval(?: for PR #([0-9]+))?\W*", re.I)
+# The current states of a row that holds no current number.
+NO_CAP, NO_ITEM, STANDARD, UNKNOWN = "no cap", "no item", "standard", "unknown"
+STATES = (f'a number, "{NO_CAP}", "{NO_ITEM}", {{"{STANDARD}": "<path>:<limit name>"}}, or '
+          f'{{"{UNKNOWN}": "<reason>"}}')
+# ticket permit --help prints this text.
+ROW_HELP = f"""\
+A row is [item, unit, current, proposed]. Use words, bytes, lines or width.
+current is the limit in effect at the comparison commit, or one of these:
+  "{NO_CAP}"   the item exists without a limit
+  "{NO_ITEM}"  the PR adds the item and its limit
+  {{"{STANDARD}":"<path>:<limit name>"}}  the PR adds the item, and a limit that
+             does not change covers it, such as "test_size.py:LIMIT"
+  {{"{UNKNOWN}":"<reason>"}}  stops the permit. Never guess a value.
+A standard is a Python constant with one top-level integer assignment, whose
+name or use states the unit, or a "name: value" line of a settings file, whose
+name states the unit and occurs once. Use "unknown" for each other form.
+An unchanged limit in a file that only moves is not new. Trace its use. Append
+"added" or "moved" for an added or moved steering file entry, with both paths.
+"""
+UNITS = {"words": "word", "bytes": "byte", "lines": "line", "width": "character"}
 
 
 def limit_base(tree, default, comparison, head):
@@ -55,19 +75,41 @@ def exact_renames(tree, comparison, head):
             if test_path(old) == test_path(new) and test_path(Path(old).name) == test_path(Path(new).name)}
 
 
+def amount(value, unit):
+    return f"{value} {UNITS[unit]}{'' if value == 1 else 's'}" + (" of width" if unit == "width" else "")
+
+
 class Change(NamedTuple):
     text: str
     unit: str
     old: int | str
     new: int
     entry: str = ""
+    detail: str = ""
 
     def needs_yes(self):
-        return bool(self.entry) or self.old == "new" or self.new > self.old
+        return bool(self.entry) or isinstance(self.old, str) or self.new > self.old
 
     def describe(self, test):
-        suffix = f" ({self.entry})" if self.entry else ""
-        return f"{test} / {self.text}: {self.old} -> {self.new} {self.unit}{suffix}"
+        """Return one line with the current state, the proposed limit and the change. Equal rows give equal text."""
+        item, proposed = f"{test} / {self.text}", f"proposed {amount(self.new, self.unit)}"
+        if self.old == UNKNOWN:
+            return f"{item}: current value not available, because {self.detail}; {proposed}."
+        now = "no such item"
+        if self.old == NO_CAP:
+            now, change = self.old, "Adds a first cap to an existing item"
+        elif self.old == NO_ITEM:
+            change = "Adds a new item with a new cap"
+        elif self.old == STANDARD:
+            change = (f"Uses the existing {self.new}-{UNITS[self.unit]} standard ({self.detail}), "
+                      "which does not change")
+        else:
+            now, change = amount(self.old, self.unit), "Keeps the limit"
+            if self.new != self.old:
+                change = (f"{'Raises' if self.new > self.old else 'Lowers'} the limit by "
+                          f"{amount(abs(self.new - self.old), self.unit)}")
+        entry = {"added": ", and adds its own entry", "moved": ", and moves its entry"}.get(self.entry, "")
+        return f"{item}: now {now}, {proposed}. {change}{entry}."
 
 
 def number(node, names):
@@ -96,27 +138,34 @@ def text(node):
                                              else part.value)) for part in parts)
 
 
+UNIT_TOKENS = (("WIDTH", "width"), ("WORD", "words"), ("BYTE", "bytes"), ("LINE", "lines"))
+
+
 def unit_of(name):
-    for token, unit in (("WIDTH", "width"), ("WORD", "words"), ("BYTE", "bytes"), ("LINE", "lines")):
+    for token, unit in UNIT_TOKENS:
         if token in name.upper():
             return unit
     return ""
+
+
+def assertion(node):
+    """Return the subject and the bound of an assertion of a maximum, or None twice."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "assertLessEqual" and len(node.args) >= 2):
+        return node.args[0], node.args[1]
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.LtE):
+        return node.left, node.comparators[0]
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "assert_word_limit" and len(node.args) == 4):
+        return node.args[1], node.args[3]
+    return None, None
 
 
 def ceilings(source):
     """Read common Python bounds without importing or running a PR's tests."""
     names, limits = {}, {}
     for node in ast.walk(ast.parse(source)):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "assertLessEqual" and len(node.args) >= 2):
-            subject, bound = node.args[:2]
-        elif isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.LtE):
-            subject, bound = node.left, node.comparators[0]
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-              and node.func.id == "assert_word_limit" and len(node.args) == 4):
-            subject, bound = node.args[1], node.args[3]
-        else:
-            subject = None
+        subject, bound = assertion(node)
         if subject is not None:
             expression = ast.unparse(subject)
             unit = unit_of(ast.unparse(bound)) or unit_of(expression)
@@ -154,8 +203,11 @@ def check_sources(tree, comparison, head, tests, rows):
     paths = [path for path in tests if path.endswith(".py") and path not in moved]
     before, after = (object_ids(tree, commit, paths) for commit in (comparison, head))
     for path in paths:
-        old, new = (ceilings(gate_git(tree, "cat-file", "blob", oid)) if oid != DELETED else {}
-                    for oid in (before[path], after[path]))
+        sources = [gate_git(tree, "cat-file", "blob", oid) if oid != DELETED else ""
+                   for oid in (before[path], after[path])]
+        old, new = map(ceilings, sources)
+        constants = {ast.unparse(subject): bound.id if isinstance(bound, ast.Name) else ""
+                     for subject, bound in map(assertion, ast.walk(ast.parse(sources[1]))) if subject is not None}
         matched = set()
         for key, value in new.items():
             name, target, unit = key
@@ -171,6 +223,9 @@ def check_sources(tree, comparison, head, tests, rows):
                 if len(removed) == 1:
                     previous = removed[0]
             for row in rows[path]:
+                # A limit that the PR adds is no existing standard. A new assertion can use the constant of one.
+                if row.old == STANDARD and row.detail != f"{path}:{constants.get(name)}":
+                    continue
                 if row.new != value or unit and row.unit != unit or previous is not None and row.old != previous:
                     continue
                 if target and name != "limit" and row.text.split(" to ")[-1] != target:
@@ -183,8 +238,64 @@ def check_sources(tree, comparison, head, tests, rows):
                 if row.needs_yes() or previous is not None and value <= previous:
                     break
             else:
-                start = "new" if previous is None else previous
-                raise ValueError(f"missing effective limit for {path} {name} {target}: {start} -> {value} {unit}")
+                start = NO_CAP if previous is None else previous
+                raise ValueError(f"missing effective limit for {path} {name} {target}: now {start}, "
+                                 f"proposed {value} {unit}")
+
+
+def standard(path, name, source):
+    """Return the value and the units of a named limit, or None for a form in which another value could apply."""
+    if not path.endswith(".py"):
+        # One line of a settings file. A second use of the name can be another section or the value in effect.
+        key = re.escape(name)
+        line = re.search(rf"""^[ \t]*(["']?){key}\1[ \t]*[:=][ \t]*([0-9]+)[ \t]*,?[ \t]*$""", source, re.M)
+        once = len(re.findall(rf"(?<![\w-]){key}(?![\w-])", source)) == 1
+        return (int(line[2]), {unit_of(name)}) if line and once else None
+    tree = ast.parse(source)
+    nodes = list(ast.walk(tree))
+    bindings = [node for node in nodes
+                if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
+                or isinstance(node, ast.arg) and node.arg == name
+                or isinstance(node, ast.alias) and (node.asname or node.name) in (name, "*")]
+    values = [node.value.value for node in tree.body
+              if isinstance(node, ast.Assign) and node.targets == bindings and isinstance(node.value, ast.Constant)
+              and type(node.value.value) is int]
+    if not values:
+        return None
+    if unit_of(name):
+        return values[0], {unit_of(name)}
+    uses = [ast.unparse(node).upper() for node in nodes for operands in (
+        [*node.args, *(word.value for word in node.keywords)] if isinstance(node, ast.Call)
+        else [node.left, *node.comparators] if isinstance(node, ast.Compare) else [],)
+        if any(isinstance(operand, ast.Name) and operand.id == name for operand in operands)]
+    tokens = (*UNIT_TOKENS, (".SPLIT(", "words"), (".ENCODE(", "bytes"))
+    return values[0], {unit for use in uses for token, unit in tokens if token in use}
+
+
+def check_states(tree, base, head, rows):
+    """Refuse an unknown current value, a new item that exists, and a standard that is not the same at both commits."""
+    unknown = [row.describe(test) for test in rows for row in rows[test] if row.old == UNKNOWN]
+    if unknown:
+        raise ValueError("\n".join(unknown))
+    files = {commit: set(gate_git(tree, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit).split("\0"))
+             for commit in (base, head)}
+    top = os.path.realpath(tree)
+    for row in (row for test in rows for row in rows[test] if row.old in (NO_ITEM, STANDARD)):
+        # Each run of path characters in the text can name a file, also inside quotes or as ./path.
+        words = [row.text.strip(), *(word.rstrip(".") for word in re.findall(r"[\w./@+-]+", row.text))]
+        paths = (os.path.realpath(word) if os.path.isabs(word) else os.path.join(top, word) for word in words)
+        existing = sorted({os.path.relpath(path, top) for path in paths} & files[base])
+        if existing:
+            raise ValueError(f'{existing[0]} exists at {base}, so "{row.text}" is no new item; use its current limit '
+                             f'or "{NO_CAP}", or name only the new part')
+        if row.old == STANDARD:
+            path, _, name = row.detail.partition(":")
+            for commit in (base, head):
+                found = (standard(path, name, gate_git(tree, "cat-file", "blob", f"{commit}:{path}"))
+                         if name and path in files[commit] else None)
+                if found != (row.new, {row.unit}):
+                    raise ValueError(f"cannot read {row.detail} as an existing standard of "
+                                     f"{amount(row.new, row.unit)} at {commit}; ticket permit --help gives the forms")
 
 
 def unique(pairs):
@@ -194,6 +305,17 @@ def unique(pairs):
     return result
 
 
+def current_state(old):
+    """Return the old value of a Change and its detail, or None for a value that names no current state."""
+    if type(old) is int and old >= 0 or old in (NO_CAP, NO_ITEM):
+        return old, ""
+    if isinstance(old, dict) and len(old) == 1:
+        (state, detail), = old.items()
+        if state in (STANDARD, UNKNOWN) and isinstance(detail, str) and detail.strip(" .") and detail.isprintable():
+            return state, detail.strip().rstrip(".")
+    return None
+
+
 def changes_for(test, rows):
     if not isinstance(rows, list):
         raise ValueError(f"expected a list for {test}")
@@ -201,12 +323,17 @@ def changes_for(test, rows):
         if not isinstance(row, list) or len(row) not in (4, 5):
             raise ValueError(f"invalid limit in {test}")
         text, unit, old, new, *entry = row
-        if (not isinstance(text, str) or not text.strip() or not text.isprintable()
-                or unit not in ("words", "bytes", "lines", "width")
-                or old != "new" and (type(old) is not int or old < 0)
+        if (not test.isprintable() or not isinstance(text, str) or not text.strip() or not text.isprintable()
+                or unit not in UNITS
                 or type(new) is not int or new < 0 or entry and entry[0] not in ("added", "moved")):
             raise ValueError(f"invalid limit in {test}: {row!r}")
-        yield Change(*row)
+        state = current_state(old)
+        if state is None:
+            raise ValueError(f"invalid current limit in {test}: {row!r}; use {STATES}")
+        # An added or moved entry is a limit of its own, and only an item with a limit can move one.
+        if entry and state[0] == STANDARD or entry == ["moved"] and state[0] in (NO_CAP, NO_ITEM):
+            raise ValueError(f"invalid limit in {test}: {row!r}; an entry needs its own current state")
+        yield Change(text, unit, state[0], new, *(entry or [""]), state[1])
 
 
 def approves(asked, answer, question, pr):
@@ -276,6 +403,7 @@ def check_limits(ticket, pr, head, path, command):
         if not isinstance(rows, dict) or not rows or not set(tests).issubset(rows):
             raise ValueError("cover every changed test: " + ", ".join(tests))
         rows = {test: list(changes_for(test, rows[test])) for test in sorted(rows)}
+        check_states(tree, base, head, rows)
         changes = [row.describe(test) for test in rows for row in rows[test] if row.needs_yes()]
         check_sources(tree, base, head, tests, rows)
         if changes:
