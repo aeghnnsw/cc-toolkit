@@ -237,14 +237,14 @@ class TaskLifeCycleTests(LeadStateTestCase):
         paused = "- Paused: a. Run task resume <name>... to plan them again, or task cancel <name>."
         # start gives only the count, so that its output does not grow with the paused tasks (#707); show names
         # them.
-        self.assertIn("- Paused: 1 task; show lists it. Run task resume <name>... to plan them again, or task "
+        self.assertIn("- Paused: 1 task; show --open lists it. Run task resume <name>... to plan them again, or task "
                       "cancel <name>.", self.ok("start"))
         view = self.ok("show")
         self.assertIn("- a (batch 1) paused: Task a.", view)
         self.assertIn(paused, view)
         self.ok("task", "add", "p", "Task p")
         self.ok("task", "pause", "p")
-        self.assertIn("- Paused: 2 tasks; show lists them. Run task resume", self.ok("start"))
+        self.assertIn("- Paused: 2 tasks; show --open lists them. Run task resume", self.ok("start"))
         self.assertIn("- Paused: a, p. Run task resume", self.ok("show"))
         self.ok("task", "cancel", "p", "--jobs", "none")
         self.ok("task", "settled", "p")

@@ -49,6 +49,7 @@ Current decisions:
 - [Let the job owner watch its jobs without a model](../adr/0023-let-the-job-owner-watch-its-jobs-without-a-model.md)
 - [Require a project system list for remote jobs](../adr/0024-require-a-project-system-list.md)
 - [Check queue health before submission](../adr/0025-check-queue-health-before-submission.md)
+- [Print lead guidance before its action](../adr/0026-print-lead-guidance-before-its-action.md)
 
 ## Host compatibility
 

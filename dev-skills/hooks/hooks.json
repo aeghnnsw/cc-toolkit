@@ -73,6 +73,15 @@
             "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/matt_automode_hook.py\""
           }
         ]
+      },
+      {
+        "matcher": "compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/t3_project_lead_hook.py\" --host claude"
+          }
+        ]
       }
     ]
   }

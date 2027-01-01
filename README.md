@@ -119,9 +119,16 @@ Open the **t3-project-lead dashboard** from the status line to see all
 waiting items, running tasks, and recent results and decisions. The **new**
 count includes waiting items added or changed since the last accepted report.
 Follow **History** for all retained records. If the T3 panel shows an old
-view, use **Refresh workspace files**. The step script regenerates both
-files from the lead state. `finish` deletes them with the lead state, and the
+view, use **Refresh workspace files**. Both files are for you: the lead works
+from its own saved state and does not read them. The step script regenerates
+them from the lead state. `finish` deletes them with the lead state, and the
 lead runs it only when you ask.
+
+**t3-project-lead user rules:** Tell the lead a rule once, and it prints
+before each action that it controls, such as a worker start, a cleanup or a
+merge. A rule from an earlier version keeps its timing until you agree to
+move it. Update the plugins on each host before you agree: an older copy does
+not show a rule with a new timing.
 
 **t3-project-lead Codex usage:** The lead reads the usage of your Codex
 accounts to choose the account for a worker. Without a setting of your own,

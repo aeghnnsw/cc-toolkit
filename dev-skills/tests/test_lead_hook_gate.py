@@ -22,10 +22,15 @@ from t3_project_lead_hook_support import (BLOCK_LINE, DAY, LEAD_NAME, PENDING, P
 
 # The reminder also names unmark for a thread that is not the lead (#612).
 REMINDER = ('This is a t3-project-lead session. Before anything else in this turn, run: '
-            f'python3 "{STEP_SCRIPT}" start, and read its whole output. End the turn with the exact status line '
+            f'python3 "{STEP_SCRIPT}" start, and read its whole output. After a context summary, run start --steps '
+            'instead: it also prints the step in progress. End the turn with the exact status line '
             'from the report step. Keep the counts and the Dashboard link. If dashboard sync fails, report only '
             'the error and pause. When this thread is not the lead, as in a worker, run '
             f'python3 "{STEP_SCRIPT}" unmark instead of these steps.')
+RECOVERY = ("This is a t3-project-lead session, and its context was summarized or resumed. Before anything else, run: "
+            f'python3 "{STEP_SCRIPT}" start --steps, and read its whole output. It prints the lead steps, the step in '
+            "progress with its user rules, and the current state. Then continue that step. When this thread is not the "
+            f'lead, as in a worker, run python3 "{STEP_SCRIPT}" unmark instead.')
 # The second line of a blocked read (#621).
 READ_LINE = ("Allowed reads: T3 attachments, the GTD binding, gtd-inbox .json files outside every Git work tree, "
              "the installed Productivity Skills plugin, an installed approval_relay.py, and the tool outputs that "
@@ -433,6 +438,31 @@ class GateTests(HookCase):
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(json.loads(result.stdout), {"hookSpecificOutput": {
                     "hookEventName": "UserPromptSubmit", "additionalContext": REMINDER}})
+
+    def test_a_compacted_or_resumed_lead_session_is_told_to_recover_its_step(self):
+        for host in ("claude", "codex"):
+            for source in ("compact", "resume", "startup", "clear", None):
+                payload = {"session_id": SESSION, "cwd": str(self.main), "hook_event_name": "SessionStart",
+                           "source": source, "transcript_path": "/dev/null"}
+                with self.subTest(host=host, source=source):
+                    result = self.run_hook(host, payload)
+                    if source in ("compact", "resume"):
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        self.assertEqual(json.loads(result.stdout), {"hookSpecificOutput": {
+                            "hookEventName": "SessionStart", "additionalContext": RECOVERY}})
+                    else:
+                        self.assert_passes(result)
+                    self.assert_passes(self.run_hook(host, dict(payload, session_id="other")))
+
+    def test_the_lead_cannot_read_or_edit_the_users_dashboard(self):
+        folder = f".scratch/{LEAD_NAME}"
+        names = ("dashboard.md", "history.md", "state.json")
+        self.check_shell([f"{command} {folder}/{name}" for name in names for command in ("cat", "head -5", "grep -n a")],
+                         allowed=False)
+        for name in names:
+            path = str(self.main / folder / name)
+            self.check_tools("claude", (), (("Read", {"file_path": path}), ("Write", {"file_path": path, "content": "x"}),
+                                            ("Edit", {"file_path": path, "old_string": "a", "new_string": "b"})))
 
     def test_antigravity_reminds_the_lead_on_the_first_call_of_each_turn(self):
         payload = {"conversationId": SESSION, "hookEventName": "PreInvocation", "lastUserInput": "Next task."}

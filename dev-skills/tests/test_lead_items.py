@@ -311,7 +311,8 @@ class DecisionAndRuleTests(LeadStateTestCase):
         self.ok("rule", "add", branch, "--when", "task-start")
         output = self.ok("start")
         self.assertIn(f"\n- Rule R2: {restart}\n", output)
-        self.assertIn("Other tasks: none. Decisions: 0. Rules: 3. Run show to list them.", output)
+        self.assertIn("Other tasks: none. Decisions: 0. Rules: 3. Look up details with show --open, show "
+                      "--task NAME, show --decisions, show --rules, or waiting NUMBER.", output)
         self.assertNotIn(install, output)
         self.assertNotIn(branch, output)
         self.ok("task", "add", "a", "Task a")

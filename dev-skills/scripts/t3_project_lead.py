@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Print the steps of the t3-project-lead skill, and keep the lead state.
 
-Usage: t3_project_lead.py <step> | init <slug> | show [--tasks] | waiting | <change> ... |
-       takeover | unmark | finish | tiers | routine;
+Usage: t3_project_lead.py <step> | init <slug> | show [<part>] | waiting [<number>...] | due [<kind>] |
+       <change> ... | takeover | unmark | finish | tiers | routine;
 -h lists each command, and `task -h`, `decision -h`, and `rule -h` list their actions.
 
 The skill runs `start`, and each step names the next one. The first line of a step gives the script's path, so that
@@ -16,12 +16,13 @@ each change with the UTC time, appends it to events.jsonl, and refuses a transit
 allow. One T3 thread, the owner, changes the state; `takeover` moves it to the current thread.
 t3_project_lead_hook.py imports this script and calls its functions on the lead state. The modules of
 dev_skills_lib/lead hold the code: state.py the lead state, tasks.py the task model, changes.py the task commands,
-items.py the waiting items, decisions, and user rules, view.py the views, github.py the GitHub reads, and tiers.py
-the provider tiers. This script keeps the steps, the hook stamps, the parser, and the dispatch of the commands.
+items.py the waiting items and decisions, rules.py the user rules, steps.py the steps in progress, view.py the views,
+due.py the due lines, github.py the GitHub reads, and tiers.py the provider tiers. This script prints the steps, and it
+keeps the hook stamps, the parser, and the dispatch of the commands.
 
 ADR 0008 of the cc-toolkit repository, "Keep the lead state in the step script", records why this script keeps the
-lead state. ADR 0007 gives the hook, ADR 0009 the owner thread, and ADR 0018 the batch cleanup. The docstrings and
-comments of the functions give the other rules.
+lead state. ADR 0007 gives the hook, ADR 0009 the owner thread, ADR 0018 the batch cleanup, and ADR 0026 the order of
+guidance and actions. The docstrings and comments of the functions give the other rules.
 """
 
 from __future__ import annotations
@@ -45,31 +46,32 @@ from dev_skills_lib.lead.changes import (
     change_task_resume, change_task_settled, change_task_start,
     change_task_start_failed, change_task_verified, change_task_worker, change_task_worktree,
     check_worker_checkout, prepare_verification, read_worker_mode, task_flag_usage)
+from dev_skills_lib.lead.due import KINDS as DUE_KINDS, after_settle_lines, failed_start_lines, page_lines
 from dev_skills_lib.lead.github import raised_package
 from dev_skills_lib.lead.items import (
-    capture_guidance,
-    change_decision_add, change_decision_drop, change_decision_start, change_done, change_rule_add, change_rule_drop,
-    change_wait)
+    capture_guidance, change_decision_add, change_decision_drop, change_decision_start, change_done, change_wait)
 # t3_project_lead_hook.py and its gate, dev_skills_lib/lead/gate.py, read these names of this script: find_lead, load,
 # lead_folders, current_thread, owner_session_ids, and unmark_refusal of state.py, flagged_keys and thread_key of
 # tasks.py, and the dashboard and status helpers of view.py.
 from dev_skills_lib.lead.retry import change_task_retry
+from dev_skills_lib.lead.rules import (
+    TIMINGS, change_rule_add, change_rule_drop, change_rule_move, not_read_line, step_rule_lines)
 from dev_skills_lib.lead.state import (
     CONTINUE, DashboardError, Refused, add_owner_session, check_owner, cmd_finish, cmd_init, cmd_takeover, cmd_unmark,
     current_session, current_thread, find_lead, hook_recorded, lead_folders, load, locked, other_lead_lines,
     owner_session_ids, record_report, record_start, require_lead, save, sync_dashboard, unmark_refusal, working_tree_top)
+from dev_skills_lib.lead.steps import STEPS, record_step, step_chain
 from dev_skills_lib.lead.tasks import flagged_keys, ready_lines, thread_key
 from dev_skills_lib.lead.tiers import cmd_tiers, step_tiers_lines
 from dev_skills_lib.lead.usage_setting import SETTINGS
 from dev_skills_lib.lead.view import (
-    RULE_STEPS, closeout_due_lines, closeout_lines, compact_lines, failed_start_lines, holds_status,
-    report_items, report_lines, status_line, view_lines, waiting_lines, worktree_warning)
+    NOT_OWNER, closeout_lines, compact_lines, holds_status, is_owner, item_lines, lookup_lines, report_items,
+    report_lines, status_line, view_lines, waiting_lines, worktree_warning)
 
 # Defer the read to step commands and the delegation check. The hook must
 # still import this script for other calls when the step file is missing.
 HERE = os.path.dirname(os.path.abspath(__file__))
 STEPS_FILE = os.path.join(os.path.dirname(HERE), "references", "t3-project-lead-steps.md")
-STEPS = ("start", "discover", "plan", "dispatch", "brief", "answer", "flag", "verify", "closeout", "report")
 # The part that a step prints after its own part: the brief of the discovery worker and the rule of the close-out
 # brief, which the lead copies exactly.
 BRIEF_PARTS = {"discover": "DISCOVERY_BRIEF", "closeout": "CLOSEOUT_RULE"}
@@ -84,7 +86,7 @@ AUTOMODE_MARK = "{automode}"
 STEPS_SHOWN =("Lead steps: shown once in this thread. Run start --steps when your context does not hold "
                "them, as after a context summary. Read the last message of each worker of a running or "
                "pr-open task before you state its status. Next: t3_project_lead.py plan, answer, verify, "
-               "flag, or report.")
+               "flag, pr, or report.")
 # Keep this second. A Codex lead cut the start output before it reached the report rule.
 REPORT_FORM = ("Report form: end each turn with the exact status line and Dashboard link from report. "
                "On a dashboard sync error, report only the error and pause until repair. "
@@ -146,7 +148,7 @@ def run_change(args) -> str:
         output += "\n" + capture_guidance(*args.capture, results[0][1]["item"])
     if args.label in ("task verified", "task settled"):
         batches = {task["batch"] for task in state["tasks"] if task["name"] in args.name}
-        for line in closeout_due_lines(state, batches, include_settles=True):
+        for line in after_settle_lines(state, batches):
             output += "\n- " + line
     if args.label == "task start":
         _, start_event = results[0]
@@ -222,42 +224,68 @@ def read_steps() -> dict[str, str]:
         raise Refused(str(error)) from None
 
 
+def step_lines(name: str, texts: dict[str, str], state: dict | None, refused: Exception | None) -> list[str]:
+    """Return what step `name` prints on each run: the user rules of the step before its text, so that each rule comes
+    before the action that it controls, and the facts of the step after the text."""
+    lines = [not_read_line(refused)] if refused else step_rule_lines(state, name) if state else []
+    lines.append(texts[name])
+    if name in BRIEF_PARTS:
+        lines += ["", texts[BRIEF_PARTS[name]]]
+    if name in ("dispatch", "flag"):
+        # dispatch adds the failed start line (#602); a lead state that it cannot read is for start. Both add
+        # the user's provider tiers.
+        failed = failed_start_lines(state) if state is not None else []
+        for part in (failed, step_tiers_lines(), [routine.show()] if name == "dispatch" else []):
+            if part:
+                lines += ["", *part]
+    return lines
+
+
+def recovery_lines(texts: dict[str, str], state: dict, folder: str, full: bool) -> list[str]:
+    """Return the steps in progress of the owner: in full when its context may not hold them, else their names. A lone
+    report needs no line then, because each turn ends with it."""
+    chain = step_chain(state)
+    if not chain or (chain == ["report"] and not full):
+        return []
+    lines = [f"Steps in progress: {', '.join(chain)}. " + ("Their text follows. Continue the last one after you read "
+             "this output." if full else "Run start --steps when your context does not hold their text.")]
+    if full:
+        for step in chain:
+            lines += ["", f"Step {step}:", *step_lines(step, texts, state, None)]
+            if step == "closeout":
+                lines += ["", *closeout_lines(state, folder)]
+        lines.append("")
+    return lines
+
+
 def print_step(name: str, steps: bool = False, record: bool = False) -> None:
     texts = {key: with_relay_path(text) for key, text in read_steps().items()}
     print(f'Steps: "{__file__}"')
     if name == "start":
         print(REPORT_FORM)
-    top = folder = state = refused = warning = None
-    if not record and name in ("start", "dispatch", "report", "closeout"):
-        top = working_tree_top()
-        try:
-            folder = find_lead(top)
-            if folder and name in ("start", "report"):
-                with locked(folder):
-                    state = load(folder)
-                    if current_thread() == state.get("owner"):
-                        warning = sync_dashboard(folder, state)
-            elif folder:
+    folder = state = refused = warning = None
+    top = working_tree_top()
+    try:
+        folder = find_lead(top)
+        if folder and name in ("start", "report") and not record:
+            with locked(folder):
                 state = load(folder)
-        except (Refused, OSError, ValueError) as error:
-            # The step text comes first, as before; start, report, and closeout then fail.
-            refused = error
+                if current_thread() == state.get("owner"):
+                    warning = sync_dashboard(folder, state)
+        elif folder:
+            state = load(folder)
+    except (Refused, OSError, ValueError) as error:
+        # The step text comes first, as before; start, report, and closeout then fail.
+        refused = error
     full = name != "start" or steps or refused is not None or steps_due(state)
-    print(texts[name] if full else STEPS_SHOWN)
+    if name != "start":
+        if state is not None:
+            record_step(folder, name)
+        print("\n".join(step_lines(name, texts, state, refused)))
+    else:
+        print(texts[name] if full else STEPS_SHOWN)
     if warning:
         print(warning)
-    if name in BRIEF_PARTS:
-        print()
-        print(texts[BRIEF_PARTS[name]])
-    if name in ("dispatch", "flag"):
-        # dispatch adds the failed start line (#602); a lead state that it cannot read is for start. Both add
-        # the user's provider tiers.
-        failed = failed_start_lines(state) if state is not None else []
-        for lines in (failed, step_tiers_lines(), [routine.show()] if name == "dispatch" else []):
-            if lines:
-                print()
-                print("\n".join(lines))
-        return
     if name not in ("start", "report", "closeout"):
         return
     if refused is not None:
@@ -275,6 +303,10 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
             add_owner_session(folder, state, session)
             if not hook_recorded(session):
                 print(SESSION_CHECK)
+        if owner:
+            # A new owner has never read the steps, and --steps asks for them after a context summary.
+            for line in recovery_lines(texts, state, folder, steps or bool(state.get("takeover_due"))):
+                print(line)
     if record:
         folder = require_lead()
         with locked(folder):
@@ -290,7 +322,7 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
         return
     if state is None:
         if name == "start":
-            print("\n".join(lookup_lines(top)))
+            print("\n".join(no_lead_lines(top)))
         return
     lines = {"start": compact_lines, "report": report_lines, "closeout": closeout_lines}
     if name != "start":
@@ -300,7 +332,7 @@ def print_step(name: str, steps: bool = False, record: bool = False) -> None:
         record_start(folder, state, full)
 
 
-def lookup_lines(top: str) -> list[str]:
+def no_lead_lines(top: str) -> list[str]:
     """Return what `start` prints when its own working tree holds no lead state."""
     init = (f"No lead state in {top}. On this first start, run: "
             f'python3 "{__file__}" init <slug>, with a slug that names the project or repository. '
@@ -332,7 +364,7 @@ TASK_CHANGES = {
     "resume": change_task_resume,
 }
 DECISION_CHANGES = {"add": change_decision_add, "start": change_decision_start, "drop": change_decision_drop}
-RULE_CHANGES = {"add": change_rule_add, "drop": change_rule_drop}
+RULE_CHANGES = {"add": change_rule_add, "move": change_rule_move, "drop": change_rule_drop}
 # The commands that take one or more arguments (#555), with the name of the argument.
 SEVERAL = {"done": "number", "task pause": "name", "task resume": "name", "task verified": "name",
            "task settled": "name"}
@@ -345,6 +377,13 @@ class Once(argparse.Action):
         if getattr(namespace, self.dest, None) is not None:
             parser.error(f"give {option_string} only once")
         setattr(namespace, self.dest, values)
+
+
+def positive(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value} is less than 1")
+    return number
 
 
 def parser() -> argparse.ArgumentParser:
@@ -360,10 +399,19 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("slug")
     init.add_argument("--also", action="store_true",
                       help="create it while another worktree holds a lead state, after the user confirms")
-    show = commands.add_parser("show", help="print the lead state")
+    show = commands.add_parser("show", help="print the whole lead state, or the part that an option names"
+                               ).add_mutually_exclusive_group()
+    show.add_argument("--open", action="store_true", help="list each unfinished task")
+    show.add_argument("--task", nargs="+", metavar="NAME", help="print these tasks with their worker links")
     show.add_argument("--tasks", action="store_true", help="list only the name and state of every task")
+    show.add_argument("--decisions", nargs="*", metavar="ID", help="print these decisions, or the latest ones")
+    show.add_argument("--rules", action="store_true", help="print the user rules with their timings")
     waiting = commands.add_parser("waiting", help="print what waits on the user")
+    waiting.add_argument("number", type=int, nargs="*", help="print only these items, in full")
     waiting.add_argument("--full", action="store_true", help="include details of unchanged items")
+    due = commands.add_parser("due", help="print each due line in full, in pages")
+    due.add_argument("kind", nargs="?", choices=DUE_KINDS, help="print only the lines of this kind")
+    due.add_argument("--from", dest="start", type=positive, default=1, metavar="N", help="start at line N")
     commands.add_parser("finish", help="delete the lead state and its history, when the user asks")
     commands.add_parser("takeover", help="make this T3 thread the owner of the lead state")
     commands.add_parser("unmark", help="in a thread that is not the lead, such as a worker, remove the "
@@ -480,12 +528,16 @@ def parser() -> argparse.ArgumentParser:
         "number", type=int)
     decision.add_parser("drop", help="drop a decision by its ID").add_argument("id")
 
-    rule = commands.add_parser("rule", help="add or drop a user rule").add_subparsers(
+    rule = commands.add_parser("rule", help="add, move, or drop a user rule").add_subparsers(
         dest="action", required=True)
     rule_add = rule.add_parser("add", help="add a user rule; the step of --when shows it")
     rule_add.add_argument("text")
-    rule_add.add_argument("--when", choices=RULE_STEPS, required=True,
-                          help="the step that makes the rule due: each start, task start, or task merged")
+    rule_move = rule.add_parser("move", help="change the step that shows a rule, after the user agrees")
+    rule_move.add_argument("id")
+    for action in (rule_add, rule_move):
+        action.add_argument("--when", choices=TIMINGS, required=True,
+                            help="the step that prints the rule before its text on each run, or the change task-start "
+                                 "or task-merged, which prints it after the change")
     rule.add_parser("drop", help="drop a rule by its ID").add_argument("id")
 
     tiers = commands.add_parser("tiers", help="print the provider tiers of the project, which dispatch and flag "
@@ -552,13 +604,17 @@ def main(argv: list[str] | None = None) -> int:
             print(routine.show())
         elif args.command == "tiers":
             print(cmd_tiers(args))
-        elif args.command in ("show", "waiting"):
+        elif args.command in ("show", "waiting", "due"):
             folder = require_lead()
             state = load(folder)
-            if args.command == "show":
-                lines = view_lines(state, folder, tasks_only=args.tasks)
+            if args.command == "due":
+                lines = ([] if is_owner(state) else [NOT_OWNER]) + page_lines(state, args.kind, args.start)
+            elif args.command == "waiting":
+                lines = item_lines(state, args.number) if args.number else waiting_lines(state, full=args.full)
+            elif args.open or args.task or args.tasks or args.rules or args.decisions is not None:
+                lines = lookup_lines(state, folder, args)
             else:
-                lines = waiting_lines(state, full=args.full)
+                lines = view_lines(state, folder)
             print("\n".join(lines))
         else:
             if args.command == "routine":

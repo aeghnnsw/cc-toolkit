@@ -2,8 +2,8 @@
 """Hold a t3-project-lead session to lead actions.
 
 All hosts send JSON on stdin for PreToolUse. Claude Code and Codex also
-send UserPromptSubmit and Stop. Antigravity sends PreInvocation before
-each model call.
+send UserPromptSubmit, Stop, and SessionStart. Antigravity sends
+PreInvocation before each model call.
 
     python3 t3_project_lead_hook.py --host claude|codex|antigravity
 
@@ -23,8 +23,8 @@ each model call.
   omit required brief lines, file an issue without a source, or send to a flagged worker.
   It blocks calls it cannot check. A block sends JSON to stdout and exits
   0 on Antigravity. On Claude Code and Codex it uses stderr and exits 2.
-- The first model call of a turn gets the lead reminder. A Stop without the
-  dashboard status continues the turn once. An allowed `start` writes the hook stamp.
+- The first model call of a turn gets the lead reminder, and a compacted or resumed session the command that recovers
+  its step. A Stop without the dashboard status continues the turn once. An allowed `start` writes the hook stamp.
 
 ADRs 0007 and 0008 explain the rules. T3_PROJECT_LEAD_STATE_DIR defaults to
 ${XDG_STATE_HOME:-$HOME/.local/state}/dev-skills/t3-project-lead/sessions.
@@ -226,6 +226,10 @@ def main(argv):
     if event == "UserPromptSubmit" and host != ANTIGRAVITY:
         print_prompt_reminder()
         return 0
+    if event == "SessionStart" and host != ANTIGRAVITY:
+        if payload.get("source") in ("compact", "resume"):
+            print_context("SessionStart", recovery_reminder())
+        return 0
     if event == "Stop":
         if host != ANTIGRAVITY:
             stop_check(payload, host, session)
@@ -246,17 +250,28 @@ def main(argv):
 
 def reminder():
     return ("This is a t3-project-lead session. Before anything else in this turn, run: "
-            f'python3 "{sibling_script()}" start, and read its whole output. End the turn with the exact status line '
+            f'python3 "{sibling_script()}" start, and read its whole output. After a context summary, run start --steps '
+            "instead: it also prints the step in progress. End the turn with the exact status line "
             "from the report step. Keep the counts and the Dashboard link. If dashboard sync fails, report only "
             "the error and pause. When this thread is not the lead, as in a worker, run "
             f'python3 "{sibling_script()}" unmark instead of these steps.')
 
 
+def recovery_reminder():
+    return ("This is a t3-project-lead session, and its context was summarized or resumed. Before anything else, run: "
+            f'python3 "{sibling_script()}" start --steps, and read its whole output. It prints the lead steps, the '
+            "step in progress with its user rules, and the current state. Then continue that step. When this thread is "
+            f'not the lead, as in a worker, run python3 "{sibling_script()}" unmark instead.')
+
+
 def print_prompt_reminder():
+    print_context("UserPromptSubmit", reminder())
+
+
+def print_context(event, text):
     import json
 
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                             "additionalContext": reminder()}}))
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
 
 
 def stop_check(payload, host, session):
@@ -371,13 +386,13 @@ def stamp_start(payload, host):
 
 
 def is_record_step(words):
-    """Return whether `words`, a step and its arguments, can record a lead (#612): `start`, `takeover`, or
-    `init <slug>` with an optional `--also`."""
+    """Return whether `words`, a step and its arguments, can record a lead (#612): `start` with an optional
+    `--steps`, `takeover`, or `init <slug>` with an optional `--also`."""
     step, rest = words[0], words[1:]
     if step == "init":
         slugs = [word for word in rest if word != "--also"]
         return len(rest) <= 2 and len(slugs) == 1 and not slugs[0].startswith("-")
-    return step in ("start", "takeover") and not rest
+    return step in ("start", "takeover") and not rest or words == ["start", "--steps"]
 
 
 def owns_lead(cwd, session, host):

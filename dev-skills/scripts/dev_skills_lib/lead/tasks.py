@@ -1,5 +1,5 @@
 """The task model of t3_project_lead.py: the checks of input, the batches, the workers and threads of the tasks,
-the merge order, and the user rules that a step makes due.
+and the merge order.
 
 t3_project_lead.py and the modules view.py, items.py, and changes.py import this module.
 """
@@ -16,8 +16,7 @@ from pathlib import Path
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
 from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.state import (
-    ACCEPTED, ACTIVE, CANCELLED, CLOSED_OUT, DONE, MERGED, PAUSED, PLANNED, SETTLED, VERIFIED, Refused, parse_time,
-    with_period)
+    ACCEPTED, ACTIVE, CANCELLED, CLOSED_OUT, DONE, MERGED, PAUSED, PLANNED, SETTLED, VERIFIED, Refused, parse_time)
 
 TEXT_LIMIT = 200
 # T3 shows a failed thread start only after this start limit (#602).
@@ -304,18 +303,16 @@ def can_start(state: dict, task: dict) -> bool:
     return task["state"] == PLANNED and start_refusal(state, task) is None
 
 
-def ready_lines(state: dict) -> list[str]:
-    """Name each planned task that can start now, with the step that starts it.
+def ready_line(task: dict) -> str:
+    """Name a planned task that can start now, with the step that starts it. A close-out task needs the close-out
+    brief, so its line names the closeout step."""
+    step = "closeout" if task["kind"] == "closeout" else "dispatch"
+    return f"{task['name']} is ready to start: run t3_project_lead.py {step} for it now."
 
-    No task waits for its batch (#493). A close-out task needs the close-out brief, so its line
-    names the closeout step.
-    """
-    lines = []
-    for task in state["tasks"]:
-        if can_start(state, task):
-            step = "closeout" if task["kind"] == "closeout" else "dispatch"
-            lines.append(f"{task['name']} is ready to start: run t3_project_lead.py {step} for it now.")
-    return lines
+
+def ready_lines(state: dict) -> list[str]:
+    """Name each planned task that can start now. No task waits for its batch (#493)."""
+    return [ready_line(task) for task in state["tasks"] if can_start(state, task)]
 
 
 def worker_tasks(state: dict, worker: str, task: dict | None = None) -> list[dict]:
@@ -494,14 +491,3 @@ def order_text(state: dict, package: str) -> str:
 def prs_text(prs: list[tuple[dict, dict]]) -> str:
     """Return the PRs, with their tasks, such as "#5 (a), #7 (b)"."""
     return ", ".join(f"#{pr['number']} ({task['name']})" for task, pr in prs)
-
-
-def rule_lines(state: dict, when: str) -> list[str]:
-    """Return a line for each user rule that `when` makes due (#786). An older state has no rules."""
-    return [f"Rule {rule['id']}: {with_period(rule['text'])}" for rule in state.get("rules", [])
-            if rule["when"] == when]
-
-
-def due_rules(state: dict, when: str) -> str:
-    """Return the rules that `when` makes due, each on its own line after a command's message, or nothing."""
-    return "".join(f"\n{line}" for line in rule_lines(state, when))

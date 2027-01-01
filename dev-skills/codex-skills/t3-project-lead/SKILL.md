@@ -31,11 +31,10 @@ Work only in this project: the T3 Code project of this thread and its
 repository. Never list or offer the work of another project: report it to
 that project's lead, or have a worker file an issue there.
 
-Run a step again whenever you need its text, for example after a context
-summary. `start` prints its fixed lead steps once in each thread, and
-`start --steps` prints them again. The script also keeps the lead state:
-change it only with the script's commands, and read it with `start` or
-`show`.
+Run a step again whenever you need its text. After a context summary, run
+`start --steps`: it prints the lead steps and the step in progress again.
+Read and change the lead state only with the script's commands. The
+dashboard is for the user: never open, read, parse, or edit it.
 
 Run `finish` only when the user asks you to delete the lead state, with its
 dashboard and history. Settled tasks are no reason to run it.

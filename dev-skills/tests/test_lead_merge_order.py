@@ -65,8 +65,8 @@ class MergeOrderTests(LeadStateTestCase):
             with self.subTest(number=number):
                 self.assertEqual(self.ok("task", "pr", "a", str(number)).strip(), f"a: PR #{number} is open.")
 
-    def test_report_gives_the_worker_the_next_ticket_or_finish_after_a_merge(self) -> None:
-        self.assertIn(MERGE_MESSAGE.format(""), words(self.ok("report")))
+    def test_the_pr_step_gives_the_worker_the_next_ticket_or_finish_after_a_merge(self) -> None:
+        self.assertIn(MERGE_MESSAGE.format(""), words(self.ok("pr")))
 
     def test_merge_order_follows_the_merge_times(self) -> None:
         self.ok("init", "demo")

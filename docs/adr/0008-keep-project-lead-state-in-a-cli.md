@@ -1,5 +1,10 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2027-01-01, issue #1226).** `start` groups a large
+> kind of due line, each step prints its user rules first, the lead state
+> records the steps in progress, and the `pr` and `ask` steps hold parts of
+> `report`. Read [ADR 0026](0026-print-lead-guidance-before-its-action.md).
+
 > **Superseded in part (2026-12-30, issue #1220).** The user can allow or
 > deny the usage reads of a Codex account for the lead, apart from T3. Read
 > [Codex usage reads apart from T3](#codex-usage-reads-apart-from-t3).
@@ -662,7 +667,8 @@ pr-open tasks (superseded in part by #842: each is one compact line; read
 [Compact task lines in start](#compact-task-lines-in-start)), one line that
 counts the other tasks by state and the
 decisions, the due lines, and the waiting list.
-(Superseded in part by [Lead dashboard](#lead-dashboard).)
+(Superseded in part by [Lead dashboard](#lead-dashboard) and, for a large
+kind of due line, by [ADR 0026](0026-print-lead-guidance-before-its-action.md).)
 All paused tasks share one
 due line. `show` prints the full view. `done`, `task pause`, `task resume`,
 `task verified`, and `task settled` take several arguments; the script makes
@@ -714,7 +720,9 @@ no due line offers `done` for it either. Read
 `wait --task` now refuses only a task without a worker, so a lead can also
 record a finished worker's decisions after the worker is settled.
 
-The `report` step covers each decision that only the user can make. It keeps
+The `report` step covers each decision that only the user can make.
+(Superseded in part: the `ask` step covers them; read
+[ADR 0026](0026-print-lead-guidance-before-its-action.md).) It keeps
 the rule of [The discover step](#the-discover-step): the discovery list is not
 a waiting item. It says to write no other list of decisions for the user. The
 due line of `finish` names that rule first. (Superseded by #1183: there is no
@@ -832,6 +840,8 @@ thread that saw the steps. `start` prints them without a lead state, on the
 owner's first `start` after `init` or `takeover`, and with `start --steps`.
 Other `start` calls print one line that names `start --steps`. A thread that
 is not the owner cannot record, so it always gets the steps.
+(Superseded in part: `start --steps` and the first `start` after a takeover
+also print the steps in progress; read [ADR 0026](0026-print-lead-guidance-before-its-action.md).)
 
 On 2026-11-24, eight new worker threads timed out while they started, and T3
 showed each failure only after its start limit of 10 minutes. `task
@@ -1588,7 +1598,9 @@ text, Recommended lines, or link. `owner/repo#N` and a URL of another
 repository name an issue of that repository, so they do not count. A
 finished task does not count, because an issue that still has the label
 after the task finished fell through. The line gives only the numbers, so
-that the compact view stays short. Without an outcome, no lookup runs: the
+that the compact view stays short. (Superseded in part: with more than five
+issues, the line gives the first five, the number of others and a lookup; read
+[ADR 0026](0026-print-lead-guidance-before-its-action.md).) Without an outcome, no lookup runs: the
 discovery task lists the open work. `show` does not run it. When the lookup
 fails, `start` prints one line before the due lines and goes on. The lookup
 ends within 20 seconds, so that a failing network delays a turn less than
@@ -1601,7 +1613,9 @@ The `closeout` step plans one read-only triage task for the issues that
 the close-out files in this project after the user's yes. The `report`
 step names a triage among the decisions that only the user can make, and
 the no-wake due line names the triage of a `needs-triage` issue next to a
-`ready-for-agent` issue.
+`ready-for-agent` issue. (Superseded: the `ask` step names the triage, and
+`start` looks up the `ready-for-agent` issues of an idle turn; read
+[ADR 0026](0026-print-lead-guidance-before-its-action.md).)
 
 ## Numbers in the typed section
 
@@ -1688,7 +1702,8 @@ task that it checks, its state, its times, its issues, its PRs, and its
 branch. The title, "After", "Scientific", and the worker link are left out.
 The branch stays, because the `flag` step gives the branch from `start` to a
 new worker. The heading of the list says that `report` prints the worker
-links. The `report` step prints a "Running:" list before the waiting list, one
+links. (Superseded: `show --task <name>` prints the worker link; read
+[ADR 0026](0026-print-lead-guidance-before-its-action.md).) The `report` step prints a "Running:" list before the waiting list, one
 line for each running or pr-open task, `- <task> <state>: <worker link>`,
 which is the Running form of the report. `show` keeps the full lines, and the
 waiting list does not change.
@@ -2120,7 +2135,9 @@ explicit `finish` removes the lead folder and both views.
 status line as `report`. The lead copies only this line for an ordinary
 report, with any requested answer before it. `wait`, `done` and
 `task verified` append no waiting list. The lead can still use `show`,
-`waiting` and `waiting --full` for lookup.
+`waiting` and `waiting --full` for lookup. (Superseded in part: the steps
+name scoped lookups, and the lead never reads the dashboard; read
+[ADR 0026](0026-print-lead-guidance-before-its-action.md).)
 
 ```text
 1 running · 3 waiting on you · 389 tasks · 8 waiting · 1 new · [Dashboard](/abs/path/dashboard.md)

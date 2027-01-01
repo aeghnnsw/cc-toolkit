@@ -18,7 +18,7 @@ from t3_project_lead_support import CONTINUE, LeadStateTestCase, OTHER, OWNER, S
 LEAD_STEPS = "Do only these lead actions yourself:"
 STEPS_SHOWN = ("Lead steps: shown once in this thread. Run start --steps when your context does not hold them, "
                "as after a context summary. Read the last message of each worker of a running or pr-open task "
-               "before you state its status. Next: t3_project_lead.py plan, answer, verify, flag, or report.")
+               "before you state its status. Next: t3_project_lead.py plan, answer, verify, flag, pr, or report.")
 # The line that start prints second in each run (#707), and the hook stamp that the PreToolUse hook writes in the
 # lead folder for a start call, with the line that the owner's start prints without it.
 REPORT_FORM = ("Report form: end each turn with the exact status line and Dashboard link from report. "

@@ -252,12 +252,14 @@ class RecordTests(HookCase):
 
     def test_start_from_the_hooks_own_copy_records_the_session(self):
         for host in HOSTS:
-            with self.subTest(host=host):
-                shutil.rmtree(self.state, ignore_errors=True)
-                result = self.run_hook(host, shell_payload(host, f'python3 "{STEP_SCRIPT}" start', self.main))
-                self.assert_passes(result)
-                self.assertTrue((self.state / SESSION).is_file())
-                self.assertEqual((self.state / SESSION).read_text(), "")
+            # A session with a new ID after a context summary can run start --steps first.
+            for words in ("start", "start --steps"):
+                with self.subTest(host=host, words=words):
+                    shutil.rmtree(self.state, ignore_errors=True)
+                    result = self.run_hook(host, shell_payload(host, f'python3 "{STEP_SCRIPT}" {words}', self.main))
+                    self.assert_passes(result)
+                    self.assertTrue((self.state / SESSION).is_file())
+                    self.assertEqual((self.state / SESSION).read_text(), "")
 
     def test_codex_command_forms_record_the_session(self):
         command = f"python3 '{STEP_SCRIPT}' start"

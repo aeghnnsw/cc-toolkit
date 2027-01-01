@@ -75,7 +75,8 @@ OTHER = "thread-fork"
 # does, and logs each call. It writes an answer that is a string as it is, as bytes, and fails when GH_REPO names
 # another repository. It answers the lookup of start (#800), `issue list --label needs-triage --state open --json
 # number,url --limit 1000`, with the "list" entry: a list, a string that it writes as it is, or {"error": <message>},
-# which fails; without the entry, with []. It answers the PR lookup of start (#794), `pr list --head <branch> --state
+# which fails; without the entry, with []. It answers the lookup of ready-for-agent issues on an idle start from the
+# "ready" entry in the same forms. It answers the PR lookup of start (#794), `pr list --head <branch> --state
 # all --json number,state,mergedAt,mergeCommit --limit 100`, from the "prs" entry of the branch in the same forms.
 # It answers the lookup of task merged (#1159), `pr view N --json number,state,mergeCommit`, from the "pr_view"
 # entry of N: an answer, or {"error": <message>}, which fails.
@@ -113,6 +114,13 @@ if args[:2] == ["issue", "view"] and args[3:] == ["--json", "number,title,state,
 if args == ["issue", "list", "--label", "needs-triage", "--state", "open", "--json", "number,url", "--limit",
             "1000"]:
     answer = issues.get("list", [])
+    if isinstance(answer, dict):
+        sys.exit(answer["error"])
+    print(answer if isinstance(answer, str) else json.dumps(answer))
+    sys.exit(0)
+if args == ["issue", "list", "--label", "ready-for-agent", "--state", "open", "--json", "number,title,url",
+            "--limit", "1000"]:
+    answer = issues.get("ready", [])
     if isinstance(answer, dict):
         sys.exit(answer["error"])
     print(answer if isinstance(answer, str) else json.dumps(answer))

@@ -31,9 +31,12 @@ ISSUE_URL = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)")
 GH_REPOSITORY_VARIABLES = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
 GH_TIMEOUT = 60
 # start asks gh for the open issues with the needs-triage label (#800), and names each one that no unfinished task
-# and no waiting item names. A turn waits for start, so its call ends sooner than the check of task add.
+# and no waiting item names. On an idle turn, it also asks for the ready-for-agent issues. A turn waits for start,
+# so its call ends sooner than the check of task add.
 TRIAGE_LABEL = "needs-triage"
-TRIAGE_LIMIT = 1000
+READY_LABEL = "ready-for-agent"
+ISSUE_LIMIT = 1000
+TITLE_LIMIT = 80
 START_GH_TIMEOUT = 20
 # start asks gh for the PRs of the branch of each running or pr-open task (#794): a worker's turn end can wake another
 # worker in place of the lead, so the lead missed a merge.
@@ -250,22 +253,6 @@ def named_issues(state: dict, issues: list[dict]) -> set[int]:
     return {issue["number"] for issue in issues if issue["number"] in numbers or issue["url"] in urls}
 
 
-def github_lines(state: dict) -> tuple[list[str], list[str]]:
-    """Return the due lines that start adds from GitHub, and at most one line when a lookup fails. Each
-    lookup of start runs here, keeps the due lines that it found, and shares that line. A failed lookup stops no
-    start."""
-    due, failed = pr_lines(state)
-    failures = [failed] if failed else []
-    try:
-        due += triage_lines(state)
-    except GhFailed as error:
-        failures.append(str(error))
-    if not failures:
-        return due, []
-    return due, [f"GitHub lookup failed: {' '.join(failures)} The due lines leave out what GitHub shows; the next "
-                 "start asks again."]
-
-
 def branch_prs(branch: str) -> list[dict]:
     """Return gh's list of the PRs of head branch `branch`, each with an integer number and a state (#794). Raise
     GhFailed for other output, as the lookup of the needs-triage issues does."""
@@ -388,23 +375,35 @@ def pr_lines(state: dict) -> tuple[list[str], str | None]:
     return lines, None
 
 
-def triage_lines(state: dict) -> list[str]:
-    """Return the due line that names each open needs-triage issue that no unfinished task or waiting item names:
-    workers filed such issues, and no step of the lead planned their triage. Without an outcome, no lookup runs:
-    the discovery task lists the open work."""
-    if not state["outcome"]:
-        return []
+def open_issues(state: dict, label: str, fields: str) -> list[dict]:
+    """Return the open issues with `label` that no unfinished task or waiting item names, by number. Raise GhFailed
+    when the lookup fails or prints something else."""
     try:
-        issues = run_gh("issue", "list", "--label", TRIAGE_LABEL, "--state", "open", "--json", "number,url",
-                        "--limit", str(TRIAGE_LIMIT), timeout=START_GH_TIMEOUT)
+        issues = run_gh("issue", "list", "--label", label, "--state", "open", "--json", fields,
+                        "--limit", str(ISSUE_LIMIT), timeout=START_GH_TIMEOUT)
     except GhFailed as failed:
-        raise GhFailed(f"gh issue list: {failed}") from None
+        raise GhFailed(f"gh issue list --label {label}: {failed}") from None
     if not (isinstance(issues, list) and all(isinstance(issue, dict) and type(issue.get("number")) is int
-                                             and isinstance(issue.get("url"), str) for issue in issues)):
-        raise GhFailed("gh issue list printed no list of issues with a number and a URL.")
-    numbers = sorted({issue["number"] for issue in issues} - named_issues(state, issues))
-    if not numbers:
-        return []
-    return [f"Issues with the {TRIAGE_LABEL} label that no unfinished task or waiting item names: "
-            f"{' '.join(f'#{number}' for number in numbers)}. Plan a read-only triage task with --issue for each, "
-            "or add a wait item that names each issue."]
+                                             and all(isinstance(issue.get(field), str)
+                                                     for field in fields.split(",") if field != "number")
+                                             for issue in issues)):
+        raise GhFailed(f"gh issue list --label {label} printed no list of issues with {fields}.")
+    named = named_issues(state, issues)
+    return [issue for number, issue in sorted({issue["number"]: issue for issue in issues}.items())
+            if number not in named]
+
+
+def triage_issues(state: dict) -> list[int]:
+    """Return the open needs-triage issues that nothing names: workers filed such issues, and no step of the lead
+    planned their triage (#800)."""
+    return [issue["number"] for issue in open_issues(state, TRIAGE_LABEL, "number,url")]
+
+
+def ready_issues(state: dict) -> list[tuple[int, str]]:
+    """Return the number and the title of each open ready-for-agent issue that nothing names. A title comes from
+    GitHub, so it becomes one short line of printable text."""
+    found = []
+    for issue in open_issues(state, READY_LABEL, "number,title,url"):
+        title = " ".join("".join(char if char.isprintable() else " " for char in issue["title"]).split())
+        found.append((issue["number"], title if len(title) <= TITLE_LIMIT else title[:TITLE_LIMIT - 1] + "…"))
+    return found

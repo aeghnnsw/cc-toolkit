@@ -1,5 +1,10 @@
 # Gate the project lead with a session-checked plugin hook
 
+> **Superseded in part (2027-01-01, issue #1226).** In Claude Code and Codex,
+> a recorded session that starts again after a compaction or a resume is told
+> to recover its step in progress. What the hook blocks does not change. Read
+> [Steps in progress](0026-print-lead-guidance-before-its-action.md#steps-in-progress).
+
 > **Superseded in part (2026-12-25, issue #1201).** In Claude Code, a prompt
 > of the owner thread also gets the lead reminder in a session without a
 > record. Read [Reminder in a new session](#reminder-in-a-new-session).
@@ -90,7 +95,8 @@ the owner thread record a session; read [Lead threads only](#lead-threads-only).
 In a recorded session, it blocks shell commands, file reads,
 and file edits outside the lead's actions, and native subagent calls. It also
 reminds the lead to run `start` on each user message (Claude Code and Codex).
-(Superseded in part. Read [Antigravity reminder](#antigravity-reminder).)
+(Superseded in part. Read [Antigravity reminder](#antigravity-reminder) and
+[Steps in progress](0026-print-lead-guidance-before-its-action.md#steps-in-progress).)
 In every other session it exits at once and changes nothing.
 (Superseded in part. Read [Reminder in a new session](#reminder-in-a-new-session).)
 
