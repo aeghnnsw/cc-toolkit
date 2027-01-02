@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Print the CI checks that a pull request runs, as one line of JSON for the job matrix of .github/workflows/ci.yml.
+"""Print the CI jobs of a pull request or of a push, as one line of JSON for the job matrix of .github/workflows/ci.yml.
 
 The package validator and the root tests run on every pull request. A plugin suite runs when the pull request changes
 a path that the suite reads: its plugin folder, or a path in its entry of SUITES. A path in ROOT_ONLY starts no plugin
 suite. Each other path starts every suite. The changed paths are the paths that differ between the merge base with
---base and the working tree, with both paths of a rename, and the untracked files. --all selects every suite, for a
-push to master (#688).
+--base and the working tree, with both paths of a rename, and the untracked files. These jobs run on Linux. --all
+selects every suite, for a push to master (#688), on Linux and, except for the suites in LINUX_ONLY, on macOS.
 """
 import argparse
 import json
@@ -17,7 +17,7 @@ import sys
 # (name, the paths that start the suite, command). None means every pull request. An entry that ends with a slash is a
 # folder. The commands match the Verification table in CONTRIBUTING.md, except that the validator and the root tests
 # run on Python 3.11, their declared minimum (#601). Dev Skills has the most tests. It is first, so that GitHub creates
-# its job first on each OS. GitHub does not guarantee the order in which the jobs start.
+# its job first. GitHub does not guarantee the order in which the jobs start.
 SUITES = (
     # The Dev Skills tests also read the allowed models, the glossary, .gitignore, and the gtd-setup copies and
     # manifests of Productivity Skills. pytest runs the tests in pytest-xdist workers, one for each CPU, with its cache
@@ -38,6 +38,9 @@ SUITES = (
     ('Productivity Skills tests', ('productivity-skills/',),
      "uv run --no-project --python '>=3.11' python -m unittest discover -s productivity-skills/tests -p 'test_*.py'"),
 )
+# Suites that CI runs on Linux only. The Dev Skills tests passed on Linux when they failed on a macOS runner, and the
+# failures were faults of the tests. Only a local run on a Mac tests the suite on macOS (#1234).
+LINUX_ONLY = ('Dev Skills tests',)
 # Root paths that only the package validator and the root tests read. Each other path outside the paths of SUITES
 # starts every suite, so a new shared path fails closed.
 ROOT_ONLY = ('README.md', 'CHANGELOG.md', 'docs/', 'CLAUDE.md', 'AGENTS.md', 'CONTRIBUTING.md',
@@ -82,7 +85,10 @@ def main():
     parser.add_argument('--all', action='store_true', help='select every suite and read no changed path')
     args = parser.parse_args()
     suites = [(name, run) for name, _, run in SUITES] if args.all else selected(changed_paths(args.base))
-    print(json.dumps([{'name': name, 'run': run} for name, run in suites]))
+    jobs = [{'name': name, 'os': 'ubuntu-latest', 'run': run} for name, run in suites]
+    if args.all:
+        jobs += [{'name': name, 'os': 'macos-latest', 'run': run} for name, run in suites if name not in LINUX_ONLY]
+    print(json.dumps(jobs))
 
 
 if __name__ == '__main__':

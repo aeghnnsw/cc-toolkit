@@ -4,9 +4,10 @@ name: CI
 # request changes. scripts/ci_suites.py selects the suites from the changed paths and holds their commands; a change
 # to a shared path, such as scripts/, tests/, or this folder, runs every suite (#688). On each push to master, every
 # suite runs, so that a break that crosses plugins shows on master; a newer push cancels the run of an older one.
-# Each check runs in its own job: on Linux for a pull request, and on Linux and macOS for a push to master (#861). The
-# jobs run in parallel, up to the GitHub limit on concurrent jobs; GitHub runs at most five macOS jobs of an account at
-# a time, so some macOS jobs wait in a queue (#661).
+# Each check runs in its own job: on Linux for a pull request, and on Linux and macOS for a push to master (#861),
+# where the Dev Skills suite runs on Linux only (#1234). The jobs run in parallel, up to the GitHub limit on
+# concurrent jobs; GitHub runs at most five macOS jobs of an account at a time, so some macOS jobs wait in a queue
+# (#661).
 on:
   pull_request:
   push:
@@ -26,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      suites: ${{ steps.select.outputs.suites }}
+      jobs: ${{ steps.select.outputs.jobs }}
     steps:
       - name: Check out the tested commit
         uses: actions/checkout@v5
@@ -36,29 +37,30 @@ jobs:
       - name: Fetch master
         run: git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
 
-      # The assignment fails the step when the script fails. The script prints the suites as one line of JSON.
+      # The assignment fails the step when the script fails. The script prints the jobs as one line of JSON.
       - name: Select the suites
         id: select
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            suites=$(python3 scripts/ci_suites.py --all)
+            jobs=$(python3 scripts/ci_suites.py --all)
           else
-            suites=$(python3 scripts/ci_suites.py --base origin/master)
+            jobs=$(python3 scripts/ci_suites.py --base origin/master)
           fi
-          echo "$suites"
-          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+          echo "$jobs"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
   checks:
     needs: suites
-    name: ${{ matrix.suite.name }} (${{ matrix.os }})
+    name: ${{ matrix.name }} (${{ matrix.os }})
     # Core Hooks and Dev Skills run on Linux and macOS hosts (#496). Contributors run the checks locally before they
     # open a pull request (CONTRIBUTING.md). A pull request runs the checks on Linux only, and each push to master runs
     # them on Linux and macOS. CI thus finds a failure that occurs only on macOS after the merge, on master (#861).
+    # The exception is the Dev Skills suite: CI runs it on Linux only, and only a local run on a Mac finds such a
+    # failure in it (#1234).
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
-        suite: ${{ fromJSON(needs.suites.outputs.suites) }}
+        include: ${{ fromJSON(needs.suites.outputs.jobs) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -110,5 +112,5 @@ jobs:
             command -v "$tool" || { echo "Missing test tool: $tool" >&2; exit 1; }
           done
 
-      - name: ${{ matrix.suite.name }}
-        run: ${{ matrix.suite.run }}
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.run }}

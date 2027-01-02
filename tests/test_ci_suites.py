@@ -46,11 +46,16 @@ class SelectionTests(unittest.TestCase):
         self.git('add', '-A')
         self.git('commit', '-qm', 'Fixture change')
 
-    def selected(self, *args):
-        result = subprocess.run([sys.executable, str(SCRIPT), '--base', 'master', *args], cwd=self.root,
-                                capture_output=True, text=True)
+    def jobs(self, *args):
+        result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return [suite['name'] for suite in json.loads(result.stdout)]
+        return [(job['name'], job['os']) for job in json.loads(result.stdout)]
+
+    def selected(self):
+        """Return the suites of a pull request, which run on Linux only."""
+        jobs = self.jobs('--base', 'master')
+        self.assertEqual({system for _, system in jobs}, {'ubuntu-latest'})
+        return [name for name, _ in jobs]
 
     def test_a_change_in_one_plugin_selects_its_suite(self):
         self.write('core-hooks/scripts/hook.py', 'y\n')
@@ -98,8 +103,12 @@ class SelectionTests(unittest.TestCase):
 
                 self.assertEqual(self.selected(), EVERY)
 
-    def test_all_selects_every_suite_for_a_push(self):
-        self.assertEqual(self.selected('--all'), EVERY)
+    def test_a_push_runs_every_suite_on_linux_and_all_but_dev_skills_on_macos(self):
+        self.assertEqual(self.jobs('--all'), [(name, 'ubuntu-latest') for name in EVERY] + [
+            ('Package validator', 'macos-latest'), ('Root tests', 'macos-latest'),
+            ('CC Customize tests', 'macos-latest'), ('Core Hooks tests', 'macos-latest'),
+            ('Creator Skills tests', 'macos-latest'), ('PyMOL Skills tests', 'macos-latest'),
+            ('Productivity Skills tests', 'macos-latest')])
 
     def test_reads_the_changes_of_a_checkout_whose_path_ends_in_a_space(self):
         # git rev-parse --show-toplevel ends its line with a line break, after the space of the path (#838). Beside
