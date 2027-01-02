@@ -464,10 +464,10 @@ changed paths. A change to a root file that a suite reads, such as
 Another change to the root documentation or to
 `package-validation.json` runs no plugin suite. Each other change outside
 the plugin folders runs every suite. Each push to `master` runs every
-check on Linux and on macOS; a newer push cancels the run of an older one.
-Before the merge, only a local run on a Mac checks a pull request on
-macOS. CI finds a failure that occurs only on macOS after the merge, on
-`master`. The jobs run in parallel, up to the GitHub limit on concurrent
+check on Linux, and all but Dev Skills on macOS; a newer push cancels the
+older run. Before the merge, only a local run on a Mac checks macOS. After
+the merge, CI finds a failure that occurs only on macOS, except in Dev
+Skills. The jobs run in parallel, up to the GitHub limit on concurrent
 jobs. CI runs the validator and the root tests on Python 3.11, their
 declared minimum; the local commands below accept a newer Python. CI does
 not run the Codex skill validator or `agy`.
