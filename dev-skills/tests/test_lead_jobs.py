@@ -73,7 +73,7 @@ class JobsTests(LeadStateTestCase):
         return [cell.strip() for cell in found[0].strip("| ").split(" | ")]
 
     def test_workers_on_two_systems_show_each_open_job_once_with_its_task(self):
-        self.assertEqual(self.section(), "None.")
+        self.assertEqual(self.section(), "No jobs reported.")
         self.sim.queue = {"101": running(), "103": pending()}
         self.sim.time += 190 * MINUTE
         self.watch("--limit", "1", "--estimate", "101=300", "--estimate", "103=300", "101", "103")
@@ -94,7 +94,7 @@ class JobsTests(LeadStateTestCase):
         output = self.watch("--limit", "1", "101")
         self.assertEqual(output[0], "Still waiting: no event in 1 min.")
         self.assertNotEqual(self.text(), before)
-        self.assertEqual(self.text().replace(self.section(), "None."), before)
+        self.assertEqual(self.text().replace(self.section(), "No jobs reported."), before)
         self.assertEqual((self.folder() / "state.json").read_bytes(), lead)
         shown = self.section()
         self.ok("wait", "Approve a release")
@@ -105,11 +105,11 @@ class JobsTests(LeadStateTestCase):
     def test_a_job_of_another_owner_or_of_a_finished_task_has_no_row(self):
         self.sim.queue["101"] = running()
         self.watch("--limit", "1", "101", task="stranger")
-        self.assertEqual(self.section(), "None.")
+        self.assertEqual(self.section(), "No jobs reported.")
         self.watch("--limit", "1", "101")
         self.assertIn("101", self.section())
         self.ok("task", "verified", "t12", "--decisions", "0", "--no-pr", "--result", "Done.")
-        self.assertEqual(self.section(), "None.")
+        self.assertEqual(self.section(), "No jobs reported.")
 
     def test_the_section_adds_no_scheduler_call(self):
         calls = []
@@ -148,7 +148,7 @@ class JobsTests(LeadStateTestCase):
         self.sim.end("101")
         self.sim.end("102")
         self.watch("101", "102")
-        self.assertEqual(self.section(), "None.")
+        self.assertEqual(self.section(), "No jobs reported.")
         self.assertEqual(list((self.folder() / "jobs").iterdir()), [])
 
     def test_an_array_has_one_row_with_its_counts(self):
@@ -194,7 +194,7 @@ class JobsTests(LeadStateTestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.sim.at(3, lambda: fcntl.flock(lock, fcntl.LOCK_UN))
             self.watch("--limit", "1", "101")
-            self.assertEqual(self.section(), "None.")
+            self.assertEqual(self.section(), "No jobs reported.")
             self.watch("--limit", "4", "101")
         self.assertIn("Last check Jan 15 08:05.", self.section())
 
@@ -212,7 +212,7 @@ class JobsTests(LeadStateTestCase):
                 real(seconds)
             self.sim.sleep = sleep
             self.watch("101")
-        self.assertEqual((slept, self.section()), ([1], "None."))
+        self.assertEqual((slept, self.section()), ([1], "No jobs reported."))
 
     def test_a_damaged_record_or_dashboard_stops_neither_side(self):
         self.sim.queue["101"] = running()
@@ -287,7 +287,7 @@ class JobsTests(LeadStateTestCase):
         self.assertIn("**0 running, 0 pending, 1 unknown.**", self.section())
         self.assertNotIn("train-a", self.section())
         self.watch("--resolved", "102", "101", "102")
-        self.assertEqual(self.section(), "None.")
+        self.assertEqual(self.section(), "No jobs reported.")
         # A wrong answer about the job does not hide it.
         self.sim.queue["102"] = running(name="prep-d")
         self.watch("--limit", "1", "102")
