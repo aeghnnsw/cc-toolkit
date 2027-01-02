@@ -441,9 +441,9 @@ class RetroSessionsTests(unittest.TestCase):
         self.assertEqual((summary["status"], selected, manifest["diagnostics"]), ("ok", [], []))
         self.assertEqual(manifest["counts"]["foreign_records"], 3)
 
-    def codex_session(self, home, name, session_id, cwd, time="2026-01-02T12:00:00Z"):
+    def codex_session(self, home, name, session_id, cwd, time="2026-01-02T12:00:00Z", **header):
         return self.transcript(home, name, [
-            {"type": "session_meta", "payload": {"id": session_id, "cwd": str(cwd)}},
+            {"type": "session_meta", **header, "payload": {"id": session_id, "cwd": str(cwd)}},
             {"type": "response_item", "timestamp": time,
              "payload": {"type": "message", "role": "user", "content": name}}])
 
@@ -482,6 +482,27 @@ class RetroSessionsTests(unittest.TestCase):
         self.assertEqual(summary["eligible_events"], 2)
         self.assertEqual(manifest["reader_groups"], [{"events": 2, "sources": paths}])
         self.assertEqual(len(list((self.output / "raw").iterdir())), 2)
+
+    def test_a_continued_codex_session_keeps_both_parts_and_counts_a_true_copy_once(self):
+        # Codex continues an interrupted session in a second file with the same session ID and a new header.
+        home = Path.home() / ".codex"
+        first = self.codex_session(home, "sessions/first.jsonl", "one", self.repo, timestamp="2026-01-02T11:00:00Z")
+        second = self.codex_session(home, "sessions/second.jsonl", "one", self.repo, "2026-01-02T14:00:00Z",
+                                    timestamp="2026-01-02T13:00:00Z")
+        archive = home / "archived_sessions"
+        archive.mkdir()
+        for part in (first, second):
+            (archive / f"copy-{part.name}").write_bytes(part.read_bytes())
+        summary, manifest, selected, digests = self.artifacts(self.run_cli(
+            "--claude-root", str(self.claude), "--reader-events", "10", roots=False))
+        paths = [str(first), str(second)]
+        self.assertEqual([source["path"] for source in selected], paths)
+        self.assertEqual([[event["text"] for event in digest["events"]] for digest in digests],
+                         [["sessions/first.jsonl"], ["sessions/second.jsonl"]])
+        self.assertEqual((summary["status"], summary["eligible_events"]), ("ok", 2))
+        self.assertEqual(manifest["reader_groups"], [{"events": 2, "sources": paths}])
+        for folder in ("raw", "digests", "timelines"):
+            self.assertEqual(len(list((self.output / folder).iterdir())), 2)
 
     def test_codex_archive_prefers_events_but_keeps_one_diagnostic_only_copy(self):
         home = Path.home() / ".codex"

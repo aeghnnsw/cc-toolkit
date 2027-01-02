@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 
-from lead_brief_support import COMMON, READ_ONLY, REPORT, RETRO, SUBAGENTS, steps
+from lead_brief_support import COMMON, READ_ONLY, REPORT, RETRO, SKILL_COMMAND, SUBAGENTS, steps
 from t3_project_lead_hook_support import HOOK, HookCase, tool_payload
 
 DOMAIN_LINE = ("Write this skill's glossary, ADR and ADR index edits in this worktree, and its spec issue if asked "
@@ -42,6 +42,25 @@ class BriefTests(HookCase):
                 lines = self.block_lines("codex", self.delegate(READ_ONLY.replace(rule, "")))
                 self.assertIn("Copy these missing instructions:", lines[-2])
                 self.assertEqual(lines[-1], rule)
+
+    def test_the_shared_text_of_a_brief_starts_no_skill(self):
+        # A skill command in the job rule started job-submit in Claude Code workers without a remote job, in place of
+        # the skill on line 1.
+        for command in ("$dev-skills:job-submit", "/dev-skills:job-submit", "$job-submit", "/job-submit"):
+            self.assertEqual(SKILL_COMMAND.findall(f"For remote jobs, use {command} when available."), [command])
+        for name in steps.STEPS:
+            with self.subTest(step=name):
+                forms = ["/dev-skills:<skill>", "$dev-skills:<skill>", "/<skill>"] if name == "brief" else []
+                self.assertEqual(SKILL_COMMAND.findall(steps.step(name)), forms)
+        self.record()
+        work = READ_ONLY.replace("Audit this change. Edit nothing.", "Fix the example.")
+        for skill in ("/dev-skills:matt-automode", "$dev-skills:matt-automode"):
+            with self.subTest(skill=skill):
+                task = "\n".join((skill, RETRO, work))
+                self.assert_passes(self.delegate(task, "claude"))
+                self.assertEqual(SKILL_COMMAND.findall(task), [skill])
+        self.assert_passes(self.delegate(READ_ONLY, "claude"))
+        self.assertEqual(SKILL_COMMAND.findall(READ_ONLY), [])
 
     def test_brief_requires_each_deletion_and_small_fix_instruction(self):
         self.record()
