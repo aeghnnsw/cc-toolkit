@@ -27,12 +27,13 @@ def write_text(path: str, content: str) -> None:
 
 
 @contextlib.contextmanager
-def locked(folder: str, name: str):
-    """Hold an exclusive lock on the lock file `name` in `folder`, and make the file when it does not exist."""
+def locked(folder: str, name: str, wait: bool = True):
+    """Hold an exclusive lock on the lock file `name` in `folder`, and make the file when it does not exist. Without
+    `wait`, a busy lock raises BlockingIOError."""
     import fcntl
 
     with open(os.path.join(folder, name), "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             yield
         finally:

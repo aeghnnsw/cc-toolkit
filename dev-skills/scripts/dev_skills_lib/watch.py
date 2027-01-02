@@ -29,8 +29,9 @@ def read_state(path):
             data[name]  # A file of another form fails here.
         for entry in data["jobs"].values():
             entry["reported"].values()
-            if "review" in entry and (type(entry["review"]) is not int or entry["review"] < 1):
-                raise ValueError("invalid review time")
+            for name in ("review", "estimate"):
+                if name in entry and (type(entry[name]) is not int or entry[name] < 1):
+                    raise ValueError(f"invalid {name} time")
         if not isinstance(data.get("owner", ""), str):
             raise ValueError("the job owner is no text")
         return data
@@ -77,9 +78,10 @@ def show(path, script, owner, thread):
         command += ["--owner", owner or "<your label>"]
     if holder and holder != owner:
         command += ["--take-over", holder]
-    for job, entry in data["jobs"].items():
-        if "review" in entry:
-            command += ["--review", f"{job}={entry['review']}"]
+    for name in ("review", "estimate"):
+        for job, entry in data["jobs"].items():
+            if name in entry:
+                command += [f"--{name}", f"{job}={entry[name]}"]
     command += [f"{job}={entry['file']}" if entry.get("file") else job for job, entry in data["jobs"].items()]
     left = [job for job, entry in data["jobs"].items() if not job_ended(entry)]
     return [f"Job owner: {holder or 'none'}", f"Watch process: {f'{process} runs' if process else 'none'}",
@@ -88,11 +90,12 @@ def show(path, script, owner, thread):
 
 
 class Watch:
-    def __init__(self, kind, host, jobs, state, quiet, clock, sleep, owner=None, take_over=None, reviews=None):
+    def __init__(self, kind, host, jobs, state, quiet, clock, sleep, owner=None, take_over=None, reviews=None,
+                 estimates=None, resolved=()):
         self.kind, self.host, self.jobs = kind, host, jobs
         self.path, self.quiet, self.clock, self.sleep = state, quiet, clock, sleep
         self.owner, self.take_over = owner, take_over
-        self.reviews = reviews or {}
+        self.reviews, self.estimates, self.resolved = reviews or {}, estimates or {}, resolved
         self.missing = dict.fromkeys(jobs, 0)
         self.data = {"kind": kind, "host": host, "checked": False, "jobs": {}}
 
@@ -146,6 +149,10 @@ class Watch:
                 if self.reviews[job] != entry.get("review", START_LIMIT // 60):
                     entry["reported"].pop("late", None)
                 entry["review"] = self.reviews[job]
+            if job in self.estimates:
+                entry["estimate"] = self.estimates[job]
+            if job in self.resolved:
+                entry["resolved"] = True
         # Stored before the first check, so that an old job owner is out from here on, and --show names each job. A new
         # file waits for its first check, which can show a wrong host.
         if stored and json.dumps(self.data) != stored:
@@ -211,6 +218,41 @@ class Watch:
                     found.append((job, f"quiet {written}", f"runs with {text} for {self.quiet // 60} min"))
         return [event for event in found if event[1] not in self.entry(event[0])["reported"]]
 
+    def see(self, view):
+        """Keep what this check saw of each open job. An ended job has no such facts."""
+        for job in self.jobs:
+            entry, now = self.entry(job), view.jobs[job]
+            old = entry.pop("seen", {})
+            if now.status == schedulers.ENDED:
+                continue
+            if now.status == schedulers.UNKNOWN:
+                # A scheduler forgets an ended job after some time.
+                if "end" not in entry["reported"] and not entry.get("resolved"):
+                    entry["seen"] = {**old, "state": "unknown", "checked": view.now}
+                continue
+            entry.pop("resolved", None)
+            # The events call an array with an ended element running. Here it is pending while no element runs.
+            waits = now.status == schedulers.WAITING or now.counts is not None and not now.counts[0]
+            since = now.submitted if waits else now.began
+            if now.counts and since and old.get("state") == "running" and old["since"]:
+                since = min(since, old["since"])  # The first element can be over.
+            entry["seen"] = {"state": "pending" if waits else "running", "checked": view.now, "name": now.name,
+                             "reason": now.text, "since": since, "limit": now.limit, "counts": now.counts}
+
+    def publish(self, last=False):
+        """Show the open jobs in the dashboard of the lead. Nothing that goes wrong there may end the watch."""
+        if not self.owner:
+            return
+        with contextlib.suppress(Exception):
+            from dev_skills_lib.lead import jobs
+
+            system = self.data.get("system") or self.host or "this machine"
+            rows = [{"job": job, "system": system, "estimate": entry.get("estimate"), "reason": "", "since": None,
+                     "counts": None, **seen, "name": seen.get("name") or entry.get("name", ""),
+                     "limit": seen.get("limit") or entry.get("limit")}
+                    for job, entry in self.data["jobs"].items() if (seen := entry.get("seen"))]
+            jobs.publish(self.path, self.owner, rows, last, self.sleep)
+
     def report(self, lines, found=()):
         """Print the end of the watch, then keep its events. A stop between the two repeats an event and loses none."""
         earlier = reported_lines({job: self.entry(job) for job in self.jobs})
@@ -251,7 +293,10 @@ class Watch:
                 failing, refused, error = None, 0, None
                 self.data["checked"] = True
                 found = self.events(view)
-                if found or not self.left():
+                self.see(view)
+                done = bool(found) or not self.left()
+                self.publish(last=done)
+                if done:
                     return self.report([], found)
                 self.save()
             if self.clock() >= end:

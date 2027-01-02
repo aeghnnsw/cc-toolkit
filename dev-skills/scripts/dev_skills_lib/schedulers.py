@@ -48,6 +48,11 @@ class Job(NamedTuple):
     text: str = ""
     stuck: str = ""  # The queue reason that can never clear by itself.
     start: int | None = None  # The start time that tells a process from a later one with the same ID.
+    name: str = ""
+    submitted: int | None = None
+    began: int | None = None
+    limit: int | None = None  # Seconds.
+    counts: tuple[int, int] | None = None  # The running and the waiting elements of an array.
 
 
 class View(NamedTuple):
@@ -67,7 +72,8 @@ class LoginRefused(CheckFailed):
 def slurm_commands(jobs):
     ids = ",".join(jobs)
     # -r lists each waiting element of an array. squeue fails for one ended ID after -j, so it lists all own jobs.
-    return [("queue", "squeue --me -h -r -o '%i|%T|%r'"),
+    # The name comes last, because it can contain the separator.
+    return [("queue", "TZ=UTC0 SLURM_TIME_FORMAT=standard squeue --me -h -r -o '%i|%T|%r|%S|%V|%l|%j'"),
             ("history", f"sacct -X -n -P -j {ids} -o JobID,State,ExitCode")]
 
 
@@ -76,7 +82,7 @@ def slurm_jobs(jobs, parts, _):
         status, lines = parts[name]
         if status:
             raise CheckFailed(last(lines) or f"the {name} command failed with status {status}")
-    queue = [line.split("|", 2) for line in parts["queue"][1] if line.count("|") >= 2]
+    queue = [(line.split("|", 6) + [""] * 4)[:7] for line in parts["queue"][1] if line.count("|") >= 2]
     history = [line.split("|") for line in parts["history"][1] if line.count("|") == 2]
     return {job: slurm_job(job, queue, history) for job in jobs}
 
@@ -91,23 +97,43 @@ def slurm_job(job, queue, history):
     # A job that Slurm put back in the queue has a live row and an old end in the history. A completing job has both
     # too, and is over.
     over = done and not SLURM_AGAIN & {state for state, _ in ended}
-    live = [(state, reason) for _, state, reason in mine(queue)
-            if state not in SLURM_ENDED and not (state == "COMPLETING" and over)]
+    rows = [row for row in mine(queue) if row[1] not in SLURM_ENDED and not (row[1] == "COMPLETING" and over)]
+    live = [(row[1], row[2]) for row in rows]
     if live:
         stuck = next((reason if SLURM_STUCK.fullmatch(reason) else state for state, reason in live
                       if state in SLURM_WAITING and (SLURM_STUCK.fullmatch(reason) or state in SLURM_HELD)), "")
         # An array with an ended element has started, also while each other element waits.
         others = {row[0] for row in mine(history)} - {row[0] for row in mine(queue)}
         waiting = all(state in SLURM_WAITING for state, _ in live) and not others
-        return Job(WAITING if waiting else RUNNING, live[0][1], stuck)
+        running = [row for row in rows if row[1] not in SLURM_WAITING]
+        # Slurm gives a waiting job an expected start in the same field.
+        began = min(filter(None, (slurm_time(row[3]) for row in running)), default=None)
+        counts = (len(running), len(rows) - len(running)) if rows[0][0] != job else None
+        return Job(WAITING if waiting else RUNNING, live[0][1], stuck, None, rows[0][6], slurm_time(rows[0][4]), began,
+                   slurm_limit(rows[0][5]), counts)
     if done:
         return Job(ENDED, summary([text for _, text in ended]))
     text = "unknown to the scheduler"
     return Job(UNKNOWN, f"{text}, but its history still says {mine(history)[0][1]}" if mine(history) else text)
 
 
+def slurm_time(text):
+    with contextlib.suppress(ValueError):
+        return calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%S"))
+    return None
+
+
+def slurm_limit(text):
+    """Return the seconds of [days-][hours:]minutes:seconds, or None, as for UNLIMITED."""
+    match = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)", text)
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
 def pbs_commands(jobs):
-    return [("queue", "qstat -x -f " + " ".join(shlex.quote(job) for job in jobs))]
+    return [("queue", "TZ=UTC0 qstat -x -f " + " ".join(shlex.quote(job) for job in jobs))]
 
 
 def pbs_jobs(jobs, parts, _):
@@ -148,8 +174,24 @@ def pbs_job(fields):
         # A dependency also gives state H, with hold type s, and can clear.
         held = state == "H" and re.search("[uo]", fields.get("Hold_Types", ""))
         reason = PBS_STUCK.search(comment)
-        return Job(WAITING, comment, reason[0] if reason else "held by a user or an operator" if held else "")
-    return Job(RUNNING, comment)
+        return Job(WAITING, comment, reason[0] if reason else "held by a user or an operator" if held else "",
+                   **pbs_facts(fields))
+    return Job(RUNNING, comment, began=pbs_time(fields.get("stime", "")), **pbs_facts(fields))
+
+
+def pbs_time(text):
+    with contextlib.suppress(ValueError):
+        return calendar.timegm(time.strptime(text.strip(), "%a %b %d %H:%M:%S %Y"))
+    return None
+
+
+def pbs_facts(fields):
+    limit = re.fullmatch(r"(\d+):(\d+):(\d+)", fields.get("Resource_List.walltime", ""))
+    elements = dict(re.findall(r"(\w+):(\d+)", fields.get("array_state_count", "")))
+    return dict(name=fields.get("Job_Name", ""), submitted=pbs_time(fields.get("ctime", "")),
+                limit=int(limit[1]) * 3600 + int(limit[2]) * 60 + int(limit[3]) if limit else None,
+                counts=(int(elements.get("Running", 0)) + int(elements.get("Exiting", 0)),
+                        int(elements.get("Queued", 0))) if elements else None)
 
 
 def process_commands(jobs):
@@ -175,7 +217,7 @@ def process_job(row, code, known):
     if row:
         start = calendar.timegm(time.strptime(" ".join(row[3].split()), "%a %b %d %H:%M:%S %Y"))
         if known is None or abs(start - known) <= START_SLACK:
-            return Job(RUNNING, start=start)
+            return Job(RUNNING, start=start, began=start)
     if code.isdigit():
         return Job(ENDED, f"{'COMPLETED' if code == '0' else 'FAILED'}, exit {code}", start=start)
     if known is not None:

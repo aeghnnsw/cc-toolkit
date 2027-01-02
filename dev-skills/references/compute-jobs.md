@@ -39,6 +39,7 @@ You are the job owner of each job that you start, or that the lead gives you, un
 A task with an open job is not finished.
 Send no message that a job was accepted, started or finished, neither to the lead nor to another worker.
 Watch your open jobs with python3 <plugin-root>/scripts/job_watch.py for Slurm, PBS and processes on a host without a scheduler. Read its --help first.
+Give the run time that you estimated for each job once with --estimate JOB=MIN. The watch then shows its estimated finish to the user in the lead dashboard.
 Choose when to reassess each pending job with --review JOB=MIN. Delay alone never justifies withdrawal.
 Only the job owner may switch systems without asking, and only if the task delegates that choice and the job cannot start.
 Prove the job never started. Use a scheduler operation that withdraws it only while pending. Then confirm withdrawal and no prior start before submitting a replacement.

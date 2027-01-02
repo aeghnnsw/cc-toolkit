@@ -1,5 +1,9 @@
 # Keep the lead state in the step script
 
+> **Superseded in part (2027-01-01, issue #1233).** A job watch also updates
+> the Jobs section of the dashboard. Read
+> [ADR 0027](0027-show-the-workers-jobs-in-the-lead-dashboard.md).
+
 > **Superseded in part (2027-01-01, issue #1226).** `start` groups a large
 > kind of due line, each step prints its user rules first, the lead state
 > records the steps in progress, and the `pr` and `ask` steps hold parts of
@@ -2129,8 +2133,10 @@ For an older state, use the verification events in log order when available.
 Leave missing times and order unknown. Show when no result was recorded.
 
 The script synchronizes both views under the lead lock after each state
-change. It repairs missing or stale views from the saved state. When a write
-fails, a command can already have saved its change. Report only the error,
+change. (Superseded in part by
+[ADR 0027](0027-show-the-workers-jobs-in-the-lead-dashboard.md): a job watch
+updates the Jobs section.) It repairs missing or stale views from the saved
+state. When a write fails, a command can already have saved its change. Report only the error,
 pause lead actions and retry with `start`. Never replay a saved change.
 Existing workers can continue. T3 panel refresh depends on thread activity.
 If an open view looks stale, use **Refresh workspace files**. Only an

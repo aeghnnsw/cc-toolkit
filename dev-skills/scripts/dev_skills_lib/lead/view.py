@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from dev_skills_lib import gitx, mdparts
 # The callers outside state.py call lead_state.utc_now(), so that a test that sets the clock there reaches them.
-from dev_skills_lib.lead import routine, state as lead_state
+from dev_skills_lib.lead import jobs, routine, state as lead_state
 from dev_skills_lib.lead.due import due_lines, github_lines
 from dev_skills_lib.lead.github import retro_heading
 from dev_skills_lib.lead.retry import count_text
@@ -326,6 +326,8 @@ def dashboard_lines(state: dict, folder: str, job_limits, *, history: bool) -> l
         lines.append(line)
     if not shown:
         lines.append("None.")
+    if not history:
+        lines += ["", *jobs.section(folder, state)]
     lines += routine.dashboard(job_limits)
     decisions = state["decisions"][::-1]
     verified = sorted((task for task in tasks if accepted(task)),
