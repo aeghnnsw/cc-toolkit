@@ -116,12 +116,14 @@ project-eval has no Codex copy by decision ([#313](https://github.com/aeghnnsw/c
 - **t3-project-lead**
 
 Open the **t3-project-lead dashboard** from the status line to see all
-waiting items, running tasks, and recent results and decisions. The **new**
+waiting items, running tasks, the running and pending compute jobs of the
+workers, and recent results and decisions. The **new**
 count includes waiting items added or changed since the last accepted report.
 Follow **History** for all retained records. If the T3 panel shows an old
 view, use **Refresh workspace files**. Both files are for you: the lead works
 from its own saved state and does not read them. The step script regenerates
-them from the lead state. `finish` deletes them with the lead state, and the
+them from the lead state and the last job checks. While a worker watches its
+jobs, each check also updates the jobs on the dashboard. `finish` deletes them with the lead state, and the
 lead runs it only when you ask.
 
 **t3-project-lead user rules:** Tell the lead a rule once, and it prints

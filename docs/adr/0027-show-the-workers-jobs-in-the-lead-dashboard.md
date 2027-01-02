@@ -32,6 +32,7 @@ It shows only running and waiting jobs. An ended job leaves the section at the
 check that finds its end, also when it failed. The job owner still gets that
 job event and acts on it. A job whose state cannot be read is not known to have
 ended, so it stays as unknown until its job owner resolves it or its task ends.
+The job owner resolves it with an option of the watch.
 
 ## Times
 
@@ -39,8 +40,8 @@ ended, so it stays as unknown until its job owner resolves it or its task ends.
   owner estimated. The job owner gives it once. The
   [job rule](0022-ask-the-user-only-before-jobs-longer-than-24-hours.md)
   already requires the estimate.
-- The time limit has its own column. Slurm calculates its expected end from
-  the limit, so that end is no estimate.
+- The time limit has its own column. Slurm calculates the future end of a job
+  from the limit, so that end is no estimate.
 - A waiting job shows no start time. [OSC](https://www.osc.edu/supercomputing/batch-processing-at-osc/monitoring-and-managing-your-job)
   calls its start estimates "not at all accurate except for the highest
   priority job in the queue".

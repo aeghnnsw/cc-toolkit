@@ -398,10 +398,8 @@ class JobOwnerTests(Simulation):
 
     def test_each_pending_job_gets_one_review_at_its_own_time_across_watches(self):
         self.queue = {"101": "PENDING|Resources", "102": "PENDING|Priority"}
-        self.watch("--limit", "2", "--review", "101=3", "--review", "102=6", "101", "102")
-        self.assertIn("--review 101=3 --review 102=6", self.show()[-1])
-        self.watch("--limit", "1", "--estimate", "102=90", "101", "102")
-        self.assertIn("--review 102=6 --estimate 102=90", self.show()[-1])
+        self.watch("--limit", "2", "--review", "101=3", "--review", "102=6", "--estimate", "102=90", "101", "102")
+        self.assertIn("--review 101=3 --review 102=6 --estimate 102=90", self.show()[-1])
         self.assertEqual(self.watch("101", "102")[0], "job 101: review after 3 min pending: Resources")
         self.assertEqual(self.minutes, 3)
         self.assertEqual(self.watch("101", "102")[0], "job 102: review after 6 min pending: Priority")

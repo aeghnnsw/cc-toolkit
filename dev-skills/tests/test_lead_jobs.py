@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
 import time
 from unittest import mock
 
@@ -219,7 +220,11 @@ class JobsTests(LeadStateTestCase):
         good = next((self.folder() / "jobs").iterdir())
         bad = json.loads(good.read_text())
         del bad["rows"][0]["since"]
-        for text in ("{", "[]", json.dumps(bad)):
+        texts = ["{", "[]", json.dumps(bad)]
+        for change in ({"counts": [1]}, {"checked": 1e30, "state": "unknown"}, {"checked": 10**18}, {"name": "\ud800"}):
+            row = {**json.loads(good.read_text())["rows"][0], **change}
+            texts.append(json.dumps({"owner": self.owner("t12"), "rows": [row]}))
+        for text in texts:
             (self.folder() / "jobs" / "bad.json").write_text(text)
             self.ok("start")
             self.assertIn("train-a", self.section())
@@ -229,6 +234,76 @@ class JobsTests(LeadStateTestCase):
         self.assertIn("Still waiting", self.watch("--limit", "1", "101")[0])
         self.ok("start")
         self.assertIn("train-a", self.section())
+
+    def test_a_record_that_cannot_be_written_does_not_end_the_watch(self):
+        (self.folder() / "jobs").write_text("no folder")
+        self.sim.queue["101"] = running()
+        self.sim.at(3, lambda: self.sim.end("101"))
+        self.assertEqual(self.watch("101")[0], "job 101: COMPLETED, exit 0:0")
+        self.ok("start")
+        self.assertEqual(self.section().strip(), "1 job record cannot be read.")
+
+    def test_each_lead_shows_only_the_jobs_of_its_own_workers(self):
+        other = self.tmp / "other"
+        subprocess.run(["git", "worktree", "add", "-q", str(other)], cwd=self.repo, env=self.env, check=True,
+                       capture_output=True)
+        self.ok("init", "second", "--also", cwd=other)
+        self.ok("task", "add", "x1", "Compute", cwd=other)
+        self.ok("task", "start", "x1", *worker_args("x1"), cwd=other)
+        self.sim.queue = {"101": running(), "9": running(name="far")}
+        self.watch("--limit", "1", "101")
+        self.watch("--limit", "1", "9", task="x1")
+        second = next((other / ".scratch").glob("*-lead-second")) / "dashboard.md"
+        self.assertIn("train-a", self.section())
+        self.assertNotIn("far", self.section())
+        self.assertIn("far (9)", second.read_text())
+        self.assertNotIn("train-a", second.read_text())
+
+    def test_saves_of_the_lead_and_updates_of_a_watch_lose_nothing(self):
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); from dev_skills_lib.lead import jobs\n"
+                "for n in range(40):\n"
+                "    row = dict(job='5', system='ascend', state='running', name='race', reason='', since=1, limit=None,\n"
+                "               estimate=None, counts=None, checked=1000 + n)\n"
+                "    jobs.publish(sys.argv[2], sys.argv[3], [row], True, lambda _: time.sleep(0.05))\n")
+        watch = subprocess.Popen([sys.executable, "-c", code, str(watching.SCRIPT.parent), str(self.tmp / "race.json"),
+                                  self.owner("t12")], cwd=self.tree, env=self.env)
+        saves = 0
+        while watch.poll() is None:
+            self.ok("wait", f"Item {chr(97 + saves % 26)} {saves}")
+            saves += 1
+        self.assertEqual(watch.returncode, 0)
+        self.assertGreater(saves, 1)
+        self.assertEqual(len(json.loads((self.folder() / "state.json").read_text())["items"]), saves)
+        self.assertIn(f"Decisions for you ({saves}):", self.text())
+        self.assertIn("race (5)", self.section())
+
+    def test_a_job_that_ended_or_was_resolved_does_not_come_back(self):
+        self.sim.queue = {"101": running(), "102": running(name="prep-d")}
+        self.sim.at(1, lambda: self.sim.end("101"))
+        self.watch("101", "102")
+        self.sim.history.clear()
+        self.sim.queue.clear()
+        self.assertEqual(self.watch("101", "102")[0], "job 102: unknown to the scheduler")
+        self.assertIn("**0 running, 0 pending, 1 unknown.**", self.section())
+        self.assertNotIn("train-a", self.section())
+        self.watch("--resolved", "102", "101", "102")
+        self.assertEqual(self.section(), "None.")
+        # A wrong answer about the job does not hide it.
+        self.sim.queue["102"] = running(name="prep-d")
+        self.watch("--limit", "1", "102")
+        self.assertEqual(self.row("102")[2], "Running")
+        with self.assertRaises(SystemExit):
+            self.watch("--resolved", "9", "102")
+
+    def test_a_missing_time_is_unknown(self):
+        self.sim.queue = {"101": "RUNNING|None|N/A|N/A|UNLIMITED|a", "102": "PENDING|Priority|N/A|N/A|1:00:00|b"}
+        self.watch("--limit", "1", "--estimate", "101=60", "101", "102")
+        self.assertEqual(self.row("101")[3:6], ["Unknown"] * 3)
+        self.assertEqual(self.row("102")[3:6], ["Unknown", "Unknown", "Not started"])
+        (self.sim.sim / "qstat.out").write_text("Job Id: 1.pbs\n    Job_Name = run\n    job_state = R\n"
+                                                "    Resource_List.walltime = 03:00:00\n")
+        self.watch("--limit", "1", "--estimate", "1=60", "1", kind="pbs", host="polaris", state="pbs")
+        self.assertEqual(self.row("run")[3:6], ["Unknown"] * 3)
 
     def test_text_of_a_site_cannot_change_the_page(self):
         self.sim.queue["101"] = running(name="a|b [x](http://e) <b>")

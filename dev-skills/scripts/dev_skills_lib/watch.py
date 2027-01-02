@@ -91,11 +91,11 @@ def show(path, script, owner, thread):
 
 class Watch:
     def __init__(self, kind, host, jobs, state, quiet, clock, sleep, owner=None, take_over=None, reviews=None,
-                 estimates=None):
+                 estimates=None, resolved=()):
         self.kind, self.host, self.jobs = kind, host, jobs
         self.path, self.quiet, self.clock, self.sleep = state, quiet, clock, sleep
         self.owner, self.take_over = owner, take_over
-        self.reviews, self.estimates = reviews or {}, estimates or {}
+        self.reviews, self.estimates, self.resolved = reviews or {}, estimates or {}, resolved
         self.missing = dict.fromkeys(jobs, 0)
         self.data = {"kind": kind, "host": host, "checked": False, "jobs": {}}
 
@@ -151,6 +151,8 @@ class Watch:
                 entry["review"] = self.reviews[job]
             if job in self.estimates:
                 entry["estimate"] = self.estimates[job]
+            if job in self.resolved:
+                entry["resolved"] = True
         # Stored before the first check, so that an old job owner is out from here on, and --show names each job. A new
         # file waits for its first check, which can show a wrong host.
         if stored and json.dumps(self.data) != stored:
@@ -224,15 +226,18 @@ class Watch:
             if now.status == schedulers.ENDED:
                 continue
             if now.status == schedulers.UNKNOWN:
-                entry["seen"] = {**old, "state": "unknown", "checked": view.now}
+                # A scheduler forgets an ended job after some time.
+                if "end" not in entry["reported"] and not entry.get("resolved"):
+                    entry["seen"] = {**old, "state": "unknown", "checked": view.now}
                 continue
-            # An array with an ended element counts as running, also while each other element waits.
+            entry.pop("resolved", None)
+            # The events call an array with an ended element running. Here it is pending while no element runs.
             waits = now.status == schedulers.WAITING or now.counts is not None and not now.counts[0]
-            since = (now.submitted or entry.get("waiting")) if waits else (now.began or entry.get("running"))
-            if now.counts and not waits and old.get("state") == "running":
+            since = now.submitted if waits else now.began
+            if now.counts and since and old.get("state") == "running" and old["since"]:
                 since = min(since, old["since"])  # The first element can be over.
             entry["seen"] = {"state": "pending" if waits else "running", "checked": view.now, "name": now.name,
-                             "reason": now.text, "since": since or view.now, "limit": now.limit, "counts": now.counts}
+                             "reason": now.text, "since": since, "limit": now.limit, "counts": now.counts}
 
     def publish(self, last=False):
         """Show the open jobs in the dashboard of the lead. Nothing that goes wrong there may end the watch."""

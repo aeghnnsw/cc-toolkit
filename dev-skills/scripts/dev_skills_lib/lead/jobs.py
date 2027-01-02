@@ -17,11 +17,12 @@ import planning_folder
 from dev_skills_lib import jsonstate
 from dev_skills_lib.lead import state as lead_state
 from dev_skills_lib.lead.tasks import same_thread, worker_text
+from dev_skills_lib.watch import CHECK_EVERY
 
 RECORDS = "jobs"
 HEADING = "## Jobs"
 # Two checks of a job watch. Older rows can be out of date.
-FRESH = 4 * 60
+FRESH = 2 * CHECK_EVERY
 LOCK_TRIES = 5
 TABLE = ["| Job | System | State | Time so far | Estimated finish | Time limit | Task |",
          "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -37,9 +38,12 @@ def find_folder(owner: str) -> str | None:
     """Return the folder of the lead that has the job owner as a worker, from any worktree of the repository."""
     top = lead_state.working_tree_top()
     for tree in [top] if lead_state.outside_work_trees(top) else lead_state.worktree_tops(top):
-        # A lead state that cannot be read must not hide the lead of this worker.
-        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, lead_state.Refused, planning_folder.Failed):
-            for folder in lead_state.lead_folders(tree):
+        folders = []
+        with contextlib.suppress(planning_folder.Failed):
+            folders = lead_state.lead_folders(tree)
+        for folder in folders:
+            # A lead state that cannot be read must not hide the lead of this worker.
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError, lead_state.Refused):
                 if owner_task(lead_state.load(folder), owner):
                     return folder
     return None
@@ -86,19 +90,23 @@ def refresh(folder: str) -> None:
 
 def section(folder: str, state: dict) -> list[str]:
     """Return the section without an empty line around it. No record can stop the lead or hide another record."""
-    rows, damaged = [], 0
+    rows, names, damaged = [], [], 0
     try:
-        records = sorted(Path(folder, RECORDS).glob("*.json"))
+        names = sorted(name for name in os.listdir(os.path.join(folder, RECORDS)) if name.endswith(".json"))
+    except FileNotFoundError:
+        pass
     except OSError:
-        records, damaged = [], 1
-    for path in records:
+        damaged = 1
+    for name in names:
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = json.loads(Path(folder, RECORDS, name).read_text(encoding="utf-8"))
             task = owner_task(state, record["owner"])
-            # A rendering with its own times finds a damaged row here.
-            found = [(row, task) for row in record["rows"] if task and table_row(row, task, row["checked"])]
+            found = [(row, task) for row in record["rows"]] if task else []
+            for row, _ in found:
+                # Each use below of a damaged row fails here first.
+                (table_row(row, task, row["checked"]) + clock(row["checked"] + FRESH)).encode()
             rows += found
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+        except Exception:  # A damaged file can fail in any way, and the lead must go on.
             damaged += 1
     lines = [HEADING, ""]
     if rows:
@@ -127,12 +135,12 @@ def table_row(row: dict, task: dict, newest: int) -> str:
         status += f": {row['reason']}"
     if checked + FRESH < newest:
         status += f" (checked {clock(checked)})"
-    if state != "unknown":
+    if state != "unknown" and since is not None:
         spent = duration(checked - since)
     if state == "pending":
         stop = "Not started"
         finish = f"About {duration(estimate * 60)} after it starts" if estimate else finish
-    elif state == "running":
+    elif state == "running" and since is not None:
         # The limit of an array holds for each element, so it gives no end for the array.
         if limit:
             stop = f"{duration(limit)} each" if counts else clock(since + limit, checked)

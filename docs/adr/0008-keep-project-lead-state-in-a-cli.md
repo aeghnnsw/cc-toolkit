@@ -2135,8 +2135,8 @@ Leave missing times and order unknown. Show when no result was recorded.
 The script synchronizes both views under the lead lock after each state
 change. (Superseded in part by
 [ADR 0027](0027-show-the-workers-jobs-in-the-lead-dashboard.md): a job watch
-updates the Jobs section.) It repairs missing or stale views from the saved state. When a write
-fails, a command can already have saved its change. Report only the error,
+updates the Jobs section.) It repairs missing or stale views from the saved
+state. When a write fails, a command can already have saved its change. Report only the error,
 pause lead actions and retry with `start`. Never replay a saved change.
 Existing workers can continue. T3 panel refresh depends on thread activity.
 If an open view looks stale, use **Refresh workspace files**. Only an
