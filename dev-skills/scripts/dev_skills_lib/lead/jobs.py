@@ -117,7 +117,7 @@ def section(folder: str, state: dict) -> list[str]:
         lines += [f"**{count}.** Last check {clock(newest)}. If it is now after {clock(newest + FRESH)}, "
                   "these rows may be old.", "", *TABLE, *(table_row(row, task, newest) for row, task in rows)]
     elif not damaged:
-        lines.append("None.")
+        lines.append("No jobs reported.")
     if damaged:
         lines += ["", f"{lead_state.plural(damaged, 'job record')} cannot be read."]
     return lines
