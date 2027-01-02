@@ -465,9 +465,9 @@ Another change to the root documentation or to
 `package-validation.json` runs no plugin suite. Each other change outside
 the plugin folders runs every suite. Each push to `master` runs every
 check on Linux, and all but Dev Skills on macOS; a newer push cancels the
-older run. Before the merge, only a local run on a Mac checks macOS. After
-the merge, CI finds a failure that occurs only on macOS, except in Dev
-Skills. The jobs run in parallel, up to the GitHub limit on concurrent
+older run. Only a local run on a Mac tests a pull request, or Dev Skills,
+on macOS. After the merge, CI finds other failures that occur only on
+macOS. The jobs run in parallel, up to the GitHub limit on concurrent
 jobs. CI runs the validator and the root tests on Python 3.11, their
 declared minimum; the local commands below accept a newer Python. CI does
 not run the Codex skill validator or `agy`.

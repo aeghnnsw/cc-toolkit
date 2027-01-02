@@ -55,7 +55,8 @@ jobs:
     # Core Hooks and Dev Skills run on Linux and macOS hosts (#496). Contributors run the checks locally before they
     # open a pull request (CONTRIBUTING.md). A pull request runs the checks on Linux only, and each push to master runs
     # them on Linux and macOS. CI thus finds a failure that occurs only on macOS after the merge, on master (#861).
-    # Dev Skills runs on Linux only, so only a local run on a Mac finds such a failure in Dev Skills (#1234).
+    # The exception is the Dev Skills suite: CI runs it on Linux only, and only a local run on a Mac finds such a
+    # failure in it (#1234).
     strategy:
       fail-fast: false
       matrix:

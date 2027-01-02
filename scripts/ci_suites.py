@@ -39,7 +39,7 @@ SUITES = (
      "uv run --no-project --python '>=3.11' python -m unittest discover -s productivity-skills/tests -p 'test_*.py'"),
 )
 # Suites that CI runs on Linux only. The Dev Skills tests passed on Linux when they failed on a macOS runner, and the
-# failures were faults of the tests. Contributors run the suite on a Mac before a pull request (#1234).
+# failures were faults of the tests. Only a local run on a Mac tests the suite on macOS (#1234).
 LINUX_ONLY = ('Dev Skills tests',)
 # Root paths that only the package validator and the root tests read. Each other path outside the paths of SUITES
 # starts every suite, so a new shared path fails closed.
