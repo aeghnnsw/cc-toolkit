@@ -483,6 +483,11 @@ No live run has shown these behaviors yet:
 - The lead hook records, blocks, and reminds in a live T3 lead session on
   Claude Code, Codex, or Antigravity. Its tests run the hook script with
   payloads in each host's form.
+- With a release whose job rule names `job-submit` without a skill command, a
+  Claude Code worker with no remote job starts without `job-submit`, a worker
+  whose line 1 names `matt-automode` starts with that skill, and a worker with
+  a remote job loads `job-submit` before it chooses a system. Check each one
+  in a new worker thread after the plugin update, and submit no job for it.
 
 **Missed wakes ([#478](https://github.com/aeghnnsw/cc-toolkit/issues/478)).**
 In the lead run for the audit fixes on 2026-11-21, two turn ends of the #475

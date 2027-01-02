@@ -53,6 +53,11 @@ class JobRuleTests(unittest.TestCase):
                      "job never started", "only while pending", "confirm withdrawal"):
             self.assertIn(term, JOB_RULE)
 
+    def test_a_remote_job_still_needs_the_job_submit_skill(self):
+        self.assertIn("For remote jobs, use the job-submit skill of dev-skills when available. Recheck the project "
+                      "system list, account and site access before each start or submission.", JOB_RULE.splitlines())
+        self.assertTrue((SCRIPT.parents[1] / "skills" / "job-submit" / "SKILL.md").is_file())
+
     def test_the_owner_watches_a_job_with_the_shared_script_and_reports_once(self):
         lines = JOB_RULE.splitlines()
         self.assertTrue(SCRIPT.with_name("job_watch.py").is_file())

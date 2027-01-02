@@ -385,7 +385,7 @@ def extract(stream, host, repository_roots, after, through, max_events, max_text
                   omitted_events=eligible_events - len(events),
                   clipped_characters=sum(event["omitted_characters"] for event in events))
     return {"worktree": source_worktree, "session_id": session_id,
-            "fingerprint": fingerprint.digest() if fingerprint and session_id is None else None,
+            "fingerprint": fingerprint.digest() if fingerprint is not None else None,
             "events": events, "timeline": timeline, "counts": counts,
             "diagnostics": diagnostics, "ignored_types": ignored_types,
             "added_worktrees": list(added_worktrees)}
@@ -534,7 +534,10 @@ def main(argv=None):
         "other hosts keep theirs. Default roots: Claude Code reads projects/ in "
         "~/.claude, in each ~/.claude-t3/<profile> folder, and in "
         "CLAUDE_CONFIG_DIR. Codex reads sessions/ and any archived_sessions/ "
-        "in ~/.codex and in CODEX_HOME. It prefers the first copy with matching events "
+        "in ~/.codex and in CODEX_HOME. Codex files with the same session ID and the same "
+        "header, the lines through session_meta, are copies, even if later records differ. "
+        "Files with the same ID and different headers are parts of one session, and the script "
+        "keeps each part. It prefers the first copy with matching events "
         "and keeps one diagnostic-only copy if none has matching events. "
         "Antigravity reads ~/.gemini/antigravity-cli, ~/.gemini/antigravity, and "
         "antigravity-acp in each ~/.t3/userdata/providers/antigravity/<profile> "
@@ -699,8 +702,9 @@ def main(argv=None):
                 events, counts = extracted["events"], extracted["counts"]
                 identity = path
                 if host == "codex":
+                    # Codex can continue a session in a new file with the same ID and another header.
                     # Without a session ID, equal filenames alone can hide unrelated sessions.
-                    identity = extracted["session_id"] or (path.name, extracted["fingerprint"])
+                    identity = extracted["session_id"] or path.name, extracted["fingerprint"]
                     if identity in selections:
                         previous, _, _ = selections[identity]
                         if previous["counts"]["eligible_events"] or not counts["eligible_events"]:
