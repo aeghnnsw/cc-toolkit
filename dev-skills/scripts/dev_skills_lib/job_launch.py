@@ -267,5 +267,8 @@ def submit(args):
         tracker = watch.Watch(_kind(args.system), args.host or "", {record["job_id"]: args.log},
                               record["watch_state"], None, time.time, time.sleep, owner)
         with tracker.opened():
+            # A process gives no name and no time limit later.
+            tracker.data["system"] = args.system
+            tracker.entry(record["job_id"]).update(name=args.name, limit=args.minutes * 60)
             tracker.save()
         return record

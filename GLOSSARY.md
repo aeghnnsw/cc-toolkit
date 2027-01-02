@@ -507,6 +507,12 @@ A compute job that runs but shows no progress for longer than its job owner
 accepts.
 _Avoid_: Hung job, silent job
 
+**Estimated finish**:
+The time when a running compute job should end: its actual start plus the run
+time that its job owner estimated. A job that still waits has none. It is not
+the time limit, at which the system stops the job.
+_Avoid_: ETA, expected end
+
 **Early question**:
 A message with which a worker wakes the project lead before its task ends,
 because it needs a decision that it cannot make itself. The lead answers it,
@@ -555,12 +561,13 @@ script.
 _Avoid_: lead.md, lead notes
 
 **Lead dashboard**:
-The view of a project lead's running and pr-open tasks, all waiting items,
-the ten latest verified results and decisions, and the project's routine
-allowance. The step script generates it from the lead state and
-the allowance file. The status line links to it. Its history
-link opens all retained tasks, results and decisions. It is for the user: the
-project lead never reads or edits it, and works from the lead state.
+The view of a project lead's running and pr-open tasks, the open compute jobs
+of its workers, all waiting items, the ten latest verified results and
+decisions, and the project's routine allowance. The step script generates it
+from the lead state, the allowance file and the last checks of the job
+watches, and a job watch updates its jobs. The status line links to it. Its
+history link opens all retained tasks, results and decisions. It is for the
+user: the project lead never reads or edits it, and works from the lead state.
 
 **User rule**:
 A rule that the user gives a project lead for all later work, such as an

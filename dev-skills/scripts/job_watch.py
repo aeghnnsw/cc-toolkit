@@ -35,6 +35,11 @@ wait of job 101. The watch saves the delay and reports the review once.
 Change the delay to schedule another review from the same first wait.
 A delay alone gives no reason to withdraw a job.
 
+Use --estimate 101=300 when you expect job 101 to run for 5 hours. Give it once:
+the state file keeps it. Each check then also updates the Jobs section in the
+dashboard of your lead, without a message. The estimate of a whole array runs
+from its first start to its last end. An estimate is not the time limit.
+
 A process on a host without a scheduler has no history. Start it like this. It
 makes a new folder for the output, so it replaces no file, and it prints
 <ID>=<absolute path of run.log> for --kind process:
@@ -104,6 +109,9 @@ def parser():
                         help="the longest normal time without output; needed when a job has an output file")
     result.add_argument("--review", action="append", type=review, default=[], metavar="JOB=MIN",
                         help="review a pending Slurm or PBS job after MIN minutes. Repeat for other jobs")
+    result.add_argument("--estimate", action="append", type=review, default=[], metavar="JOB=MIN",
+                        help="your estimate of the run time of a job in minutes, from its start to its end, for the "
+                             "dashboard of your lead. Repeat for other jobs")
     result.add_argument("--limit", type=minutes, default=110, metavar="MIN",
                         help="end after this time without an event (default: 110; stay below 120 in Claude Code)")
     result.add_argument("--owner", default=os.environ.get("T3CODE_THREAD_ID"), metavar="LABEL",
@@ -146,8 +154,11 @@ def main(argv=None, clock=time.time, sleep=time.sleep):
         if args.kind == "process" or job not in jobs or job in reviews:
             options.error("give --review at most once for each listed Slurm or PBS job")
         reviews[job] = delay
+    estimates = dict(args.estimate)
+    if len(estimates) != len(args.estimate) or not estimates.keys() <= jobs.keys():
+        options.error("give --estimate at most once for each listed job")
     watch = Watch(args.kind, args.host, jobs, args.state, (args.quiet or 0) * 60, clock, sleep,
-                  args.owner, args.take_over, reviews)
+                  args.owner, args.take_over, reviews, estimates)
     try:
         with watch.opened():
             watch.run(args.limit * 60)

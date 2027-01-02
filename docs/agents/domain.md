@@ -50,6 +50,7 @@ Current decisions:
 - [Require a project system list for remote jobs](../adr/0024-require-a-project-system-list.md)
 - [Check queue health before submission](../adr/0025-check-queue-health-before-submission.md)
 - [Print lead guidance before its action](../adr/0026-print-lead-guidance-before-its-action.md)
+- [Show the workers' jobs in the lead dashboard](../adr/0027-show-the-workers-jobs-in-the-lead-dashboard.md)
 
 ## Host compatibility
 

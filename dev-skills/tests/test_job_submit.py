@@ -203,6 +203,10 @@ class SubmissionTests(unittest.TestCase):
                 break
             time.sleep(0.02)
         assert status.read_text().strip() == "7", log.read_text()
+        # ps gives no job name and no time limit, and the dashboard shows both.
+        kept = json.loads(Path(quick["watch_state"]).read_text())
+        assert kept["system"] == "exx01"
+        assert kept["jobs"][quick["job_id"]].items() >= {"name": "rapid", "limit": int(launch[launch.index("--minutes") + 1]) * 60}.items()
         site("ps", "exit 1")
         site("cat", 'exec /bin/cat "$@"')
         watched = subprocess.run([sys.executable, str(CLI.with_name("job_watch.py")), "--kind", "process",
