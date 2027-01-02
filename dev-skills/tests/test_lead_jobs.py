@@ -250,13 +250,13 @@ class JobsTests(LeadStateTestCase):
         self.ok("init", "second", "--also", cwd=other)
         self.ok("task", "add", "x1", "Compute", cwd=other)
         self.ok("task", "start", "x1", *worker_args("x1"), cwd=other)
-        self.sim.queue = {"101": running(), "9": running(name="far")}
+        self.sim.queue = {"101": running(), "9": running(name="remote-x")}
         self.watch("--limit", "1", "101")
         self.watch("--limit", "1", "9", task="x1")
         second = next((other / ".scratch").glob("*-lead-second")) / "dashboard.md"
         self.assertIn("train-a", self.section())
-        self.assertNotIn("far", self.section())
-        self.assertIn("far (9)", second.read_text())
+        self.assertNotIn("remote-x", self.section())
+        self.assertIn("remote-x (9)", second.read_text())
         self.assertNotIn("train-a", second.read_text())
 
     def test_saves_of_the_lead_and_updates_of_a_watch_lose_nothing(self):
